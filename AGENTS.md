@@ -64,3 +64,9 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Next version is 0.1.0-alpha.2, distinct new prerelease; preserve alpha.1 assets exactly. Source/Windows text-only package only, native SDK redistribution remains blocked. The separate one-shot no-FFmpeg exploration is not part of this branch.
 
 - Release provenance: the pinned official GitHub `actions/attest` keyless action signs the exact alpha.2 archives and checksum list only in the main publish job. `scripts/verify_release_provenance.sh` enforces official cryptographic verification, exact workflow/ref/source and signer commit, issuer, immutable repository/owner IDs, trigger and verified transparency timestamp. Do not equate this hosted check with a client-side verifier; one-click safe installation remains explicitly gated. See [provenance](docs/UPDATE-PROVENANCE.md) and [official GitHub verifier](https://cli.github.com/manual/gh_attestation_verify).
+
+- Isolated alpha.2 updater live lab branch: `alpha2-updater-live-lab` only, Windows standard runner, read-only public release data, no artifacts/publish or downloaded EXE execution. See `docs/UPDATER-LIVE-LAB.md`. Do not push/start it until the expected public alpha.2 release is visible and the maintainer explicitly authorizes the run. Main/PR/release behavior stays unchanged.
+
+- One-click apply is deliberately unfinished: [report and exact future gates](docs/ONE-CLICK-APPLY-REPORT.md). Do not invoke downloaded binaries or apply a merely integrity-verified ZIP. Managed install and rollback are separate milestones after an audited runtime provenance verifier.
+
+- Exact alpha.2 hosted updater runtime lab passed on run 51834952536. Preserve workflow/reproduction in the repository, but its exact trigger branch is isolated and must not be re-pushed/re-run absent new authorization; evidence PR must use a different branch. Do not republish v0.1.0-alpha.2.
