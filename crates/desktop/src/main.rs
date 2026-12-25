@@ -985,6 +985,12 @@ fn main() -> eframe::Result<()> {
             cfg!(feature = "voice"),
             std::env::consts::OS
         );
+        #[cfg(feature = "voice")]
+        if relayhush_media::VP8_ONLY_SCREEN {
+            println!(
+                "Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK."
+            );
+        }
         return Ok(());
     }
     let options = eframe::NativeOptions {

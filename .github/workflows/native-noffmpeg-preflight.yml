@@ -1,0 +1,18 @@
+name: Native no-FFmpeg build capacity preflight (no build)
+on:
+  push:
+    branches: [native-noffmpeg-preflight]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-capacity:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Read-only capacity and prerequisites
+        shell: pwsh
+        run: ./scripts/preflight_windows_noffmpeg.ps1

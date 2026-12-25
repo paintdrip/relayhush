@@ -1,6 +1,17 @@
 //! Operator-selected capture ceilings and measurement-driven recommendations.
 use crate::ScreenGeometry;
 
+/// Opt-in app publication policy only. It does not prove which native codec libraries are linked.
+pub const VP8_ONLY_SCREEN: bool = cfg!(feature = "vp8-only-screen");
+fn policy_hardware_available(reported: bool) -> bool {
+    reported && !VP8_ONLY_SCREEN
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenEncoder {
+    SoftwareVp8,
+    HardwareH264,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenProfile {
     P480_15,
@@ -40,6 +51,7 @@ pub struct ScreenPlan {
 }
 impl ScreenPlan {
     pub fn resolve(profile: ScreenProfile, hardware_available: bool) -> Self {
+        let hardware_available = policy_hardware_available(hardware_available);
         let level = match profile {
             ScreenProfile::P480_15 => QualityLevel::P480_15,
             ScreenProfile::P720_30 | ScreenProfile::Auto => QualityLevel::P720_30,
@@ -49,6 +61,12 @@ impl ScreenPlan {
         Self::at_level(profile, level, hardware_available)
     }
     fn at_level(profile: ScreenProfile, level: QualityLevel, hardware_available: bool) -> Self {
+        let hardware_available = policy_hardware_available(hardware_available);
+        let level = if VP8_ONLY_SCREEN {
+            level.min(QualityLevel::P720_30)
+        } else {
+            level
+        };
         let (w, h, fps, bps) = match level {
             QualityLevel::P480_15 => (854, 480, 15, 650_000),
             QualityLevel::P720_30 => (1280, 720, 30, 1_600_000),
@@ -64,8 +82,9 @@ impl ScreenPlan {
     }
     /// Legacy custom-geometry adapter. It preserves dimensions (no implicit scaling).
     /// Larger-than-720p software input is rejected rather than silently altered.
-    #[cfg(feature = "sfu")]
+    #[cfg(any(feature = "sfu", all(test, feature = "vp8-only-screen")))]
     pub(crate) fn for_geometry(geometry: ScreenGeometry, hardware_available: bool) -> Option<Self> {
+        let hardware_available = policy_hardware_available(hardware_available);
         let level = if geometry.height() <= 480 && geometry.width() <= 854 && geometry.fps() <= 15 {
             QualityLevel::P480_15
         } else if geometry.height() <= 720 && geometry.width() <= 1280 {
@@ -98,6 +117,23 @@ impl ScreenPlan {
     }
     pub fn hardware_preferred(self) -> bool {
         self.hardware_preferred
+    }
+    /// Reject inconsistent/forbidden plans at the actual publication boundary; do not silently
+    /// substitute VP8 for a hardware-preferred plan passed across a policy boundary.
+    pub fn publication_encoder(self, hardware_available: bool) -> Option<ScreenEncoder> {
+        if self.hardware_preferred {
+            return policy_hardware_available(hardware_available)
+                .then_some(ScreenEncoder::HardwareH264);
+        }
+        if self.geometry.width() > 1280
+            || self.geometry.height() > 720
+            || self.geometry.fps() > 30
+            || self.level > QualityLevel::P720_30
+            || self.bitrate_bps > 1_600_000
+        {
+            return None;
+        }
+        Some(ScreenEncoder::SoftwareVp8)
     }
 }
 /// All metrics are optional because a missing/default SDK report is not a measurement.
@@ -138,6 +174,7 @@ pub struct ScreenQualityController {
 }
 impl ScreenQualityController {
     pub fn new(profile: ScreenProfile, hardware_available: bool) -> Self {
+        let hardware_available = policy_hardware_available(hardware_available);
         Self {
             current: ScreenPlan::resolve(profile, hardware_available),
             hardware_available,
@@ -237,5 +274,31 @@ impl ScreenQualityController {
         self.pending = None;
         self.good = 0;
         self.bad = 0;
+    }
+}
+
+#[cfg(all(test, feature = "vp8-only-screen"))]
+mod vp8_tests {
+    use super::*;
+    #[test]
+    fn hardware_preferred_and_oversize_forged_plans_are_rejected_at_publish_boundary() {
+        let mut plan = ScreenPlan::resolve(ScreenProfile::Auto, true);
+        plan.hardware_preferred = true;
+        assert!(plan.publication_encoder(true).is_none());
+        plan.hardware_preferred = false;
+        plan.geometry = ScreenGeometry::new(1920, 1080, 30).unwrap();
+        assert!(plan.publication_encoder(true).is_none());
+    }
+    #[test]
+    fn legacy_custom_geometry_rejects_high_even_if_hardware_reported() {
+        assert!(
+            ScreenPlan::for_geometry(ScreenGeometry::new(1920, 1080, 30).unwrap(), true).is_none()
+        );
+        let plan =
+            ScreenPlan::for_geometry(ScreenGeometry::new(1280, 720, 30).unwrap(), true).unwrap();
+        assert_eq!(
+            plan.publication_encoder(true),
+            Some(ScreenEncoder::SoftwareVp8)
+        );
     }
 }

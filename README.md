@@ -94,6 +94,12 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build -p relayhush-desktop --features voice --release --locked
 ```
 
+For a future separately audited custom SDK, the opt-in local build profile `voice-vp8-only` requests software VP8 and limits screen publication/adaptation to 720p30. It disables hardware-preferred screen publication and the H.264 hardware probe; local preview is unaffected. Existing `voice` builds retain the original behavior. The opt-in `--self-check` and voice Settings explicitly report the policy. **This feature does not remove FFmpeg from any SDK, prove the actual negotiated codec, resolve redistribution obligations, or authorize publication.** The pinned SDK is unchanged unless the operator separately supplies a custom SDK and audits its provenance, linkage, notices and codec acceptance.
+
+```sh
+cargo check -p relayhush-desktop --no-default-features --features voice-vp8-only --locked
+```
+
 Linux: see [media build requirements](crates/media/README.md) for Chromium clang >=21, libwebrtc and GLib. The native SDK was compiled through clang 23 in an isolated lab. Linux desktop screen/overlay capture is unsupported. Voice build is **experimental**, even when compilation succeeds.
 
 To test SFU on an isolated local host, provide `RELAYHUSH_LIVEKIT_URL`, `RELAYHUSH_LIVEKIT_KEY`, `RELAYHUSH_LIVEKIT_SECRET` (>=32 bytes) to the server, matching the operator's LiveKit configuration. See [self-host configuration](deploy/README.md). Never commit secrets or expose a plaintext SFU/HTTP server to the internet. To test peer mode, enter your own TURN URL and temporary credentials under Settings, both clients choose Join private peer; direct is allowed only after both explicitly enable it. Join voice • SFU uses a configured room, not direct peer. Leave a peer call before choosing SFU; token scope and active-room enforcement remain alpha limitations.
@@ -107,14 +113,19 @@ cargo fmt --all -- --check
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 # Requires native media toolchain:
-cargo test --workspace --all-features --locked
-cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+cargo test --workspace --features relayhush-desktop/voice --locked
+cargo clippy --workspace --features relayhush-desktop/voice --all-targets --locked -- -D warnings
+# Separately verify opt-in VP8 screen policy:
+cargo test --workspace --features relayhush-desktop/voice-vp8-only --locked
+cargo clippy --workspace --features relayhush-desktop/voice-vp8-only --all-targets --locked -- -D warnings
 ```
 
-Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
+Default tests do **not** link the native SDK. Native feature tests include native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
 
 Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
 
 ## Actual compressed SFU transport test
 
 [GitHub-hosted private TEST-NET lab run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) passed on December 25, 2026. Two native SDK clients joined a real LiveKit 1.14.1 instance in an isolated Linux namespace, authenticated with distinct generated identities, exchanged synthetic 400/700Hz audio and verified decoded remote audio plus correlated **Opus RTP counters in both directions**. See [reproducible lab and evidence](docs/SFU-LOOPBACK-LAB.md). This is same-host synthetic media, not a physical Windows call or WAN/NAT/TURN/P2P/GPU, performance, or E2EE proof; native binary redistribution is still blocked.
+
+A [pinned no-FFmpeg native SDK candidate plan](docs/NO-FFMPEG-WINDOWS-PLAN.md) is available for future authorized build work. The candidate must pass real native artifact/link/notice and codec audits; `voice-vp8-only` is only an application-level software profile and does not clear binary distribution.

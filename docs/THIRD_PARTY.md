@@ -21,3 +21,7 @@ The locked normal/build dependency closure of `relayhush-desktop` and `relayhush
 CI builds isolated text-only release EXEs and inspects x64 architecture, actual linker maps and dependent/imported DLLs (including delay imports where listed by dumpbin), permits only a reviewed Windows system/official C++ runtime list, and rejects SDK/codec references. External VC redistributables are not packaged. Actual executable smoke must pass before any ZIP upload. This limited notice audit is not legal advice or a native SDK/SBOM/patent clearance.
 
 Detailed evidence, package terms and exact compliance next steps are in [WINDOWS-DISTRIBUTION-AUDIT.md](WINDOWS-DISTRIBUTION-AUDIT.md). CI verifies the SHA-256 of both exact SDK archives before native compilation and uses the SDK-supported `LK_CUSTOM_WEBRTC` path.
+
+## Future custom SDK screen policy (no change to publication gate)
+
+The opt-in application feature `voice-vp8-only` selects the media `vp8-only-screen` policy. It requests software VP8, caps screen publication to 720p30 and disables hardware H.264 requests. It does **not** substitute a native SDK or establish which binaries/libraries are linked, and therefore does not modify the existing native publication blocker. Any future custom SDK needs separately pinned upstream source/revision, reproducible configuration, verified actual archives and link map/import/dependency inventory, exact notices and license/patent review, and actual interoperability validation. Application policy tests alone cannot establish absence of FFmpeg or clearance to distribute.

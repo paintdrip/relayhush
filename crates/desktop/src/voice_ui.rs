@@ -9,7 +9,8 @@ use relayhush_desktop::{CaptureEpoch, HotkeyPoller};
 use relayhush_media::{
     AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MediaHealth,
     MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen, ScreenPermit, ScreenPlan,
-    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VoiceSession,
+    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VP8_ONLY_SCREEN,
+    VoiceSession,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -760,6 +761,13 @@ impl VoiceUi {
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
         }
+        if VP8_ONLY_SCREEN {
+            // Old settings must not carry a hardware-only or 1080 request into this profile.
+            if self.profile == ScreenProfile::P1080_30 {
+                self.profile = ScreenProfile::P720_30;
+            }
+            self.hardware_only = false;
+        }
         ui.label(
             "Transmission quality (max profile; actual adaptation uses real transport statistics)",
         );
@@ -773,18 +781,25 @@ impl VoiceUi {
                         ScreenProfile::P720_30,
                         ScreenProfile::P1080_30,
                     ] {
+                        if VP8_ONLY_SCREEN && p == ScreenProfile::P1080_30 {
+                            continue;
+                        }
                         ui.selectable_value(&mut self.profile, p, format!("{:?}", p));
                     }
                 });
-            ui.checkbox(
-                &mut self.hardware_only,
-                "Require hardware-only (not available until strict encoder verified)",
-            );
+            if !VP8_ONLY_SCREEN {
+                ui.checkbox(
+                    &mut self.hardware_only,
+                    "Require hardware-only (not available until strict encoder verified)",
+                );
+            }
         });
         if self.hardware_only {
             ui.colored_label(egui::Color32::LIGHT_RED,"Strict hardware-only disabled: SDK exposes a preference, not a proof of no-fallback encoding.");
         }
-        ui.label(if s.hardware_video {
+        ui.label(if VP8_ONLY_SCREEN {
+            "VP8-only screen policy: requests software VP8, max 720p30. This is not proof of an FFmpeg-free SDK."
+        } else if s.hardware_video {
             "SDK reports hardware encoder capability; not proof of active hardware"
         } else {
             "SDK hardware unavailable; software fallback capped at 720p30"
@@ -845,7 +860,11 @@ impl VoiceUi {
                 feed.stop();
             }
         }
-        ui.small("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.");
+        if VP8_ONLY_SCREEN {
+            ui.small("Experimental CPU conversion; 1080p and hardware H264 publishing are disabled by this app policy. Actual encoder is shown separately; closing/denial stops the stream.");
+        } else {
+            ui.small("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.");
+        }
         if self.appaudio.active() && ui.button("Stop application audio").clicked() {
             self.stop_app_audio();
         }
@@ -934,6 +953,9 @@ impl VoiceUi {
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if VP8_ONLY_SCREEN {
+            ui.label("Build screen policy: software VP8 <=720p30 requested; does not establish an FFmpeg-free SDK.");
+        }
         if s.connected {
             ui.label(format!("Noise processing: {}", s.noise));
             if let Some(c) = s.processing {

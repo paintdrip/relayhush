@@ -272,7 +272,8 @@ mod intent_tests {
 
 mod quality;
 pub use quality::{
-    MediaHealth, QualityLevel, ScreenPlan, ScreenProfile, ScreenQualityController, TrackHealth,
+    MediaHealth, QualityLevel, ScreenEncoder, ScreenPlan, ScreenProfile, ScreenQualityController,
+    TrackHealth, VP8_ONLY_SCREEN,
 };
 
 #[cfg(feature = "sfu")]

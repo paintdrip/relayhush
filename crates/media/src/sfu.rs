@@ -1,8 +1,8 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
 use crate::validate_app_audio_pcm;
 use crate::{
-    AppAudioIntent, AppAudioPermit, IntentSignal, MediaError, MediaHealth, ScreenGeometry,
-    ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
+    AppAudioIntent, AppAudioPermit, IntentSignal, MediaError, MediaHealth, ScreenEncoder,
+    ScreenGeometry, ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
     validate_credentials,
 };
 use futures_util::StreamExt;
@@ -875,18 +875,26 @@ impl VoiceSession {
     }
 
     /// SDK backend list reflects runtime capability checks, not actual negotiated use.
+    /// A VP8-only policy does not even probe the SDK hardware backend list.
     pub fn hardware_video_available(&self) -> bool {
-        VideoEncoderBackend::list_available()
-            .into_iter()
-            .any(|backend| {
-                matches!(
-                    backend,
-                    VideoEncoderBackend::Hardware
-                        | VideoEncoderBackend::Nvenc
-                        | VideoEncoderBackend::Vaapi
-                        | VideoEncoderBackend::VideoToolbox
-                )
-            })
+        #[cfg(feature = "vp8-only-screen")]
+        {
+            false
+        }
+        #[cfg(not(feature = "vp8-only-screen"))]
+        {
+            VideoEncoderBackend::list_available()
+                .into_iter()
+                .any(|backend| {
+                    matches!(
+                        backend,
+                        VideoEncoderBackend::Hardware
+                            | VideoEncoderBackend::Nvenc
+                            | VideoEncoderBackend::Vaapi
+                            | VideoEncoderBackend::VideoToolbox
+                    )
+                })
+        }
     }
     pub fn screen_plan(&self, profile: ScreenProfile) -> ScreenPlan {
         ScreenPlan::resolve(profile, self.hardware_video_available())
@@ -975,9 +983,8 @@ impl VoiceSession {
         permit: ScreenPermit,
     ) -> Result<ScreenPermit, MediaError> {
         let geometry = plan.geometry();
-        if plan.hardware_preferred() && !self.hardware_video_available() {
-            return Err(MediaError::ScreenUnavailable);
-        }
+        let hardware_available = plan.hardware_preferred() && self.hardware_video_available();
+        let (video_codec, video_encoder) = screen_publication_options(plan, hardware_available)?;
         if !self
             .state
             .lock()
@@ -1023,18 +1030,9 @@ impl VoiceSession {
         }
         let options = TrackPublishOptions {
             source: TrackSource::Screenshare,
-            // hardware implementations commonly support H264; the SDK negotiates a
-            // supported alternative if necessary, so actual sender stats remain authoritative.
-            video_codec: if plan.hardware_preferred() {
-                livekit::options::VideoCodec::H264
-            } else {
-                livekit::options::VideoCodec::VP8
-            },
-            video_encoder: if plan.hardware_preferred() {
-                VideoEncoderBackend::Hardware
-            } else {
-                VideoEncoderBackend::Software
-            },
+            // These are SDK requests, not proof of actual negotiated encoder implementation.
+            video_codec,
+            video_encoder,
             video_encoding: Some(livekit::options::VideoEncoding {
                 max_bitrate: plan.bitrate_bps(),
                 max_framerate: f64::from(geometry.fps()),
@@ -1465,5 +1463,63 @@ impl Drop for VoiceSession {
                 let _ = tokio::time::timeout(Duration::from_secs(10), room.close()).await;
             });
         }
+    }
+}
+
+/// The application must never request the H264/hardware branch in the opt-in policy.
+fn screen_publication_options(
+    plan: ScreenPlan,
+    hardware_available: bool,
+) -> Result<(livekit::options::VideoCodec, VideoEncoderBackend), MediaError> {
+    use livekit::options::VideoCodec;
+    let selected = plan
+        .publication_encoder(hardware_available)
+        .ok_or(MediaError::ScreenUnavailable)?;
+    #[cfg(feature = "vp8-only-screen")]
+    {
+        if selected != ScreenEncoder::SoftwareVp8 {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        Ok((VideoCodec::VP8, VideoEncoderBackend::Software))
+    }
+    #[cfg(not(feature = "vp8-only-screen"))]
+    {
+        Ok(match selected {
+            ScreenEncoder::SoftwareVp8 => (VideoCodec::VP8, VideoEncoderBackend::Software),
+            ScreenEncoder::HardwareH264 => (VideoCodec::H264, VideoEncoderBackend::Hardware),
+        })
+    }
+}
+#[cfg(test)]
+mod screen_codec_policy_tests {
+    use super::*;
+    #[test]
+    fn actual_sdk_publish_option_mapping_respects_feature() {
+        let plan = ScreenPlan::resolve(ScreenProfile::P1080_30, true);
+        let options = screen_publication_options(plan, true).unwrap();
+        #[cfg(feature = "vp8-only-screen")]
+        assert_eq!(
+            options,
+            (
+                livekit::options::VideoCodec::VP8,
+                VideoEncoderBackend::Software
+            )
+        );
+        #[cfg(not(feature = "vp8-only-screen"))]
+        assert_eq!(
+            options,
+            (
+                livekit::options::VideoCodec::H264,
+                VideoEncoderBackend::Hardware
+            )
+        );
+        let software = ScreenPlan::resolve(ScreenProfile::Auto, false);
+        assert_eq!(
+            screen_publication_options(software, false).unwrap(),
+            (
+                livekit::options::VideoCodec::VP8,
+                VideoEncoderBackend::Software
+            )
+        );
     }
 }

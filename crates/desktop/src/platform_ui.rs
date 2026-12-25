@@ -387,6 +387,11 @@ impl PlatformUi {
             }
         }
         ui.separator();
+        #[cfg(feature = "voice")]
+        if relayhush_media::VP8_ONLY_SCREEN {
+            ui.label("Hardware H.264 capability probe disabled by VP8-only screen policy; local preview is unaffected.");
+            return;
+        }
         ui.label("Media Foundation hardware H.264 probe (no encoding starts)");
         if let Some(result) = self.probe.lock().ok().and_then(|mut slot| slot.take()) {
             self.probing = false;
