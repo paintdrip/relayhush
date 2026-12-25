@@ -1,6 +1,7 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -11,8 +12,13 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
@@ -23,39 +29,169 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked
-      - if: runner.os == 'Linux'
-        run: cargo run -p relayhush-desktop --locked -- --self-check
-      - if: runner.os == 'Windows'
-        run: cargo run -p relayhush-desktop --locked -- --self-check
-  windows-native-voice-preview:
-    runs-on: windows-latest
+      - run: cargo run -p relayhush-desktop --locked -- --self-check
+  native-voice-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
-      RUSTFLAGS: -C target-feature=+crt-static
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
           components: clippy
-      - run: cargo test --workspace --all-features --locked
-      - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
-      - run: cargo build -p relayhush-desktop --features voice --release --locked
-      - run: cargo build -p relayhush-server --release --locked
-      - name: Smoke compiled flags and assemble diagnostic preview
+      - name: Install Linux native dependencies and exact upstream SDK Clang
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libglib2.0-dev
+          curl --fail --location --retry 3 'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' -o "$RUNNER_TEMP/relayhush-clang.tar.xz"
+          echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-clang.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/relayhush-clang"
+          tar xJf "$RUNNER_TEMP/relayhush-clang.tar.xz" -C "$RUNNER_TEMP/relayhush-clang"
+          echo "CC=$RUNNER_TEMP/relayhush-clang/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$RUNNER_TEMP/relayhush-clang/bin/clang++" >> "$GITHUB_ENV"
+      - name: Configure upstream static CRT on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"RUSTFLAGS=-C target-feature=+crt-static" | Add-Content $env:GITHUB_ENV'
+      - name: Fetch and verify exact native WebRTC SDK on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-linux-x64-release.zip' -o "$RUNNER_TEMP/relayhush-webrtc.zip"
+          echo 'f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa  '"$RUNNER_TEMP/relayhush-webrtc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/relayhush-webrtc.zip" -d "$RUNNER_TEMP/relayhush-webrtc"
+          test -f "$RUNNER_TEMP/relayhush-webrtc/linux-x64-release/LICENSE.md"
+          echo "LK_CUSTOM_WEBRTC=$RUNNER_TEMP/relayhush-webrtc/linux-x64-release" >> "$GITHUB_ENV"
+      - name: Fetch and verify exact native WebRTC SDK on Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo run -p relayhush-desktop --features voice --locked -- --self-check
-          New-Item -ItemType Directory -Force dist/relayhush-windows-preview | Out-Null
-          Copy-Item target/release/relayhush-desktop.exe,target/release/relayhush-server.exe,README.md,LICENSE dist/relayhush-windows-preview
-          Copy-Item docs,deploy -Recurse dist/relayhush-windows-preview
-          python scripts/collect_notices.py dist/relayhush-windows-preview/third-party --platform x86_64-pc-windows-msvc
-          Compress-Archive -Path dist/relayhush-windows-preview/* -DestinationPath dist/relayhush-windows-preview.zip -Force
-          $hash = (Get-FileHash dist/relayhush-windows-preview.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  relayhush-windows-preview.zip" | Set-Content dist/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+          $archive = Join-Path $env:RUNNER_TEMP 'relayhush-webrtc.zip'
+          Invoke-WebRequest -Uri 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-x64-release.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c') { throw 'SDK checksum mismatch' }
+          $destination = Join-Path $env:RUNNER_TEMP 'relayhush-webrtc'
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $sdk = Join-Path $destination 'win-x64-release'
+          if (!(Test-Path "$sdk/LICENSE.md")) { throw 'SDK layout mismatch' }
+          "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+      - run: cargo build -p relayhush-desktop --features voice --locked
+      - run: cargo run -p relayhush-desktop --features voice --locked -- --self-check
+      # Do not publish native SDK binaries: the pinned bundle includes static LGPL FFmpeg.
+      # See docs/THIRD_PARTY.md. Hosted CI validates compilation, not physical devices.
+  windows-text-preview:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: relayhush-windows-diagnostic-preview
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Fetch complete locked crate metadata and toolchain notices
+        shell: pwsh
+        run: |
+          rustup component add rust-docs
+          if ($LASTEXITCODE -ne 0) { throw 'Required Rust distribution notices unavailable' }
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Locked metadata fetch failed' }
+      - name: Verify release-only scope, architecture, linkage and actual execution
+        shell: pwsh
+        run: |
+          python -m unittest discover -s scripts -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging policy tests failed' }
+          ./scripts/build_and_verify_text_pe.ps1
+          $target = 'target/text-preview/x86_64-pc-windows-msvc/release'
+          python scripts/smoke_text_package.py --desktop "$target/relayhush-desktop.exe" --server "$target/relayhush-server.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Release executable smoke failed' }
+          foreach ($pkg in @('relayhush-desktop','relayhush-server')) {
+            python scripts/verify_pe_imports.py --dependents "dist/text-preview-audit/$pkg.dependents.txt" --imports "dist/text-preview-audit/$pkg.imports.txt" --out "dist/text-preview-audit/$pkg.reviewed-dlls.txt"
+            if ($LASTEXITCODE -ne 0) { throw "Unreviewed imports for $pkg" }
+          }
+      - name: Collect reviewed notices and package text-only executables
+        shell: pwsh
+        run: |
+          $namespace = 'relayhush-0.1.0-alpha.1-windows-x64-text-preview'
+          $package = "dist/$namespace"
+          New-Item -ItemType Directory -Force $package | Out-Null
+          $target = 'target/text-preview/x86_64-pc-windows-msvc/release'
+          Copy-Item "$target/relayhush-desktop.exe","$target/relayhush-server.exe",LICENSE,docs/WINDOWS-TEXT-PREVIEW.md $package
+          Copy-Item dist/text-preview-audit/*.reviewed-dlls.txt $package
+          python scripts/collect_notices.py "$package/third-party" --scope text --platform x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Notice audit blocked: do not upload binary' }
+          if ((Get-ChildItem $package -Recurse -File | Where-Object Extension -in '.dll','.lib','.a','.so').Count -ne 0) { throw 'Unexpected bundled native or runtime library' }
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip" -Force
+          $hash = (Get-FileHash "dist/$namespace.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $namespace.zip" | Set-Content -Encoding ascii dist/SHA256-TEXT.txt
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: relayhush-windows-text-preview
           path: |
-            dist/relayhush-windows-preview.zip
-            dist/SHA256SUMS.txt
+            dist/relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip
+            dist/SHA256-TEXT.txt
+          if-no-files-found: error
+  publish-alpha:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
+    needs: [core-and-desktop, native-voice-check, windows-text-preview]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare source and separately verified Windows text-only archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'version = "0.1.0-alpha.1"' Cargo.toml
+          mkdir publish
+          git archive --format=zip --prefix=relayhush-0.1.0-alpha.1/ "$GITHUB_SHA" > publish/relayhush-0.1.0-alpha.1-source.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: relayhush-windows-text-preview
+          path: publish
+      - name: Check and publish prerelease, never replace an existing release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.0-alpha.1
+          cd publish
+          sha256sum -c SHA256-TEXT.txt
+          rm SHA256-TEXT.txt
+          unzip -t relayhush-0.1.0-alpha.1-source.zip
+          unzip -t relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip >/dev/null
+          unzip -Z1 relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip | grep -Fx 'relayhush-desktop.exe'
+          unzip -Z1 relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip | grep -Fx 'relayhush-server.exe'
+          sha256sum relayhush-*.zip > SHA256SUMS.txt
+          if gh release view "$tag" --json isPrerelease,isDraft >/dev/null 2>&1; then
+            echo 'Existing release kept unchanged. Bump version for a different build.'
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.1 • development preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-*.zip SHA256SUMS.txt
+          gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft|not) and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.1-source.zip","relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip"]|sort)'
+          gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' | grep -Fx "$GITHUB_SHA"
+          mkdir verified-download
+          gh release download "$tag" --dir verified-download
+          cmp SHA256SUMS.txt verified-download/SHA256SUMS.txt
+          (cd verified-download && sha256sum -c SHA256SUMS.txt)

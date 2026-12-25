@@ -1,6 +1,6 @@
 # Native media adapter
 
-`relayhush-media` contains media intent/geometry policies and optional real native WebRTC client code (`sfu`, pinned LiveKit Rust SDK 0.15.0). Default features are empty, so the text/policy suite does not fetch or link libwebrtc. Voice is SFU-mediated; this does not implement direct peer signaling, relay-only fallback, group E2EE, or network anonymity.
+`relayhush-media` contains media intent/geometry policies and optional real native WebRTC client code (`sfu`, pinned LiveKit Rust SDK 0.15.0). Default features are empty, so the text/policy suite does not fetch or link libwebrtc. The optional feature includes separate SFU and lower-level peer signaling paths. Peer mode defaults to relay-only and allows direct ICE only after mutual scoped consent; it does not provide group E2EE or network anonymity. Actual direct/SFU network verification remains outstanding.
 
 ## Controller contract
 
@@ -29,7 +29,7 @@
 
 The adapter provides distinct `AppAudioPermit` and `MuteHandle::request_app_audio()`, then `start_app_audio_with_permit(permit)`. It publishes real `TrackSource::ScreenshareAudio` as separate stereo NativeAudioSource with 128 kbps encoding request. The caller must enforce explicit process selection via OS process-loopback; never pass whole-desktop or mic fallback samples. Input is exactly 960 interleaved PCM16 samples per frame (48kHz, two channels, 10ms). `push_app_audio_pcm(permit, samples)` accepts one in-flight frame and uses a 20ms native buffer; concurrent frames drop, capture times out at 200ms and fails closed. Invalid frame length revokes the source. `cancel_app_audio_now()` invalidates the atomic intent; `stop_app_audio_now()` disables track and clears buffer on the control worker, then `stop_app_audio().await` removes the publication. Reconnect, authorization revoke, and disconnect stop the app-audio source and clear listening selection. App audio is independent of mic and screen generation; the desktop should stop it when the explicitly chosen process/capture closes. There is no physical or cross-network process-loopback proof in this crate.
 
-`available_app_audio()` and `set_app_audio_listening(track_sid, enabled)` select exactly one remote app-audio publication. No auto subscription. Deafen disables app and mic playback; mic participant mute is separate. Global shutdown disables app, screen, and mic tracks plus all remote subscriptions before device stop, then attempts all three unpublishes concurrently.
+`available_app_audio()` and `set_app_audio_listening(track_sid, enabled)` select exactly one remote app-audio publication. No auto subscription. Deafen disables app and mic playback; participant mute also blocks separately selected application audio. Global shutdown disables app, screen, and mic tracks plus all remote subscriptions before device stop, then attempts all three unpublishes concurrently.
 
 ## Build and verification
 

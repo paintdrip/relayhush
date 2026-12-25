@@ -1,6 +1,48 @@
-# Relayhush
+<p align="center"><img src="docs/assets/relayhush-mark.svg" alt="Relayhush — A quieter place to play together" width="600"></p>
 
-**Native voice and screen sharing for gaming.** Independent, self-hostable Rust desktop communication for private groups; MIT source. No affiliation with Discord. **Development alpha, not production-ready or a finished Discord replacement.** Do not deploy publicly or use it for sensitive calls yet.
+<p align="center"><strong>Private gaming communication, built in native Rust.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT source license" src="https://img.shields.io/badge/source-MIT-65ead5"></a>
+  <a href="https://github.com/paintdrip/relayhush/releases"><img alt="Development alpha" src="https://img.shields.io/badge/status-development%20alpha-eea867"></a>
+</p>
+
+Relayhush is a self-hostable desktop client and server for small private groups. It uses a native egui interface and Rust services, without a Chromium web shell. WebRTC voice, privacy-aware peer routes, SFU calls, selected-source sharing and a non-injecting Windows HUD are under active development. Independent original project, not affiliated with Discord.
+
+> **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
+
+## A look inside
+
+![Actual Relayhush native desktop with private space and example chat](docs/screenshots/private-chat.png)
+
+*Actual Linux native voice-feature build, connected to an isolated local server with fictional names and messages. This is the text interface, not a screen-sharing or voice-call test. [Capture provenance](docs/screenshots/README.md).*
+
+<details>
+<summary>Sign-in and local session</summary>
+
+![Actual Relayhush sign-in window](docs/screenshots/sign-in.png)
+
+</details>
+
+## Quick start
+
+1. Clone the repository: `git clone https://github.com/paintdrip/relayhush.git` then `cd relayhush`.
+2. Install Rust stable with the appropriate platform build tools. Use the commands below to run the local server and desktop.
+3. Create an identity, create a private space, and open a second client. Invite the second identity and send a message.
+4. Review [self-host configuration](deploy/README.md) before trying native voice, TURN or SFU. No commercial hosting or API keys are required for local text.
+
+The [Releases page](https://github.com/paintdrip/relayhush/releases) is the authoritative location for available alpha assets. Check each release's scope, checksums and test matrix before downloading; a text-only package cannot make calls. [Windows text-only preview instructions](docs/WINDOWS-TEXT-PREVIEW.md). Build the optional `voice` feature locally for experimental media, as documented below.
+
+| Capability | Alpha status |
+|---|---|
+| Private chat, invites, profiles, friends, DMs and channels | Implemented; automated native TCP API tests |
+| Peer voice, relay/direct consent and SFU | Implemented code; native local source/sink tests; actual network lab outstanding |
+| Selected screen/window, quality profiles and independent app audio | Implemented Windows adapters and policies; physical Windows and WAN acceptance pending |
+| HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
+| Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
+| Low-memory and low-latency goals | Targets defined, **not measured** |
+| End-to-end encryption, signed updater and production hardening | Not implemented / verified |
 
 ## What exists today
 
@@ -52,4 +94,4 @@ cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 
 Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No claimed memory/latency targets measured yet.
 
-Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI packages only a **preview** artifact; stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
+Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.

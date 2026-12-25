@@ -1,43 +1,208 @@
 #!/usr/bin/env python3
-"""Collect actual packaged crate notice files and SDK artifact LICENSE files for a diagnostic build.
+"""Fail-closed notice pack for reviewed Windows text-only release graph.
 
-Not a binary-level SBOM or a license/patent/legal clearance; fails if SDK native notices are absent.
+This scope explicitly excludes native WebRTC binaries (LGPL/static-link review pending).
+The artifact still requires release/PE dependency checks; this is not legal advice.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
+import tomllib
+import urllib.request
+import xml.etree.ElementTree as ET
 
-parser = argparse.ArgumentParser()
-parser.add_argument("destination", type=Path)
-parser.add_argument("--platform", required=True)
-parser.add_argument("--target-dir", type=Path, default=Path("target"))
-args = parser.parse_args()
-metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--all-features", "--format-version", "1", "--filter-platform", args.platform]))
-root = args.destination
-root.mkdir(parents=True, exist_ok=True)
-rows = []
-for package in metadata["packages"]:
-    if not package.get("source"):
-        continue
-    directory = Path(package["manifest_path"]).parent
-    crate = root / "rust" / f'{package["name"]}-{package["version"]}'
-    candidates = [p for p in directory.iterdir() if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"))]
-    if package.get("license_file"):
-        extra = directory / package["license_file"]
-        if extra.is_file() and extra not in candidates:
-            candidates.append(extra)
-    if candidates:
-        crate.mkdir(parents=True, exist_ok=True)
-        for path in candidates:
-            shutil.copyfile(path, crate / path.name)
-    rows.append({"name": package["name"], "version": package["version"], "license_expression": package.get("license"), "notice_files": sorted(p.name for p in candidates)})
-native = [path for path in args.target_dir.rglob("LICENSE.md") if "livekit_webrtc" in path.parts]
-if not native:
-    raise SystemExit("No native LiveKit WebRTC artifact license found; do not package the binaries")
-native_dir = root / "native-webrtc"
-native_dir.mkdir(exist_ok=True)
-for i,path in enumerate(native):
-    shutil.copyfile(path,native_dir / f"LICENSE-{i+1}.md")
-(root / "crate-notice-index.json").write_text(json.dumps({"scope":"Cargo metadata for compiled target and all features; native SDK notices separately included; full binary audit still required", "packages":rows},indent=2)+"\n", encoding="utf-8")
+TEXT_TARGET = 'x86_64-pc-windows-msvc'
+FONT_NOTICES = ('fonts/Hack-Regular.txt', 'fonts/OFL.txt', 'fonts/UFL.txt', 'fonts/emoji-icon-font-mit-license.txt')
+NATIVE_NAMES = {'relayhush-media','relayhush-appaudio','livekit','libwebrtc','webrtc-sys','webrtc-sys-build'}
+
+
+def validate_scope(scope, platform, graph):
+    if scope == 'native':
+        raise ValueError('native scope blocked: pinned WebRTC Windows archive statically includes FFmpeg LGPL-2.1-or-later; notices alone do not satisfy relink/source obligations')
+    if scope != 'text' or platform != TEXT_TARGET:
+        raise ValueError('scope/target not reviewed; only Windows x86_64 MSVC text is allowed')
+    if {name for name, _ in graph} & NATIVE_NAMES:
+        raise ValueError('native dependency found in text-only scope; do not package')
+
+
+def verify_audit_graph(rows, audit):
+    def key(row): return (row['name'],row['version'],row['checksum'],row['license'])
+    actual={key(row) for row in rows}; expected={key(row) for row in audit['packages']}
+    if actual != expected:
+        added=sorted(actual-expected); removed=sorted(expected-actual)
+        raise ValueError(f'license scope lock mismatch: added={added}, removed={removed}; re-audit before packaging')
+
+
+def checked_file(root, relative):
+    root=root.resolve(); p=(root/relative).resolve()
+    if not p.is_relative_to(root) or not p.is_file(): raise ValueError(f'missing/outside notice: {relative}')
+    return p
+
+
+def read_overrides(package, entries, sources_root, verify_network=False):
+    matched=[]; directory=Path(package['manifest_path']).parent
+    identifier=f"{package['name']}-{package['version']}"
+    for entry in entries:
+        if identifier not in entry['packages']: continue
+        vcs_path=directory/'.cargo_vcs_info.json'
+        if not vcs_path.is_file(): raise ValueError(f'missing crate revision evidence for {identifier}')
+        revision=json.loads(vcs_path.read_text())['git']['sha1']
+        expected_revision=entry.get('crate_revision',entry['revision'])
+        if revision != expected_revision or not re.fullmatch(r'[0-9a-f]{40}',entry['revision']):
+            raise ValueError(f'pinned revision mismatch for {identifier}')
+        repo=entry['repository']
+        if not repo.startswith('https://github.com/'):
+            raise ValueError('unapproved upstream repository')
+        expected_url=f"https://raw.githubusercontent.com/{repo.removeprefix('https://github.com/')}/{entry['revision']}/{entry['upstream_path']}"
+        if entry['url'] != expected_url: raise ValueError('unpinned upstream URL')
+        if 'crate_revision' in entry:
+            evidence=checked_file(sources_root,entry['submodule_evidence'])
+            if hashlib.sha256(evidence.read_bytes()).hexdigest()!=entry['submodule_evidence_sha256']:
+                raise ValueError('submodule evidence checksum mismatch')
+            submod=json.loads(evidence.read_text());
+            if submod.get('sha')!=entry['revision']:
+                raise ValueError('submodule revision mismatch')
+        source=checked_file(sources_root,entry['local_path']); raw=source.read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=entry['sha256']:
+            raise ValueError(f'upstream license checksum mismatch: {entry["url"]}')
+        if verify_network:
+            req=urllib.request.Request(entry['url'],headers={'User-Agent':'relayhush-notice-audit'})
+            with urllib.request.urlopen(req,timeout=30) as resp: remote=resp.read()
+            if hashlib.sha256(remote).hexdigest()!=entry['sha256']:
+                raise ValueError(f'upstream license network checksum mismatch: {entry["url"]}')
+        matched.append((entry,raw))
+    return matched
+
+
+def named_notice(path):
+    upper=path.name.upper()
+    return upper.startswith(('LICENSE','LICENCE','COPYING','NOTICE','COPYRIGHT','PATENTS')) \
+        or upper.endswith(('-LICENSE.TXT','-LICENSE.MD','-LICENCE.TXT'))
+
+
+def extra_notices(package,directory):
+    name=package['name']; result={}
+    if name=='epaint_default_fonts':
+        for path in FONT_NOTICES: result[path]=checked_file(directory,path).read_bytes()
+    if name=='libsqlite3-sys':
+        # SQLite's bundled amalgamation contains exact public-domain declaration.
+        source=checked_file(directory,'sqlite3/sqlite3.h').read_text(encoding='utf-8')
+        end=source.find('*************************************************************************')
+        if end<0 or 'disclaims copyright' not in source[:end]: raise ValueError('SQLite copyright declaration missing')
+        result['embedded/SQLite-public-domain-notice.txt']=source[:end].encode('utf-8')
+    if name=='khronos_api':
+        # The crate embeds registry XML at build time. Keep copyright/license
+        # comments from the exact packaged GL/EGL/WGL/ANGLE files.
+        for relative in ('api/xml/gl.xml','api/xml/wgl.xml','api/xml/glx.xml','api_egl/api/egl.xml','api_angle/scripts/gl_angle_ext.xml','api_angle/scripts/egl_angle_ext.xml'):
+            source=checked_file(directory,relative).read_text(encoding='utf-8')
+            parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)); xml=ET.fromstring(source,parser=parser)
+            notices=[]
+            for child in list(xml):
+                if child.tag not in ('comment',ET.Comment): continue
+                if child.text and re.search(r'Copyright|Permission is hereby granted|Licensed under',child.text,re.I): notices.append(child.text.strip())
+                if notices and child.tag=='comment': break
+            if not notices: raise ValueError(f'generated registry license header missing: {relative}')
+            result['embedded/'+relative.replace('/','_')+'.notice.txt']=('\n\n'.join(notices)+'\n').encode('utf-8')
+        # ANGLE comment points to external BSD LICENSE; exact submodule override required below.
+    return result
+
+
+def collect_crate_notices(package,destination,entries,sources_root,verify_network=False):
+    directory=Path(package['manifest_path']).parent; destination=Path(destination)
+    files={}; root_notice=False
+    for p in directory.rglob('*'):
+        if not p.is_file() or not named_notice(p): continue
+        relative=p.relative_to(directory).as_posix(); files[relative]=checked_file(directory,relative).read_bytes()
+        root_notice |= '/' not in relative
+    if package.get('license_file'):
+        relative=package['license_file']; files[relative]=checked_file(directory,relative).read_bytes(); root_notice=True
+    files.update(extra_notices(package,directory))
+    inherited=read_overrides(package,entries,sources_root,verify_network)
+    if not root_notice and not inherited:
+        raise ValueError(f"missing root-level or verified inherited license for {package['name']}-{package['version']}")
+    if package['name']=='khronos_api' and not any('crate_revision' in entry for entry,_ in inherited):
+        raise ValueError('missing exact ANGLE submodule BSD license')
+    inherited_rows=[]
+    for entry,raw in inherited:
+        path='upstream/'+entry['upstream_path'].replace('/','_')
+        if path in files: path='upstream/'+entry['repository'].rsplit('/',1)[-1]+'-'+path.removeprefix('upstream/')
+        files[path]=raw
+        inherited_rows.append({k:entry[k] for k in ('url','revision','sha256','repository','upstream_path')})
+    if not files:raise ValueError(f'missing notice content for {package["name"]}')
+    destination.mkdir(parents=True,exist_ok=True)
+    for relative,raw in sorted(files.items()):
+        path=destination/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+    return {'name':package['name'],'version':package['version'],'license_expression':package['license'],
+        'notice_files':[{ 'path':name,'sha256':hashlib.sha256(raw).hexdigest() } for name,raw in sorted(files.items())],
+        'inherited_notices':inherited_rows}
+
+
+def cargo_json(args,root):
+    return json.loads(subprocess.check_output(['cargo',*args],cwd=root))
+
+
+def text_graph(project,platform):
+    output=subprocess.check_output(['cargo','tree','--locked','--offline','--target',platform,'-p','relayhush-desktop','-p','relayhush-server','--no-default-features','-e','normal,build','--prefix','none','--format','{p}'],cwd=project,text=True)
+    graph=set()
+    for line in output.splitlines():
+        match=re.match(r'^([^ ]+) v([^ ]+)',line.strip())
+        if match:graph.add((match.group(1), match.group(2)))
+    if not graph:raise ValueError('empty cargo target graph')
+    return graph
+
+
+def collect(project, destination, scope, platform, verify_network=False):
+    validate_scope(scope,platform,set())
+    script_dir=Path(__file__).resolve().parent
+    audit=json.loads((script_dir/'notice-scope-lock.json').read_text()); entries=json.loads((script_dir/'notice-overrides.json').read_text())['entries']
+    graph=text_graph(project,platform);validate_scope(scope,platform,graph)
+    metadata=cargo_json(['metadata','--locked','--offline','--no-default-features','--format-version','1','--filter-platform',platform],project)
+    lock=tomllib.loads((project/'Cargo.lock').read_text());checksums={(p['name'],p['version']):p.get('checksum') for p in lock['package'] if p.get('source')}
+    packages=[p for p in metadata['packages'] if p.get('source') and (p['name'],p['version']) in graph]
+    actual=[{'name':p['name'],'version':p['version'],'checksum':checksums.get((p['name'],p['version'])),'license':p.get('license')} for p in packages]
+    if any(not p['checksum'] or not p['license'] for p in actual):raise ValueError('unverified crate checksum/license in text scope')
+    verify_audit_graph(actual,audit)
+    if {(p['name'],p['version']) for p in packages} != {key for key in graph if key[0] not in {'relayhush-desktop','relayhush-server','relayhush-platform'}}:
+        raise ValueError('cargo scope resolution incomplete or unexpected workspace package; re-audit')
+    # Installed exact rustc documentation is the distribution-specific license inventory
+    # (including standard library components not in Cargo.lock).
+    version=subprocess.check_output(['rustc','--version','--verbose'],cwd=project,text=True)
+    for key in ('release','commit-hash'):
+        line=next((x for x in version.splitlines() if x.startswith(f'{key}: ')), '')
+        if line != f'{key}: {audit["rustc"][key]}': raise ValueError('Rust toolchain provenance changed; re-audit')
+    sysroot=Path(subprocess.check_output(['rustc','--print','sysroot'],cwd=project,text=True).strip())
+    rustdocs=sysroot/'share/doc/rust'
+    rust_notices=[checked_file(rustdocs,name) for name in ('COPYRIGHT-library.html','COPYRIGHT.html')]
+    # Stage in a temporary sibling: a failed notice check leaves no convincing partial pack.
+    destination=destination.resolve();stage=destination.with_name(destination.name+'.staging')
+    if stage.exists():raise ValueError(f'stale collector stage exists: {stage}; remove explicitly before retry')
+    if destination.exists():raise ValueError(f'notice destination already exists: {destination}')
+    stage.mkdir(parents=True)
+    try:
+        rows=[]
+        for package in sorted(packages,key=lambda p:(p['name'],p['version'])):
+            row=collect_crate_notices(package,stage/'rust'/f"{package['name']}-{package['version']}",entries,script_dir,verify_network)
+            row['crate_checksum']=checksums[(package['name'],package['version'])];rows.append(row)
+        rustdir=stage/'rust-toolchain';rustdir.mkdir()
+        for file in rust_notices:shutil.copyfile(file,rustdir/file.name)
+        (rustdir/'rustc-version.txt').write_text(version,encoding='utf-8')
+        (stage/'crate-notice-index.json').write_text(json.dumps({'scope':'reviewed Windows text-only desktop/server normal/build graph; no native WebRTC; actual binary imports/release checks still required','target':platform,'packages':rows,'rust_toolchain':[{ 'path':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest() } for p in rust_notices]},indent=2)+'\n',encoding='utf-8')
+        stage.rename(destination)
+    except BaseException:
+        shutil.rmtree(stage,ignore_errors=True)
+        raise
+    print(f'Collected {len(rows)} reviewed crate packages + Rust toolchain files into {destination}')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('destination',type=Path);parser.add_argument('--platform',required=True);parser.add_argument('--scope',choices=('text','native'),required=True);parser.add_argument('--project',type=Path,default=Path.cwd());parser.add_argument('--verify-upstream',action='store_true',help='Re-download each exact URL and compare its checked-in hash (optional network provenance verification)');args=parser.parse_args()
+    try:collect(args.project.resolve(),args.destination,args.scope,args.platform,args.verify_upstream)
+    except (ValueError,OSError,subprocess.CalledProcessError,KeyError) as error:print(f'NOTICE PACK BLOCKED: {error}',file=sys.stderr);sys.exit(1)
+
+
+if __name__=='__main__':main()
