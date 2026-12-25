@@ -1,0 +1,23 @@
+name: Pinned CLI tokenless verifier spike (no distribution)
+on:
+  push:
+    branches: [cli-verifier-spike]
+permissions:
+  contents: read
+concurrency:
+  group: cli-verifier-spike-once
+  cancel-in-progress: false
+jobs:
+  windows-verifier:
+    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Offline policy and archive fixture tests
+        run: python -m unittest discover -s scripts -p 'test_cli_verifier_spike.py'
+      - name: Verify official helper then tokenless Relayhush provenance and negative controls
+        run: python scripts/cli_verifier_spike.py
+      # No install, artifact upload, cache, release or persistent output.
