@@ -40,3 +40,5 @@ Independent public check without authentication: official release webpage labels
 | relayhush-server.exe | 3,190,272 | `b24ded1dd42eeb3d84dd648beedba8adfc9c56ec661a57f693b873c7c7e40767` | AMD64 PE32+ |
 
 Official cryptographic provenance is observed in hosted CI; independent public bytes and digest integrity were checked separately. Do not equate this with a desktop runtime signer verifier or Windows Authenticode. No public linked native SDK, calls in the downloadable text binary, physical Windows installation or WAN/game/device acceptance.
+
+- Post-release separately authorized read-only [Windows runtime updater lab 51834952536](https://github.com/paintdrip/relayhush/actions/runs/51834952536), exact test commit 54e6801d310f1bf2c933b46f12777b41a3013fd1: all nine actual fixed markers passed; verified official public alpha.2 offer/ZIP and exact rehash, real midstream cancellation/discard cleanup, untouched dummy previous install. No install or downloaded executable execution. This separate harness is not part of the immutable released source ZIP. [Lab details](UPDATER-LIVE-LAB.md).

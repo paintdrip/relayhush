@@ -1,6 +1,6 @@
 # Isolated Windows updater runtime lab for alpha.2
 
-**Prepared; exact public alpha.2 asset now independently pinned; live result pending.** This is an opt-in validation branch, not an installer, release workflow, or production-ready claim. Run only after `v0.1.0-alpha.2` has been publicly published with its official text-preview ZIP and digest manifest, and the maintainer explicitly authorizes starting this separate lab. The ordinary main/PR CI and existing release pipeline are unchanged.
+**Actual hosted Windows runtime PASS (2026-12-25).** This is an opt-in validation branch, not an installer, release workflow, or production-ready claim. Run only after `v0.1.0-alpha.2` has been publicly published with its official text-preview ZIP and digest manifest, and the maintainer explicitly authorizes starting this separate lab. The ordinary main/PR CI and existing release pipeline are unchanged.
 
 ## Restricted workflow
 
@@ -37,3 +37,21 @@ Do not use a real installation or database as the fixture root. If network I/O b
 Sources: [GitHub Actions workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), [GitHub REST releases and release assets](https://docs.github.com/en/rest/releases/releases), [updater core](../crates/updater/README.md).
 
 The observed official public text ZIP is 8,181,221 bytes, SHA-256 `fb617e08309e994b107e3022e3a7a6e01c77e6d18cc9e44e04ab169285b94a5f`, matching the official release asset digest shown on GitHub and downloaded SHA256SUMS.txt. The actual workflow now pins these exact values. [Release record](RELEASE-RECORD.md).
+
+## Observed actual runtime (2026-12-25 19:16 UTC)
+
+[Hosted run 51834952536](https://github.com/paintdrip/relayhush/actions/runs/51834952536), job `160252170884`, exact lab commit `54e6801d310f1bf2c933b46f12777b41a3013fd1`: **success**. Five offline fixture tests first passed, one live case ignored as intended; then the explicit live case ran in the isolated hosted Windows x64 environment and passed in 1.86s. The actual alpha.2 updater library used the version parameter `0.1.0-alpha.1` for the older-release check; the old alpha.1 executable itself has no updater. Actual network requests targeted the official public release, not mock fixtures. Exact observed fixed markers:
+
+```text
+PASS updater.live.isolated-windows-x64
+PASS updater.live.exact-public-alpha2-offer
+PASS updater.live.no-downgrade-or-voice-mismatch
+PASS updater.live.midstream-cancel-and-cleanup
+PASS updater.live.official-sha256-manifest-and-zip
+PASS updater.live.independent-exact-release-rehash
+PASS updater.live.unsigned-manual-only
+PASS updater.live.discard-and-old-install-preserved
+PASS updater.live.complete-no-execution-or-installation
+```
+
+The full download matched the exact independently pinned public 8,181,221-byte SHA-256 `fb617e08309e994b107e3022e3a7a6e01c77e6d18cc9e44e04ab169285b94a5f`. Cancellation followed a real positive partial transfer; no staging directory remained. Verified ZIP was discarded after rehash; dummy old desktop/server/SQLite sentinels remained byte-identical. No artifacts uploaded, no install or downloaded executable invocation, no physical user PC, device/call/GPU/game test and no client-side signature/provenance verification. No repeat lab or release. The reproducible harness is retained, but do not push the trigger branch or re-run without an explicit new approval.

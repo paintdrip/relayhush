@@ -57,7 +57,7 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 - [Full source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-source.zip), 1.12 MiB, includes optional native media code.
 - [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [verified release record](docs/RELEASE-RECORD.md) · [one-click update implementation boundary](docs/ONE-CLICK-APPLY-REPORT.md).
 
-Both public ZIPs and the checksum list independently matched official public digest labels. Windows executables are not Authenticode-signed; release provenance is verified in CI, not by the desktop runtime. Manual upgrade from alpha.1 is required once. Automatic installation is not supported.
+Both public ZIPs and the checksum list independently matched official public digest labels. Windows executables are not Authenticode-signed; release provenance is verified in CI, not by the desktop runtime. Manual upgrade from alpha.1 is required once. Automatic installation is not supported. [Actual hosted Windows updater runtime lab](docs/UPDATER-LIVE-LAB.md): official check, verified download, mid-transfer cancel and clean staged discard passed without touching the old installation.
 
 ### Previously verified v0.1.0-alpha.1
 

@@ -68,3 +68,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Isolated alpha.2 updater live lab branch: `alpha2-updater-live-lab` only, Windows standard runner, read-only public release data, no artifacts/publish or downloaded EXE execution. See `docs/UPDATER-LIVE-LAB.md`. Do not push/start it until the expected public alpha.2 release is visible and the maintainer explicitly authorizes the run. Main/PR/release behavior stays unchanged.
 
 - One-click apply is deliberately unfinished: [report and exact future gates](docs/ONE-CLICK-APPLY-REPORT.md). Do not invoke downloaded binaries or apply a merely integrity-verified ZIP. Managed install and rollback are separate milestones after an audited runtime provenance verifier.
+
+- Exact alpha.2 hosted updater runtime lab passed on run 51834952536. Preserve workflow/reproduction in the repository, but its exact trigger branch is isolated and must not be re-pushed/re-run absent new authorization; evidence PR must use a different branch. Do not republish v0.1.0-alpha.2.
