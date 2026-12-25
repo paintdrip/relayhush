@@ -173,3 +173,5 @@ A separate, branch-only Windows runtime verification proposal is documented in [
 ### Managed desktop update (development branch only)
 
 The public **alpha.2 portable** continues to check/download verified ZIPs with a manual apply step. A separate experimental managed Windows x64 desktop lifecycle is under development; official tokenless verification [passed independently](https://github.com/paintdrip/relayhush/actions/runs/51837715037), but no managed installer is released. It deliberately leaves existing portable folders and server/SQLite databases untouched. See [scope/setup](docs/WINDOWS-MANAGED-TEXT-PREVIEW.md), [acceptance](docs/MANAGED-UPDATE-ACCEPTANCE.md).
+
+Managed verification remains gated: [actual Windows build evidence, exact historical wrong-subject failure and local correction](docs/MANAGED-UPDATE-EVIDENCE-2026-12-25.md). The public alpha.2 is unchanged; no managed installer is released.

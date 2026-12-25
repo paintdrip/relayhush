@@ -596,6 +596,7 @@ struct Subject<'a> {
     bundle: &'a Path,
     digest: &'a str,
     name: &'a str,
+    size: u64,
     label: &'a str,
 }
 fn run_verify(
@@ -612,8 +613,28 @@ fn run_verify(
         bundle,
         digest,
         name,
+        size,
         label,
     } = subject;
+    // Bind the exact actual file to the expected subject BEFORE launching CLI.
+    // A DSSE statement can authenticate several artifacts; a name/digest match
+    // somewhere in that statement is not proof that CLI read the expected file.
+    let mut input = held_read(asset)?;
+    let observed_name = asset
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(UpdateError::PublisherVerification)?;
+    let expected = ExpectedSubject {
+        name,
+        sha256: digest,
+        size,
+    };
+    if io_err(input.metadata())?.len() != size {
+        return fail();
+    }
+    let bound = bind_subject(&mut input, observed_name, &expected, cancel, deadline)?;
+    io_err(input.seek(SeekFrom::Start(0)))?;
+    let input_id = identity(&input)?;
     let flags = [
         OsStr::new("attestation"),
         OsStr::new("verify"),
@@ -642,11 +663,16 @@ fn run_verify(
         OsStr::new("--format"),
         OsStr::new("json"),
     ];
-    policy_output(
-        &run(exe, root, &flags, label, cancel, deadline)?,
-        digest,
-        name,
-    )
+    let output = run(exe, root, &flags, label, cancel, deadline)?;
+    // Keep the no-write/no-delete input handle alive during CLI and revalidate
+    // exact pathname identity and actual held bytes afterward.
+    let again = held_read(asset)?;
+    if identity(&again)? != input_id || io_err(input.metadata())?.len() != size {
+        return fail();
+    }
+    io_err(input.seek(SeekFrom::Start(0)))?;
+    bind_subject(&mut input, observed_name, &expected, cancel, deadline)?;
+    policy_output(&output, &bound)
 }
 // Historical diagnostic-only phase markers: no raw response, credentials,
 // temporary paths, or verifier stdout. Production binary is unchanged.
@@ -821,6 +847,7 @@ pub(super) fn verify(
             bundle: &zip_bundle,
             digest: offer.sha256(),
             name: offer.asset_name(),
+            size: offer.size_bytes(),
             label: "verify_zip",
         },
         cancel,
@@ -838,6 +865,7 @@ pub(super) fn verify(
             bundle: &manifest_bundle,
             digest: &offer.checksums.digest,
             name: "SHA256SUMS.txt",
+            size: offer.checksums.size,
             label: "verify_sum",
         },
         cancel,
@@ -864,6 +892,7 @@ pub(super) fn verify(
                     bundle: &zip_bundle,
                     digest: offer.sha256(),
                     name: offer.asset_name(),
+                    size: offer.size_bytes(),
                     label: "negative_wrong_commit",
                 },
                 cancel,
@@ -882,12 +911,17 @@ pub(super) fn verify(
                     bundle: &zip_bundle,
                     digest: offer.sha256(),
                     name: offer.asset_name(),
+                    size: offer.size_bytes(),
                     label: "negative_wrong_subject",
                 },
                 cancel,
                 deadline
             ),
             Err(UpdateError::PublisherVerification)
+        );
+        assert!(
+            !root.join("negative_wrong_subject.stdout").exists(),
+            "mismatched input must fail before CLI launch"
         );
         run_verify(
             &exe,
@@ -899,6 +933,7 @@ pub(super) fn verify(
                 bundle: &zip_bundle,
                 digest: offer.sha256(),
                 name: offer.asset_name(),
+                size: offer.size_bytes(),
                 label: "positive_recheck",
             },
             cancel,

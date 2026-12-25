@@ -188,3 +188,83 @@ mod writer_lock {
         assert_eq!(std::fs::read(outside).unwrap(), b"keep");
     }
 }
+
+#[cfg(test)]
+mod isolated_dummy_apply {
+    use super::super::*;
+
+    #[test]
+    fn commit_then_interrupted_candidate_rolls_back_without_external_db_or_legacy_changes() {
+        // Test-only dummy root and two unrelated fixtures; no real user path,
+        // server, executable launch, network, or publisher token constructor.
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let old_portable = outside.path().join("portable.exe");
+        fs::write(&old_portable, b"unowned portable sentinel").unwrap();
+        let external_db = outside.path().join("external-server.sqlite");
+        {
+            let conn = Connection::open(&external_db).unwrap();
+            conn.execute_batch("CREATE TABLE fixture (value TEXT NOT NULL); INSERT INTO fixture VALUES ('unowned-server');").unwrap();
+        }
+        let original_db = fs::read(&external_db).unwrap();
+        let mut store = ManagedStore::fixture(root.path()).unwrap();
+        let old = store.active().unwrap();
+        store.fixture_package(&old).unwrap();
+        let old_code = fs::read(store.desktop_path(&old)).unwrap();
+        fs::write(store.prefs_path(&old), b"locale=ru;fixture-old").unwrap();
+
+        let next = store.stage_fixture("0.1.0-alpha.4").unwrap();
+        store.fixture_package(&next).unwrap();
+        assert_eq!(store.active().unwrap(), old);
+        store.quiesced().unwrap();
+        assert_eq!(
+            fs::read(store.prefs_path(&next)).unwrap(),
+            b"locale=ru;fixture-old"
+        );
+        store.probing().unwrap();
+        // Validate exact dummy code inventory without executing anything.
+        drop(store.validated_desktop(&next).unwrap());
+        store.commit_unexposed().unwrap();
+        store.activation_intent().unwrap();
+        store.finish_active().unwrap();
+        fs::write(store.prefs_path(&next), b"locale=en;fixture-new").unwrap();
+        drop(store);
+        let mut store = ManagedStore::fixture_reopen(root.path()).unwrap();
+        assert_eq!(store.recover().unwrap(), next);
+        assert_eq!(
+            fs::read(store.prefs_path(&old)).unwrap(),
+            b"locale=ru;fixture-old"
+        );
+        assert_eq!(fs::read(store.desktop_path(&old)).unwrap(), old_code);
+        assert!(store.stage_fixture("0.1.0-alpha.3").is_err());
+
+        let failed = store.stage_fixture("0.1.0-alpha.5").unwrap();
+        store.fixture_package(&failed).unwrap();
+        store.quiesced().unwrap();
+        store.probing().unwrap();
+        drop(store.validated_desktop(&failed).unwrap());
+        store.commit_unexposed().unwrap();
+        assert_eq!(store.active().unwrap(), failed);
+        fs::write(store.prefs_path(&failed), b"failed-probation-fixture").unwrap();
+        // Simulate interruption before exposure by dropping and reopening the
+        // real durable SQLite journal, which restores both previous pointers.
+        drop(store);
+        let mut reopened = ManagedStore::fixture_reopen(root.path()).unwrap();
+        assert_eq!(reopened.recover().unwrap(), next);
+        drop(reopened.validated_desktop(&next).unwrap());
+        assert_eq!(
+            fs::read(reopened.prefs_path(&next)).unwrap(),
+            b"locale=en;fixture-new"
+        );
+        assert_eq!(
+            fs::read(reopened.prefs_path(&old)).unwrap(),
+            b"locale=ru;fixture-old"
+        );
+        assert_eq!(fs::read(&external_db).unwrap(), original_db);
+        assert_eq!(
+            fs::read(&old_portable).unwrap(),
+            b"unowned portable sentinel"
+        );
+        println!("MANAGED_DUMMY_JOURNAL_APPLY_ROLLBACK_EXTERNAL_BYTES_UNCHANGED_PASS");
+    }
+}

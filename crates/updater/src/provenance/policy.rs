@@ -1,7 +1,8 @@
 use crate::{UpdateError, valid_digest};
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-use std::fmt;
+use sha2::{Digest, Sha256};
+use std::{fmt, io::Read, sync::atomic::AtomicBool, time::Instant};
 
 pub(super) const BOUND: usize = 8 * 1024 * 1024;
 pub(super) const OUTPUT_BOUND: usize = 16 * 1024 * 1024;
@@ -164,10 +165,78 @@ pub(super) fn bundle_urls(v: &Value) -> Result<Vec<String>, UpdateError> {
         })
         .collect()
 }
-pub(super) fn policy_output(bytes: &[u8], digest: &str, name: &str) -> Result<(), UpdateError> {
-    if !valid_digest(digest) {
+/// The expected release asset identity is fixed by checked metadata. The
+/// opaque verified-input token is created only after independently hashing
+/// the exact bounded input stream and matching its leaf name and byte count.
+pub(super) struct ExpectedSubject<'a> {
+    pub name: &'a str,
+    pub sha256: &'a str,
+    pub size: u64,
+}
+pub(super) struct BoundSubject {
+    name: String,
+    digest: String,
+}
+pub(super) fn bind_subject(
+    reader: &mut impl Read,
+    observed_name: &str,
+    expected: &ExpectedSubject<'_>,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<BoundSubject, UpdateError> {
+    let max = if expected.name == "SHA256SUMS.txt" {
+        crate::MAX_CHECKSUM
+    } else {
+        crate::MAX_DOWNLOAD_BYTES
+    };
+    if observed_name != expected.name
+        || expected.name.is_empty()
+        || expected.name.len() > 200
+        || !expected
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        || expected.name == "."
+        || expected.name == ".."
+        || !valid_digest(expected.sha256)
+        || expected.size == 0
+        || expected.size > max
+    {
         return fail();
     }
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 65536];
+    loop {
+        crate::check_cancel(cancel)?;
+        if Instant::now() >= deadline {
+            return fail();
+        }
+        let count = reader.read(&mut buf).map_err(|_| UpdateError::Io)?;
+        if count == 0 {
+            break;
+        }
+        total = total
+            .checked_add(count as u64)
+            .ok_or(UpdateError::PublisherVerification)?;
+        if total > expected.size {
+            return fail();
+        }
+        hash.update(&buf[..count]);
+    }
+    let digest = format!("{:x}", hash.finalize());
+    if total != expected.size || digest != expected.sha256 {
+        return fail();
+    }
+    Ok(BoundSubject {
+        name: observed_name.to_owned(),
+        digest,
+    })
+}
+pub(super) fn policy_output(bytes: &[u8], subject: &BoundSubject) -> Result<(), UpdateError> {
+    let name = &subject.name;
+    let digest = &subject.digest;
+    let published_name = format!("publish/{name}");
     let rows = strict_json(bytes)?;
     let rows = rows
         .as_array()
@@ -187,12 +256,17 @@ pub(super) fn policy_output(bytes: &[u8], digest: &str, name: &str) -> Result<()
                 .is_some_and(|a| a.iter().any(|t| t["type"].as_str() == Some("Tlog")))
             && s["predicateType"].as_str() == Some(PREDICATE)
             && s["subject"].as_array().is_some_and(|a| {
-                a.iter().any(|sub| {
-                    sub["digest"]["sha256"].as_str() == Some(digest)
-                        && sub["name"]
-                            .as_str()
-                            .is_some_and(|n| n == name || n == format!("publish/{name}"))
-                })
+                // Known exact release subject names only. Allow unrelated
+                // co-subjects, but never ambiguous duplicates for this name.
+                let mut matching = a.iter().filter(|sub| {
+                    sub["name"]
+                        .as_str()
+                        .is_some_and(|n| n == name || n == published_name)
+                });
+                matching
+                    .next()
+                    .is_some_and(|sub| sub["digest"]["sha256"].as_str() == Some(digest.as_str()))
+                    && matching.next().is_none()
             })
         {
             return Ok(());
@@ -235,12 +309,53 @@ mod tests {
         assert!(bundle_urls(&json!({"attestations":[{"repository_id":1511597455u64,"bundle_url":"https://evil.blob.core.windows.net/attestations/1511597455/x.json.sn"}]})).is_err());
     }
     #[test]
+    fn multiple_valid_signed_subjects_do_not_allow_substituted_input() {
+        use std::{
+            io::Cursor,
+            sync::atomic::AtomicBool,
+            time::{Duration, Instant},
+        };
+        let zip = b"fixture exact ZIP bytes";
+        let manifest = b"fixture checksum manifest";
+        let pin = ExpectedSubject {
+            name: "x.zip",
+            sha256: &crate::digest_hex(zip),
+            size: zip.len() as u64,
+        };
+        let cancel = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        assert!(
+            bind_subject(
+                &mut Cursor::new(manifest),
+                "SHA256SUMS.txt",
+                &pin,
+                &cancel,
+                deadline
+            )
+            .is_err()
+        );
+        let correct =
+            bind_subject(&mut Cursor::new(zip), "x.zip", &pin, &cancel, deadline).unwrap();
+        let v = json!([{"verificationResult":{"signature":{"certificate":{"sourceRepositoryIdentifier":REPO_ID,"sourceRepositoryOwnerIdentifier":OWNER_ID,"buildTrigger":"push","runnerEnvironment":"github-hosted","sourceRepositoryVisibilityAtSigning":"public"}},"verifiedTimestamps":[{"type":"Tlog"}],"statement":{"predicateType":PREDICATE,"subject":[{"name":"publish/x.zip","digest":{"sha256":pin.sha256}},{"name":"publish/SHA256SUMS.txt","digest":{"sha256":crate::digest_hex(manifest)}}]}}}]);
+        assert!(policy_output(&serde_json::to_vec(&v).unwrap(), &correct).is_ok());
+    }
+    #[test]
     fn verified_output_requires_all_policy_fields() {
-        let d = "a".repeat(64);
+        use std::{io::Cursor, time::Duration};
+        let bytes = b"exact signed bytes";
+        let d = crate::digest_hex(bytes);
         let name = "x.zip";
+        let cancel = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let pin = ExpectedSubject {
+            name,
+            sha256: &d,
+            size: bytes.len() as u64,
+        };
+        let bound = bind_subject(&mut Cursor::new(bytes), name, &pin, &cancel, deadline).unwrap();
         let c = json!({"sourceRepositoryIdentifier":REPO_ID,"sourceRepositoryOwnerIdentifier":OWNER_ID,"buildTrigger":"push","runnerEnvironment":"github-hosted","sourceRepositoryVisibilityAtSigning":"public"});
         let v = json!([{"verificationResult":{"signature":{"certificate":c},"verifiedTimestamps":[{"type":"Tlog"}],"statement":{"predicateType":PREDICATE,"subject":[{"name":"publish/x.zip","digest":{"sha256":d}}]}}}]);
-        assert!(policy_output(&serde_json::to_vec(&v).unwrap(), &d, name).is_ok());
+        assert!(policy_output(&serde_json::to_vec(&v).unwrap(), &bound).is_ok());
         for key in [
             "sourceRepositoryIdentifier",
             "sourceRepositoryOwnerIdentifier",
@@ -250,9 +365,69 @@ mod tests {
         ] {
             let mut bad = v.clone();
             bad[0]["verificationResult"]["signature"]["certificate"][key] = json!("bad");
-            assert!(policy_output(&serde_json::to_vec(&bad).unwrap(), &d, name).is_err());
+            assert!(policy_output(&serde_json::to_vec(&bad).unwrap(), &bound).is_err());
         }
-        assert!(policy_output(&serde_json::to_vec(&v).unwrap(), &"b".repeat(64), name).is_err());
-        assert!(policy_output(&serde_json::to_vec(&v).unwrap(), &d, "y.zip").is_err());
+        let mut bad = v.clone();
+        bad[0]["verificationResult"]["statement"]["subject"][0]["digest"]["sha256"] =
+            json!("b".repeat(64));
+        assert!(policy_output(&serde_json::to_vec(&bad).unwrap(), &bound).is_err());
+        let mut bad = v.clone();
+        bad[0]["verificationResult"]["statement"]["subject"][0]["name"] = json!("publish/y.zip");
+        assert!(policy_output(&serde_json::to_vec(&bad).unwrap(), &bound).is_err());
+        let mut ambiguous = v.clone();
+        ambiguous[0]["verificationResult"]["statement"]["subject"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"x.zip","digest":{"sha256":"b".repeat(64)}}));
+        assert!(policy_output(&serde_json::to_vec(&ambiguous).unwrap(), &bound).is_err());
+    }
+    #[test]
+    fn subject_preflight_refuses_same_name_tamper_size_name_deadline_and_cancel() {
+        use std::{io::Cursor, sync::atomic::Ordering, time::Duration};
+        let bytes = b"original";
+        let digest = crate::digest_hex(bytes);
+        let cancel = AtomicBool::new(false);
+        let until = Instant::now() + Duration::from_secs(2);
+        let pin = ExpectedSubject {
+            name: "x.zip",
+            sha256: &digest,
+            size: bytes.len() as u64,
+        };
+        assert!(bind_subject(&mut Cursor::new(bytes), "x.zip", &pin, &cancel, until).is_ok());
+        for (input, name) in [
+            (&b"tampered"[..], "x.zip"),
+            (&b"original+"[..], "x.zip"),
+            (&b"orig"[..], "x.zip"),
+            (&bytes[..], "other.zip"),
+        ] {
+            assert!(bind_subject(&mut Cursor::new(input), name, &pin, &cancel, until).is_err());
+        }
+        let oversized = ExpectedSubject {
+            size: crate::MAX_DOWNLOAD_BYTES + 1,
+            ..pin
+        };
+        assert!(
+            bind_subject(&mut Cursor::new(bytes), "x.zip", &oversized, &cancel, until).is_err()
+        );
+        let pin = ExpectedSubject {
+            name: "x.zip",
+            sha256: &digest,
+            size: bytes.len() as u64,
+        };
+        assert!(
+            bind_subject(
+                &mut Cursor::new(bytes),
+                "x.zip",
+                &pin,
+                &cancel,
+                Instant::now()
+            )
+            .is_err()
+        );
+        cancel.store(true, Ordering::SeqCst);
+        assert_eq!(
+            bind_subject(&mut Cursor::new(bytes), "x.zip", &pin, &cancel, until).err(),
+            Some(UpdateError::Cancelled)
+        );
     }
 }
