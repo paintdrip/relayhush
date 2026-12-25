@@ -6,8 +6,9 @@ Status: development alpha. Do not mark the project finished or stable solely on 
 - [x] Deterministic core, auth and stale route/lease tests; actual TCP integration.
 - [x] Genuine Linux native SDK compilation, link, synthetic PCM/video sink tests and strict lint (see ACCEPTANCE for exact result and date).
 - [x] Windows native platform adapter cross-check (GNU target only).
-- [ ] Windows MSVC full native feature CI (see actual GitHub Actions runs). Clean Windows client installation/exit is a separate physical gate.
-- [ ] Local real compressed two-client SFU media test (blocked: local SFU server startup `netlinkrib: operation not permitted`). Rerun on ordinary authorized host, don't disable isolation to force it.
+- [x] Actual hosted Windows MSVC full native feature tests (70 + one intentional ignored external lab), strict Clippy, compiled native application and self-check: [PR CI 51822273791](https://github.com/paintdrip/relayhush/actions/runs/51822273791).
+- [ ] Physical clean Windows client installation/exit remains separate.
+- [x] Local actual compressed two-client synthetic Opus SFU transport (same hosted Linux system, strictly isolated TEST-NET namespace, distinct token auth, two decoded spectra plus RTP counters): [CI run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265). Earlier restricted netlink and all-loopback failures retained. Real separate-network tests remain a different mandatory gate.
 - [ ] Verified real separate-network relay and direct selected ICE pair, sticky SFU group 3–8, privacy and revocation tests including peer swap and expiry after device/connection failures.
 
 ## Physical and performance
@@ -19,4 +20,4 @@ Status: development alpha. Do not mark the project finished or stable solely on 
 - [ ] Verify the now-implemented profile/RTC adaptation, process-scoped app audio, configurable hotkeys and richer private UX on physical/native devices. Implement/validate actual packet-producing hardware encoding, tunable software DSP/per-user gain (not exposed by pinned SDK), seamless direct-to-SFU handoff, client authenticated E2EE, account recovery; or explicitly agree to reduced feature scope with owner before describing product as complete.
 - [ ] Public registration/abuse limits, token/session recovery/revocation, authenticated participant ejection on actual SFU, secure reverse-proxy and support docs.
 - [ ] Full dependency/codec/binary notice and SBOM audit, including statically linked LGPL FFmpeg in the pinned native SDK; corresponding source and relinking/compliance path before any native binary upload. Sign installer/package and update manifests, checksums and verified rollback. No auto updater until signature verification.
-- [ ] GitHub repo created/accessible, push/PR/CI green and owner-authorized release scope. Do not tag an untested preview as stable.
+- [x] Public GitHub source and limited text-only unsigned alpha: exact verified main CI and public asset/checksum/notice verification ([release record](RELEASE-RECORD.md)). Native binary and stable distribution remain blocked. Do not tag an untested preview as stable.

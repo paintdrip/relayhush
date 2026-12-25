@@ -1,0 +1,87 @@
+name: SFU compressed loopback lab
+on:
+  push:
+    branches: [rtc-network-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-sfu-loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Install build dependencies (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils
+      - name: Verify pinned Linux SDK and Clang (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/relayhush-lab-clang" "$RUNNER_TEMP/relayhush-lab-webrtc"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' \
+            -o "$RUNNER_TEMP/relayhush-lab-clang.tar.xz"
+          echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-lab-clang.tar.xz" | sha256sum -c -
+          tar xJf "$RUNNER_TEMP/relayhush-lab-clang.tar.xz" -C "$RUNNER_TEMP/relayhush-lab-clang"
+          echo "CC=$RUNNER_TEMP/relayhush-lab-clang/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$RUNNER_TEMP/relayhush-lab-clang/bin/clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-linux-x64-release.zip' \
+            -o "$RUNNER_TEMP/relayhush-lab-webrtc.zip"
+          echo 'f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa  '"$RUNNER_TEMP/relayhush-lab-webrtc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/relayhush-lab-webrtc.zip" -d "$RUNNER_TEMP/relayhush-lab-webrtc"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/LICENSE.md"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/lib/libwebrtc.a"
+          echo "LK_CUSTOM_WEBRTC=$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release" >> "$GITHUB_ENV"
+      - name: Verify official LiveKit 1.14.1 server archive (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+            'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz' \
+            -o "$RUNNER_TEMP/relayhush-lab-server.tar.gz"
+          echo '29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  '"$RUNNER_TEMP/relayhush-lab-server.tar.gz" | sha256sum -c -
+      - name: Offline lab preparation unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
+      - name: Build exact SFU test executable without running it
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test -p relayhush-media --features sfu --locked --test sfu_lab --no-run --message-format=json \
+            > "$RUNNER_TEMP/relayhush-sfu-build.jsonl"
+      - name: Run compressed SFU test in explicit private TEST-NET dummy namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
+          runner_user="$(id -un)"
+          # Only root sets up a new isolated network namespace. The actual lab,
+          # LiveKit server and test executable run as the ordinary runner user.
+          # If the runner cannot create a namespace, fail; do not use host networking.
+          timeout --signal=TERM --kill-after=20s 150s \
+            sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
+              test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
+              ip link set lo up
+              # Kernel dummy has no peer or host uplink. Documentation-only /32.
+              ip link add rh-lab0 type dummy
+              ip link set rh-lab0 addrgenmode none
+              sysctl -qw net.ipv6.conf.rh-lab0.disable_ipv6=1
+              ip addr add 192.0.2.1/32 dev rh-lab0
+              ip link set rh-lab0 up
+              exec runuser -u "$1" -- /usr/bin/python3 "$2" run \
+                --archive "$3" --cargo-json "$4" --host-netns-inode "$5" --topology testnet
+            ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_sfu_loopback_lab.py" \
+              "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-sfu-build.jsonl" "$host_netns_inode"
+      # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.

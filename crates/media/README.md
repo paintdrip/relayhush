@@ -66,3 +66,7 @@ The test creates two real SDK clients, publishes generated isolated 400Hz/700Hz 
 - LiveKit SFU release: https://github.com/livekit/livekit/releases/tag/v1.14.1
 - Chromium Clang artifact (exact revision): https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz
 - LiveKit self-hosting: https://docs.livekit.io/transport/self-hosting/
+
+## Hosted same-host SFU result
+
+The earlier restricted local attempt above remains historical evidence. [GitHub-hosted isolated TEST-NET SFU run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) subsequently passed: actual pinned LiveKit 1.14.1 server and two distinct native SDK clients, generated PCM encoded as Opus, remote decoded 400/700Hz spectra in opposite directions and correlated inbound/outbound RTP codec/packet/byte reports. Separate `/rtc/validate` accepted two generated tokens and rejected wrong signature. The private network namespace has no external route. [Reproducible lab](../../docs/SFU-LOOPBACK-LAB.md). Physical mic/speaker/window/GPU/game and separate-network WAN/TURN/P2P remain unverified.

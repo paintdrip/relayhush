@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.1 (development alpha)
+## 0.1.0-alpha.1 (development alpha, 2026-12-25)
 
 - Native Rust desktop, real HTTP private spaces, SQLite persistence, invitation and bearer authentication.
 - Optional native WebRTC voice via separately selected SFU or private relay/direct peer route. Explicit consent with per-peer route generation, scoped time-limited leases, bounded RTC operations and fail-closed intent cancellation.
@@ -13,3 +13,7 @@
 - Real RTC quality plans/observations and same-source republish; explicit Windows Media Foundation probe, strict hardware-only refused unless supported and measured, CPU fallback capped 720p30. Separate consented Windows process tree audio and explicit remote app-audio subscription, bounded queues.
 - Configurable global Windows hotkeys and PTT transitions, actual call HUD and hide/position preferences, nonsecret UI preference persistence, background operation and explicit stop safeguards.
 - Final expanded verification 73 native all-feature tests, one ignored network lab; strict lint; native voice available as source; separate Windows text-only preview requires hosted package gate.
+
+### Published alpha and later verified SFU lab
+- Public prerelease with complete original source and audited Windows x64 text-only portable ZIP, no public voice SDK binary, no signed updater. All hosted Windows/Linux CI green; independent public checksum and notice verification in [release record](docs/RELEASE-RECORD.md).
+- Later [same-host synthetic actual compressed Opus SFU lab](docs/SFU-LOOPBACK-LAB.md) passed, added separate workflow and reproducible test; no modification of the released tag/assets, no physical or WAN testing claim.
