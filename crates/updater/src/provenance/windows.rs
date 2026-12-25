@@ -648,6 +648,16 @@ fn run_verify(
         name,
     )
 }
+// Historical diagnostic-only phase markers: no raw response, credentials,
+// temporary paths, or verifier stdout. Production binary is unchanged.
+#[cfg(test)]
+fn diagnostic_phase(offer: &Offer, label: &str) {
+    if offer.flavor() == crate::BuildFlavor::TextPreview
+        && offer.sha256() == "fb617e08309e994b107e3022e3a7a6e01c77e6d18cc9e44e04ab169285b94a5f"
+    {
+        println!("MANAGED_PUBLISHER_DIAGNOSTIC_PHASE_{label}");
+    }
+}
 pub(super) fn verify(
     offer: &Offer,
     file: File,
@@ -715,6 +725,8 @@ pub(super) fn verify(
         deadline,
         None,
     )?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "HELD_ZIP_OK");
     let a = agent();
     let manifest = read_small(
         fetch(&a, &offer.checksums.url, true, cancel)?,
@@ -726,6 +738,8 @@ pub(super) fn verify(
     write_new(&manifest_path, &manifest)?;
     let mut manifest_guard = held_read(&manifest_path)?;
     let commit = get_commit(&a, offer, cancel, deadline)?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "MANIFEST_AND_TAG_OK");
     let exe = helper(&a, root, cancel, deadline, progress)?;
     let mut exe_guard = held_read(&exe)?;
     held_hash(
@@ -736,6 +750,8 @@ pub(super) fn verify(
         deadline,
         None,
     )?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "EXACT_HELPER_BYTES_OK");
     progress(ProvenanceProgress::CheckingPublisher);
     let version = run(
         &exe,
@@ -748,6 +764,8 @@ pub(super) fn verify(
     if !version.starts_with(b"gh version 2.108.0 ") {
         return fail();
     }
+    #[cfg(test)]
+    diagnostic_phase(offer, "HELPER_VERSION_OK");
     let trust_raw = run(
         &exe,
         root,
@@ -777,6 +795,8 @@ pub(super) fn verify(
     let trust = root.join("root.jsonl");
     write_new(&trust, &trust_raw)?;
     let _trust_guard = held_read(&trust)?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "FRESH_TRUST_ROOT_OK");
     let zip_bundle = root.join("zip.jsonl");
     let manifest_bundle = root.join("sum.jsonl");
     bundles(&a, offer.sha256(), &zip_bundle, cancel, deadline)?;
@@ -789,6 +809,8 @@ pub(super) fn verify(
     )?;
     let _zip_bundle_guard = held_read(&zip_bundle)?;
     let _manifest_bundle_guard = held_read(&manifest_bundle)?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "EXACT_BUNDLES_DECODED_OK");
     run_verify(
         &exe,
         root,
@@ -804,6 +826,8 @@ pub(super) fn verify(
         cancel,
         deadline,
     )?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "ZIP_SIGNATURE_OK");
     run_verify(
         &exe,
         root,
@@ -819,6 +843,8 @@ pub(super) fn verify(
         cancel,
         deadline,
     )?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "CHECKSUM_SIGNATURE_OK");
     // Historical read-only diagnostic only: same actual pinned executable and
     // held real bundles must reject a wrong commit and wrong signed bytes.
     // These controls are excluded from production builds; no policy bypass.
@@ -927,6 +953,8 @@ pub(super) fn verify(
     drop(copy);
     drop(root_guard);
     temp.close().map_err(|_| UpdateError::Io)?;
+    #[cfg(test)]
+    diagnostic_phase(offer, "REHASH_TAG_RECHECK_CLEANUP_OK");
     Ok(PublisherVerified {
         version: offer.version().into(),
         digest: offer.sha256().into(),
@@ -1049,6 +1077,7 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let download = crate::download_verified(&offer, &cancel, &mut |_| {}).unwrap();
+        println!("MANAGED_PUBLISHER_DIAGNOSTIC_PINNED_PUBLIC_ALPHA2_INTEGRITY_OK");
         let path = download.archive_path();
         let f = held_read(path).unwrap();
         let refusal = super::super::verify_managed_publisher(
@@ -1059,6 +1088,7 @@ mod tests {
             &mut |_| {},
         );
         assert!(matches!(refusal, Err(UpdateError::Unsupported)));
+        println!("MANAGED_PUBLISHER_DIAGNOSTIC_PUBLIC_MANAGED_API_REFUSES_PORTABLE_OK");
         let verified = verify(&offer, f, path, &cancel, &mut |_| {}).unwrap();
         assert_eq!(verified.digest(), zip_sha);
         assert_eq!(verified.version(), "0.1.0-alpha.2");
