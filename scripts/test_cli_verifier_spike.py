@@ -5,7 +5,7 @@ import cli_verifier_spike as s
 
 class SpikeFixtures(unittest.TestCase):
  def test_scope_and_tokenless_environment(self):
-  env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/cli-verifier-spike','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'};s.assert_scope(env,'win32')
+  env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/cli-verifier-snappy-spike','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'};s.assert_scope(env,'win32')
   for key,val in [('GITHUB_RUN_ATTEMPT','2'),('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_REF','refs/heads/main')]:
    with self.assertRaises(s.SpikeError):s.assert_scope(env|{key:val},'win32')
   with tempfile.TemporaryDirectory() as name:
@@ -37,6 +37,18 @@ class SpikeFixtures(unittest.TestCase):
  def test_safe_diagnostic_is_fixed_category_never_raw(self):
   for raw,kind in [(b"Error HTTP 403 https://secret.invalid/?token=PRIVATE", "HTTP_403"),(b"Please run gh auth login SECRET", "AUTH_REQUIRED"),(b"unknown flag: --secret", "UNKNOWN_FLAG"),(b"TUF root initialization failed", "TUF_ROOT"),(b"connection timeout", "NETWORK_TIMEOUT"),(b"certificate verification failed", "CERT_POLICY"),(b"secret bearer abc", "UNKNOWN")]:
    self.assertEqual(s.safe_diagnostic(raw),kind)
+ def test_transport_classification(self):
+  raw=b'\x05\x10hello'
+  info=s.classify_transport('application/x-snappy','identity','https://blob.blob.core.windows.net/a.json.sn?sig=private',raw)
+  self.assertEqual(info,('SNAPPY','IDENTITY','JSON_SN','BINARY'));self.assertTrue(s.snappy_transport(info));self.assertNotIn('private',str(info))
+  for args in [('application/octet-stream','identity','https://blob.blob.core.windows.net/a.json.sn',raw),('application/x-snappy','gzip','https://blob.blob.core.windows.net/a.json.sn',raw),('application/x-snappy','identity','https://blob.blob.core.windows.net/a.json',raw),('application/x-snappy','identity','https://blob.blob.core.windows.net/a.json.sn',b'\xff\x06\x00\x00sNaPpY')]:
+   self.assertFalse(s.snappy_transport(s.classify_transport(*args)))
+  self.assertEqual(s.classify_transport('application/vnd.github+json; charset=utf-8','','https://api.github.com/foo',b' {"attestations":[]}'),('JSON','IDENTITY','OTHER','JSON'))
+  self.assertEqual(s.classify_transport('secret','secret','https://blob.blob.core.windows.net/secret?sig=secret',b'\x1f\x8b'),('OTHER','OTHER','OTHER','GZIP_MAGIC'))
+ def test_strict_json(self):
+  self.assertEqual(s.strict_json(b'{"a":1}', 'TEST'),{'a':1})
+  for raw in (b'\xff', b'{"a":1,"a":2}', b'{"a":NaN}', b'null extra'):
+   with self.assertRaises(s.SpikeError):s.strict_json(raw,'TEST')
  def test_exact_pins(self):
   self.assertEqual(s.CLI_SIZE,15420133);self.assertEqual(s.TEXT_SIZE,8181221);self.assertEqual(s.EXE_SIZE,42445624);self.assertEqual(s.CLI.commit,'2f28d66fec4786d7e0fe6e549407932b73435b81');self.assertEqual(s.APP.commit,'a27f922b5b6585abfff5f4c884fd737a2b9d8c55')
 if __name__=='__main__':unittest.main()

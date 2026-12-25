@@ -150,3 +150,5 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 ## Actual compressed SFU transport test
 
 [GitHub-hosted private TEST-NET lab run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) passed on December 25, 2026. Two native SDK clients joined a real LiveKit 1.14.1 instance in an isolated Linux namespace, authenticated with distinct generated identities, exchanged synthetic 400/700Hz audio and verified decoded remote audio plus correlated **Opus RTP counters in both directions**. See [reproducible lab and evidence](docs/SFU-LOOPBACK-LAB.md). This is same-host synthetic media, not a physical Windows call or WAN/NAT/TURN/P2P/GPU, performance, or E2EE proof; native binary redistribution is still blocked.
+
+The isolated [tokenless verifier feasibility spike](docs/CLI-VERIFIER-SPIKE.md) tests exact published alpha.2 provenance on a disposable hosted runner only; not an updater feature or release gate. Manual installation remains required.

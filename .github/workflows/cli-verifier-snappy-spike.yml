@@ -1,11 +1,11 @@
-name: Pinned CLI tokenless verifier spike (no distribution)
+name: Pinned CLI tokenless Snappy verifier spike (no distribution)
 on:
   push:
-    branches: [cli-verifier-spike]
+    branches: [cli-verifier-snappy-spike]
 permissions:
   contents: read
 concurrency:
-  group: cli-verifier-spike-once
+  group: cli-verifier-snappy-spike-once
   cancel-in-progress: false
 jobs:
   windows-verifier:
