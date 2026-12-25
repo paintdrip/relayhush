@@ -51,7 +51,13 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## Download the development alpha
 
-**Current development source: v0.1.0-alpha.2** — English/Russian, redesigned native workspace, and verified-download notifications. Download from [official Releases](https://github.com/paintdrip/relayhush/releases) after the gated v0.1.0-alpha.2 prerelease appears; select the Windows x64 text preview ZIP or source ZIP, plus `SHA256SUMS.txt`. Do not use a guessed URL.
+**[v0.1.0-alpha.2 development prerelease](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2)** — redesigned UI, English/Russian, verified-download notifications. Published after green Windows/Linux CI and official keyless build provenance verification.
+
+- [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) — 7.80 MiB (8,181,221 bytes), optimized desktop + local server, **no voice or remote streaming in this binary**. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).
+- [Full source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-source.zip), 1.12 MiB, includes optional native media code.
+- [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [verified release record](docs/RELEASE-RECORD.md) · [one-click update implementation boundary](docs/ONE-CLICK-APPLY-REPORT.md).
+
+Both public ZIPs and the checksum list independently matched official public digest labels. Windows executables are not Authenticode-signed; release provenance is verified in CI, not by the desktop runtime. Manual upgrade from alpha.1 is required once. Automatic installation is not supported.
 
 ### Previously verified v0.1.0-alpha.1
 
@@ -84,7 +90,16 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 
 ## Preliminary footprint
 
-Actual Linux native voice-feature GUI in an isolated virtual machine (software OpenGL; two sequential phases, each 60s warmup and 60 one-second samples). No call, device, game or network media was active.
+**Alpha.2:** real native voice-feature Linux GUI, isolated local text-only scenarios, actual 1080×700 viewport, 60s warmup and 60 one-second samples. No microphone, stream, call, game or external updater check was active.
+
+| Scenario | GUI RSS p95 | GUI private memory p95 | GUI CPU mean (9 visible logical CPUs) |
+|---|---:|---:|---:|
+| Idle sign-in | 93.39 MiB | 73.32 MiB | 0.020% |
+| Local synthetic text chat | 99.04 MiB | 78.88 MiB | 0.540% |
+
+Separate server p95 RSS 5.56–5.96 MiB. [Alpha.2 report, raw CSV and exact binary hashes](docs/benchmarks/2026-12-25-alpha2-linux/REPORT.md). These are isolated virtualized Linux observations, not Windows, call or game results and not a controlled A/B comparison.
+
+**Historical alpha.1:** actual Linux native voice-feature GUI in an isolated virtual machine (software OpenGL; two sequential phases, each 60s warmup and 60 one-second samples). No call, device, game or network media was active.
 
 | Scenario | GUI RSS p95 | GUI private memory p95 | GUI CPU mean (9 visible logical CPUs) |
 |---|---:|---:|---:|
@@ -96,7 +111,7 @@ The local server separately used 5.6–6.0 MiB RSS p95. These are preliminary un
 ## What exists today
 
 - Native egui UI with separate spaces, channels and chat, readable message composer and sign-in inputs; switch between English and Russian in sign-in/settings. Non-secret preferences persist locally.
-- Update check (Windows x64 only): optional startup discovery and manual check of public GitHub alpha releases, applicable build flavor, strict semver, verified ZIP staging by explicit button. The app never applies or launches an unsigned ZIP; see [safe manual update and rollback](crates/updater/README.md). Linux shows unsupported, and alpha.1 must be manually upgraded once to alpha.2 before update discovery becomes available. Release CI verifies [official keyless provenance](docs/UPDATE-PROVENANCE.md) for the exact published bytes; one-click installation remains blocked until a trusted client-side verifier and safe Windows transaction/rollback exist.
+- Update check (Windows x64 only): optional startup discovery and manual check of public GitHub alpha releases, applicable build flavor, strict semver, verified ZIP staging by explicit button. The app never applies or launches an unsigned ZIP; see [safe manual update and rollback](crates/updater/README.md). Linux shows unsupported, and alpha.1 must be manually upgraded once to alpha.2 before update discovery becomes available. Release CI verifies [official keyless provenance](docs/UPDATE-PROVENANCE.md) for the exact published bytes; one-click installation remains blocked until a trusted client-side verifier and safe Windows transaction/rollback exist. [Next-stage implementation/report](docs/ONE-CLICK-APPLY-REPORT.md).
 - Native egui UI, asynchronous HTTP, bearer identities, invite-only spaces, separate text/voice channels, persisted chat, exact-ID friend requests, accept/reject/remove/block/unblock and private DMs. Existing database schema migration and actual two-client TCP API tests verified. No public personal directory or implicit friendship. DMs are peer-call only until production SFU eviction is implemented; text is server-readable.
 - Optional `voice` build: native LiveKit WebRTC SFU and separate peer-call mode with TURN-only default. Mutual direct opt-in is tied to current membership/route epoch and the displayed peer generation. Choose the same call mode as the other caller. Group promotion ends peer mode, then explicitly join SFU. Direct-permitted means ICE policy, not measured candidate pair.
 - Native device list and recording selection in both modes, mute/deafen and individual remote mute (including shared app audio), configurable Windows F-key/navigation/mouse hotkeys on an independent polling worker, explicit hold-to-talk; SDK platform AEC/NS/AGC defaults and runtime-reported **hardware preferences only**. No fabricated software-off control or gain slider where the pinned public API has no implementation. Settings persist only non-secret language/update/keyboard/theme/HUD preferences, not sessions, TURN, or captured content.
@@ -150,3 +165,7 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 ## Actual compressed SFU transport test
 
 [GitHub-hosted private TEST-NET lab run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) passed on December 25, 2026. Two native SDK clients joined a real LiveKit 1.14.1 instance in an isolated Linux namespace, authenticated with distinct generated identities, exchanged synthetic 400/700Hz audio and verified decoded remote audio plus correlated **Opus RTP counters in both directions**. See [reproducible lab and evidence](docs/SFU-LOOPBACK-LAB.md). This is same-host synthetic media, not a physical Windows call or WAN/NAT/TURN/P2P/GPU, performance, or E2EE proof; native binary redistribution is still blocked.
+
+### Isolated alpha.2 updater runtime lab
+
+A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
