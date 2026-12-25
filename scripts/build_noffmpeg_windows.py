@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""One hosted source build; no upload, no retry, no stock SDK fallback."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from prepare_checkout import SDK_SHA, WEBRTC_SHA, DEPS_SHA
+import verify_noffmpeg as review
+
+DEPOT_SHA='f16280dcfa3b87960a46ddd57f019f0f6a66c683'
+SDK_URL='https://github.com/livekit/rust-sdks.git'
+DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
+RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
+PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
+PINNED_DEPS={'build':'d2fe8a958bfecec159f7a478ba487e41dd635a13','third_party':'7c92732938de0ef7e28f5da231994723f938f407','buildtools':'17495e454aae81b581e8b3caccbb53054509b280','third_party/depot_tools':'2f9bc10799af5aeb4a0ed903742ad69bb1d0ef75','third_party/libvpx/source/libvpx':'31af37b1bd2774d11a932c1cd9a3849328375f64','third_party/libaom/source/libaom':'c213343c8d32bcae729fe09fcba16e1f371cb23b','third_party/dav1d/libdav1d':'1718ff9aded99f0a89f5c7940d6afb8948301e33','third_party/libyuv':'de63bd90f4396313f864ad58b65279e7894451a9','third_party/boringssl/src':'f91f1447397c6719f9774dfb8e67329378e1f3d3','third_party/libsrtp':'cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e','third_party/ffmpeg':'ad41607c61898cf7150e0fb20fe4bbabd44922a3','third_party/openh264/src':'652bdb7719f30b52b08e506645a7322ff1b2cc6f'}
+class BuildError(Exception): pass
+
+def require(ok,label):
+    if not ok: raise BuildError(label)
+
+def sha(path):
+    with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def gib(path):return shutil.disk_usage(path).free//(1024**3)
+
+def scope(env,platform):
+    require(platform=='win32' and all(env.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/native-noffmpeg-build','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}.items()),'HOST_OR_RUN_SCOPE_REFUSED')
+
+def clean_env(env):
+    out=dict(env)
+    for key in list(out):
+        u=key.upper()
+        if u in {'GH_TOKEN','GITHUB_TOKEN','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
+    out.update(GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never',GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='core.longpaths',GIT_CONFIG_VALUE_0='true',DEPOT_TOOLS_UPDATE='0',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',CARGO_TERM_COLOR='never',CARGO_BUILD_JOBS='4')
+    return out
+
+def argv_for(args,comspec):
+    args=list(map(str,args))
+    if Path(args[0]).suffix.lower() not in ('.bat','.cmd'):return args
+    require(not any(re.search(r'[&|<>^%!\r\n"]',a) for a in args),'UNSAFE_BATCH_ARG')
+    return [comspec,'/d','/s','/c','"'+subprocess.list2cmdline(args)+'"']
+
+def error_category(path):
+    with path.open('rb') as f:
+        f.seek(max(0,path.stat().st_size-524288));data=f.read().lower()
+    for needle,category in ((b'no space left','DISK'),(b'not enough space','DISK'),(b'out of memory','MEMORY'),(b'could not resolve','DNS'),(b'connection timed out','NETWORK'),(b'http 429','RATE_LIMIT'),(b'403 forbidden','HTTP_FORBIDDEN'),(b'not found','NOT_FOUND'),(b'undefined symbol','LINK_SYMBOL'),(b'unresolved external symbol','LINK_SYMBOL'),(b'patch does not apply','PATCH'),(b'unused build argument','GN_UNUSED_ARG'),(b'error:','COMPILER_OR_TOOL_ERROR')):
+        if needle in data:return category
+    return 'UNKNOWN'
+
+def safe_error_lines(path):
+    with path.open('rb') as f:
+        f.seek(max(0,path.stat().st_size-524288));text=f.read().decode('utf-8',errors='replace')
+    result=[]
+    for raw in reversed(text.splitlines()):
+        if not re.search(r'(?i)fatal error|\berror(?:[: ]| C\d)|ninja: (?:error|build stopped)|FAILED:|patch does not apply|not found|no space|timed out|unresolved external',raw):continue
+        if re.search(r'(?i)token|credential|password|authorization|cookie|secret|bearer|private.key|api.key|access.key|signature|set-cookie|https?://[^\s]+\?',raw):continue
+        line=re.sub(r'(?i)(?:https?|ssh|git)://[^\s]+','<url>',raw)
+        line=re.sub(r'(?i)\b[a-z0-9_=-]{32,}\b','<long-value>',line)
+        line=re.sub(r'(?i)[a-z]:[\\/][^\s"<>|]+','<path>',line)
+        line=''.join(c for c in line if 32<=ord(c)<127).strip()[:240]
+        if line and line not in result:result.append(line)
+        if len(result)==5:break
+    return list(reversed(result))
+
+class Runner:
+    def __init__(self,root,temp,env):self.root=root;self.temp=temp;self.env=env;self.end=time.monotonic()+174*60
+    def disk(self):require(min(gib(self.root),gib(self.temp))>=8,'DISK_RESERVE_EXHAUSTED')
+    def run(self,label,args,cwd=None,seconds=120,ok=(0,)):
+        self.disk();limit=min(seconds,self.end-time.monotonic());require(limit>0,'GLOBAL_DEADLINE')
+        print('NOFFMPEG_PHASE_START '+label,flush=True)
+        stdout=self.root/'evidence'/f'{label}.stdout';stderr=self.root/'evidence'/f'{label}.stderr';start=time.monotonic();child=None
+        try:
+            with stdout.open('xb') as out,stderr.open('xb') as err:
+                child=subprocess.Popen(argv_for(args,self.env.get('ComSpec',r'C:\Windows\System32\cmd.exe')),cwd=cwd or self.root,env=self.env,stdin=subprocess.DEVNULL,stdout=out,stderr=err,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform=='win32' else 0)
+                while child.poll() is None:
+                    require(time.monotonic()-start<limit,'PHASE_DEADLINE_'+label);self.disk();time.sleep(2)
+                code=child.returncode
+            if code not in ok:
+                category=error_category(stderr);category=category if category!='UNKNOWN' else error_category(stdout)
+                for message in safe_error_lines(stderr)+safe_error_lines(stdout):print('NOFFMPEG_DIAGNOSTIC '+message,flush=True)
+                raise BuildError(f'PHASE_{label}_EXIT_{code}_{category}')
+        finally:
+            if child is not None and child.poll() is None:
+                if sys.platform=='win32':subprocess.run(['taskkill.exe','/PID',str(child.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10,check=False)
+                else:child.kill()
+                try:child.wait(timeout=10)
+                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+        self.disk();print(f'NOFFMPEG_PHASE_OK {label} elapsed_s={int(time.monotonic()-start)} free_gib={gib(self.root)}',flush=True);return stdout
+
+def locate(path):require(path.is_file(),'REQUIRED_FILE_MISSING_'+path.name);return path
+
+def check_head(r,path,commit,label):
+    stdout=r.run(label,['git','-C',path,'rev-parse','HEAD'],seconds=15)
+    require(stdout.read_text(encoding='ascii').strip()==commit,'PIN_MISMATCH_'+label)
+
+def checkout(r,path,url,commit,label):
+    path.mkdir();r.run(label+'_init',['git','init','-q',path],seconds=20)
+    r.run(label+'_autocrlf',['git','-C',path,'config','core.autocrlf','false'],seconds=10)
+    r.run(label+'_longpaths',['git','-C',path,'config','core.longpaths','true'],seconds=10)
+    r.run(label+'_fetch',['git','-C',path,'fetch','--depth=1',url,commit],seconds=300)
+    r.run(label+'_checkout',['git','-C',path,'checkout','--detach','FETCH_HEAD'],seconds=60)
+    check_head(r,path,commit,label+'_head')
+
+def manifests(out,graph,default):
+    review.check_args(review.read(out/'args.gn'));review.check_graph(review.read(graph));review.check_graph(review.read(default))
+    review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
+    desk=review.read(locate(out/'obj/modules/desktop_capture/desktop_capture.ninja'));review.clean(desk,'desktop_capture.ninja');review.require(not review.MACROS.search(desk),'desktop macro')
+
+def main():
+    try:
+        scope(os.environ,sys.platform);project=Path(os.environ['GITHUB_WORKSPACE']).resolve();temp=Path(os.environ['RUNNER_TEMP']).resolve()
+        require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
+        root=project.parent/('rh-nf-'+run_id);require(not root.exists() and not any(c in str(root) for c in ' &|<>^%!"'),'LAB_PATH_REFUSED');root.mkdir();(root/'evidence').mkdir()
+        r=Runner(root,temp,clean_env(os.environ));scripts=project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
+        print(f'NOFFMPEG_SOURCE_PINS sdk={SDK_SHA} webrtc={WEBRTC_SHA} depot={DEPOT_SHA} deps_sha256={DEPS_SHA}',flush=True)
+        checkout(r,sdk,SDK_URL,SDK_SHA,'sdk');checkout(r,depot,DEPOT_URL,DEPOT_SHA,'depot');r.run('prepare',[py,scripts/'prepare_checkout.py',sdk])
+        work=sdk/'webrtc-sys/libwebrtc';src=work/'src';out=src/'out-rh-nf';artifact=root/'custom-sdk'
+        vswhere=locate(Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
+        vs_out=r.run('vs_install',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],seconds=30)
+        vs=Path(vs_out.read_text(encoding='utf-8-sig').strip());require(vs.is_dir(),'VS_NOT_FOUND')
+        r.env.update(PATH=str(depot)+os.pathsep+r.env['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
+        gclient=locate(depot/'gclient.bat');gn=locate(depot/'gn.bat')
+        r.run('gclient_sync',[gclient,'sync','-D','--no-history','--jobs','4'],cwd=work,seconds=40*60)
+        check_head(r,depot,DEPOT_SHA,'depot_after_sync');r.run('verify_source',[py,scripts/'prepare_checkout.py',sdk,'--verify-synced-source'])
+        rev=r.run('gclient_revinfo',[gclient,'revinfo','-a'],cwd=work,seconds=120);require(rev.stat().st_size>500,'GCLIENT_REVINFO_INCOMPLETE');print('NOFFMPEG_REVINFO_SHA256 '+sha(rev),flush=True)
+        for idx,(dep,commit) in enumerate(PINNED_DEPS.items()):check_head(r,src/dep,commit,f'git_dep_{idx}')
+        depot_found=r.run('verify_license_depot',[py,src/'build/find_depot_tools.py'],cwd=src,seconds=30)
+        require(Path(depot_found.read_text(encoding='utf-8-sig').strip()).resolve()==(src/'third_party/depot_tools').resolve(),'LICENSE_DEPOT_PIN_MISMATCH')
+        for patch in PATCHES:
+            path=locate(work/'patches'/f'{patch}.patch');print(f'NOFFMPEG_PATCH {patch} sha256={sha(path)}',flush=True)
+            r.run('patch_check_'+patch,['git','apply','--check','--ignore-space-change','--ignore-whitespace',path],cwd=src,seconds=30)
+            r.run('patch_'+patch,['git','apply','--ignore-space-change','--ignore-whitespace','--whitespace=nowarn',path],cwd=src,seconds=30)
+        diff=r.run('patched_diff',['git','diff','--binary'],cwd=src,seconds=60);require(diff.stat().st_size>0,'PATCH_DIFF_EMPTY');print('NOFFMPEG_PATCH_DIFF_SHA256 '+sha(diff),flush=True)
+        shutil.copy2(locate(src/'.vpython3'),work/'.vpython3');out.mkdir();shutil.copy2(locate(work/'relayhush-noffmpeg.args.gn'),out/'args.gn')
+        r.run('gn_gen',[gn,'gen',out,'--root='+str(src),'--fail-on-unused-args'],cwd=work,seconds=300)
+        eff=r.run('gn_args',[gn,'args',out,'--list','--short'],cwd=src,seconds=120);print('NOFFMPEG_EFFECTIVE_ARGS_SHA256 '+sha(eff),flush=True)
+        graph=r.run('gn_webrtc_deps',[gn,'desc',out,'//:webrtc','deps','--all'],cwd=src,seconds=120)
+        default=r.run('gn_default_deps',[gn,'desc',out,'//:default','deps','--all'],cwd=src,seconds=120)
+        manifests(out,graph,default);print('NOFFMPEG_GN_CLOSURES_SCREENED webrtc_sha256='+sha(graph)+' default_sha256='+sha(default)+f' webrtc_targets={len(re.findall(r"^ *//",review.read(graph),re.M))} default_targets={len(re.findall(r"^ *//",review.read(default),re.M))} opus=present vp8=present ffmpeg_openh264=not_identified',flush=True)
+        ninja=locate(src/'third_party/ninja/ninja.exe');clangdir=src/'third_party/llvm-build/Release+Asserts/bin';clang=locate(clangdir/'clang-cl.exe');ar=locate(clangdir/'llvm-ar.exe');nm=locate(clangdir/'llvm-nm.exe')
+        for label,tool in [('ninja',ninja),('clang',clang),('llvm_ar',ar),('llvm_nm',nm)]:
+            info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
+            if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
+        limit=min(120*60,r.end-time.monotonic()-35*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
+        r.run('generate_licenses',[py,src/'tools_webrtc/libs/generate_licenses.py','--target',':default',out,out],cwd=src,seconds=300)
+        (artifact/'lib').mkdir(parents=True);(artifact/'include').mkdir()
+        for source,dest in [(out/'obj/webrtc.lib',artifact/'lib/webrtc.lib'),(out/'args.gn',artifact/'args.gn'),(out/'obj/webrtc.ninja',artifact/'webrtc.ninja'),(out/'obj/modules/desktop_capture/desktop_capture.ninja',artifact/'desktop_capture.ninja'),(out/'LICENSE.md',artifact/'LICENSE.md')]:shutil.copy2(locate(source),dest)
+        r.run('copy_sdk_headers',['robocopy.exe',src,artifact/'include','*.h','*.inc','/S','/XJ','/XD','.git','/R:0','/W:0','/NFL','/NDL','/NJH','/NJS'],seconds=420,ok=tuple(range(8)))
+        locate(artifact/'include/api/peer_connection_interface.h');lib=artifact/'lib/webrtc.lib';require(lib.stat().st_size>1_000_000,'ARCHIVE_MISSING')
+        members=r.run('archive_members',[ar,'t',lib],seconds=240);symbols=r.run('archive_symbols',[nm,'--defined-only','--extern-only',lib],seconds=240)
+        review.check_objects(review.read(members));review.check_symbols(review.read(symbols));review.check_license(review.read(artifact/'LICENSE.md'))
+        print('NOFFMPEG_ARCHIVE_SCREENED sha256='+sha(lib)+' notice_sha256='+sha(artifact/'LICENSE.md')+f' bytes={lib.stat().st_size} members={len(review.read(members).splitlines())} symbol_lines={len(review.read(symbols).splitlines())}',flush=True)
+        headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',review.read(artifact/'LICENSE.md'),re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
+        r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
+        ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
+        target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
+        cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
+        r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features','voice-vp8-only']+opts+['--','-C','link-arg=/MAP:'+str(map_path)],cwd=project,seconds=25*60);locate(exe);locate(map_path)
+        found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
+        paths=[Path(line) for line in found.read_text(encoding='utf-8-sig').splitlines() if line.strip()];require(bool(paths),'DUMPBIN_MISSING');dumpbin=locate(paths[0])
+        pe=r.run('pe_headers',[dumpbin,'/HEADERS',exe],seconds=120);require(re.search(r'8664 machine \(x64\)',review.read(pe)) is not None,'PE_NOT_X64')
+        deps=r.run('pe_dependents',[dumpbin,'/DEPENDENTS',exe],seconds=120);imports=r.run('pe_imports',[dumpbin,'/IMPORTS',exe],seconds=120)
+        combined=root/'evidence/pe-imports-and-dependents.txt';combined.write_bytes(deps.read_bytes()+b'\n'+imports.read_bytes())
+        r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
+        dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES');print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True);print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
+        sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
+        cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features','voice-vp8-only','-e','normal,build','--prefix','none'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
+        mt=r.run('native_media_tests',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts,cwd=project,seconds=15*60)
+        results=re.findall(r'test result: ok\. (\d+) passed; 0 failed;',review.read(mt));require(sum(map(int,results))>0,'NATIVE_TESTS_NOT_OBSERVED');print('NOFFMPEG_NATIVE_LOCAL_TESTS_PASSED '+str(sum(map(int,results))),flush=True)
+        ct=r.run('custom_codec_capability',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen','--test','noffmpeg_candidate']+opts+['--','custom_sdk_raw_vp8_and_opus_without_h26x','--ignored','--exact','--nocapture'],cwd=project,seconds=300)
+        ct_text=review.read(ct);require('custom_sdk_raw_vp8_and_opus_without_h26x' in ct_text and 'NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED' in ct_text and 'test result: ok. 1 passed; 0 failed;' in ct_text,'CUSTOM_CAPABILITY_TEST_NOT_OBSERVED');print('NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED; raw Software/Auto VP8, no H26x; Opus send/receive, VP8 receive; 1 passed; 0 failed',flush=True)
+        print('NOFFMPEG_BUILD_ONLY_PASS: linked Windows EXE, evidence screening and local native tests passed; not distribution or physical-device clearance',flush=True);return 0
+    except (BuildError,review.ReviewError,OSError,UnicodeError,subprocess.SubprocessError,KeyError,ValueError) as e:
+        print('NOFFMPEG_BUILD_ONLY_FAIL '+(str(e) if isinstance(e,(BuildError,review.ReviewError)) else type(e).__name__),flush=True);return 1
+if __name__=='__main__':raise SystemExit(main())

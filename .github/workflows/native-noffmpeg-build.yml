@@ -1,0 +1,31 @@
+name: One-shot Windows custom WebRTC (build only)
+on:
+  push:
+    branches: [native-noffmpeg-build]
+permissions:
+  contents: read
+concurrency:
+  group: native-noffmpeg-build-one-shot
+  cancel-in-progress: false
+jobs:
+  custom-native-build:
+    if: github.run_attempt == 1 && github.event_name == 'push'
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Offline preparation checks
+        shell: pwsh
+        run: |
+          python -m unittest discover -s scripts -p 'test_prepare_checkout.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m unittest discover -s scripts -p 'test_verify_noffmpeg.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m unittest discover -s scripts -p 'test_build_noffmpeg_windows.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Preflight, build, inspect and test on ephemeral runner only
+        shell: pwsh
+        run: ./scripts/build_noffmpeg_windows.ps1
+      # No artifact/cache/release. Native distribution remains blocked.
