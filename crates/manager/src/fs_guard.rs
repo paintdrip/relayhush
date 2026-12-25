@@ -98,7 +98,10 @@ impl Guard {
                 continue;
             }
             #[cfg(windows)]
-            if matches!(p.components().last(), Some(std::path::Component::Prefix(_))) {
+            if matches!(
+                p.components().next_back(),
+                Some(std::path::Component::Prefix(_))
+            ) {
                 continue;
             }
             let f = checked_open(p, true)?;

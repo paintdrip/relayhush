@@ -1069,11 +1069,41 @@ mod tests {
     #[test]
     #[ignore = "child fixture only; run by the job-ownership test"]
     fn owned_job_child_fixture() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root =
+            PathBuf::from(std::env::var_os("RELAYHUSH_TEST_JOB_ROOT").expect("fixture root"));
+        let nonce = std::env::var("RELAYHUSH_TEST_JOB_NONCE").expect("fixture nonce");
+        assert!(relayhush_managed_protocol::valid_nonce(&nonce));
+        // This is the test binary, not a downloaded desktop. Own only a fresh
+        // lock in the caller's test tempfile and signal exact readiness.
+        let _writer = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .custom_flags(0x0020_0000)
+            .open(root.join("desktop.lock"))
+            .unwrap();
+        write_once(
+            &root.join("ready.json"),
+            &Ready {
+                schema: SCHEMA,
+                nonce,
+                pid: std::process::id(),
+                version: "0.1.0-alpha.2".into(),
+            },
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_secs(60));
     }
     #[cfg(windows)]
     #[test]
     fn private_job_terminates_only_its_owned_child_on_close() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let prefs = root.path().join("app.ron");
+        fs::write(&prefs, b"untouched fixture prefs").unwrap();
+        let nonce = new_nonce();
         let own = std::env::current_exe().unwrap();
         let mut command = Command::new(own);
         command
@@ -1082,11 +1112,43 @@ mod tests {
                 "runtime::tests::owned_job_child_fixture",
                 "--ignored",
             ])
+            .env("RELAYHUSH_TEST_JOB_ROOT", root.path())
+            .env("RELAYHUSH_TEST_JOB_NONCE", &nonce)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let (mut child, job) = spawn_desktop_in_job(command).unwrap();
-        assert!(child.try_wait().unwrap().is_none());
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "fixture exited before acquiring writer"
+            );
+            if let Ok(ready) = read_json::<Ready>(&root.path().join("ready.json")) {
+                assert!(ready_matches(
+                    &ready,
+                    &nonce,
+                    child.id(),
+                    "0.1.0-alpha.2",
+                    true
+                ));
+                break;
+            }
+            assert!(Instant::now() < deadline, "fixture did not acquire writer");
+            thread::sleep(POLL);
+        }
+        let open_writer = || {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .custom_flags(0x0020_0000)
+                .open(root.path().join("desktop.lock"))
+        };
+        assert!(
+            open_writer().is_err(),
+            "generation must remain exclusive before child death"
+        );
         drop(job);
         let deadline = Instant::now() + STOP_PROBE_TIMEOUT;
         loop {
@@ -1099,5 +1161,9 @@ mod tests {
             );
             thread::sleep(POLL);
         }
+        let _new_writer =
+            open_writer().expect("generation writer released after owned job teardown");
+        assert_eq!(fs::read(&prefs).unwrap(), b"untouched fixture prefs");
+        println!("MANAGED_JOB_WRITER_HANDOFF_FIXTURE_PASS");
     }
 }
