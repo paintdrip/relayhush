@@ -1,4 +1,8 @@
 //! Native client state and bounded asynchronous HTTP transport.
+pub mod i18n;
+pub use i18n::{
+    Language, hotkey_label, language, localized_error, localized_notice, set_language, tr,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -389,6 +393,17 @@ impl HotkeyAction {
             Self::StopShare => "Stop screen/app share",
         }
     }
+    pub fn localized_label(self) -> &'static str {
+        match self {
+            Self::Talk => tr(self.label(), "Удерживать для разговора"),
+            Self::Mute => tr(self.label(), "Включить/выключить микрофон"),
+            Self::Deafen => tr(self.label(), "Включить/выключить звук"),
+            Self::StopShare => tr(
+                self.label(),
+                "Остановить демонстрацию экрана/звука приложения",
+            ),
+        }
+    }
     const fn idx(self) -> usize {
         self as usize
     }
@@ -489,6 +504,9 @@ impl KeyEdge {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    #[serde(default)]
+    pub language: Language,
+    pub check_updates_on_startup: bool,
     pub hotkeys: HotkeyBindings,
     pub push_to_talk: bool,
     pub dark_theme: bool,
@@ -500,6 +518,8 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            language: Language::default(),
+            check_updates_on_startup: true,
             hotkeys: HotkeyBindings::default(),
             push_to_talk: false,
             dark_theme: true,
@@ -597,4 +617,113 @@ pub fn letterbox_bgra(
 
 pub const fn ptt_transition_requires_mute(previous: bool, current: bool) -> bool {
     previous != current
+}
+
+#[cfg(test)]
+mod localization_preference_tests {
+    use super::*;
+
+    #[test]
+    fn non_main_ui_has_no_untranslated_literal_labels() {
+        let files = [
+            include_str!("voice_ui.rs"),
+            include_str!("peer_ui.rs"),
+            include_str!("platform_ui.rs"),
+            include_str!("appaudio_ui.rs"),
+            include_str!("key_settings.rs"),
+        ];
+        for source in files {
+            let condensed: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
+            for marker in [
+                "ui.label(\"",
+                "ui.weak(\"",
+                "ui.small(\"",
+                "ui.button(\"",
+                "egui::Button::new(\"",
+                ".button(\"",
+                ".hint_text(\"Temporary",
+                "from_label(\"Preview ceiling\"",
+            ] {
+                assert!(
+                    !condensed.contains(&marker.replace(' ', "")),
+                    "found untranslated UI label: {marker}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn media_safety_labels_use_theme_colors_and_identify_own_microphone() {
+        let peer = include_str!("peer_ui.rs");
+        for source in [
+            include_str!("voice_ui.rs"),
+            peer,
+            include_str!("platform_ui.rs"),
+            include_str!("appaudio_ui.rs"),
+        ] {
+            assert!(!source.contains("Color32::LIGHT_RED"));
+            assert!(!source.contains("Color32::LIGHT_GREEN"));
+            assert!(source.contains("Palette::get(ui).danger"));
+        }
+        assert!(peer.contains("\"Unmute my microphone\""));
+        assert!(peer.contains("\"Mute my microphone\""));
+        assert!(!peer.contains("\"Mute peer\""));
+    }
+
+    #[test]
+    fn language_switch_updates_existing_notice_and_preserves_dynamic_content() {
+        set_language(Language::English);
+        assert_eq!(tr("Voice", "Голос"), "Voice");
+        assert_eq!(localized_notice("Voice worker busy"), "Voice worker busy");
+        let prefs = Preferences {
+            language: Language::Russian,
+            check_updates_on_startup: false,
+            ..Preferences::default()
+        };
+        let persisted = serde_json::to_value(prefs).unwrap();
+        let roundtrip: Preferences = serde_json::from_value(persisted).unwrap();
+        assert_eq!(roundtrip.language, Language::Russian);
+        assert!(!roundtrip.check_updates_on_startup);
+        set_language(roundtrip.language);
+        assert_eq!(language(), Language::Russian);
+        assert_eq!(tr("Voice", "Голос"), "Голос");
+        assert_eq!(
+            localized_notice("Voice worker busy"),
+            "Модуль голосовой связи занят"
+        );
+        assert_eq!(
+            localized_notice("Server rejected request (HTTP 403)"),
+            "Сервер отклонил запрос (HTTP 403)"
+        );
+        assert_eq!(
+            localized_notice("arbitrary user content"),
+            "arbitrary user content"
+        );
+        assert_eq!(
+            localized_error("raw SDK detail"),
+            "Технические сведения: raw SDK detail"
+        );
+        assert_eq!(
+            tr_format!("Peer: {}", "Собеседник: {}", "Alice"),
+            "Собеседник: Alice"
+        );
+        assert_eq!(
+            HotkeyAction::Talk.localized_label(),
+            "Удерживать для разговора"
+        );
+        set_language(Language::English);
+        assert_eq!(localized_notice("Voice worker busy"), "Voice worker busy");
+    }
+
+    #[test]
+    fn legacy_preferences_gain_english_and_enabled_update_check() {
+        let old = serde_json::json!({"dark_theme":false,"hud_x":42,"push_to_talk":true});
+        let prefs: Preferences = serde_json::from_value(old).unwrap();
+        let persisted = serde_json::to_value(prefs).unwrap();
+        assert_eq!(persisted["language"], "English");
+        assert_eq!(persisted["check_updates_on_startup"], true);
+        assert_eq!(persisted["dark_theme"], false);
+        assert_eq!(persisted["hud_x"], 42);
+        assert_eq!(persisted["push_to_talk"], true);
+    }
 }

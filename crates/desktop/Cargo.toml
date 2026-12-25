@@ -12,6 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", features = ["json"] }
 url = "2"
+relayhush-updater = {path = "../updater"}
 relayhush-platform = {path = "../platform"}
 relayhush-appaudio = {path="../appaudio",optional=true}
 relayhush-media = {path = "../media", default-features = false, optional = true}

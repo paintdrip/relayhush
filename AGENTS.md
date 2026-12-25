@@ -7,6 +7,7 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
 - `crates/desktop`: egui native app; performs no network or disk waits on UI thread.
 - `crates/media`: WebRTC integration and platform capture/audio.
+- `crates/updater`: bounded official GitHub alpha discovery, explicit Windows x64 ZIP verification/staging; no installer or execution.
 - `deploy`: self-host instructions, local and production constraints.
 - `docs`: design decisions, acceptance matrix, limits, measurements.
 
@@ -55,3 +56,11 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Actual same-host synthetic SFU Opus transport passed 2026-12-25 on [hosted isolated TEST-NET run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265), distinct JWT auth + wrong signature rejected, two decoded spectra and correlated RTP stats, no raw logs. Preserve this distinction from all outstanding physical and WAN gates.
 
 - Published alpha tag/assets are immutable by workflow policy; release verification recorded in `docs/RELEASE-RECORD.md`. Do not replace v0.1.0-alpha.1 or republish the same tag. New release requires an explicit new version, criteria and authorization.
+
+## Alpha.2 usability/update boundaries
+- Native `crates/desktop/src/theme.rs`, `i18n.rs`, `update_ui.rs`: readable native workspace, persisted RU/EN and startup-update choice, localized platform HUD. Keep active RTC destination and stop/mute controls visible independently of chat selection. Do not lose captured-source consent or stale-event guards in styling work. Dynamic server messages and identifiers are not translated by pretending they are UI labels.
+- Updater only contacts official `paintdrip/relayhush` GitHub API/release CDN over HTTPS; semver prerelease, correct x64 build flavor, bounded metadata and ZIP with asset-digest + manifest + actual SHA-256. Only download on explicit user action; no automatic installation or helper process until independently verified signing/provenance and safe transaction. Never treat SHA as publisher authentication. No credentials in preferences or update logs.
+- Run updater deterministic fixtures (`cargo test -p relayhush-updater --locked`) and workspace default/native checks; Windows package gate must verify newly pinned exact graph and notices. [Updater core](crates/updater/README.md), [UI](docs/UPDATER-UI.md), [GitHub releases API](https://docs.github.com/en/rest/releases/releases), [asset digest](https://docs.github.com/en/rest/releases/assets), [Windows safe filenames](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file), [SemVer](https://semver.org/), [egui 0.31.1](https://docs.rs/egui/0.31.1/egui/), [Serde defaults](https://serde.rs/attr-default.html).
+- Next version is 0.1.0-alpha.2, distinct new prerelease; preserve alpha.1 assets exactly. Source/Windows text-only package only, native SDK redistribution remains blocked. The separate one-shot no-FFmpeg exploration is not part of this branch.
+
+- Release provenance: the pinned official GitHub `actions/attest` keyless action signs the exact alpha.2 archives and checksum list only in the main publish job. `scripts/verify_release_provenance.sh` enforces official cryptographic verification, exact workflow/ref/source and signer commit, issuer, immutable repository/owner IDs, trigger and verified transparency timestamp. Do not equate this hosted check with a client-side verifier; one-click safe installation remains explicitly gated. See [provenance](docs/UPDATE-PROVENANCE.md) and [official GitHub verifier](https://cli.github.com/manual/gh_attestation_verify).

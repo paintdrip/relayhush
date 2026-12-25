@@ -44,7 +44,7 @@ $desktop = Join-Path $targetPath "$target/release/relayhush-desktop.exe"
 $selfCheck = & $desktop --self-check | Out-String
 if ($LASTEXITCODE -ne 0 -or $selfCheck -notmatch 'native voice compiled: false.*OS: windows') { throw 'Release EXE does not report text-only Windows build.' }
 $selfCheck | Set-Content (Join-Path $auditPath 'desktop-self-check.txt')
-& cargo tree --locked --offline --target $target -p relayhush-desktop -p relayhush-server --no-default-features -e normal,build --prefix none --format '{p}' | Out-File (Join-Path $auditPath 'cargo-target-graph.txt') -Encoding utf8
+& cargo tree --locked --offline --target $target -p relayhush-desktop -p relayhush-server -p relayhush-updater --no-default-features -e normal,build --prefix none --format '{p}' | Out-File (Join-Path $auditPath 'cargo-target-graph.txt') -Encoding utf8
 if ($LASTEXITCODE -ne 0) { throw 'Unable to record exact build graph.' }
 if (Select-String -Path (Join-Path $auditPath 'cargo-target-graph.txt') -Pattern $forbidden -Quiet) { throw 'Unexpected native media dependency in text graph.' }
 Get-FileHash (Join-Path $targetPath "$target/release/relayhush-desktop.exe"),(Join-Path $targetPath "$target/release/relayhush-server.exe") -Algorithm SHA256 | Format-Table -AutoSize | Out-File (Join-Path $auditPath 'build-sha256.txt') -Encoding utf8

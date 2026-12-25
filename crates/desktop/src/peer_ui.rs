@@ -1,12 +1,23 @@
 //! Operator-configured peer call; TURN-only until both users explicitly opt in.
 use crate::key_settings::SharedPreferences;
+use crate::theme::Palette;
 use eframe::egui;
-use relayhush_desktop::HotkeyPoller;
+use relayhush_desktop::{HotkeyPoller, localized_error, tr, tr_format};
 use relayhush_media::direct_worker::{
     Command, IceServer, PeerControl, RecordingDevices, State, Status, Worker,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+fn peer_state_label(state: State) -> &'static str {
+    match state {
+        State::Waiting => tr("Waiting", "Ожидание"),
+        State::Negotiating => tr("Negotiating", "Установка соединения"),
+        State::Connected => tr("Connected", "Подключено"),
+        State::SfuRequired => tr("SFU required", "Требуется SFU"),
+        State::Stopped => tr("Stopped", "Остановлено"),
+        State::Failed => tr("Failed", "Ошибка"),
+    }
+}
 pub struct PeerUi {
     worker: Option<Worker>,
     pub status: Option<Status>,
@@ -121,21 +132,30 @@ impl PeerUi {
         self.worker.is_some()
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.label("Peer-call TURN settings (operator supplied, kept in memory)");
+        ui.label(tr(
+            "Peer-call TURN settings (operator supplied, kept in memory)",
+            "Настройки TURN для прямых звонков (предоставляются оператором, хранятся в памяти)",
+        ));
         ui.add(
             egui::TextEdit::singleline(&mut self.turn).hint_text("turns:your-server.example:5349"),
         );
-        ui.add(egui::TextEdit::singleline(&mut self.username).hint_text("Temporary TURN username"));
+        ui.add(egui::TextEdit::singleline(&mut self.username).hint_text(tr(
+            "Temporary TURN username",
+            "Временное имя пользователя TURN",
+        )));
         ui.add(
             egui::TextEdit::singleline(&mut self.password)
                 .password(true)
-                .hint_text("Temporary TURN credential"),
+                .hint_text(tr("Temporary TURN credential", "Временный пароль TURN")),
         );
         ui.small(
-            "No public fallback servers. Configure short-lived credentials for your TURN instance.",
+            tr("No public fallback servers. Configure short-lived credentials for your TURN instance.", "Общедоступные резервные серверы не используются. Настройте краткосрочные учётные данные своего TURN-сервера."),
         );
         if let Some(recording) = &self.recording {
-            ui.label("Peer microphone (switching forces mute)");
+            ui.label(tr(
+                "Peer microphone (switching forces mute)",
+                "Микрофон прямого звонка (смена отключает микрофон)",
+            ));
             for device in &recording.devices {
                 if ui
                     .selectable_label(
@@ -273,17 +293,18 @@ impl PeerUi {
     }
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         if let Some(s) = self.status {
-            ui.label(format!(
-                "Peer: {:?} • {}",
-                s.state,
+            ui.label(tr_format!(
+                "Peer: {} • {}",
+                "Прямой звонок: {} • {}",
+                peer_state_label(s.state),
                 if s.direct {
-                    "direct permitted"
+                    tr("direct permitted", "прямое соединение разрешено")
                 } else {
-                    "relay only"
+                    tr("relay only", "только ретрансляция")
                 }
             ));
             if let Some(id) = s.peer_id {
-                ui.small(format!("Peer account #{id}"));
+                ui.small(tr_format!("Peer account #{}", "Собеседник #{}", id));
             }
             if s.state == State::Connected {
                 if !self
@@ -292,13 +313,21 @@ impl PeerUi {
                     .unwrap_or_else(|e| e.into_inner())
                     .push_to_talk
                     && ui
-                        .button(if s.muted { "Unmute peer" } else { "Mute peer" })
+                        .button(if s.muted {
+                            tr("Unmute my microphone", "Включить мой микрофон")
+                        } else {
+                            tr("Mute my microphone", "Выключить мой микрофон")
+                        })
                         .clicked()
                 {
                     self.send(Command::Mute(!s.muted));
                 }
                 if ui
-                    .button(if self.deafened { "Listen" } else { "Deafen" })
+                    .button(if self.deafened {
+                        tr("Listen", "Включить звук")
+                    } else {
+                        tr("Deafen", "Выключить звук и микрофон")
+                    })
                     .clicked()
                 {
                     self.deafened = !self.deafened;
@@ -316,8 +345,9 @@ impl PeerUi {
                         && matches!(s.state, State::Connected | State::Negotiating),
                     egui::Checkbox::new(
                         &mut self.direct,
-                        format!(
+                        tr_format!(
                             "Permit IP exchange with peer #{} (revoking ends call)",
+                            "Разрешить обмен IP-адресами с собеседником #{} (отзыв согласия завершит звонок)",
                             s.peer_id.unwrap_or(0)
                         ),
                     ),
@@ -332,12 +362,15 @@ impl PeerUi {
                     self.send(Command::Consent(false, 0));
                 }
             }
-            if ui.button("Leave peer").clicked() {
+            if ui
+                .button(tr("Leave peer", "Завершить прямой звонок"))
+                .clicked()
+            {
                 self.stop();
             }
         }
         if let Some(e) = &self.error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(Palette::get(ui).danger, localized_error(e));
         }
     }
 }

@@ -259,19 +259,137 @@ pub enum OverlayStatus {
     Talking,
     Sharing,
 }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayLanguage {
+    #[default]
+    English,
+    Russian,
+}
+impl OverlayStatus {
+    pub fn label(self, language: OverlayLanguage) -> &'static str {
+        match (self, language) {
+            (Self::Muted, OverlayLanguage::English) => "Relayhush | Mic muted",
+            (Self::Listening, OverlayLanguage::English) => "Relayhush | Listening",
+            (Self::Talking, OverlayLanguage::English) => "Relayhush | Talking",
+            (Self::Sharing, OverlayLanguage::English) => "Relayhush | Sharing",
+            (Self::Muted, OverlayLanguage::Russian) => "Relayhush | Микрофон выкл.",
+            (Self::Listening, OverlayLanguage::Russian) => "Relayhush | Слушаю",
+            (Self::Talking, OverlayLanguage::Russian) => "Relayhush | Говорю",
+            (Self::Sharing, OverlayLanguage::Russian) => "Relayhush | Демонстрация",
+        }
+    }
+    pub fn wide_label(self, language: OverlayLanguage) -> Vec<u16> {
+        self.label(language)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+}
 #[cfg(windows)]
 pub use native::OverlayWindow;
 #[cfg(not(windows))]
 pub struct OverlayWindow;
 #[cfg(not(windows))]
 impl OverlayWindow {
-    pub fn new(_: i32, _: i32, _: OverlayStatus) -> Result<Self, PlatformError> {
+    pub fn new(x: i32, y: i32, status: OverlayStatus) -> Result<Self, PlatformError> {
+        Self::new_localized(x, y, status, OverlayLanguage::English)
+    }
+    pub fn new_localized(
+        _: i32,
+        _: i32,
+        _: OverlayStatus,
+        _: OverlayLanguage,
+    ) -> Result<Self, PlatformError> {
         Err(PlatformError::Unsupported)
     }
-    pub fn set_status(&self, _: OverlayStatus) -> Result<(), PlatformError> {
+    pub fn set_status(&self, status: OverlayStatus) -> Result<(), PlatformError> {
+        self.set_status_localized(status, OverlayLanguage::English)
+    }
+    pub fn set_status_localized(
+        &self,
+        _: OverlayStatus,
+        _: OverlayLanguage,
+    ) -> Result<(), PlatformError> {
         Err(PlatformError::Unsupported)
     }
 }
 
 mod encoder_probe;
 pub use encoder_probe::*;
+
+/// Resolve the Windows shell executable from the shared OS system directory,
+/// never from process environment variables or PATH. Call on an I/O worker.
+#[cfg(windows)]
+pub fn system_explorer_path() -> Result<std::path::PathBuf, PlatformError> {
+    use std::{
+        ffi::OsString,
+        os::windows::{ffi::OsStringExt, fs::MetadataExt},
+        path::PathBuf,
+    };
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+
+    // GetSystemWindowsDirectoryW is preferable to a per-user Windows directory
+    // under Terminal Services. 32K UTF-16 code units bounds the OS query.
+    // https://learn.microsoft.com/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemwindowsdirectoryw
+    let mut buffer = vec![0u16; 32768];
+    // SAFETY: the writable buffer has the advertised capacity.
+    let len =
+        unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return Err(PlatformError::Os(
+            "Windows system directory unavailable".into(),
+        ));
+    }
+    let directory = PathBuf::from(OsString::from_wide(&buffer[..len]));
+    if !directory.is_absolute() {
+        return Err(PlatformError::Os("Invalid Windows system directory".into()));
+    }
+    let path = directory.join("explorer.exe");
+    let metadata =
+        std::fs::symlink_metadata(&path).map_err(|error| PlatformError::Os(error.to_string()))?;
+    // FILE_ATTRIBUTE_REPARSE_POINT: reject a replacement symlink or reparse file.
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+        return Err(PlatformError::Os("Windows Explorer unavailable".into()));
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod overlay_language_tests {
+    use super::*;
+
+    #[test]
+    fn overlay_status_labels_are_localized_and_safe_for_utf16() {
+        let statuses = [
+            OverlayStatus::Muted,
+            OverlayStatus::Listening,
+            OverlayStatus::Talking,
+            OverlayStatus::Sharing,
+        ];
+        for (status, english, russian) in [
+            (
+                statuses[0],
+                "Relayhush | Mic muted",
+                "Relayhush | Микрофон выкл.",
+            ),
+            (statuses[1], "Relayhush | Listening", "Relayhush | Слушаю"),
+            (statuses[2], "Relayhush | Talking", "Relayhush | Говорю"),
+            (
+                statuses[3],
+                "Relayhush | Sharing",
+                "Relayhush | Демонстрация",
+            ),
+        ] {
+            assert_eq!(status.label(OverlayLanguage::English), english);
+            assert_eq!(status.label(OverlayLanguage::Russian), russian);
+            let wide = status.wide_label(OverlayLanguage::Russian);
+            assert_eq!(wide.last(), Some(&0));
+            assert!(!wide[..wide.len() - 1].contains(&0));
+            assert_eq!(
+                String::from_utf16(&wide[..wide.len() - 1]).unwrap(),
+                russian
+            );
+        }
+        assert_eq!(OverlayLanguage::default(), OverlayLanguage::English);
+    }
+}

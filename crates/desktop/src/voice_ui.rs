@@ -3,9 +3,12 @@ use crate::appaudio_ui::AppAudioUi;
 use crate::key_settings::SharedPreferences;
 use crate::platform_ui::{PlatformUi, ScreenFeed};
 use crate::safety_control::{ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, VIEW};
+use crate::theme::Palette;
 use eframe::egui;
 use relayhush_appaudio::{AppAudioSession, AppAudioStatus};
-use relayhush_desktop::{CaptureEpoch, HotkeyPoller};
+use relayhush_desktop::{
+    CaptureEpoch, HotkeyPoller, localized_error, localized_notice, tr, tr_format,
+};
 use relayhush_media::{
     AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MediaHealth,
     MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen, ScreenPermit, ScreenPlan,
@@ -16,6 +19,15 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+
+fn screen_profile_label(profile: ScreenProfile) -> &'static str {
+    match profile {
+        ScreenProfile::Auto => tr("Automatic", "Автоматически"),
+        ScreenProfile::P480_15 => tr("480p / 15 fps", "480p / 15 кадр/с"),
+        ScreenProfile::P720_30 => tr("720p / 30 fps", "720p / 30 кадр/с"),
+        ScreenProfile::P1080_30 => tr("1080p / 30 fps", "1080p / 30 кадр/с"),
+    }
+}
 
 enum Command {
     Connect(String, String, u64),
@@ -662,20 +674,29 @@ impl VoiceUi {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if s.pending {
             ui.spinner();
-            ui.weak("Connecting native voice…");
+            ui.weak(tr(
+                "Connecting native voice…",
+                "Подключение голосовой связи…",
+            ));
         }
         if s.connected {
-            ui.colored_label(egui::Color32::LIGHT_GREEN, "● SFU voice");
+            ui.colored_label(
+                Palette::get(ui).accent,
+                tr("● SFU voice", "● Голосовая связь SFU"),
+            );
             if self.feed.is_some() {
                 ui.colored_label(
-                    egui::Color32::LIGHT_RED,
+                    Palette::get(ui).danger,
                     if s.sharing {
-                        "● SCREEN LIVE"
+                        tr("● SCREEN LIVE", "● ДЕМОНСТРАЦИЯ АКТИВНА")
                     } else {
-                        "Preparing screen"
+                        tr("Preparing screen", "Подготовка экрана")
                     },
                 );
-                if ui.button("Stop sharing").clicked() {
+                if ui
+                    .button(tr("Stop sharing", "Остановить демонстрацию"))
+                    .clicked()
+                {
                     self.stop_screen();
                 }
             }
@@ -684,7 +705,13 @@ impl VoiceUi {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push_to_talk
-                && ui.button(if s.muted { "Unmute" } else { "Mute" }).clicked()
+                && ui
+                    .button(if s.muted {
+                        tr("Unmute", "Включить микрофон")
+                    } else {
+                        tr("Mute", "Выключить микрофон")
+                    })
+                    .clicked()
             {
                 if s.muted {
                     self.unmute();
@@ -693,7 +720,11 @@ impl VoiceUi {
                 }
             }
             if ui
-                .button(if s.deafened { "Listen" } else { "Deafen" })
+                .button(if s.deafened {
+                    tr("Listen", "Включить звук")
+                } else {
+                    tr("Deafen", "Выключить звук и микрофон")
+                })
                 .clicked()
             {
                 if !s.deafened {
@@ -705,7 +736,7 @@ impl VoiceUi {
             }
         }
         if let Some(e) = s.error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(Palette::get(ui).danger, localized_error(&e));
         }
     }
     pub fn stop_screen(&mut self) {
@@ -760,12 +791,13 @@ impl VoiceUi {
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
         }
-        ui.label(
+        ui.label(tr(
             "Transmission quality (max profile; actual adaptation uses real transport statistics)",
-        );
+            "Качество передачи (максимальный профиль; адаптация по реальной статистике транспорта)",
+        ));
         ui.add_enabled_ui(self.feed.is_none(), |ui| {
             egui::ComboBox::from_id_salt("screen-profile")
-                .selected_text(format!("{:?}", self.profile))
+                .selected_text(screen_profile_label(self.profile))
                 .show_ui(ui, |ui| {
                     for p in [
                         ScreenProfile::Auto,
@@ -773,56 +805,69 @@ impl VoiceUi {
                         ScreenProfile::P720_30,
                         ScreenProfile::P1080_30,
                     ] {
-                        ui.selectable_value(&mut self.profile, p, format!("{:?}", p));
+                        ui.selectable_value(&mut self.profile, p, screen_profile_label(p));
                     }
                 });
             ui.checkbox(
                 &mut self.hardware_only,
-                "Require hardware-only (not available until strict encoder verified)",
+                tr(
+                    "Require hardware-only (not available until strict encoder verified)",
+                    "Только аппаратное кодирование (недоступно до проверки строгого режима)",
+                ),
             );
         });
         if self.hardware_only {
-            ui.colored_label(egui::Color32::LIGHT_RED,"Strict hardware-only disabled: SDK exposes a preference, not a proof of no-fallback encoding.");
+            ui.colored_label(Palette::get(ui).danger,tr("Strict hardware-only disabled: SDK exposes a preference, not a proof of no-fallback encoding.", "Строгий аппаратный режим недоступен: SDK позволяет указать предпочтение, но не гарантирует отсутствие программного кодирования."));
         }
         ui.label(if s.hardware_video {
-            "SDK reports hardware encoder capability; not proof of active hardware"
+            tr("SDK reports hardware encoder capability; not proof of active hardware", "SDK сообщает о наличии аппаратного кодировщика; его фактическая работа не подтверждена")
         } else {
-            "SDK hardware unavailable; software fallback capped at 720p30"
+            tr("SDK hardware unavailable; software fallback capped at 720p30", "Аппаратный кодировщик SDK недоступен; программный режим ограничен 720p30")
         });
         if let Some(plan) = s.plan {
             let g = plan.geometry();
-            ui.label(format!(
+            ui.label(tr_format!(
                 "Effective encoder plan: {}×{} / {}fps / {} kbps",
+                "Текущий профиль кодировщика: {}×{} / {} кадр/с / {} кбит/с",
                 g.width(),
                 g.height(),
                 g.fps(),
                 plan.bitrate_bps() / 1000
             ));
         }
-        ui.label(format!(
+        ui.label(tr_format!(
             "RTC: estimated outgoing: {}; audio loss: {}; RTT: {}; video encoder: {}",
-            s.health
-                .available_outgoing_bps
-                .map_or("unknown".into(), |v| format!("{} kbps", v / 1000)),
-            s.health
-                .audio
-                .loss_fraction
-                .map_or("unknown".into(), |v| format!("{:.1}%", v * 100.)),
+            "RTC: исходящая скорость (оценка): {}; потери аудио: {}; RTT: {}; видеокодировщик: {}",
+            s.health.available_outgoing_bps.map_or(
+                tr("unknown", "неизвестно").into(),
+                |v| tr_format!("{} kbps", "{} кбит/с", v / 1000)
+            ),
+            s.health.audio.loss_fraction.map_or(
+                tr("unknown", "неизвестно").into(),
+                |v| format!("{:.1}%", v * 100.)
+            ),
             s.health
                 .audio
                 .rtt_ms
-                .map_or("unknown".into(), |v| format!("{v:.0} ms")),
+                .map_or(tr("unknown", "неизвестно").into(), |v| tr_format!(
+                    "{:.0} ms",
+                    "{:.0} мс",
+                    v
+                )),
             s.health
                 .screen
                 .encoder_implementation
                 .as_deref()
-                .unwrap_or("unknown")
+                .unwrap_or(tr("unknown", "неизвестно"))
         ));
         if self.feed.is_none()
             && ui
                 .add_enabled(
                     s.connected && platform.can_share() && !self.hardware_only,
-                    egui::Button::new("Share explicitly selected preview to SFU room"),
+                    egui::Button::new(tr(
+                        "Share explicitly selected preview to SFU room",
+                        "Демонстрировать явно выбранный предпросмотр в комнате SFU",
+                    )),
                 )
                 .clicked()
             && let Some((feed, _fps)) = platform.begin_share()
@@ -845,8 +890,15 @@ impl VoiceUi {
                 feed.stop();
             }
         }
-        ui.small("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.");
-        if self.appaudio.active() && ui.button("Stop application audio").clicked() {
+        ui.small(tr("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.", "Экспериментальная обработка на CPU и программное кодирование. Для 1080p нужен доступный аппаратный кодировщик SDK; фактический кодировщик отображается отдельно. Закрытие источника или отказ в доступе останавливают трансляцию; защищённый контент может быть чёрным."));
+        if self.appaudio.active()
+            && ui
+                .button(tr(
+                    "Stop application audio",
+                    "Остановить передачу звука приложения",
+                ))
+                .clicked()
+        {
             self.stop_app_audio();
         }
         if let Some(process) = self.appaudio.ui(ui, s.connected && s.sharing) {
@@ -860,20 +912,27 @@ impl VoiceUi {
             }
         }
         if s.app_sharing {
-            ui.colored_label(egui::Color32::LIGHT_RED, "● APPLICATION SOUND LIVE");
+            ui.colored_label(
+                Palette::get(ui).danger,
+                tr("● APPLICATION SOUND LIVE", "● ЗВУК ПРИЛОЖЕНИЯ ПЕРЕДАЁТСЯ"),
+            );
         }
         for track in &s.app_tracks {
             let listening = s.app_listening.as_deref() == Some(&track.track_sid);
             if ui
-                .button(format!(
-                    "{} application sound from {}",
-                    if listening {
-                        "Stop listening to"
-                    } else {
-                        "Listen to"
-                    },
-                    track.participant
-                ))
+                .button(if listening {
+                    tr_format!(
+                        "Stop listening to application sound from {}",
+                        "Перестать слушать звук приложения от {}",
+                        track.participant
+                    )
+                } else {
+                    tr_format!(
+                        "Listen to application sound from {}",
+                        "Слушать звук приложения от {}",
+                        track.participant
+                    )
+                })
                 .clicked()
                 && !self.send(Command::AppListen(track.track_sid.clone(), !listening))
             {
@@ -884,7 +943,11 @@ impl VoiceUi {
         if self.watch_active.is_none() {
             for screen in s.screens {
                 if ui
-                    .button(format!("View screen from {}", screen.participant))
+                    .button(tr_format!(
+                        "View screen from {}",
+                        "Смотреть экран пользователя {}",
+                        screen.participant
+                    ))
                     .clicked()
                     && let Some(permit) = s.guard.as_ref().map(|g| g.request_screen_view())
                 {
@@ -898,7 +961,14 @@ impl VoiceUi {
                 }
             }
         }
-        if self.watch_active.is_some() && ui.button("Stop / cancel viewing").clicked() {
+        if self.watch_active.is_some()
+            && ui
+                .button(tr(
+                    "Stop / cancel viewing",
+                    "Остановить / отменить просмотр",
+                ))
+                .clicked()
+        {
             self.stop_view();
         }
         if s.watching && self.watch_active.is_some() {
@@ -935,28 +1005,50 @@ impl VoiceUi {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if s.connected {
-            ui.label(format!("Noise processing: {}", s.noise));
+            ui.label(tr_format!(
+                "Noise processing: {}",
+                "Шумоподавление: {}",
+                localized_notice(&s.noise)
+            ));
             if let Some(c) = s.processing {
-                ui.label("Hardware processing preferences (software defaults may still apply)");
+                ui.label(tr("Hardware processing preferences (software defaults may still apply)", "Предпочтения аппаратной обработки (могут использоваться программные настройки по умолчанию)"));
                 ui.add_enabled(
                     c.hardware_aec,
                     egui::Checkbox::new(
                         &mut self.hardware_aec,
-                        "Prefer hardware echo cancellation",
+                        tr(
+                            "Prefer hardware echo cancellation",
+                            "Предпочитать аппаратное эхоподавление",
+                        ),
                     ),
                 );
                 ui.add_enabled(
                     c.hardware_ns,
-                    egui::Checkbox::new(&mut self.hardware_ns, "Prefer hardware noise suppression"),
+                    egui::Checkbox::new(
+                        &mut self.hardware_ns,
+                        tr(
+                            "Prefer hardware noise suppression",
+                            "Предпочитать аппаратное шумоподавление",
+                        ),
+                    ),
                 );
                 ui.add_enabled(
                     c.hardware_agc,
-                    egui::Checkbox::new(&mut self.hardware_agc, "Prefer hardware automatic gain"),
+                    egui::Checkbox::new(
+                        &mut self.hardware_agc,
+                        tr(
+                            "Prefer hardware automatic gain",
+                            "Предпочитать аппаратную автоматическую регулировку усиления",
+                        ),
+                    ),
                 );
                 if ui
                     .add_enabled(
                         c.hardware_aec || c.hardware_ns || c.hardware_agc,
-                        egui::Button::new("Apply hardware preferences"),
+                        egui::Button::new(tr(
+                            "Apply hardware preferences",
+                            "Применить предпочтения аппаратной обработки",
+                        )),
                     )
                     .clicked()
                 {
@@ -972,31 +1064,38 @@ impl VoiceUi {
             for id in s.participants {
                 let muted = s.muted_users.contains(&id);
                 if ui
-                    .button(format!(
-                        "{} participant {id}",
-                        if muted { "Listen to" } else { "Mute" }
-                    ))
+                    .button(if muted {
+                        tr_format!("Listen to participant {}", "Включить звук участника {}", id)
+                    } else {
+                        tr_format!("Mute participant {}", "Выключить звук участника {}", id)
+                    })
                     .clicked()
                     && !self.send(Command::Participant(id, !muted))
                 {
                     self.stop();
                 }
             }
-            ui.label("Input device (changing forces mute)");
+            ui.label(tr(
+                "Input device (changing forces mute)",
+                "Устройство ввода (смена отключает микрофон)",
+            ));
             for d in s.inputs {
                 if ui.button(&d.name).clicked() {
                     self.mute();
                     self.send(Command::Input(d.id));
                 }
             }
-            ui.label("Output device");
+            ui.label(tr("Output device", "Устройство вывода"));
             for d in s.outputs {
                 if ui.button(&d.name).clicked() {
                     self.send(Command::Output(d.id));
                 }
             }
         } else {
-            ui.weak("Join a configured SFU room to enumerate native devices.");
+            ui.weak(tr(
+                "Join a configured SFU room to enumerate native devices.",
+                "Подключитесь к настроенной комнате SFU, чтобы получить список нативных устройств.",
+            ));
         }
     }
 }

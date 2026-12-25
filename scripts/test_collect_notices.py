@@ -1,5 +1,6 @@
-import hashlib,json,pathlib,tempfile,unittest
-from collect_notices import collect_crate_notices, validate_scope, verify_audit_graph
+import hashlib,json,pathlib,tempfile,unittest,tarfile,io
+from unittest.mock import patch
+from collect_notices import collect_crate_notices, validate_scope, verify_audit_graph, read_registry_snapshot_lock, verify_registry_snapshot, text_graph
 
 class NoticeTests(unittest.TestCase):
  def test_native_scope_fails_closed(self):
@@ -42,4 +43,28 @@ class NoticeTests(unittest.TestCase):
    root=pathlib.Path(temp);crate=root/'crate';crate.mkdir()
    with self.assertRaisesRegex(ValueError,'missing'):
     collect_crate_notices({'name':'test','version':'1','license':'MIT','manifest_path':str(crate/'Cargo.toml')},root/'out',[],root)
+ def test_text_graph_explicitly_requests_updater(self):
+  with patch('collect_notices.subprocess.check_output',return_value='relayhush-updater v0.1.0-alpha.2\nzip v9.10.1\n') as cmd:
+   self.assertIn(('zip','9.10.1'),text_graph(pathlib.Path('.'),'x86_64-pc-windows-msvc'))
+   args=cmd.call_args.args[0];self.assertIn('relayhush-updater',args);self.assertIn('--locked',args);self.assertIn('--offline',args)
+ def test_registry_snapshot_requires_exact_archive_and_original_notice(self):
+  with tempfile.TemporaryDirectory() as temp:
+   root=pathlib.Path(temp);scripts=root/'scripts';identifier='example-1.0';crate=root/'registry/src/index'/identifier;crate.mkdir(parents=True)
+   vcs={'git':{'sha1':'a'*40},'path_in_vcs':''};(crate/'.cargo_vcs_info.json').write_text(json.dumps(vcs));(crate/'LICENSE').write_bytes(b'original license\n')
+   cache=root/'registry/cache/index';cache.mkdir(parents=True);archive=cache/(identifier+'.crate')
+   with tarfile.open(archive,'w:gz') as tar:
+    raw=b'original license\n'; member=tarfile.TarInfo(identifier+'/LICENSE');member.size=len(raw);tar.addfile(member,io.BytesIO(raw))
+   checksum=hashlib.sha256(archive.read_bytes()).hexdigest();relative='notice-sources/registry-alpha2/'+identifier+'/LICENSE';snapshot=scripts/relative;snapshot.parent.mkdir(parents=True);snapshot.write_bytes(b'original license\n')
+   entry={'name':'example','version':'1.0','checksum':checksum,'license':'MIT','repository':'https://github.com/example/example','crate_download_url':'https://static.crates.io/crates/example/example-1.0.crate','crate_revision':'a'*40,'path_in_vcs':'','files':[{'crate_path':'LICENSE','local_path':relative,'sha256':hashlib.sha256(snapshot.read_bytes()).hexdigest()}]}
+   package={'name':'example','version':'1.0','license':'MIT','repository':entry['repository'],'manifest_path':str(crate/'Cargo.toml')}
+   (scripts/'alpha2-registry-notice-lock.json').write_text(json.dumps({'packages':[entry]}));(scripts/'notice-scope-lock.json').write_text(json.dumps({'registry_snapshot_packages':[entry]}))
+   self.assertIn(('example','1.0'),read_registry_snapshot_lock(scripts));self.assertEqual(verify_registry_snapshot(package,checksum,entry,scripts)['original_archive_sha256'],checksum)
+   # Alter both extracted and snapshot bytes and their recorded notice hash: the original tar still defeats them.
+   snapshot.write_bytes(b'tampered');(crate/'LICENSE').write_bytes(b'tampered');entry['files'][0]['sha256']=hashlib.sha256(b'tampered').hexdigest()
+   with self.assertRaisesRegex(ValueError,'notice mismatch'):verify_registry_snapshot(package,checksum,entry,scripts)
+   with self.assertRaisesRegex(ValueError,'checksum mismatch'):read_registry_snapshot_lock(scripts)
+   archive.write_bytes(b'wrong archive')
+   with self.assertRaisesRegex(ValueError,'archive checksum mismatch'):verify_registry_snapshot(package,checksum,entry,scripts)
+   (scripts/'alpha2-registry-notice-lock.json').write_text(json.dumps({'packages':[]}))
+   with self.assertRaisesRegex(ValueError,'package set mismatch'):read_registry_snapshot_lock(scripts)
 if __name__=='__main__':unittest.main()

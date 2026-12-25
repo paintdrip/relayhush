@@ -302,9 +302,17 @@ pub struct OverlayWindow {
 }
 impl OverlayWindow {
     pub fn new(x: i32, y: i32, status: OverlayStatus) -> Result<Self, PlatformError> {
+        Self::new_localized(x, y, status, OverlayLanguage::English)
+    }
+    pub fn new_localized(
+        x: i32,
+        y: i32,
+        status: OverlayStatus,
+        language: OverlayLanguage,
+    ) -> Result<Self, PlatformError> {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        let title = overlay_title(status);
+        let title = status.wide_label(language);
         // SAFETY: class/title are terminated, valid until the call returns; only
         // creates an independent native window owned by the calling thread.
         let hwnd = unsafe {
@@ -354,7 +362,14 @@ impl OverlayWindow {
         Ok(own)
     }
     pub fn set_status(&self, status: OverlayStatus) -> Result<(), PlatformError> {
-        let title = overlay_title(status);
+        self.set_status_localized(status, OverlayLanguage::English)
+    }
+    pub fn set_status_localized(
+        &self,
+        status: OverlayStatus,
+        language: OverlayLanguage,
+    ) -> Result<(), PlatformError> {
+        let title = status.wide_label(language);
         // SAFETY: self owns HWND, text is terminated and borrowed for the call.
         if unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowTextW(self.hwnd, title.as_ptr())
@@ -371,14 +386,4 @@ impl Drop for OverlayWindow {
         // SAFETY: not Send/Sync, owns HWND and drops on its creation thread.
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd) };
     }
-}
-fn overlay_title(status: OverlayStatus) -> Vec<u16> {
-    match status {
-        OverlayStatus::Muted => "Relayhush | Mic muted\0",
-        OverlayStatus::Listening => "Relayhush | Listening\0",
-        OverlayStatus::Talking => "Relayhush | Talking\0",
-        OverlayStatus::Sharing => "Relayhush | Sharing\0",
-    }
-    .encode_utf16()
-    .collect()
 }

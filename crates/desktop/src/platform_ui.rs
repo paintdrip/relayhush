@@ -1,16 +1,25 @@
 //! Local-only preview; never transmits or saves frames.
 use crate::key_settings::SharedPreferences;
+use crate::theme::Palette;
 use eframe::egui;
-use relayhush_desktop::CaptureEpoch;
+use relayhush_desktop::{CaptureEpoch, localized_error, tr, tr_format};
+use relayhush_platform::{CandidateConfiguration, EncoderConfig, HardwareProbe};
 use relayhush_platform::{
     CaptureQuality, CaptureSession, CaptureStatus, CaptureTarget, CaptureTargetInfo, Frame,
-    OverlayStatus, OverlayWindow,
+    OverlayLanguage, OverlayStatus, OverlayWindow,
 };
-use relayhush_platform::{EncoderConfig, HardwareProbe};
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
+fn capture_quality_label(quality: CaptureQuality) -> &'static str {
+    match quality {
+        CaptureQuality::P480_15 => tr("480p / 15 fps", "480p / 15 кадр/с"),
+        CaptureQuality::P720_30 => tr("720p / 30 fps", "720p / 30 кадр/с"),
+        CaptureQuality::P1080_30 => tr("1080p / 30 fps", "1080p / 30 кадр/с"),
+        CaptureQuality::P1080_60 => tr("1080p / 60 fps", "1080p / 60 кадр/с"),
+    }
+}
 enum Command {
     List,
     Start(CaptureTarget, CaptureQuality, u64),
@@ -57,7 +66,7 @@ pub struct PlatformUi {
     texture: Option<egui::TextureHandle>,
     visible: bool,
     hud: Option<OverlayWindow>,
-    hud_status: Option<OverlayStatus>,
+    hud_status: Option<(OverlayStatus, OverlayLanguage)>,
     hud_position: Option<(i32, i32)>,
     hud_failed: bool,
     probe: Arc<Mutex<Option<Result<HardwareProbe, String>>>>,
@@ -262,10 +271,10 @@ impl PlatformUi {
         self.send(Command::Stop);
     }
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        ui.label("Windows capture — preview stays local unless you explicitly share it to the active voice room.");
+        ui.label(tr("Windows capture — preview stays local unless you explicitly share it to the active voice room.", "Захват Windows. Предпросмотр остаётся локальным, пока вы явно не начнёте демонстрацию в активной голосовой комнате."));
         if !cfg!(target_os = "windows") {
             ui.weak(
-                "Native screen acquisition and HUD require Windows; unsupported on this platform.",
+                tr("Native screen acquisition and HUD require Windows; unsupported on this platform.", "Нативный захват экрана и игровой оверлей требуют Windows; эта платформа не поддерживается."),
             );
             return;
         }
@@ -280,19 +289,24 @@ impl PlatformUi {
             Err(_) => return,
         };
         if let Some(err) = error {
-            ui.colored_label(egui::Color32::LIGHT_RED, err);
+            ui.colored_label(Palette::get(ui).danger, localized_error(&err));
         }
         if !self.notice.is_empty() {
-            ui.label(&self.notice);
+            ui.label(localized_error(&self.notice));
         }
         if status == CaptureStatus::Running || self.visible || pending {
-            if ui.button("Stop local capture").clicked() {
+            if ui
+                .button(tr("Stop local capture", "Остановить локальный захват"))
+                .clicked()
+            {
                 self.stop_capture();
                 return;
             }
             if status == CaptureStatus::Running
                 && !self.visible
-                && ui.button("Show local preview").clicked()
+                && ui
+                    .button(tr("Show local preview", "Показать локальный предпросмотр"))
+                    .clicked()
             {
                 self.visible = true;
                 if let Ok(mut s) = self.state.lock() {
@@ -329,7 +343,13 @@ impl PlatformUi {
                 self.visible = false;
             }
         } else {
-            if ui.button("List windows and monitors").clicked() {
+            if ui
+                .button(tr(
+                    "List windows and monitors",
+                    "Показать список окон и мониторов",
+                ))
+                .clicked()
+            {
                 self.target = None;
                 self.send(Command::List);
             }
@@ -338,8 +358,8 @@ impl PlatformUi {
                 .show(ui, |ui| {
                     for target in targets {
                         let prefix = match target.target {
-                            CaptureTarget::Window(_) => "Window",
-                            CaptureTarget::Monitor(_) => "Monitor",
+                            CaptureTarget::Window(_) => tr("Window", "Окно"),
+                            CaptureTarget::Monitor(_) => tr("Monitor", "Монитор"),
                         };
                         if ui
                             .selectable_label(
@@ -352,8 +372,9 @@ impl PlatformUi {
                         }
                     }
                 });
-            egui::ComboBox::from_label("Preview ceiling")
-                .selected_text(format!("{:?}", self.quality))
+            ui.label(tr("Preview ceiling", "Максимальное качество предпросмотра"));
+            egui::ComboBox::from_id_salt("preview-ceiling")
+                .selected_text(capture_quality_label(self.quality))
                 .show_ui(ui, |ui| {
                     for q in [
                         CaptureQuality::P480_15,
@@ -361,12 +382,15 @@ impl PlatformUi {
                         CaptureQuality::P1080_30,
                         CaptureQuality::P1080_60,
                     ] {
-                        ui.selectable_value(&mut self.quality, q, format!("{:?}", q));
+                        ui.selectable_value(&mut self.quality, q, capture_quality_label(q));
                     }
                 });
             if let Some(t) = self.target
                 && ui
-                    .button("Start explicitly selected local preview")
+                    .button(tr(
+                        "Start explicitly selected local preview",
+                        "Запустить локальный предпросмотр выбранного источника",
+                    ))
                     .clicked()
             {
                 let id = self.epoch.next();
@@ -387,7 +411,10 @@ impl PlatformUi {
             }
         }
         ui.separator();
-        ui.label("Media Foundation hardware H.264 probe (no encoding starts)");
+        ui.label(tr(
+            "Media Foundation hardware H.264 probe (no encoding starts)",
+            "Проверка аппаратных кодеков H.264 Media Foundation (кодирование не запускается)",
+        ));
         if let Some(result) = self.probe.lock().ok().and_then(|mut slot| slot.take()) {
             self.probing = false;
             match result {
@@ -398,7 +425,10 @@ impl PlatformUi {
         if ui
             .add_enabled(
                 !self.probing,
-                egui::Button::new("Probe hardware codecs at selected quality"),
+                egui::Button::new(tr(
+                    "Probe hardware codecs at selected quality",
+                    "Проверить аппаратные кодеки для выбранного качества",
+                )),
             )
             .clicked()
         {
@@ -427,9 +457,15 @@ impl PlatformUi {
             ui.spinner();
         }
         if let Some(result) = &self.probe_result {
-            ui.label(format!("{} candidate(s); type negotiation accepted: {}. Active hardware encoding: not proven.",result.candidates.len(),result.has_accepted_candidate()));
+            ui.label(tr_format!("Candidates: {}; type negotiation accepted: {}. Active hardware encoding: not proven.", "Кандидатов: {}; согласование типа успешно: {}. Активное аппаратное кодирование не подтверждено.", result.candidates.len(), if result.has_accepted_candidate() { tr("yes", "да") } else { tr("no", "нет") }));
             for candidate in &result.candidates {
-                ui.label(format!("{}: {:?}", candidate.name, candidate.configuration));
+                let configuration = match &candidate.configuration {
+                    CandidateConfiguration::Accepted => tr("Accepted", "Принято").to_owned(),
+                    CandidateConfiguration::Rejected(reason) => {
+                        tr_format!("Rejected: {}", "Отклонено: {}", reason)
+                    }
+                };
+                ui.label(format!("{}: {}", candidate.name, configuration));
             }
         }
     }
@@ -438,22 +474,34 @@ impl PlatformUi {
     pub fn hud_settings(&mut self, ui: &mut egui::Ui, prefs: &SharedPreferences) {
         let mut p = prefs.lock().unwrap_or_else(|e| e.into_inner());
         ui.separator();
-        ui.label("Game HUD (separate Windows topmost window; no game hooks)");
+        ui.label(tr(
+            "Game HUD (separate Windows topmost window; no game hooks)",
+            "Игровой оверлей (отдельное окно Windows поверх других; без вмешательства в игру)",
+        ));
         if !cfg!(target_os = "windows") {
-            ui.weak("Unsupported on Linux");
+            ui.weak(tr("Unsupported on Linux", "Не поддерживается в Linux"));
             return;
         }
-        ui.checkbox(&mut p.hud_enabled, "Show status HUD during calls");
+        ui.checkbox(
+            &mut p.hud_enabled,
+            tr(
+                "Show status HUD during calls",
+                "Показывать состояние звонка в игровом оверлее",
+            ),
+        );
         ui.checkbox(
             &mut p.hud_hide_during_share,
-            "Hide HUD while sharing a screen",
+            tr(
+                "Hide HUD while sharing a screen",
+                "Скрывать оверлей во время демонстрации экрана",
+            ),
         );
         ui.horizontal(|ui| {
-            ui.label("Screen X / Y");
+            ui.label(tr("Screen X / Y", "Координаты экрана X / Y"));
             ui.add(egui::DragValue::new(&mut p.hud_x).range(-7680..=7680));
             ui.add(egui::DragValue::new(&mut p.hud_y).range(-4320..=4320));
         });
-        ui.small("Windowed/borderless mode only; exclusive fullscreen and anti-cheat compatibility are not guaranteed. No messages or private participant content.");
+        ui.small(tr("Windowed/borderless mode only; exclusive fullscreen and anti-cheat compatibility are not guaranteed. No messages or private participant content.", "Только оконный режим или режим без рамок; совместимость с эксклюзивным полноэкранным режимом и античитами не гарантируется. Сообщения и личные данные участников не показываются."));
     }
     #[cfg(feature = "voice")]
     pub fn update_hud(&mut self, status: Option<OverlayStatus>, prefs: &SharedPreferences) {
@@ -469,6 +517,10 @@ impl PlatformUi {
             return;
         }
         let wanted = wanted.unwrap();
+        let overlay_language = match p.language {
+            relayhush_desktop::Language::English => OverlayLanguage::English,
+            relayhush_desktop::Language::Russian => OverlayLanguage::Russian,
+        };
         let position = (p.hud_x, p.hud_y);
         if self.hud_position != Some(position) {
             self.hud = None;
@@ -480,10 +532,10 @@ impl PlatformUi {
             return;
         }
         if self.hud.is_none() {
-            match OverlayWindow::new(position.0, position.1, wanted) {
+            match OverlayWindow::new_localized(position.0, position.1, wanted, overlay_language) {
                 Ok(window) => {
                     self.hud = Some(window);
-                    self.hud_status = Some(wanted);
+                    self.hud_status = Some((wanted, overlay_language));
                     self.hud_position = Some(position);
                 }
                 Err(_) => {
@@ -491,11 +543,14 @@ impl PlatformUi {
                     self.hud_failed = true;
                 }
             }
-        } else if self.hud_status != Some(wanted)
+        } else if self.hud_status != Some((wanted, overlay_language))
             && let Some(window) = &self.hud
         {
-            if window.set_status(wanted).is_ok() {
-                self.hud_status = Some(wanted);
+            if window
+                .set_status_localized(wanted, overlay_language)
+                .is_ok()
+            {
+                self.hud_status = Some((wanted, overlay_language));
             } else {
                 self.hud = None;
                 self.hud_status = None;

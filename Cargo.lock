@@ -3471,7 +3471,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "relayhush-appaudio"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -3479,11 +3479,11 @@ dependencies = [
 
 [[package]]
 name = "relayhush-core"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 
 [[package]]
 name = "relayhush-desktop"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "eframe",
@@ -3491,6 +3491,7 @@ dependencies = [
  "relayhush-media",
  "relayhush-platform",
  "relayhush-server",
+ "relayhush-updater",
  "serde",
  "serde_json",
  "tokio",
@@ -3500,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-media"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "futures-util",
  "getrandom 0.2.17",
@@ -3514,7 +3515,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-platform"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "windows 0.62.2",
  "windows-capture",
@@ -3523,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-server"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3535,6 +3536,20 @@ dependencies = [
  "sha2",
  "tokio",
  "tower",
+]
+
+[[package]]
+name = "relayhush-updater"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+ "url",
+ "zip",
 ]
 
 [[package]]
@@ -4150,6 +4165,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.7",
  "windows-sys 0.61.2",
