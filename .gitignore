@@ -1,0 +1,6 @@
+/target/
+/.superpowers/
+/.env
+*.sqlite*
+*.log
+/dist/

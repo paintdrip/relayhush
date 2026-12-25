@@ -1,0 +1,600 @@
+//! Native client state and bounded asynchronous HTTP transport.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    sync::mpsc::{self, Receiver, SyncSender},
+    time::Duration,
+};
+use url::{Host, Url};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint(Url);
+impl Endpoint {
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        let url = Url::parse(raw.trim()).map_err(|_| "Invalid server URL")?;
+        let local = match url.host() {
+            Some(Host::Domain(d)) => d == "localhost",
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        if url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || url.path() != "/"
+        {
+            return Err("Use a server origin without credentials, path or query");
+        }
+        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+            return Err("HTTPS is required except for loopback development servers");
+        }
+        Ok(Self(url))
+    }
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.0.as_str().trim_end_matches('/'), path)
+    }
+}
+#[derive(Clone, PartialEq, Eq)]
+pub enum Request {
+    Register(String),
+    Me,
+    Spaces,
+    Create(String),
+    Join(String),
+    Invite(i64),
+    Messages(i64),
+    Send(i64, String),
+    CallJoin(i64),
+    CallHeartbeat(i64, String),
+    CallLeave(i64, String),
+    CallToken(i64, String),
+    Friends,
+    FriendRequest(i64),
+    FriendRespond(i64, bool),
+    FriendRemove(i64),
+    FriendBlock(i64),
+    FriendUnblock(i64),
+    OpenDm(i64),
+    Channels(i64),
+    CreateChannel(i64, String, String),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(u64);
+#[derive(Default)]
+pub struct Controller {
+    generation: u64,
+    pending: Option<Ticket>,
+    selected: Option<i64>,
+}
+impl Controller {
+    pub fn begin(&mut self, _request: Request) -> Option<Ticket> {
+        if self.pending.is_some() {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        let ticket = Ticket(self.generation);
+        self.pending = Some(ticket);
+        Some(ticket)
+    }
+    pub fn select_space(&mut self, id: i64) {
+        if self.selected != Some(id) {
+            self.selected = Some(id);
+            self.cancel();
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn accept(&mut self, ticket: Ticket) -> bool {
+        if self.pending != Some(ticket) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+#[derive(Deserialize)]
+pub struct Account {
+    pub user_id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub token: Option<String>,
+}
+#[derive(Clone, Deserialize)]
+pub struct Space {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub peer_user_id: Option<i64>,
+}
+impl Space {
+    pub fn is_dm(&self) -> bool {
+        self.kind == "dm"
+    }
+    pub fn is_voice(&self) -> bool {
+        self.kind == "voice"
+    }
+    pub fn is_text(&self) -> bool {
+        self.kind == "text"
+    }
+    pub fn can_invite(&self) -> bool {
+        !self.is_dm() && !self.is_text() && !self.is_voice()
+    }
+    pub fn can_message(&self) -> bool {
+        !self.is_voice()
+    }
+    pub fn can_call(&self) -> bool {
+        !self.is_text()
+    }
+}
+#[derive(Clone, Deserialize)]
+pub struct Friend {
+    pub user_id: i64,
+    #[serde(default)]
+    pub name: String,
+}
+#[derive(Clone, Default, Deserialize)]
+pub struct FriendList {
+    pub friends: Vec<Friend>,
+    pub incoming: Vec<Friend>,
+    pub outgoing: Vec<Friend>,
+    #[serde(default)]
+    pub blocked: Vec<Friend>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Message {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: String,
+    pub text: String,
+    pub created_at: i64,
+}
+#[derive(Deserialize)]
+pub struct Invite {
+    pub code: String,
+}
+#[derive(Deserialize)]
+pub struct CallLease {
+    pub lease: String,
+}
+#[derive(Deserialize)]
+pub struct CallToken {
+    pub url: String,
+    pub token: String,
+}
+pub enum Reply {
+    Account(Account),
+    Spaces(Vec<Space>),
+    Space(Space),
+    Invite(Invite),
+    Messages(Vec<Message>),
+    Sent(Message),
+    CallJoined(CallLease),
+    CallHeartbeat,
+    CallLeft,
+    CallToken(CallToken),
+    Friends(FriendList),
+    FriendChanged,
+    Channels(Vec<Space>),
+    Channel(Space),
+    Dm(Space),
+}
+struct Job {
+    ticket: Ticket,
+    request: Request,
+    endpoint: Endpoint,
+    token: Option<String>,
+}
+pub struct Worker {
+    send: SyncSender<Job>,
+    pub results: Receiver<(Ticket, Result<Reply, String>)>,
+}
+impl Worker {
+    pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
+        let (send, recv) = mpsc::sync_channel::<Job>(1);
+        let (out, results) = mpsc::sync_channel(4);
+        std::thread::spawn(move || {
+            let agent = ureq::Agent::new_with_config(
+                ureq::config::Config::builder()
+                    .timeout_global(Some(Duration::from_secs(8)))
+                    .max_redirects(0)
+                    .proxy(None)
+                    .http_status_as_error(false)
+                    .build(),
+            );
+            for job in recv {
+                let answer = execute(&agent, &job);
+                if out.send((job.ticket, answer)).is_err() {
+                    break;
+                }
+                wake();
+            }
+        });
+        Self { send, results }
+    }
+    pub fn try_request(
+        &self,
+        ticket: Ticket,
+        request: Request,
+        endpoint: Endpoint,
+        token: Option<String>,
+    ) -> Result<(), &'static str> {
+        self.send
+            .try_send(Job {
+                ticket,
+                request,
+                endpoint,
+                token,
+            })
+            .map_err(|_| "Request queue is busy; try again")
+    }
+}
+fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
+    let (path, body) = match &job.request {
+        Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
+        Request::Me => ("/api/me".into(), None),
+        Request::Spaces => ("/api/spaces".into(), None),
+        Request::Create(name) => ("/api/spaces".into(), Some(json!({"name":name}))),
+        Request::Join(code) => ("/api/join".into(), Some(json!({"code":code}))),
+        Request::Invite(id) => (format!("/api/spaces/{id}/invite"), Some(json!({}))),
+        Request::Messages(id) => (format!("/api/spaces/{id}/messages"), None),
+        Request::Send(id, text) => (
+            format!("/api/spaces/{id}/messages"),
+            Some(json!({"text":text})),
+        ),
+        Request::Friends => ("/api/friends".into(), None),
+        Request::FriendRequest(user) => {
+            ("/api/friends/request".into(), Some(json!({"user_id":user})))
+        }
+        Request::FriendRespond(user, accept) => (
+            "/api/friends/respond".into(),
+            Some(json!({"user_id":user,"accept":accept})),
+        ),
+        Request::FriendRemove(user) => {
+            ("/api/friends/remove".into(), Some(json!({"user_id":user})))
+        }
+        Request::FriendBlock(user) => ("/api/friends/block".into(), Some(json!({"user_id":user}))),
+        Request::FriendUnblock(user) => {
+            ("/api/friends/unblock".into(), Some(json!({"user_id":user})))
+        }
+        Request::OpenDm(user) => (format!("/api/dms/{user}"), Some(json!({}))),
+        Request::Channels(id) => (format!("/api/spaces/{id}/channels"), None),
+        Request::CreateChannel(id, name, kind) => (
+            format!("/api/spaces/{id}/channels"),
+            Some(json!({"name":name,"kind":kind})),
+        ),
+        Request::CallJoin(id) => (format!("/api/spaces/{id}/call/join"), Some(json!({}))),
+        Request::CallHeartbeat(id, lease) => (
+            format!("/api/spaces/{id}/call/heartbeat"),
+            Some(json!({"lease":lease})),
+        ),
+        Request::CallLeave(id, lease) => (
+            format!("/api/spaces/{id}/call/leave"),
+            Some(json!({"lease":lease})),
+        ),
+        Request::CallToken(id, lease) => (
+            format!("/api/spaces/{id}/call/token"),
+            Some(json!({"lease":lease,"mode":"sfu"})),
+        ),
+    };
+    let addr = job.endpoint.url(&path);
+    // Never put tokens in URLs or follow redirects. No network errors with raw request context are displayed.
+    let mut res = if let Some(body) = body {
+        let mut req = agent.post(&addr);
+        if let Some(token) = &job.token {
+            req = req.header("Authorization", format!("Bearer {token}"));
+        }
+        req.send_json(body)
+    } else {
+        let mut req = agent.get(&addr);
+        if let Some(token) = &job.token {
+            req = req.header("Authorization", format!("Bearer {token}"));
+        }
+        req.call()
+    }
+    .map_err(|_| "Connection failed (check URL, server and TLS)".to_string())?;
+    let status = res.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("Server rejected request (HTTP {status})"));
+    }
+    if matches!(
+        job.request,
+        Request::FriendRequest(_)
+            | Request::FriendRespond(..)
+            | Request::FriendRemove(_)
+            | Request::FriendBlock(_)
+            | Request::FriendUnblock(_)
+    ) {
+        return Ok(Reply::FriendChanged);
+    }
+    if matches!(job.request, Request::CallHeartbeat(..)) {
+        return Ok(Reply::CallHeartbeat);
+    }
+    if matches!(job.request, Request::CallLeave(..)) {
+        return Ok(Reply::CallLeft);
+    }
+    let raw = res
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_string()
+        .map_err(|_| "Invalid or oversized response".to_string())?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| "Invalid JSON response".to_string())?;
+    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
+        serde_json::from_value(v)
+            .map_err(|_| "Unexpected response; check server version".to_string())
+    }
+    match job.request {
+        Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
+        Request::Spaces => parse(v).map(Reply::Spaces),
+        Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),
+        Request::Invite(_) => parse(v).map(Reply::Invite),
+        Request::Messages(_) => parse(v).map(Reply::Messages),
+        Request::Send(_, _) => parse(v).map(Reply::Sent),
+        Request::Friends => parse(v).map(Reply::Friends),
+        Request::OpenDm(_) => parse(v).map(Reply::Dm),
+        Request::Channels(_) => parse(v).map(Reply::Channels),
+        Request::CreateChannel(..) => parse(v).map(Reply::Channel),
+        Request::CallToken(..) => parse(v).map(Reply::CallToken),
+        Request::CallJoin(_) => parse(v).map(Reply::CallJoined),
+        Request::CallLeave(..)
+        | Request::CallHeartbeat(..)
+        | Request::FriendRequest(_)
+        | Request::FriendRespond(..)
+        | Request::FriendRemove(_)
+        | Request::FriendBlock(_)
+        | Request::FriendUnblock(_) => unreachable!(),
+    }
+}
+
+/// Generation of explicitly authorized capture. Cancellation is independent of the worker queue.
+#[derive(Default)]
+pub struct CaptureEpoch(std::sync::atomic::AtomicU64);
+impl CaptureEpoch {
+    pub fn next(&self) -> u64 {
+        self.0
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            .wrapping_add(1)
+    }
+    pub fn cancel(&self) {
+        self.next();
+    }
+    pub fn current(&self, id: u64) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) == id
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum HotkeyAction {
+    Talk,
+    Mute,
+    Deafen,
+    StopShare,
+}
+impl HotkeyAction {
+    pub const ALL: [Self; 4] = [Self::Talk, Self::Mute, Self::Deafen, Self::StopShare];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Talk => "Hold to talk",
+            Self::Mute => "Mute toggle",
+            Self::Deafen => "Deafen toggle",
+            Self::StopShare => "Stop screen/app share",
+        }
+    }
+    const fn idx(self) -> usize {
+        self as usize
+    }
+}
+pub const HOTKEY_CHOICES: &[(u16, &str)] = &[
+    (0x70, "F1"),
+    (0x71, "F2"),
+    (0x72, "F3"),
+    (0x73, "F4"),
+    (0x74, "F5"),
+    (0x75, "F6"),
+    (0x76, "F7"),
+    (0x77, "F8"),
+    (0x78, "F9"),
+    (0x79, "F10"),
+    (0x7a, "F11"),
+    (0x7b, "F12"),
+    (0x13, "Pause"),
+    (0x91, "Scroll Lock"),
+    (0x2d, "Insert"),
+    (0x24, "Home"),
+    (0x23, "End"),
+    (0x21, "Page Up"),
+    (0x22, "Page Down"),
+    (0x05, "Mouse X1"),
+    (0x06, "Mouse X2"),
+];
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HotkeyBindings {
+    keys: [u16; 4],
+}
+impl Default for HotkeyBindings {
+    fn default() -> Self {
+        Self {
+            keys: [0x77, 0x78, 0x79, 0x7a],
+        }
+    }
+}
+impl HotkeyBindings {
+    pub fn key(self, action: HotkeyAction) -> u16 {
+        self.keys[action.idx()]
+    }
+    pub fn set(&mut self, action: HotkeyAction, key: u16) -> bool {
+        if !HOTKEY_CHOICES.iter().any(|(k, _)| *k == key)
+            || self
+                .keys
+                .iter()
+                .enumerate()
+                .any(|(i, k)| i != action.idx() && *k == key)
+        {
+            return false;
+        }
+        self.keys[action.idx()] = key;
+        true
+    }
+    pub fn valid(self) -> bool {
+        self.keys.iter().enumerate().all(|(i, k)| {
+            HOTKEY_CHOICES.iter().any(|(allowed, _)| allowed == k) && !self.keys[..i].contains(k)
+        })
+    }
+    pub fn name(self, action: HotkeyAction) -> &'static str {
+        HOTKEY_CHOICES
+            .iter()
+            .find(|(k, _)| *k == self.key(action))
+            .map_or("Unknown", |(_, name)| name)
+    }
+}
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct KeySample {
+    pub pressed: bool,
+    pub released: bool,
+    pub held: bool,
+}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeyEdge {
+    armed: bool,
+    held: bool,
+}
+impl KeyEdge {
+    pub fn update(&mut self, down: bool, available: bool) -> KeySample {
+        let was = self.held;
+        if !available {
+            self.armed = false;
+            self.held = false;
+        } else if !down {
+            self.armed = true;
+            self.held = false;
+        } else if self.armed {
+            self.held = true;
+        }
+        KeySample {
+            pressed: self.held && !was,
+            released: was && !self.held,
+            held: self.held,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub hotkeys: HotkeyBindings,
+    pub push_to_talk: bool,
+    pub dark_theme: bool,
+    pub hud_enabled: bool,
+    pub hud_hide_during_share: bool,
+    pub hud_x: i32,
+    pub hud_y: i32,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            hotkeys: HotkeyBindings::default(),
+            push_to_talk: false,
+            dark_theme: true,
+            hud_enabled: false,
+            hud_hide_during_share: true,
+            hud_x: 36,
+            hud_y: 36,
+        }
+    }
+}
+impl Preferences {
+    pub fn checked(mut self) -> Self {
+        self.hud_x = self.hud_x.clamp(-7680, 7680);
+        self.hud_y = self.hud_y.clamp(-4320, 4320);
+        if !self.hotkeys.valid() {
+            self.hotkeys = HotkeyBindings::default();
+        }
+        self
+    }
+}
+
+#[derive(Default)]
+pub struct HotkeyPoller {
+    previous: Option<HotkeyBindings>,
+    edges: [KeyEdge; 4],
+}
+impl HotkeyPoller {
+    pub fn sample(
+        &mut self,
+        bindings: HotkeyBindings,
+        available: bool,
+        mut get: impl FnMut(u16) -> Option<bool>,
+    ) -> [KeySample; 4] {
+        let changed = self.previous.is_some_and(|previous| previous != bindings);
+        self.previous = Some(bindings);
+        std::array::from_fn(|i| {
+            let key = bindings.key(HotkeyAction::ALL[i]);
+            let down = if available && !changed {
+                get(key)
+            } else {
+                None
+            };
+            self.edges[i].update(down.unwrap_or(false), down.is_some())
+        })
+    }
+}
+
+/// Fit only the already-authorized BGRA frame into a bounded encoder canvas.
+/// Preserve aspect ratio; do not upscale source pixels. Unused canvas pixels are black.
+pub fn letterbox_bgra(
+    frame: &relayhush_platform::Frame,
+    width: u32,
+    height: u32,
+) -> Result<relayhush_platform::Frame, relayhush_platform::PlatformError> {
+    use relayhush_platform::{Frame, PlatformError};
+    if !(2..=1920).contains(&width)
+        || !(2..=1080).contains(&height)
+        || !width.is_multiple_of(2)
+        || !height.is_multiple_of(2)
+        || frame.width == 0
+        || frame.height == 0
+        || frame.width > 1920
+        || frame.height > 1080
+        || frame.bgra.len() != frame.width as usize * frame.height as usize * 4
+    {
+        return Err(PlatformError::InvalidFrame);
+    }
+    let (w, h) = if frame.width <= width && frame.height <= height {
+        (frame.width, frame.height)
+    } else if u64::from(frame.width) * u64::from(height)
+        > u64::from(frame.height) * u64::from(width)
+    {
+        (width, (frame.height * width / frame.width).max(1))
+    } else {
+        ((frame.width * height / frame.height).max(1), height)
+    };
+    let x = (width - w) / 2;
+    let y = (height - h) / 2;
+    let mut output = vec![0; width as usize * height as usize * 4];
+    for px in output.as_chunks_mut::<4>().0 {
+        px[3] = 255;
+    }
+    for dy in 0..h as usize {
+        let sy = dy * frame.height as usize / h as usize;
+        for dx in 0..w as usize {
+            let sx = dx * frame.width as usize / w as usize;
+            let input = (sy * frame.width as usize + sx) * 4;
+            let dest = ((dy + y as usize) * width as usize + dx + x as usize) * 4;
+            output[dest..dest + 4].copy_from_slice(&frame.bgra[input..input + 4]);
+            output[dest + 3] = 255;
+        }
+    }
+    Frame::new(width, height, output)
+}
+
+pub const fn ptt_transition_requires_mute(previous: bool, current: bool) -> bool {
+    previous != current
+}

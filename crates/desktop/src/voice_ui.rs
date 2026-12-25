@@ -1,0 +1,1009 @@
+//! Explicit native SFU voice control. The worker owns the RTC session; mute invalidates queued activation.
+use crate::appaudio_ui::AppAudioUi;
+use crate::key_settings::SharedPreferences;
+use crate::platform_ui::{PlatformUi, ScreenFeed};
+use crate::safety_control::{ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, VIEW};
+use eframe::egui;
+use relayhush_appaudio::{AppAudioSession, AppAudioStatus};
+use relayhush_desktop::{CaptureEpoch, HotkeyPoller};
+use relayhush_media::{
+    AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MediaHealth,
+    MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen, ScreenPermit, ScreenPlan,
+    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VoiceSession,
+};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc;
+
+enum Command {
+    Connect(String, String, u64),
+    Unmute(UnmutePermit),
+    Mute,
+    Deafen(bool),
+    Input(String),
+    Output(String),
+    Share(ScreenFeed, ScreenProfile, bool, ScreenPermit),
+    AppAudio(AppAudioSession, AppAudioPermit),
+    StopAppAudio,
+    AppListen(String, bool),
+    AudioProcessing(bool, bool, bool),
+    StopShare,
+    Watch(String, ScreenPermit, u64),
+    StopWatch,
+    Participant(String, bool),
+    Stop,
+}
+#[derive(Default, Clone)]
+struct State {
+    connected: bool,
+    muted: bool,
+    deafened: bool,
+    pending: bool,
+    error: Option<String>,
+    inputs: Vec<AudioDevice>,
+    outputs: Vec<AudioDevice>,
+    guard: Option<MuteHandle>,
+    session_epoch: Option<u64>,
+    sharing: bool,
+    screens: Vec<RemoteScreen>,
+    watching: bool,
+    participants: Vec<String>,
+    muted_users: Vec<String>,
+    noise: String,
+    hardware_video: bool,
+    plan: Option<ScreenPlan>,
+    health: MediaHealth,
+    app_tracks: Vec<RemoteAppAudio>,
+    app_listening: Option<String>,
+    app_sharing: bool,
+    app_source: Option<relayhush_appaudio::PcmSource>,
+    screen_feed: Option<ScreenFeed>,
+    processing: Option<AudioProcessingCapabilities>,
+}
+struct ActiveShare {
+    feed: ScreenFeed,
+    permit: ScreenPermit,
+    controller: ScreenQualityController,
+    started: bool,
+    require_hardware: bool,
+    last_frame: Instant,
+}
+impl ActiveShare {
+    fn plan(&self) -> ScreenPlan {
+        self.controller.current()
+    }
+}
+pub struct VoiceUi {
+    tx: mpsc::Sender<Command>,
+    state: Arc<Mutex<State>>,
+    epoch: Arc<CaptureEpoch>,
+    prefs: SharedPreferences,
+    running: Arc<std::sync::atomic::AtomicBool>,
+    feed: Option<ScreenFeed>,
+    remote: Arc<Mutex<Option<(u64, DecodedScreenFrame)>>>,
+    watch_epoch: Arc<CaptureEpoch>,
+    watch_active: Option<u64>,
+    safety: SafetyControl,
+    authorized: Arc<Mutex<Instant>>,
+    remote_texture: Option<egui::TextureHandle>,
+    profile: ScreenProfile,
+    hardware_only: bool,
+    appaudio: AppAudioUi,
+    hardware_aec: bool,
+    hardware_ns: bool,
+    hardware_agc: bool,
+}
+impl VoiceUi {
+    pub fn new(ctx: egui::Context, prefs: SharedPreferences) -> Self {
+        let (tx, mut rx) = mpsc::channel(8);
+        let state = Arc::new(Mutex::new(State {
+            muted: true,
+            ..Default::default()
+        }));
+        let shared = state.clone();
+        let epoch = Arc::new(CaptureEpoch::default());
+        let epochs = epoch.clone();
+        let remote = Arc::new(Mutex::new(None));
+        let remote_worker = remote.clone();
+        let watch_epoch = Arc::new(CaptureEpoch::default());
+        let watch_worker = watch_epoch.clone();
+        let authorized = Arc::new(Mutex::new(Instant::now()));
+        let auth_worker = authorized.clone();
+        let safety = SafetyControl::new();
+        let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let key_running = running.clone();
+        let key_state = Arc::downgrade(&state);
+        let key_tx = tx.clone();
+        let key_safety = safety.clone();
+        let key_prefs = prefs.clone();
+        let key_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut poll = HotkeyPoller::default();
+            let mut last_session = None;
+            let mut previous_ptt = false;
+            while key_running.load(std::sync::atomic::Ordering::Acquire)
+                && let Some(state) = key_state.upgrade()
+            {
+                let (connected, deafened, muted, session_epoch, guard, app_source, screen_feed) = {
+                    let s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    (
+                        s.connected,
+                        s.deafened,
+                        s.muted,
+                        s.session_epoch,
+                        s.guard.clone(),
+                        s.app_source.clone(),
+                        s.screen_feed.clone(),
+                    )
+                };
+                let p = *key_prefs.lock().unwrap_or_else(|e| e.into_inner());
+                let active = connected && guard.is_some();
+                if last_session != session_epoch || p.push_to_talk != previous_ptt {
+                    if (relayhush_desktop::ptt_transition_requires_mute(
+                        previous_ptt,
+                        p.push_to_talk,
+                    ) || (last_session != session_epoch && p.push_to_talk))
+                        && let Some(g) = guard.clone()
+                    {
+                        key_safety.request(g, AUDIO);
+                        let _ = key_tx.try_send(Command::Mute);
+                    }
+                    poll = Default::default();
+                    last_session = session_epoch;
+                    previous_ptt = p.push_to_talk;
+                }
+                let events = poll.sample(p.hotkeys, active, |key| {
+                    relayhush_platform::key_down(key).ok()
+                });
+                if let Some(g) = guard.clone() {
+                    let talk = events[0];
+                    if p.push_to_talk
+                        && !deafened
+                        && talk.pressed
+                        && let Ok(permit) = g.request_unmute()
+                        && key_tx.try_send(Command::Unmute(permit)).is_err()
+                    {
+                        key_safety.request(g.clone(), AUDIO);
+                    }
+                    if p.push_to_talk && talk.released {
+                        key_safety.request(g.clone(), AUDIO);
+                        let _ = key_tx.try_send(Command::Mute);
+                    }
+                    if events[1].pressed {
+                        if muted && !p.push_to_talk && !deafened {
+                            if let Ok(permit) = g.request_unmute()
+                                && key_tx.try_send(Command::Unmute(permit)).is_err()
+                            {
+                                key_safety.request(g.clone(), AUDIO);
+                            }
+                        } else {
+                            key_safety.request(g.clone(), AUDIO);
+                            let _ = key_tx.try_send(Command::Mute);
+                        }
+                    }
+                    if events[2].pressed {
+                        if !deafened {
+                            key_safety.request(g.clone(), AUDIO);
+                        }
+                        if key_tx.try_send(Command::Deafen(!deafened)).is_err() {
+                            key_safety.request(g.clone(), ALL);
+                        }
+                    }
+                    if events[3].pressed {
+                        if let Some(feed) = &screen_feed {
+                            feed.stop();
+                        }
+                        if let Some(source) = &app_source {
+                            source.stop();
+                        }
+                        key_safety.request(g.clone(), SCREEN | APP_AUDIO);
+                        let _ = key_tx.try_send(Command::StopShare);
+                        let _ = key_tx.try_send(Command::StopAppAudio);
+                    }
+                    if events.iter().any(|e| e.pressed || e.released) {
+                        key_ctx.request_repaint();
+                    }
+                }
+                drop(state);
+                std::thread::sleep(Duration::from_millis(if active { 20 } else { 250 }));
+            }
+        });
+        let watchdog_safety = safety.clone();
+        let watchdog_epoch = epoch.clone();
+        let watchdog_auth = authorized.clone();
+        let watchdog_state = Arc::downgrade(&state);
+        let watchdog_ctx = ctx.clone();
+        // Independent of the async media command loop: a stalled SDK operation must not preserve authorization.
+        std::thread::spawn(move || {
+            while let Some(state) = watchdog_state.upgrade() {
+                let expired = watchdog_auth
+                    .lock()
+                    .is_ok_and(|at| at.elapsed() > Duration::from_secs(40));
+                if expired {
+                    let item = state.lock().ok().and_then(|mut q| {
+                        let id = q.session_epoch?;
+                        if !watchdog_epoch.current(id) {
+                            return None;
+                        }
+                        let guard = q.guard.take()?;
+                        if let Some(feed) = q.screen_feed.take() {
+                            feed.stop();
+                        }
+                        if let Some(source) = q.app_source.take() {
+                            source.stop();
+                        }
+                        q.session_epoch = None;
+                        q.connected = false;
+                        q.muted = true;
+                        q.pending = false;
+                        q.watching = false;
+                        q.sharing = false;
+                        q.error = Some("Voice stopped: authorization timeout".into());
+                        Some(guard)
+                    });
+                    if let Some(g) = item {
+                        watchdog_epoch.cancel();
+                        watchdog_safety.request(g, ALL);
+                        watchdog_ctx.request_repaint();
+                    }
+                }
+                drop(state);
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                let mut session: Option<(VoiceSession, u64)> = None;
+                let mut share:Option<ActiveShare>=None;
+                let mut app_audio:Option<(AppAudioSession,AppAudioPermit,bool)>=None;
+                let mut last_health=Instant::now();
+                let mut receiver: Option<(ScreenReceiver, u64, Instant)> = None;
+                loop {
+                    if session.as_ref().is_some_and(|(_, id)| {
+                        !epochs.current(*id)
+                            || auth_worker
+                                .lock()
+                                .is_ok_and(|at| at.elapsed() > Duration::from_secs(40))
+                    }) && let Some((s, _)) = session.take()
+                    {
+                        if let Some(active)=share.take(){active.feed.stop();}
+                        app_audio.take();
+                        receiver.take();
+                        let _ = s.disconnect().await;
+                        if let Ok(mut q) = shared.lock() {
+                            q.connected = false;
+                            q.muted = true;
+                            q.pending = false;
+                            q.watching = false;
+                            q.sharing = false;
+                            q.guard = None;
+                            q.session_epoch = None;
+                            q.error = Some("Voice stopped: authorization expired or ended".into());
+                        }
+                        ctx.request_repaint();
+                    }
+                    let cmd = if session.is_some() {
+                        match tokio::time::timeout(
+                            Duration::from_millis(if app_audio.is_some(){8}else if share.is_some() || receiver.is_some() {
+                                20
+                            } else {
+                                250
+                            }),
+                            rx.recv(),
+                        )
+                        .await
+                        {
+                            Ok(c) => c,
+                            Err(_) => {
+                                if let Some((s, _)) = &mut session {
+                                    let mut share_error=None;
+                                    let mut ended=false;
+                                    if last_health.elapsed()>=Duration::from_secs(2){last_health=Instant::now();let health=s.media_health().await;{let mut q=shared.lock().unwrap_or_else(|e|e.into_inner());q.health=health.clone();}if let Some(active)=&mut share && active.started {
+                                        let severe=health.audio.loss_fraction.is_some_and(|v|v>=0.12)||health.audio.rtt_ms.is_some_and(|v|v>=500.0);
+                                        if (severe&&active.plan().level()==QualityLevel::P480_15)||(active.require_hardware&&health.screen.encoder_hardware==Some(false)){ended=true;share_error=Some("Video paused to protect voice / hardware-only constraint".into());}
+                                        else if let Some(next)=active.controller.observe(&health){if active.feed.active(){match s.mute_handle().request_screen_share(){Ok(permit)=>{active.permit=permit;match s.start_screen_share_with_plan(next,permit).await{Ok(_) if active.feed.active()=>{active.controller.commit_transition(next);active.last_frame=Instant::now();},_=>{ended=true;share_error=Some("Could not apply same-source quality transition".into());}}},Err(_)=>ended=true}}else{ended=true;}}
+                                    }ctx.request_repaint();}
+                                    if let Some(active)=&mut share {
+                                        if !active.feed.active()||!s.is_connected(){ended=true;}
+                                        else if !ended && let Some(f)=active.feed.take(){
+                                            let mut plan=active.plan();if !active.started {
+                                                match s.start_screen_share_with_plan(plan,active.permit).await {
+                                                    Ok(_) => active.started=true,
+                                                    Err(_) if !active.require_hardware&&plan.hardware_preferred()&&active.feed.active()=>{
+                                                        active.controller=ScreenQualityController::new(plan.profile(),false);plan=active.plan();
+                                                        match s.mute_handle().request_screen_share(){Ok(p)=>{active.permit=p;match s.start_screen_share_with_plan(plan,p).await {Ok(_)=>active.started=true,Err(e)=>{ended=true;share_error=Some(e.to_string());}}},Err(e)=>{ended=true;share_error=Some(e.to_string());}}
+                                                    },Err(e)=>{ended=true;share_error=Some(e.to_string());}
+                                                }
+                                            }
+                                            if !ended&&active.feed.active()&&active.started {
+                                                let geometry=active.plan().geometry();let interval=Duration::from_secs_f64(1.0/f64::from(geometry.fps()));
+                                                if active.last_frame.elapsed()>=interval {
+                                                    let fitted=if f.width==geometry.width()&&f.height==geometry.height(){Ok(f)}else{relayhush_desktop::letterbox_bgra(&f,geometry.width(),geometry.height())};
+                                                    match fitted{Ok(f)=>{if let Err(e)=s.push_screen_bgra(active.permit,&f.bgra,f.width*4){share_error=Some(e.to_string());ended=true;}active.last_frame=Instant::now();},Err(_)=>{ended=true;share_error=Some("Unsupported capture geometry".into());}}
+                                                }
+                                            }else{ended=true;}
+                                        }
+                                    }
+                                    if ended {if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.mute_handle().stop_app_audio_now();let _=s.stop_app_audio().await;let _=s.mute_handle().stop_screen_now();let _=s.stop_screen_share().await;}
+                                    let mut stop_app=false;
+                                    if let Some((session,permit,started))=&mut app_audio {
+                                        let source=session.source();let status=source.status();
+                                        if ended||!share.as_ref().is_some_and(|v|v.started&&v.feed.active())||!matches!(status,AppAudioStatus::Starting|AppAudioStatus::Running){stop_app=true;}
+                                        else if status==AppAudioStatus::Running {
+                                            if !*started{match s.start_app_audio_with_permit(*permit).await{Ok(_)=>*started=true,Err(e)=>{share_error=Some(e.to_string());stop_app=true;}}}
+                                            if *started&&!stop_app {for _ in 0..2 {if source.status()!=AppAudioStatus::Running{stop_app=true;break;}
+                                                if let Some(frame)=source.next(){if source.status()!=AppAudioStatus::Running||s.push_app_audio_pcm(*permit,frame.samples()).await.is_err(){stop_app=true;break;}}else{break;}}}
+                                        }
+                                    }
+                                    if stop_app{app_audio.take();let _=s.mute_handle().stop_app_audio_now();let _=s.stop_app_audio().await;}
+                                    let mut clear_receiver = false;
+                                    if let Some((r, generation, last)) = &mut receiver {
+                                        if !watch_worker.current(*generation)
+                                            || last.elapsed() > Duration::from_secs(5)
+                                            || !s.is_connected()
+                                        {
+                                            clear_receiver = true;
+                                        } else {
+                                            match tokio::time::timeout(
+                                                Duration::from_millis(4),
+                                                r.next_frame(),
+                                            )
+                                            .await
+                                            {
+                                                Ok(Ok(Some(frame)))
+                                                    if watch_worker.current(*generation) =>
+                                                {
+                                                    *last = Instant::now();
+                                                    if let Ok(mut slot) = remote_worker.lock() {
+                                                        *slot = Some((*generation, frame));
+                                                    }
+                                                    ctx.request_repaint();
+                                                }
+                                                Ok(_) => clear_receiver = true,
+                                                Err(_) => {}
+                                            }
+                                        }
+                                    }
+                                    if clear_receiver {
+                                        receiver.take();
+                                        if let Ok(mut slot) = remote_worker.lock() {
+                                            *slot = None;
+                                        }
+                                        ctx.request_repaint();
+                                    }
+                                    let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                    let before =
+                                        (q.connected, q.muted, q.deafened, q.sharing, q.watching);
+                                    q.connected = s.is_connected();
+                                    q.muted = s.is_muted();
+                                    q.deafened = s.is_deafened();
+                                    q.sharing =
+                                        share.as_ref().is_some_and(|active|active.started);
+                                    q.watching = receiver.is_some();q.plan=share.as_ref().map(ActiveShare::plan);q.app_sharing=app_audio.as_ref().is_some_and(|(_,_,started)|*started);q.app_source=app_audio.as_ref().map(|(process,_,_)|process.source());if let Some(active)=&share{q.screen_feed=Some(active.feed.clone());}else if q.screen_feed.as_ref().is_some_and(|feed|!feed.active()){q.screen_feed=None;}q.app_tracks=s.available_app_audio();
+                                    let screens = s.available_screens();
+                                    let changed = q.screens != screens;
+                                    q.screens = screens;
+                                    let participants = s.participants();
+                                    let changed = changed || q.participants != participants;
+                                    q.participants = participants;
+                                    q.noise = s.active_noise_processing();
+                                    if let Some(e) = share_error {
+                                        q.error = Some(e);
+                                    }
+                                    if changed
+                                        || before
+                                            != (
+                                                q.connected,
+                                                q.muted,
+                                                q.deafened,
+                                                q.sharing,
+                                                q.watching,
+                                            )
+                                    {
+                                        ctx.request_repaint();
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    } else {
+                        rx.recv().await
+                    };
+                    let Some(cmd) = cmd else {
+                        break;
+                    };
+                    let mut error = None;
+                    match cmd {
+                        Command::Connect(url, token, id) => {
+                            if !epochs.current(id) {
+                                continue;
+                            }
+                            if let Some((s, _)) = session.take() {
+                                let _ = s.disconnect().await;
+                            }
+                            match VoiceSession::connect(&url, &token).await {
+                                Ok(s) if epochs.current(id) => {
+                                    let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                    q.guard = Some(s.mute_handle());
+                                    q.session_epoch = Some(id);
+                                    q.inputs = s.recording_devices();
+                                    q.outputs = s.playout_devices();q.hardware_video=s.hardware_video_available();q.processing=Some(s.audio_processing_capabilities());
+                                    drop(q);
+                                    session = Some((s, id));
+                                }
+                                Ok(s) => {
+                                    let _ = s.disconnect().await;
+                                }
+                                Err(e) => error = Some(e.to_string()),
+                            }
+                        }
+                        Command::Stop => {
+                            if let Some(active)=share.take(){active.feed.stop();}
+                            app_audio.take();
+                            receiver.take();
+                            if let Ok(mut slot) = remote_worker.lock() {
+                                *slot = None;
+                            }
+                            if let Some((s, _)) = session.take() {
+                                let _ = s.disconnect().await;
+                            }
+                        }
+                        other => {
+                            if let Some((s, id)) = &mut session
+                                && epochs.current(*id)
+                            {
+                                let r = match other {
+                                    Command::Unmute(p) => s.unmute_with_permit(p).await,
+                                    Command::Mute => s.set_muted(true).await,
+                                    Command::Deafen(on) => s.set_deafened(on).await,
+                                    Command::Input(id) => s.select_recording_device(&id).await,
+                                    Command::Output(id) => s.select_playout_device(&id),
+                                    Command::Share(feed,profile,require_hardware,permit)=>{if let Some(old)=share.take(){old.feed.stop();}let hw=s.hardware_video_available();if require_hardware{feed.stop();Err(relayhush_media::MediaError::ScreenUnavailable)}else{share=Some(ActiveShare{feed,permit,controller:ScreenQualityController::new(profile,hw),started:false,require_hardware,last_frame:Instant::now()});Ok(())}},
+                                    Command::StopShare=>{if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.stop_app_audio().await;s.stop_screen_share().await},
+                                    Command::AppAudio(process,permit)=>{if !share.as_ref().is_some_and(|a|a.started&&a.feed.active()){drop(process);Err(relayhush_media::MediaError::AppAudioUnavailable)}else{app_audio=Some((process,permit,false));Ok(())}},
+                                    Command::StopAppAudio=>{app_audio.take();s.stop_app_audio().await},
+                                    Command::AppListen(track,enabled)=>{let r=s.set_app_audio_listening(&track,enabled);if r.is_ok()&&let Ok(mut q)=shared.lock(){q.app_listening=enabled.then_some(track);}r},
+                                    Command::AudioProcessing(aec,ns,agc)=>s.request_hardware_audio_processing(aec,ns,agc),
+                                    Command::Watch(id, permit, generation) => {
+                                        receiver.take();
+                                        if let Ok(mut slot) = remote_worker.lock() {
+                                            *slot = None;
+                                        }
+                                        if !watch_worker.current(generation) {
+                                            continue;
+                                        }
+                                        match s.open_screen_receiver_with_permit(&id, permit).await
+                                        {
+                                            Ok(r) => {
+                                                if watch_worker.current(generation) {
+                                                    receiver =
+                                                        Some((r, generation, Instant::now()));
+                                                }
+                                                Ok(())
+                                            }
+                                            Err(e) => Err(e),
+                                        }
+                                    }
+                                    Command::Participant(id, muted) => {
+                                        let r = s.set_participant_muted(&id, muted);
+                                        if r.is_ok()
+                                            && let Ok(mut q) = shared.lock()
+                                        {
+                                            q.muted_users.retain(|x| x != &id);
+                                            if muted {
+                                                q.muted_users.push(id);
+                                            }
+                                        }
+                                        r
+                                    }
+                                    Command::StopWatch => {
+                                        receiver.take();
+                                        if let Ok(mut slot) = remote_worker.lock() {
+                                            *slot = None;
+                                        }
+                                        Ok(())
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                if let Err(e) = r {
+                                    error = Some(e.to_string());
+                                }
+                            }
+                        }
+                    }
+                    let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    q.pending = false;
+                    q.error = error;
+                    q.sharing = share.as_ref().is_some_and(|active|active.started);q.plan=share.as_ref().map(ActiveShare::plan);q.app_sharing=app_audio.as_ref().is_some_and(|(_,_,started)|*started);q.app_source=app_audio.as_ref().map(|(process,_,_)|process.source());if let Some(active)=&share{q.screen_feed=Some(active.feed.clone());}else if q.screen_feed.as_ref().is_some_and(|feed|!feed.active()){q.screen_feed=None;}
+                    q.watching = receiver.is_some();
+                    if let Some((s, id)) = &session {
+                        q.connected = epochs.current(*id) && s.is_connected();
+                        q.muted = s.is_muted();
+                        q.deafened = s.is_deafened();
+                    } else {
+                        q.connected = false;
+                        q.muted = true;
+                        q.deafened = false;
+                        q.guard = None;
+                        q.session_epoch = None;
+                        q.inputs.clear();
+                        q.outputs.clear();
+                        q.screens.clear();
+                        q.participants.clear();
+                        q.muted_users.clear();
+                        q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
+                    }
+                    drop(q);
+                    ctx.request_repaint();
+                }
+                if let Some((s, _)) = session.take() {
+                    let _ = s.disconnect().await;
+                }
+            });
+        });
+        Self {
+            tx,
+            state,
+            epoch,
+            prefs,
+            running,
+            feed: None,
+            remote,
+            watch_epoch,
+            watch_active: None,
+            safety,
+            authorized,
+            remote_texture: None,
+            profile: ScreenProfile::Auto,
+            hardware_only: false,
+            appaudio: AppAudioUi::default(),
+            hardware_aec: false,
+            hardware_ns: false,
+            hardware_agc: false,
+        }
+    }
+    fn send(&self, c: Command) -> bool {
+        self.tx.try_send(c).is_ok()
+    }
+    pub fn refresh_auth(&self) {
+        if let Ok(mut at) = self.authorized.lock() {
+            *at = Instant::now();
+        }
+    }
+    pub fn connect(&mut self, url: String, token: String) {
+        self.refresh_auth();
+        self.stop();
+        let id = self.epoch.next();
+        if let Ok(mut q) = self.state.lock() {
+            q.pending = true;
+            q.error = None;
+        }
+        if !self.send(Command::Connect(url, token, id)) {
+            self.stop();
+            if let Ok(mut q) = self.state.lock() {
+                q.error = Some("Voice worker busy".into());
+            }
+        }
+    }
+    pub fn stop(&mut self) {
+        self.stop_screen();
+        self.stop_view();
+        self.epoch.cancel();
+        if let Ok(mut s) = self.state.lock() {
+            if let Some(g) = s.guard.take() {
+                self.safety.request(g, ALL);
+            }
+            s.session_epoch = None;
+            s.connected = false;
+            s.error = None;
+            s.muted = true;
+            s.pending = false;
+            s.deafened = false;
+            s.inputs.clear();
+            s.outputs.clear();
+        }
+        self.send(Command::Stop);
+    }
+    fn mute(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            if let Some(g) = s.guard.clone() {
+                self.safety.request(g, AUDIO);
+            }
+            s.muted = true;
+        }
+        self.send(Command::Mute);
+    }
+    fn unmute(&mut self) {
+        let permit = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|s| s.guard.as_ref().and_then(|g| g.request_unmute().ok()));
+        if let Some(p) = permit
+            && !self.send(Command::Unmute(p))
+        {
+            self.mute();
+        }
+    }
+    pub fn is_sharing_requested(&self) -> bool {
+        self.feed.as_ref().is_some_and(ScreenFeed::active)
+    }
+    pub fn hud_status(&self) -> Option<relayhush_platform::OverlayStatus> {
+        let s = self.state.lock().ok()?;
+        if !s.connected {
+            return None;
+        }
+        Some(if s.sharing {
+            relayhush_platform::OverlayStatus::Sharing
+        } else if s.muted {
+            relayhush_platform::OverlayStatus::Muted
+        } else if s.health.audio.audio_level.is_some_and(|level| level > 0.02) {
+            relayhush_platform::OverlayStatus::Talking
+        } else {
+            relayhush_platform::OverlayStatus::Listening
+        })
+    }
+    pub fn state(&self) -> (bool, bool, Option<String>) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.connected, s.pending, s.error.clone())
+    }
+    pub fn bar(&mut self, ui: &mut egui::Ui) {
+        if self.feed.as_ref().is_some_and(|f| !f.active()) {
+            self.stop_screen();
+        }
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if s.pending {
+            ui.spinner();
+            ui.weak("Connecting native voice…");
+        }
+        if s.connected {
+            ui.colored_label(egui::Color32::LIGHT_GREEN, "● SFU voice");
+            if self.feed.is_some() {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    if s.sharing {
+                        "● SCREEN LIVE"
+                    } else {
+                        "Preparing screen"
+                    },
+                );
+                if ui.button("Stop sharing").clicked() {
+                    self.stop_screen();
+                }
+            }
+            if !self
+                .prefs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_to_talk
+                && ui.button(if s.muted { "Unmute" } else { "Mute" }).clicked()
+            {
+                if s.muted {
+                    self.unmute();
+                } else {
+                    self.mute();
+                }
+            }
+            if ui
+                .button(if s.deafened { "Listen" } else { "Deafen" })
+                .clicked()
+            {
+                if !s.deafened {
+                    self.mute();
+                }
+                if !self.send(Command::Deafen(!s.deafened)) {
+                    self.stop();
+                }
+            }
+        }
+        if let Some(e) = s.error {
+            ui.colored_label(egui::Color32::LIGHT_RED, e);
+        }
+    }
+    pub fn stop_screen(&mut self) {
+        self.stop_app_audio();
+        if let Ok(mut s) = self.state.lock()
+            && let Some(feed) = s.screen_feed.take()
+        {
+            feed.stop();
+        }
+        if let Some(f) = self.feed.take() {
+            f.stop();
+        }
+        if let Ok(s) = self.state.lock()
+            && let Some(g) = &s.guard
+        {
+            self.safety.request(g.clone(), SCREEN | APP_AUDIO);
+        }
+        self.send(Command::StopShare);
+    }
+    fn stop_app_audio(&mut self) {
+        let active = self.appaudio.active();
+        self.appaudio.stop();
+        if active
+            && let Ok(s) = self.state.lock()
+            && let Some(g) = s.guard.clone()
+        {
+            self.safety.request(g, APP_AUDIO);
+        }
+        if active {
+            self.send(Command::StopAppAudio);
+        }
+    }
+    pub fn stop_view(&mut self) {
+        let was_active = self.watch_active.take().is_some();
+        self.watch_epoch.cancel();
+        if was_active
+            && let Ok(s) = self.state.lock()
+            && let Some(g) = s.guard.clone()
+        {
+            self.safety.request(g, VIEW);
+        }
+        self.remote_texture = None;
+        if let Ok(mut r) = self.remote.lock() {
+            *r = None;
+        }
+        if was_active {
+            self.send(Command::StopWatch);
+        }
+    }
+    pub fn share_controls(&mut self, ui: &mut egui::Ui, platform: &PlatformUi) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if self.feed.as_ref().is_some_and(|f| !f.active()) {
+            self.stop_screen();
+        }
+        ui.label(
+            "Transmission quality (max profile; actual adaptation uses real transport statistics)",
+        );
+        ui.add_enabled_ui(self.feed.is_none(), |ui| {
+            egui::ComboBox::from_id_salt("screen-profile")
+                .selected_text(format!("{:?}", self.profile))
+                .show_ui(ui, |ui| {
+                    for p in [
+                        ScreenProfile::Auto,
+                        ScreenProfile::P480_15,
+                        ScreenProfile::P720_30,
+                        ScreenProfile::P1080_30,
+                    ] {
+                        ui.selectable_value(&mut self.profile, p, format!("{:?}", p));
+                    }
+                });
+            ui.checkbox(
+                &mut self.hardware_only,
+                "Require hardware-only (not available until strict encoder verified)",
+            );
+        });
+        if self.hardware_only {
+            ui.colored_label(egui::Color32::LIGHT_RED,"Strict hardware-only disabled: SDK exposes a preference, not a proof of no-fallback encoding.");
+        }
+        ui.label(if s.hardware_video {
+            "SDK reports hardware encoder capability; not proof of active hardware"
+        } else {
+            "SDK hardware unavailable; software fallback capped at 720p30"
+        });
+        if let Some(plan) = s.plan {
+            let g = plan.geometry();
+            ui.label(format!(
+                "Effective encoder plan: {}×{} / {}fps / {} kbps",
+                g.width(),
+                g.height(),
+                g.fps(),
+                plan.bitrate_bps() / 1000
+            ));
+        }
+        ui.label(format!(
+            "RTC: estimated outgoing: {}; audio loss: {}; RTT: {}; video encoder: {}",
+            s.health
+                .available_outgoing_bps
+                .map_or("unknown".into(), |v| format!("{} kbps", v / 1000)),
+            s.health
+                .audio
+                .loss_fraction
+                .map_or("unknown".into(), |v| format!("{:.1}%", v * 100.)),
+            s.health
+                .audio
+                .rtt_ms
+                .map_or("unknown".into(), |v| format!("{v:.0} ms")),
+            s.health
+                .screen
+                .encoder_implementation
+                .as_deref()
+                .unwrap_or("unknown")
+        ));
+        if self.feed.is_none()
+            && ui
+                .add_enabled(
+                    s.connected && platform.can_share() && !self.hardware_only,
+                    egui::Button::new("Share explicitly selected preview to SFU room"),
+                )
+                .clicked()
+            && let Some((feed, _fps)) = platform.begin_share()
+        {
+            if let Some(permit) = s.guard.as_ref().and_then(|g| g.request_screen_share().ok()) {
+                if let Ok(mut state) = self.state.lock() {
+                    state.screen_feed = Some(feed.clone());
+                }
+                if self.send(Command::Share(
+                    feed.clone(),
+                    self.profile,
+                    self.hardware_only,
+                    permit,
+                )) {
+                    self.feed = Some(feed);
+                } else {
+                    feed.stop();
+                }
+            } else {
+                feed.stop();
+            }
+        }
+        ui.small("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.");
+        if self.appaudio.active() && ui.button("Stop application audio").clicked() {
+            self.stop_app_audio();
+        }
+        if let Some(process) = self.appaudio.ui(ui, s.connected && s.sharing) {
+            if let Some(permit) = s.guard.as_ref().and_then(|g| g.request_app_audio().ok()) {
+                if !self.send(Command::AppAudio(process, permit)) {
+                    self.stop_app_audio();
+                }
+            } else {
+                drop(process);
+                self.stop_app_audio();
+            }
+        }
+        if s.app_sharing {
+            ui.colored_label(egui::Color32::LIGHT_RED, "● APPLICATION SOUND LIVE");
+        }
+        for track in &s.app_tracks {
+            let listening = s.app_listening.as_deref() == Some(&track.track_sid);
+            if ui
+                .button(format!(
+                    "{} application sound from {}",
+                    if listening {
+                        "Stop listening to"
+                    } else {
+                        "Listen to"
+                    },
+                    track.participant
+                ))
+                .clicked()
+                && !self.send(Command::AppListen(track.track_sid.clone(), !listening))
+            {
+                self.stop();
+            }
+        }
+
+        if self.watch_active.is_none() {
+            for screen in s.screens {
+                if ui
+                    .button(format!("View screen from {}", screen.participant))
+                    .clicked()
+                    && let Some(permit) = s.guard.as_ref().map(|g| g.request_screen_view())
+                {
+                    let generation = self.watch_epoch.next();
+                    if self.send(Command::Watch(screen.track_sid, permit, generation)) {
+                        self.watch_active = Some(generation);
+                    } else {
+                        self.watch_active = Some(generation);
+                        self.stop_view();
+                    }
+                }
+            }
+        }
+        if self.watch_active.is_some() && ui.button("Stop / cancel viewing").clicked() {
+            self.stop_view();
+        }
+        if s.watching && self.watch_active.is_some() {
+            let latest = self.remote.lock().ok().and_then(|mut slot| slot.take());
+            if let Some((id, mut f)) = latest
+                && self.watch_epoch.current(id)
+            {
+                for px in f.bgra.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                    px[3] = 255;
+                }
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [f.width as usize, f.height as usize],
+                    &f.bgra,
+                );
+                if let Some(tex) = &mut self.remote_texture {
+                    tex.set(image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.remote_texture = Some(ui.ctx().load_texture(
+                        "remote-screen",
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+            }
+            if let Some(tex) = &self.remote_texture {
+                let size = tex.size_vec2();
+                ui.image((tex.id(), size * (ui.available_width() / size.x).min(1.0)));
+            }
+        } else {
+            self.remote_texture = None;
+        }
+    }
+    pub fn settings(&mut self, ui: &mut egui::Ui) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if s.connected {
+            ui.label(format!("Noise processing: {}", s.noise));
+            if let Some(c) = s.processing {
+                ui.label("Hardware processing preferences (software defaults may still apply)");
+                ui.add_enabled(
+                    c.hardware_aec,
+                    egui::Checkbox::new(
+                        &mut self.hardware_aec,
+                        "Prefer hardware echo cancellation",
+                    ),
+                );
+                ui.add_enabled(
+                    c.hardware_ns,
+                    egui::Checkbox::new(&mut self.hardware_ns, "Prefer hardware noise suppression"),
+                );
+                ui.add_enabled(
+                    c.hardware_agc,
+                    egui::Checkbox::new(&mut self.hardware_agc, "Prefer hardware automatic gain"),
+                );
+                if ui
+                    .add_enabled(
+                        c.hardware_aec || c.hardware_ns || c.hardware_agc,
+                        egui::Button::new("Apply hardware preferences"),
+                    )
+                    .clicked()
+                {
+                    self.mute();
+                    self.send(Command::AudioProcessing(
+                        self.hardware_aec && c.hardware_aec,
+                        self.hardware_ns && c.hardware_ns,
+                        self.hardware_agc && c.hardware_agc,
+                    ));
+                }
+            }
+
+            for id in s.participants {
+                let muted = s.muted_users.contains(&id);
+                if ui
+                    .button(format!(
+                        "{} participant {id}",
+                        if muted { "Listen to" } else { "Mute" }
+                    ))
+                    .clicked()
+                    && !self.send(Command::Participant(id, !muted))
+                {
+                    self.stop();
+                }
+            }
+            ui.label("Input device (changing forces mute)");
+            for d in s.inputs {
+                if ui.button(&d.name).clicked() {
+                    self.mute();
+                    self.send(Command::Input(d.id));
+                }
+            }
+            ui.label("Output device");
+            for d in s.outputs {
+                if ui.button(&d.name).clicked() {
+                    self.send(Command::Output(d.id));
+                }
+            }
+        } else {
+            ui.weak("Join a configured SFU room to enumerate native devices.");
+        }
+    }
+}
+impl Drop for VoiceUi {
+    fn drop(&mut self) {
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.stop();
+    }
+}

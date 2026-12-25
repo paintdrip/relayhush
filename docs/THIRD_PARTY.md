@@ -1,0 +1,9 @@
+# Third-party review (to be completed with locked dependency list and package SBOM)
+
+Our original source is MIT. `egui/eframe` MIT OR Apache-2.0; LiveKit Rust SDK Apache-2.0 and libwebrtc separately licensed; CPAL Apache-2.0, RNNoise code BSD-3-Clause (model artifacts separately review if used). GStreamer alternative may be LGPL core, MPL-2.0 Rust WebRTC plugin with separately licensed plugins. Do NOT ship or copy a proprietary GoodComms asset or AGPL Sivryn source as MIT. Use original artwork only. Codec patent and binary terms require separate verification before redistribution. No inclusion of protected third-party game assets.
+
+References: https://github.com/emilk/egui ; https://github.com/livekit/rust-sdks ; https://webrtc.org/support/license ; https://github.com/RustAudio/cpal ; https://github.com/xiph/rnnoise ; https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html .
+
+`docs/CARGO_PACKAGES.json` is the locked Cargo package inventory (crate names/versions/registry checksums), not a full native-binary SBOM. The SDK-provided Chromium/codec bundle requires a separate complete redistribution review. CI preview artifacts are diagnostic builds, not signed distributables. Before a public binary release, verify third-party source and binary notices, GPU/codec licensing/patents for distribution regions, actual transitive linked native libraries, and build an SPDX or CycloneDX binary SBOM. No assertion that all codecs are royalty-free.
+
+The `scripts/collect_notices.py` diagnostic artifact preparation script was exercised in the Linux lab: Cargo target metadata for 375 packages, 605 crate license/notice files and 2 actual native SDK artifact `LICENSE.md` files. It fails if no native SDK notices are present. This collection is not a guarantee of legal sufficiency. Verify the Windows native binary-specific notices and full dependency audit before public release.

@@ -1,0 +1,61 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core-and-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+      - run: cargo fmt --all -- --check
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --workspace --locked
+      - if: runner.os == 'Linux'
+        run: cargo run -p relayhush-desktop --locked -- --self-check
+      - if: runner.os == 'Windows'
+        run: cargo run -p relayhush-desktop --locked -- --self-check
+  windows-native-voice-preview:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: clippy
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+      - run: cargo build -p relayhush-desktop --features voice --release --locked
+      - run: cargo build -p relayhush-server --release --locked
+      - name: Smoke compiled flags and assemble diagnostic preview
+        shell: pwsh
+        run: |
+          cargo run -p relayhush-desktop --features voice --locked -- --self-check
+          New-Item -ItemType Directory -Force dist/relayhush-windows-preview | Out-Null
+          Copy-Item target/release/relayhush-desktop.exe,target/release/relayhush-server.exe,README.md,LICENSE dist/relayhush-windows-preview
+          Copy-Item docs,deploy -Recurse dist/relayhush-windows-preview
+          python scripts/collect_notices.py dist/relayhush-windows-preview/third-party --platform x86_64-pc-windows-msvc
+          Compress-Archive -Path dist/relayhush-windows-preview/* -DestinationPath dist/relayhush-windows-preview.zip -Force
+          $hash = (Get-FileHash dist/relayhush-windows-preview.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  relayhush-windows-preview.zip" | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relayhush-windows-diagnostic-preview
+          path: |
+            dist/relayhush-windows-preview.zip
+            dist/SHA256SUMS.txt

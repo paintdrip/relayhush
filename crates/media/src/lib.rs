@@ -1,0 +1,285 @@
+//! Fail-closed voice intent policy and optional native LiveKit transport.
+use std::{
+    fmt,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static INTENT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic atomic cancellation signals are independent of native SDK locks.
+#[cfg(any(feature = "sfu", test))]
+#[derive(Default)]
+struct IntentSignal(AtomicU64);
+#[cfg(any(feature = "sfu", test))]
+impl IntentSignal {
+    fn publish(&self, epoch: u64) {
+        self.0.fetch_max(epoch, Ordering::SeqCst);
+    }
+    fn cancel(&self) {
+        self.publish(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed));
+    }
+    fn accepts(&self, epoch: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == epoch
+    }
+}
+
+/// Opaque user-intent ticket, revoked whenever a newer operation or disconnect occurs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnmutePermit(u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaError {
+    InvalidCredentials,
+    Busy,
+    DeviceUnavailable,
+    DeviceOperation,
+    ConnectionFailed,
+    NotConnected,
+    MicrophoneBlocked,
+    PublishFailed,
+    DisconnectFailed,
+    InvalidScreenFrame,
+    ScreenUnavailable,
+    InvalidAppAudioFrame,
+    AppAudioUnavailable,
+}
+
+impl fmt::Display for MediaError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::InvalidCredentials => "invalid media credentials or insecure endpoint",
+            Self::Busy => "another native voice session is active",
+            Self::DeviceUnavailable => "native audio devices unavailable",
+            Self::DeviceOperation => "audio device operation failed",
+            Self::ConnectionFailed => "media connection failed",
+            Self::NotConnected => "media session is not connected",
+            Self::MicrophoneBlocked => "microphone requires connected, undeafened session",
+            Self::PublishFailed => "could not publish microphone",
+            Self::DisconnectFailed => "could not close media session",
+            Self::InvalidScreenFrame => "screen frame geometry or stride is invalid",
+            Self::ScreenUnavailable => "screen source is not active or selected",
+            Self::InvalidAppAudioFrame => {
+                "app audio requires exactly 960 interleaved stereo PCM16 samples"
+            }
+            Self::AppAudioUnavailable => "app audio source is not active or selected",
+        })
+    }
+}
+impl std::error::Error for MediaError {}
+
+/// Tokens are never echoed in errors. Cleartext is allowed solely for local development.
+pub fn validate_credentials(endpoint: &str, token: &str) -> Result<(), MediaError> {
+    let url = url::Url::parse(endpoint).map_err(|_| MediaError::InvalidCredentials)?;
+    let local = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain("localhost")) => true,
+        _ => false,
+    };
+    if !(url.scheme() == "wss" || (url.scheme() == "ws" && local))
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_some()
+        || token.is_empty()
+        || token.chars().any(char::is_whitespace)
+    {
+        return Err(MediaError::InvalidCredentials);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct VoiceGate {
+    connected: bool,
+    deafened: bool,
+    unmuted: bool,
+    epoch: u64,
+}
+impl VoiceGate {
+    pub fn connected(&mut self) {
+        self.connected = true;
+        self.mute();
+    }
+    pub fn disconnected(&mut self) {
+        self.connected = false;
+        self.mute();
+    }
+    pub fn request_unmute(&mut self) -> bool {
+        let permit = self.issue_unmute_permit();
+        self.activate_permit(permit)
+    }
+    pub fn issue_unmute_permit(&mut self) -> UnmutePermit {
+        self.epoch = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        UnmutePermit(self.epoch)
+    }
+    pub fn permit_is_current(&self, permit: UnmutePermit) -> bool {
+        self.connected && !self.deafened && self.epoch == permit.0
+    }
+    pub fn activate_permit(&mut self, permit: UnmutePermit) -> bool {
+        if !self.permit_is_current(permit) {
+            return false;
+        }
+        self.unmuted = true;
+        true
+    }
+    pub fn mute(&mut self) {
+        self.epoch = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        self.force_silent();
+    }
+    fn force_silent(&mut self) {
+        self.unmuted = false;
+    }
+    pub fn set_deafened(&mut self, deafened: bool) {
+        self.deafened = deafened;
+        if deafened {
+            self.mute();
+        }
+    }
+    pub fn can_transmit(&self) -> bool {
+        self.connected && !self.deafened && self.unmuted
+    }
+    pub fn can_receive(&self) -> bool {
+        self.connected && !self.deafened
+    }
+    pub fn is_deafened(&self) -> bool {
+        self.deafened
+    }
+}
+
+/// A unique source generation; invalidated when capture stops or reconnects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenPermit(u64);
+impl ScreenPermit {
+    fn fresh() -> Self {
+        Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+}
+#[derive(Debug, Default)]
+pub struct ScreenIntent {
+    current: Option<ScreenPermit>,
+}
+impl ScreenIntent {
+    pub fn request(&mut self) -> ScreenPermit {
+        let permit = ScreenPermit::fresh();
+        self.current = Some(permit);
+        permit
+    }
+    pub fn stop(&mut self) {
+        self.current = None;
+    }
+    pub fn accepts(&self, permit: ScreenPermit) -> bool {
+        self.current == Some(permit)
+    }
+}
+
+/// Distinct permit for an externally selected, process-scoped app audio capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAudioPermit(u64);
+#[derive(Debug, Default)]
+pub struct AppAudioIntent {
+    current: Option<AppAudioPermit>,
+}
+impl AppAudioIntent {
+    pub fn request(&mut self) -> AppAudioPermit {
+        let permit = AppAudioPermit(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed));
+        self.current = Some(permit);
+        permit
+    }
+    pub fn stop(&mut self) {
+        self.current = None;
+    }
+    pub fn accepts(&self, permit: AppAudioPermit) -> bool {
+        self.current == Some(permit)
+    }
+}
+/// Exactly 10 ms of 48kHz interleaved stereo signed PCM, separate from microphone.
+pub fn validate_app_audio_pcm(samples: &[i16]) -> Result<(), MediaError> {
+    if samples.len() == 960 {
+        Ok(())
+    } else {
+        Err(MediaError::InvalidAppAudioFrame)
+    }
+}
+
+/// Bounded CPU raw-screen transport profile. It does not choose capture targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenGeometry {
+    width: u32,
+    height: u32,
+    fps: u32,
+}
+impl ScreenGeometry {
+    pub fn new(width: u32, height: u32, fps: u32) -> Result<Self, MediaError> {
+        if !(2..=1920).contains(&width)
+            || !(2..=1080).contains(&height)
+            || width % 2 != 0
+            || height % 2 != 0
+            || !(1..=30).contains(&fps)
+        {
+            return Err(MediaError::InvalidScreenFrame);
+        }
+        Ok(Self { width, height, fps })
+    }
+    pub fn width(self) -> u32 {
+        self.width
+    }
+    pub fn height(self) -> u32 {
+        self.height
+    }
+    pub fn fps(self) -> u32 {
+        self.fps
+    }
+    pub fn validate_bgra(self, stride: u32, len: usize) -> Result<(), MediaError> {
+        let min_stride = self.width * 4;
+        let valid = stride >= min_stride
+            && stride <= min_stride + 4096
+            && (stride as usize).checked_mul(self.height as usize) == Some(len);
+        if valid {
+            Ok(())
+        } else {
+            Err(MediaError::InvalidScreenFrame)
+        }
+    }
+}
+
+#[cfg(feature = "sfu")]
+mod sfu;
+#[cfg(feature = "sfu")]
+pub use sfu::{
+    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MuteHandle, RemoteAppAudio,
+    RemoteScreen, ScreenReceiver, VoiceSession,
+};
+
+#[cfg(test)]
+mod intent_tests {
+    use super::*;
+    #[test]
+    fn lock_free_cancel_cannot_be_overwritten_by_stale_queued_intent() {
+        let signal = IntentSignal::default();
+        let stale = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        signal.publish(stale);
+        assert!(signal.accepts(stale));
+        signal.cancel();
+        signal.publish(stale);
+        assert!(!signal.accepts(stale));
+        let fresh = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        signal.publish(fresh);
+        assert!(signal.accepts(fresh));
+    }
+}
+
+mod quality;
+pub use quality::{
+    MediaHealth, QualityLevel, ScreenPlan, ScreenProfile, ScreenQualityController, TrackHealth,
+};
+
+#[cfg(feature = "sfu")]
+mod health;
+
+#[cfg(feature = "sfu")]
+mod direct;
+pub mod direct_policy;
+#[cfg(feature = "sfu")]
+pub mod direct_worker;

@@ -1,0 +1,1469 @@
+//! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
+use crate::validate_app_audio_pcm;
+use crate::{
+    AppAudioIntent, AppAudioPermit, IntentSignal, MediaError, MediaHealth, ScreenGeometry,
+    ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
+    validate_credentials,
+};
+use futures_util::StreamExt;
+use livekit::{
+    prelude::*,
+    webrtc::{
+        audio_frame::AudioFrame,
+        audio_source::{AudioSourceOptions, native::NativeAudioSource},
+        native::yuv_helper::{argb_to_i420, i420_to_argb},
+        rtp_sender::VideoEncoderBackend,
+        video_frame::{I420Buffer, VideoFrame, VideoRotation},
+        video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
+        video_stream::native::{NativeVideoStream, NativeVideoStreamOptions},
+    },
+};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
+
+// PlatformAudio manages the process-global native ADM. Restrict Relayhush to one session.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+pub(crate) struct Lease;
+impl Lease {
+    pub(crate) fn acquire() -> Result<Self, MediaError> {
+        ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| MediaError::Busy)
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Default)]
+struct Signals {
+    microphone: IntentSignal,
+    screen: IntentSignal,
+    viewing: IntentSignal,
+    app_audio: IntentSignal,
+    revoked: AtomicBool,
+}
+impl Signals {
+    fn cancel_all(&self) {
+        self.revoked.store(true, Ordering::SeqCst);
+        self.microphone.cancel();
+        self.screen.cancel();
+        self.viewing.cancel();
+        self.app_audio.cancel();
+    }
+    fn revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+}
+#[derive(Default)]
+struct State {
+    signals: Arc<Signals>,
+    gate: VoiceGate,
+    track: Option<LocalAudioTrack>,
+    screen: Option<ScreenState>,
+    screen_intent: ScreenIntent,
+    app_audio: Option<AppAudioState>,
+    app_audio_intent: AppAudioIntent,
+    listening_app_audio: Option<TrackSid>,
+    receiving_screen: Option<(TrackSid, ScreenPermit)>,
+    muted_participants: std::collections::HashSet<ParticipantIdentity>,
+}
+struct ScreenState {
+    permit: ScreenPermit,
+    geometry: ScreenGeometry,
+    source: NativeVideoSource,
+    track: LocalVideoTrack,
+    started: Instant,
+    last: Option<Instant>,
+    active: bool,
+}
+struct AppAudioState {
+    permit: AppAudioPermit,
+    source: NativeAudioSource,
+    track: LocalAudioTrack,
+    active: bool,
+    in_flight: Arc<AtomicBool>,
+}
+struct PcmFlight(Arc<AtomicBool>);
+impl Drop for PcmFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+impl State {
+    fn stop_app_audio(&mut self) {
+        self.revoke_app_audio();
+        self.clear_app_audio_buffer();
+    }
+    fn revoke_app_audio(&mut self) {
+        self.signals.app_audio.cancel();
+        self.app_audio_intent.stop();
+        self.disable_app_audio();
+    }
+    fn disable_app_audio(&mut self) {
+        if let Some(app_audio) = &mut self.app_audio {
+            app_audio.active = false;
+            app_audio.track.mute();
+            app_audio.track.disable();
+        }
+    }
+    fn clear_app_audio_buffer(&self) {
+        if let Some(app_audio) = &self.app_audio {
+            app_audio.source.clear_buffer();
+        }
+    }
+    fn stop_screen(&mut self) {
+        self.signals.screen.cancel();
+        self.screen_intent.stop();
+        self.disable_screen();
+    }
+    fn disable_screen(&mut self) {
+        if let Some(screen) = &mut self.screen {
+            screen.active = false;
+            screen.track.mute();
+            screen.track.disable();
+        }
+    }
+    fn disable_mic(&mut self) {
+        self.gate.force_silent();
+        if let Some(track) = &self.track {
+            track.mute();
+            track.disable();
+        }
+    }
+    fn silence(&mut self, audio: &PlatformAudio) -> Result<(), MediaError> {
+        self.disable_mic();
+        Self::stop_recording(audio)
+    }
+    fn stop_recording(audio: &PlatformAudio) -> Result<(), MediaError> {
+        if audio.is_recording_initialized() {
+            audio
+                .stop_recording()
+                .map_err(|_| MediaError::DeviceOperation)?;
+        }
+        Ok(())
+    }
+}
+
+fn apply_subscription(
+    publication: &RemoteTrackPublication,
+    identity: &ParticipantIdentity,
+    state: &State,
+) {
+    // Microphones by default; screen video and scoped app audio require explicit selection.
+    let receive = !state.signals.revoked()
+        && ((state.gate.can_receive()
+            && !state.muted_participants.contains(identity)
+            && publication.kind() == TrackKind::Audio
+            && publication.source() == TrackSource::Microphone)
+            || (state.gate.can_receive()
+                && !state.muted_participants.contains(identity)
+                && publication.kind() == TrackKind::Audio
+                && publication.source() == TrackSource::ScreenshareAudio
+                && state
+                    .listening_app_audio
+                    .as_ref()
+                    .is_some_and(|sid| sid == &publication.sid()))
+            || (publication.kind() == TrackKind::Video
+                && publication.source() == TrackSource::Screenshare
+                && state
+                    .receiving_screen
+                    .as_ref()
+                    .is_some_and(|(sid, permit)| {
+                        sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
+                    })));
+    if receive {
+        publication.set_subscribed(true);
+        publication.set_enabled(true);
+    } else {
+        publication.set_enabled(false);
+        publication.set_subscribed(false);
+    }
+}
+fn sync_subscriptions(room: &Room, state: &State) {
+    for (identity, participant) in room.remote_participants() {
+        for publication in participant.track_publications().values() {
+            apply_subscription(publication, &identity, state);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioProcessingCapabilities {
+    pub hardware_aec: bool,
+    pub hardware_ns: bool,
+    pub hardware_agc: bool,
+}
+/// One explicitly selected screen and its bounded SDK queue (one latest frame).
+pub struct ScreenReceiver {
+    stream: NativeVideoStream,
+    selection: ScreenSelection,
+}
+struct ScreenSelection {
+    state: Weak<Mutex<State>>,
+    publication: RemoteTrackPublication,
+    permit: ScreenPermit,
+}
+#[derive(Debug)]
+pub struct DecodedScreenFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+impl DecodedScreenFrame {
+    pub fn into_rgba(mut self) -> Vec<u8> {
+        for offset in (0..self.bgra.len().saturating_sub(3)).step_by(4) {
+            self.bgra.swap(offset, offset + 2);
+        }
+        self.bgra
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteScreen {
+    pub track_sid: String,
+    pub participant: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteAppAudio {
+    pub track_sid: String,
+    pub participant: String,
+}
+impl ScreenSelection {
+    fn current(&self) -> bool {
+        self.state.upgrade().is_some_and(|state| {
+            let state = state.lock().unwrap_or_else(|e| e.into_inner());
+            !state.signals.revoked()
+                && state.signals.viewing.accepts(self.permit.0)
+                && state
+                    .receiving_screen
+                    .as_ref()
+                    .is_some_and(|(_, permit)| *permit == self.permit)
+        })
+    }
+}
+impl ScreenReceiver {
+    pub async fn latest_remote_screen_frame(
+        &mut self,
+    ) -> Result<Option<DecodedScreenFrame>, MediaError> {
+        self.next_frame().await
+    }
+    pub async fn next_frame(&mut self) -> Result<Option<DecodedScreenFrame>, MediaError> {
+        if !self.selection.current() {
+            return Ok(None);
+        }
+        let frame = match tokio::time::timeout(Duration::from_secs(2), self.stream.next()).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(MediaError::ScreenUnavailable),
+        };
+        if !self.selection.current() {
+            return Ok(None);
+        }
+        let width = frame.buffer.width();
+        let height = frame.buffer.height();
+        ScreenGeometry::new(width, height, 1)?;
+        let buffer = frame
+            .buffer
+            .as_i420()
+            .ok_or(MediaError::ScreenUnavailable)?;
+        let (sy, su, sv) = buffer.strides();
+        let (y, u, v) = buffer.data();
+        let mut bgra = vec![0; width as usize * height as usize * 4];
+        // libyuv ARGB corresponds to little-endian BGRA bytes.
+        i420_to_argb(
+            y,
+            sy,
+            u,
+            su,
+            v,
+            sv,
+            &mut bgra,
+            width * 4,
+            width as i32,
+            height as i32,
+        );
+        if !self.selection.current() {
+            return Ok(None);
+        }
+        Ok(Some(DecodedScreenFrame {
+            width,
+            height,
+            bgra,
+        }))
+    }
+}
+impl Drop for ScreenReceiver {
+    fn drop(&mut self) {
+        self.stream.close();
+    }
+}
+impl Drop for ScreenSelection {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .receiving_screen
+                .as_ref()
+                .is_some_and(|(_, permit)| *permit == self.permit)
+            {
+                state.signals.viewing.cancel();
+                state.receiving_screen = None;
+                self.publication.set_enabled(false);
+                self.publication.set_subscribed(false);
+            }
+        }
+    }
+}
+
+/// Cloneable guard for fail-closed intent cancellation on the UI/controller side.
+/// It does not own the audio session. `silence` may briefly call native device APIs;
+/// invoke on a real-time-independent control thread, not in the rendering callback.
+#[derive(Clone)]
+pub struct MuteHandle {
+    state: Weak<Mutex<State>>,
+    audio: Weak<PlatformAudio>,
+    room: Weak<Room>,
+    signals: Arc<Signals>,
+}
+impl MuteHandle {
+    pub fn request_unmute(&self) -> Result<UnmutePermit, MediaError> {
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        let permit = state.gate.issue_unmute_permit();
+        self.signals.microphone.publish(permit.0);
+        Ok(permit)
+    }
+    pub fn request_screen_share(&self) -> Result<ScreenPermit, MediaError> {
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        state.disable_screen();
+        let permit = state.screen_intent.request();
+        self.signals.screen.publish(permit.0);
+        Ok(permit)
+    }
+    /// Lock-free intent cancellation. Follow with native cleanup on the control worker.
+    pub fn cancel_unmute_now(&self) {
+        self.signals.microphone.cancel();
+    }
+    pub fn cancel_screen_now(&self) {
+        self.signals.screen.cancel();
+    }
+    pub fn cancel_viewing_now(&self) {
+        self.signals.viewing.cancel();
+    }
+    pub fn request_app_audio(&self) -> Result<AppAudioPermit, MediaError> {
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        state.disable_app_audio();
+        let permit = state.app_audio_intent.request();
+        self.signals.app_audio.publish(permit.0);
+        Ok(permit)
+    }
+    pub fn cancel_app_audio_now(&self) {
+        self.signals.app_audio.cancel();
+    }
+    pub fn stop_app_audio_now(&self) -> Result<(), MediaError> {
+        self.cancel_app_audio_now();
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_app_audio();
+        Ok(())
+    }
+    /// Permanently revoke this session's authorization. Safe for the UI/watchdog thread.
+    pub fn cancel_all_now(&self) {
+        self.signals.cancel_all();
+    }
+    /// Native cleanup after cancellation, independent of the serialized async worker.
+    /// Stops mic, outgoing screen, and all subscriptions before returning.
+    pub fn stop_all_now(&self) -> Result<(), MediaError> {
+        self.cancel_all_now();
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
+        let room = self.room.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state.gate.disconnected();
+        state.stop_screen();
+        state.revoke_app_audio();
+        state.listening_app_audio = None;
+        state.receiving_screen = None;
+        // Disable all sources and subscriptions before native queue/device cleanup.
+        state.disable_mic();
+        sync_subscriptions(&room, &state);
+        state.clear_app_audio_buffer();
+        State::stop_recording(&audio)
+    }
+    pub fn request_screen_view(&self) -> ScreenPermit {
+        let permit = ScreenPermit::fresh();
+        if !self.signals.revoked() {
+            self.signals.viewing.publish(permit.0);
+        }
+        permit
+    }
+    pub fn stop_viewing_now(&self) -> Result<(), MediaError> {
+        self.cancel_viewing_now();
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let room = self.room.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state.receiving_screen = None;
+        sync_subscriptions(&room, &state);
+        Ok(())
+    }
+    pub fn stop_screen_now(&self) -> Result<(), MediaError> {
+        self.cancel_screen_now();
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_screen();
+        Ok(())
+    }
+    pub fn silence(&self) -> Result<(), MediaError> {
+        self.cancel_unmute_now();
+        let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
+        let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state.gate.mute();
+        state.silence(&audio)
+    }
+}
+
+/// Call on an owned background Tokio runtime. Successful connect starts receive-only;
+/// microphone cannot be opened until explicitly requested, and reconnect requires reactivation.
+pub struct VoiceSession {
+    room: Arc<Room>,
+    audio: Arc<PlatformAudio>,
+    state: Arc<Mutex<State>>,
+    signals: Arc<Signals>,
+    health_sampler: Mutex<crate::health::HealthSampler>,
+    events: JoinHandle<()>,
+    closed: bool,
+    _lease: Lease,
+}
+impl VoiceSession {
+    pub async fn connect(endpoint: &str, token: &str) -> Result<Self, MediaError> {
+        validate_credentials(endpoint, token)?;
+        let lease = Lease::acquire()?;
+        let audio = Arc::new(PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?);
+        let mut options = RoomOptions::default();
+        options.auto_subscribe = false;
+        options.join_retries = 1;
+        options.connect_timeout = std::time::Duration::from_secs(10);
+        let (room, mut events) = tokio::time::timeout(
+            Duration::from_secs(15),
+            Room::connect(endpoint, token, options),
+        )
+        .await
+        .map_err(|_| MediaError::ConnectionFailed)?
+        .map_err(|_| MediaError::ConnectionFailed)?;
+        let room = Arc::new(room);
+        let state = Arc::new(Mutex::new(State::default()));
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .gate
+            .connected();
+        sync_subscriptions(&room, &state.lock().unwrap_or_else(|e| e.into_inner()));
+        let signals = state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .signals
+            .clone();
+        let event_room = room.clone();
+        let event_audio = audio.clone();
+        let event_state = state.clone();
+        let events = tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.signals.revoked() {
+                    state.gate.disconnected();
+                    state.stop_screen();
+                    state.stop_app_audio();
+                    state.listening_app_audio = None;
+                    state.receiving_screen = None;
+                    let _ = state.silence(&event_audio);
+                    sync_subscriptions(&event_room, &state);
+                    return;
+                }
+                match event {
+                    RoomEvent::TrackPublished {
+                        publication,
+                        participant,
+                        ..
+                    }
+                    | RoomEvent::TrackSubscribed {
+                        publication,
+                        participant,
+                        ..
+                    } => {
+                        apply_subscription(&publication, &participant.identity(), &state);
+                    }
+                    RoomEvent::Reconnecting => {
+                        state.gate.disconnected();
+                        state.stop_screen();
+                        state.stop_app_audio();
+                        state.listening_app_audio = None;
+                        state.signals.viewing.cancel();
+                        state.signals.microphone.cancel();
+                        state.receiving_screen = None;
+                        let _ = state.silence(&event_audio);
+                        sync_subscriptions(&event_room, &state);
+                    }
+                    RoomEvent::Reconnected => {
+                        state.gate.connected();
+                        state.stop_screen();
+                        state.stop_app_audio();
+                        state.listening_app_audio = None;
+                        state.signals.viewing.cancel();
+                        state.signals.microphone.cancel();
+                        state.receiving_screen = None;
+                        let _ = state.silence(&event_audio);
+                        sync_subscriptions(&event_room, &state);
+                    }
+                    RoomEvent::Disconnected { .. } => {
+                        state.gate.disconnected();
+                        state.stop_screen();
+                        state.stop_app_audio();
+                        state.listening_app_audio = None;
+                        state.signals.viewing.cancel();
+                        state.signals.microphone.cancel();
+                        state.receiving_screen = None;
+                        let _ = state.silence(&event_audio);
+                        sync_subscriptions(&event_room, &state);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.gate.disconnected();
+            state.stop_screen();
+            state.stop_app_audio();
+            state.listening_app_audio = None;
+            state.signals.viewing.cancel();
+            state.signals.microphone.cancel();
+            state.receiving_screen = None;
+            let _ = state.silence(&event_audio);
+        });
+        Ok(Self {
+            room,
+            audio,
+            state,
+            signals,
+            health_sampler: Mutex::new(crate::health::HealthSampler::default()),
+            events,
+            closed: false,
+            _lease: lease,
+        })
+    }
+
+    pub fn is_muted(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.signals.revoked()
+            || !state.gate.can_transmit()
+            || !state
+                .track
+                .as_ref()
+                .is_some_and(|track| track.is_enabled() && !track.is_muted())
+    }
+    pub fn is_deafened(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .gate
+            .is_deafened()
+    }
+    pub fn is_connected(&self) -> bool {
+        !self.signals.revoked() && self.room.connection_state() == ConnectionState::Connected
+    }
+
+    pub fn mute_handle(&self) -> MuteHandle {
+        MuteHandle {
+            state: Arc::downgrade(&self.state),
+            audio: Arc::downgrade(&self.audio),
+            room: Arc::downgrade(&self.room),
+            signals: self.signals.clone(),
+        }
+    }
+    pub async fn set_muted(&mut self, muted: bool) -> Result<(), MediaError> {
+        if muted {
+            let stop = self.mute_handle().silence();
+            let cleanup = self.set_muted_inner_cleanup().await;
+            return stop.and(cleanup);
+        }
+        let permit = self.mute_handle().request_unmute()?;
+        self.unmute_with_permit(permit).await
+    }
+    pub async fn unmute_with_permit(&mut self, permit: UnmutePermit) -> Result<(), MediaError> {
+        {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.signals.microphone.accepts(permit.0) || !state.gate.permit_is_current(permit)
+            {
+                return Err(MediaError::MicrophoneBlocked);
+            }
+        }
+        if !self.is_connected() {
+            return Err(MediaError::NotConnected);
+        }
+        if self.audio.recording_devices().next().is_none() {
+            return Err(MediaError::DeviceUnavailable);
+        }
+        if !self.is_muted() {
+            return Ok(());
+        }
+        // Clear an old disabled publication left by reconnect before publishing a new one.
+        self.set_muted_inner_cleanup().await?;
+        let track = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.signals.microphone.accepts(permit.0) || !state.gate.activate_permit(permit) {
+                return Err(MediaError::MicrophoneBlocked);
+            }
+            let track = LocalAudioTrack::create_audio_track(
+                "relayhush-microphone",
+                self.audio.rtc_source(),
+            );
+            track.mute();
+            state.track = Some(track.clone());
+            track
+        };
+        let participant = self.room.local_participant();
+        let published = tokio::time::timeout(
+            Duration::from_secs(10),
+            participant.publish_track(
+                LocalTrack::Audio(track.clone()),
+                TrackPublishOptions {
+                    source: TrackSource::Microphone,
+                    dtx: true,
+                    red: true,
+                    ..Default::default()
+                },
+            ),
+        )
+        .await;
+        if !matches!(published, Ok(Ok(_))) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.gate.mute();
+            let _ = state.silence(&self.audio);
+            // The timeout can race server publication. Keep the disabled handle for
+            // best-effort explicit cleanup; it must never be permitted to send audio.
+            return Err(MediaError::PublishFailed);
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.gate.can_transmit()
+            || !state.gate.permit_is_current(permit)
+            || !state.signals.microphone.accepts(permit.0)
+            || !self.is_connected()
+        {
+            let _ = state.silence(&self.audio);
+            return Err(MediaError::MicrophoneBlocked);
+        }
+        if self.audio.start_recording().is_err() {
+            state.gate.mute();
+            let _ = state.silence(&self.audio);
+            return Err(MediaError::DeviceOperation);
+        }
+        track.unmute();
+        if !state.signals.microphone.accepts(permit.0) {
+            state.gate.mute();
+            let _ = state.silence(&self.audio);
+            return Err(MediaError::MicrophoneBlocked);
+        }
+        Ok(())
+    }
+
+    async fn set_muted_inner_cleanup(&mut self) -> Result<(), MediaError> {
+        let (previous, stop) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let stop = state.silence(&self.audio);
+            (state.track.take(), stop)
+        };
+        if let Some(previous) = previous {
+            let removal = bounded_unpublish(&self.room, previous.sid()).await;
+            stop?;
+            removal?;
+        } else {
+            stop?;
+        }
+        Ok(())
+    }
+    pub async fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.gate.set_deafened(deafened);
+            if deafened {
+                let _ = state.silence(&self.audio);
+            }
+            sync_subscriptions(&self.room, &state);
+        }
+        if deafened {
+            self.set_muted_inner_cleanup().await?;
+        }
+        Ok(())
+    }
+
+    pub fn recording_devices(&self) -> Vec<AudioDevice> {
+        self.audio
+            .recording_devices()
+            .map(|d| AudioDevice {
+                id: d.id.as_str().to_string(),
+                name: d.name,
+            })
+            .collect()
+    }
+    pub fn playout_devices(&self) -> Vec<AudioDevice> {
+        self.audio
+            .playout_devices()
+            .map(|d| AudioDevice {
+                id: d.id.as_str().to_string(),
+                name: d.name,
+            })
+            .collect()
+    }
+    /// A device change always closes the microphone first. The user must explicitly reopen it.
+    pub async fn select_recording_device(&mut self, id: &str) -> Result<(), MediaError> {
+        self.mute_handle().silence()?;
+        self.set_muted_inner_cleanup().await?;
+        let device = self
+            .audio
+            .recording_devices()
+            .find(|d| d.id.as_str() == id)
+            .ok_or(MediaError::DeviceUnavailable)?;
+        self.audio
+            .switch_recording_device(&device.id)
+            .map_err(|_| MediaError::DeviceOperation)
+    }
+    pub fn select_playout_device(&self, id: &str) -> Result<(), MediaError> {
+        let device = self
+            .audio
+            .playout_devices()
+            .find(|d| d.id.as_str() == id)
+            .ok_or(MediaError::DeviceUnavailable)?;
+        self.audio
+            .switch_playout_device(&device.id)
+            .map_err(|_| MediaError::DeviceOperation)
+    }
+
+    /// Current remote SFU identities (excludes the local participant).
+    pub fn participants(&self) -> Vec<String> {
+        let mut identities: Vec<_> = self
+            .room
+            .remote_participants()
+            .into_keys()
+            .map(|id| id.as_str().to_string())
+            .collect();
+        identities.sort();
+        identities
+    }
+    pub fn set_participant_muted(&mut self, identity: &str, muted: bool) -> Result<(), MediaError> {
+        let identity = self
+            .room
+            .remote_participants()
+            .into_keys()
+            .find(|id| id.as_str() == identity)
+            .ok_or(MediaError::NotConnected)?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if muted {
+            state.muted_participants.insert(identity);
+        } else {
+            state.muted_participants.remove(&identity);
+        }
+        sync_subscriptions(&self.room, &state);
+        Ok(())
+    }
+    pub fn available_screens(&self) -> Vec<RemoteScreen> {
+        let mut screens = Vec::new();
+        for (identity, participant) in self.room.remote_participants() {
+            for publication in participant.track_publications().values() {
+                if publication.kind() == TrackKind::Video
+                    && publication.source() == TrackSource::Screenshare
+                {
+                    screens.push(RemoteScreen {
+                        track_sid: publication.sid().as_str().to_string(),
+                        participant: identity.as_str().to_string(),
+                    });
+                }
+            }
+        }
+        screens
+    }
+    /// Explicitly subscribe to one screen; dropping the receiver unsubscribes it.
+    pub async fn open_screen_receiver(
+        &mut self,
+        track_sid: &str,
+    ) -> Result<ScreenReceiver, MediaError> {
+        let permit = self.mute_handle().request_screen_view();
+        self.open_screen_receiver_with_permit(track_sid, permit)
+            .await
+    }
+    pub async fn open_screen_receiver_with_permit(
+        &mut self,
+        track_sid: &str,
+        permit: ScreenPermit,
+    ) -> Result<ScreenReceiver, MediaError> {
+        let publication = self
+            .room
+            .remote_participants()
+            .values()
+            .find_map(|participant| {
+                participant
+                    .track_publications()
+                    .into_values()
+                    .find(|publication| {
+                        publication.kind() == TrackKind::Video
+                            && publication.source() == TrackSource::Screenshare
+                            && publication.sid().as_str() == track_sid
+                    })
+            })
+            .ok_or(MediaError::ScreenUnavailable)?;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.signals.revoked() || !state.signals.viewing.accepts(permit.0) {
+                return Err(MediaError::ScreenUnavailable);
+            }
+            if state.receiving_screen.is_some() {
+                return Err(MediaError::Busy);
+            }
+            state.receiving_screen = Some((publication.sid(), permit));
+            sync_subscriptions(&self.room, &state);
+        }
+        let selection = ScreenSelection {
+            state: Arc::downgrade(&self.state),
+            publication: publication.clone(),
+            permit,
+        };
+        let result = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(RemoteTrack::Video(track)) = publication.track() {
+                    return NativeVideoStream::with_options(
+                        track.rtc_track(),
+                        NativeVideoStreamOptions {
+                            queue_size_frames: Some(1),
+                        },
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await;
+        match result {
+            Ok(stream) if selection.current() => Ok(ScreenReceiver { stream, selection }),
+            _ => Err(MediaError::ScreenUnavailable),
+        }
+    }
+
+    /// SDK backend list reflects runtime capability checks, not actual negotiated use.
+    pub fn hardware_video_available(&self) -> bool {
+        VideoEncoderBackend::list_available()
+            .into_iter()
+            .any(|backend| {
+                matches!(
+                    backend,
+                    VideoEncoderBackend::Hardware
+                        | VideoEncoderBackend::Nvenc
+                        | VideoEncoderBackend::Vaapi
+                        | VideoEncoderBackend::VideoToolbox
+                )
+            })
+    }
+    pub fn screen_plan(&self, profile: ScreenProfile) -> ScreenPlan {
+        ScreenPlan::resolve(profile, self.hardware_video_available())
+    }
+    /// Real sender RTC stats, sampled independently from the render/capture path.
+    /// Missing, stale, timed-out, and unavailable measurements are returned as None.
+    pub async fn media_health(&self) -> MediaHealth {
+        if !self.is_connected() {
+            return MediaHealth::default();
+        }
+        let (mic, screen) = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                state.track.clone(),
+                state
+                    .screen
+                    .as_ref()
+                    .filter(|s| s.active)
+                    .map(|s| s.track.clone()),
+            )
+        };
+        let (audio, video, room) = tokio::join!(
+            async {
+                if let Some(track) = mic {
+                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                if let Some(track) = screen {
+                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                tokio::time::timeout(Duration::from_secs(2), self.room.get_stats())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .map(|stats| stats.publisher_stats)
+                    .unwrap_or_default()
+            }
+        );
+        if !self.is_connected() {
+            return MediaHealth::default();
+        }
+        self.health_sampler
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sample(&audio, &video, &room, Instant::now())
+    }
+    /// Publish raw BGRA frames of the caller's explicitly selected capture target.
+    /// A target picker/capture implementation is intentionally external; never call
+    /// this with a fallback target on denial or closure. Software encoder preferred.
+    pub async fn start_screen_share(
+        &mut self,
+        geometry: ScreenGeometry,
+    ) -> Result<ScreenPermit, MediaError> {
+        let permit = self.mute_handle().request_screen_share()?;
+        self.start_screen_share_with_permit(geometry, permit).await
+    }
+    pub async fn start_screen_share_with_permit(
+        &mut self,
+        geometry: ScreenGeometry,
+        permit: ScreenPermit,
+    ) -> Result<ScreenPermit, MediaError> {
+        let plan = ScreenPlan::for_geometry(geometry, self.hardware_video_available())
+            .ok_or(MediaError::InvalidScreenFrame)?;
+        self.start_screen_share_with_plan(plan, permit).await
+    }
+    /// Bounded publish/republish transition. Caller must reconfigure the very same
+    /// explicitly selected capture target to plan.geometry(); no fallback target.
+    pub async fn start_screen_share_with_plan(
+        &mut self,
+        plan: ScreenPlan,
+        permit: ScreenPermit,
+    ) -> Result<ScreenPermit, MediaError> {
+        let geometry = plan.geometry();
+        if plan.hardware_preferred() && !self.hardware_video_available() {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        if !self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .screen_intent
+            .accepts(permit)
+        {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        self.cleanup_screen().await?;
+        if !self.is_connected() {
+            return Err(MediaError::NotConnected);
+        }
+        let source = NativeVideoSource::new(
+            VideoResolution {
+                width: geometry.width(),
+                height: geometry.height(),
+            },
+            true,
+        );
+        let track = LocalVideoTrack::create_video_track(
+            "relayhush-screen",
+            RtcVideoSource::Native(source.clone()),
+        );
+        track.mute();
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.signals.revoked()
+                || !state.signals.screen.accepts(permit.0)
+                || !state.screen_intent.accepts(permit)
+            {
+                return Err(MediaError::ScreenUnavailable);
+            }
+            state.screen = Some(ScreenState {
+                permit,
+                geometry,
+                source,
+                track: track.clone(),
+                started: Instant::now(),
+                last: None,
+                active: false,
+            });
+        }
+        let options = TrackPublishOptions {
+            source: TrackSource::Screenshare,
+            // hardware implementations commonly support H264; the SDK negotiates a
+            // supported alternative if necessary, so actual sender stats remain authoritative.
+            video_codec: if plan.hardware_preferred() {
+                livekit::options::VideoCodec::H264
+            } else {
+                livekit::options::VideoCodec::VP8
+            },
+            video_encoder: if plan.hardware_preferred() {
+                VideoEncoderBackend::Hardware
+            } else {
+                VideoEncoderBackend::Software
+            },
+            video_encoding: Some(livekit::options::VideoEncoding {
+                max_bitrate: plan.bitrate_bps(),
+                max_framerate: f64::from(geometry.fps()),
+            }),
+            simulcast: false,
+            ..Default::default()
+        };
+        let participant = self.room.local_participant();
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            participant.publish_track(LocalTrack::Video(track.clone()), options),
+        )
+        .await;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(result, Ok(Ok(_))) {
+            state.stop_screen();
+            return Err(MediaError::PublishFailed);
+        }
+        if !self.is_connected()
+            || !state.signals.screen.accepts(permit.0)
+            || !state.screen_intent.accepts(permit)
+            || !state.screen.as_ref().is_some_and(|s| s.permit == permit)
+        {
+            state.stop_screen();
+            return Err(MediaError::ScreenUnavailable);
+        }
+        if let Some(screen) = &mut state.screen {
+            screen.active = true;
+        }
+        track.unmute();
+        if !state.signals.screen.accepts(permit.0) {
+            state.stop_screen();
+            return Err(MediaError::ScreenUnavailable);
+        }
+        Ok(permit)
+    }
+    /// Consume one BGRA frame on a capture worker. No unbounded queue is introduced.
+    /// Ok(false) means the frame was dropped by rate limiting or WebRTC backpressure.
+    pub fn push_screen_bgra(
+        &self,
+        permit: ScreenPermit,
+        bytes: &[u8],
+        stride: u32,
+    ) -> Result<bool, MediaError> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked()
+            || !state.signals.screen.accepts(permit.0)
+            || !state.screen_intent.accepts(permit)
+        {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        let signals = state.signals.clone();
+        let screen = state
+            .screen
+            .as_mut()
+            .filter(|s| s.active && s.permit == permit)
+            .ok_or(MediaError::ScreenUnavailable)?;
+        if screen.geometry.validate_bgra(stride, bytes.len()).is_err() {
+            state.stop_screen();
+            return Err(MediaError::InvalidScreenFrame);
+        }
+        let now = Instant::now();
+        let interval = Duration::from_secs_f64(1.0 / f64::from(screen.geometry.fps()));
+        if screen
+            .last
+            .is_some_and(|last| now.duration_since(last) < interval)
+        {
+            return Ok(false);
+        }
+        let mut buffer = I420Buffer::new(screen.geometry.width(), screen.geometry.height());
+        let (sy, su, sv) = buffer.strides();
+        let (y, u, v) = buffer.data_mut();
+        // libyuv's ARGB naming denotes registers; on little-endian hosts its byte order is BGRA.
+        argb_to_i420(
+            bytes,
+            stride,
+            y,
+            sy,
+            u,
+            su,
+            v,
+            sv,
+            screen.geometry.width() as i32,
+            screen.geometry.height() as i32,
+        );
+        let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buffer);
+        frame.timestamp_us = now
+            .duration_since(screen.started)
+            .as_micros()
+            .min(i64::MAX as u128) as i64;
+        if signals.revoked() || !signals.screen.accepts(permit.0) {
+            state.stop_screen();
+            return Err(MediaError::ScreenUnavailable);
+        }
+        screen.last = Some(now);
+        Ok(screen.source.capture_frame(&frame))
+    }
+    pub async fn stop_screen_share(&mut self) -> Result<(), MediaError> {
+        let immediate = self.mute_handle().stop_screen_now();
+        immediate.and(self.cleanup_screen().await)
+    }
+    async fn cleanup_screen(&mut self) -> Result<(), MediaError> {
+        let prior = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.disable_screen();
+            state.screen.take()
+        };
+        if let Some(screen) = prior {
+            bounded_unpublish(&self.room, screen.track.sid()).await?;
+        }
+        Ok(())
+    }
+    pub fn audio_processing_capabilities(&self) -> AudioProcessingCapabilities {
+        AudioProcessingCapabilities {
+            hardware_aec: self.audio.is_hardware_aec_available(),
+            hardware_ns: self.audio.is_hardware_ns_available(),
+            hardware_agc: self.audio.is_hardware_agc_available(),
+        }
+    }
+    /// Request hardware processing only where the SDK reports capability. This is
+    /// a preference request, not a software NS/AEC/AGC toggle or physical proof.
+    pub fn request_hardware_audio_processing(
+        &self,
+        aec: bool,
+        ns: bool,
+        agc: bool,
+    ) -> Result<(), MediaError> {
+        let available = self.audio_processing_capabilities();
+        if !(available.hardware_aec || available.hardware_ns || available.hardware_agc)
+            || (aec && !available.hardware_aec)
+            || (ns && !available.hardware_ns)
+            || (agc && !available.hardware_agc)
+        {
+            return Err(MediaError::DeviceOperation);
+        }
+        self.audio
+            .configure_audio_processing(AudioProcessingOptions {
+                echo_cancellation: aec,
+                noise_suppression: ns,
+                auto_gain_control: agc,
+                prefer_hardware_processing: aec || ns || agc,
+            })
+            .map_err(|_| MediaError::DeviceOperation)
+    }
+    pub fn hardware_noise_suppression_available(&self) -> bool {
+        self.audio.is_hardware_ns_available()
+    }
+    pub fn active_noise_processing(&self) -> String {
+        format!("{:?}", self.audio.active_ns_type())
+    }
+
+    /// Publish only externally supplied, process-scoped PCM. No system or mic fallback.
+    pub async fn start_app_audio_with_permit(
+        &mut self,
+        permit: AppAudioPermit,
+    ) -> Result<AppAudioPermit, MediaError> {
+        if !self.is_connected() {
+            return Err(MediaError::NotConnected);
+        }
+        {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.signals.app_audio.accepts(permit.0) || !state.app_audio_intent.accepts(permit)
+            {
+                return Err(MediaError::AppAudioUnavailable);
+            }
+        }
+        self.cleanup_app_audio().await?;
+        // SDK supports NativeAudioSource alongside platform ADM. Do not apply voice NS/AGC to app output.
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 20);
+        let track = LocalAudioTrack::create_audio_track(
+            "relayhush-app-audio",
+            RtcAudioSource::Native(source.clone()),
+        );
+        track.mute();
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.signals.revoked()
+                || !state.signals.app_audio.accepts(permit.0)
+                || !state.app_audio_intent.accepts(permit)
+            {
+                return Err(MediaError::AppAudioUnavailable);
+            }
+            state.app_audio = Some(AppAudioState {
+                permit,
+                source,
+                track: track.clone(),
+                active: false,
+                in_flight: Arc::new(AtomicBool::new(false)),
+            });
+        }
+        let participant = self.room.local_participant();
+        let options = TrackPublishOptions {
+            source: TrackSource::ScreenshareAudio,
+            audio_encoding: Some(livekit::options::AudioEncoding {
+                max_bitrate: 128_000,
+            }),
+            dtx: false,
+            red: true,
+            ..Default::default()
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            participant.publish_track(LocalTrack::Audio(track.clone()), options),
+        )
+        .await;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(result, Ok(Ok(_))) {
+            state.stop_app_audio();
+            return Err(MediaError::PublishFailed);
+        }
+        if !self.is_connected()
+            || !state.signals.app_audio.accepts(permit.0)
+            || !state.app_audio_intent.accepts(permit)
+        {
+            state.stop_app_audio();
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        if let Some(audio) = &mut state.app_audio {
+            audio.active = true;
+        }
+        track.unmute();
+        if state.signals.revoked() || !state.signals.app_audio.accepts(permit.0) {
+            state.stop_app_audio();
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        Ok(permit)
+    }
+    /// A frame is exactly 480 stereo samples per channel, no queued catch-up frames.
+    /// Ok(false) means the input dropped while the previous frame is still in flight.
+    pub async fn push_app_audio_pcm(
+        &self,
+        permit: AppAudioPermit,
+        samples: &[i16],
+    ) -> Result<bool, MediaError> {
+        let (source, flight) = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.signals.revoked()
+                || !state.signals.app_audio.accepts(permit.0)
+                || !state.app_audio_intent.accepts(permit)
+            {
+                return Err(MediaError::AppAudioUnavailable);
+            }
+            let audio = state
+                .app_audio
+                .as_ref()
+                .filter(|audio| audio.active && audio.permit == permit)
+                .ok_or(MediaError::AppAudioUnavailable)?;
+            if validate_app_audio_pcm(samples).is_err() {
+                drop(state);
+                let _ = self.mute_handle().stop_app_audio_now();
+                return Err(MediaError::InvalidAppAudioFrame);
+            }
+            if audio
+                .in_flight
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return Ok(false);
+            }
+            (audio.source.clone(), PcmFlight(audio.in_flight.clone()))
+        };
+        let _flight = flight;
+        if self.signals.revoked() || !self.signals.app_audio.accepts(permit.0) {
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        let frame = AudioFrame {
+            data: std::borrow::Cow::Borrowed(samples),
+            sample_rate: 48_000,
+            num_channels: 2,
+            samples_per_channel: 480,
+        };
+        let result =
+            tokio::time::timeout(Duration::from_millis(200), source.capture_frame(&frame)).await;
+        if !matches!(result, Ok(Ok(()))) {
+            let _ = self.mute_handle().stop_app_audio_now();
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        if self.signals.revoked() || !self.signals.app_audio.accepts(permit.0) {
+            source.clear_buffer();
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        Ok(true)
+    }
+    pub async fn stop_app_audio(&mut self) -> Result<(), MediaError> {
+        let immediate = self.mute_handle().stop_app_audio_now();
+        immediate.and(self.cleanup_app_audio().await)
+    }
+    async fn cleanup_app_audio(&mut self) -> Result<(), MediaError> {
+        let previous = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.disable_app_audio();
+            state.app_audio.take()
+        };
+        if let Some(previous) = previous {
+            bounded_unpublish(&self.room, previous.track.sid()).await?;
+        }
+        Ok(())
+    }
+    pub fn available_app_audio(&self) -> Vec<RemoteAppAudio> {
+        let mut list = Vec::new();
+        for (identity, participant) in self.room.remote_participants() {
+            for publication in participant.track_publications().values() {
+                if publication.kind() == TrackKind::Audio
+                    && publication.source() == TrackSource::ScreenshareAudio
+                {
+                    list.push(RemoteAppAudio {
+                        track_sid: publication.sid().as_str().to_string(),
+                        participant: identity.as_str().to_string(),
+                    });
+                }
+            }
+        }
+        list
+    }
+    /// Listen to one explicitly chosen shared application track, separate from microphone subscriptions.
+    pub fn set_app_audio_listening(
+        &mut self,
+        track_sid: &str,
+        enabled: bool,
+    ) -> Result<(), MediaError> {
+        let selected = if enabled {
+            Some(
+                self.room
+                    .remote_participants()
+                    .values()
+                    .find_map(|participant| {
+                        participant
+                            .track_publications()
+                            .into_values()
+                            .find(|publication| {
+                                publication.kind() == TrackKind::Audio
+                                    && publication.source() == TrackSource::ScreenshareAudio
+                                    && publication.sid().as_str() == track_sid
+                            })
+                            .map(|p| p.sid())
+                    })
+                    .ok_or(MediaError::AppAudioUnavailable)?,
+            )
+        } else {
+            None
+        };
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        if enabled
+            || state
+                .listening_app_audio
+                .as_ref()
+                .is_some_and(|sid| sid.as_str() == track_sid)
+        {
+            state.listening_app_audio = selected;
+        }
+        sync_subscriptions(&self.room, &state);
+        Ok(())
+    }
+    pub async fn disconnect(mut self) -> Result<(), MediaError> {
+        // Authorization and every local source/subscription stop BEFORE any network await.
+        let local = self.shutdown_local();
+        let (mic, screen, app_audio) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                state.track.take().map(|track| track.sid()),
+                state.screen.take().map(|screen| screen.track.sid()),
+                state.app_audio.take().map(|audio| audio.track.sid()),
+            )
+        };
+        let (mic_result, screen_result, app_audio_result) = tokio::join!(
+            async {
+                if let Some(sid) = mic {
+                    bounded_unpublish(&self.room, sid).await
+                } else {
+                    Ok(())
+                }
+            },
+            async {
+                if let Some(sid) = screen {
+                    bounded_unpublish(&self.room, sid).await
+                } else {
+                    Ok(())
+                }
+            },
+            async {
+                if let Some(sid) = app_audio {
+                    bounded_unpublish(&self.room, sid).await
+                } else {
+                    Ok(())
+                }
+            }
+        );
+        let result = match tokio::time::timeout(Duration::from_secs(10), self.room.close()).await {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(MediaError::DisconnectFailed),
+        };
+        self.closed = result.is_ok();
+        local
+            .and(mic_result)
+            .and(screen_result)
+            .and(app_audio_result)
+            .and(result)
+    }
+    fn shutdown_local(&mut self) -> Result<(), MediaError> {
+        let result = self.mute_handle().stop_all_now();
+        self.events.abort();
+        result
+    }
+}
+async fn bounded_unpublish(room: &Room, sid: TrackSid) -> Result<(), MediaError> {
+    match tokio::time::timeout(
+        Duration::from_secs(5),
+        room.local_participant().unpublish_track(&sid),
+    )
+    .await
+    {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err(MediaError::PublishFailed),
+    }
+}
+impl Drop for VoiceSession {
+    fn drop(&mut self) {
+        if self.closed {
+            return;
+        }
+        let _ = self.shutdown_local();
+        let room = self.room.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(10), room.close()).await;
+            });
+        }
+    }
+}

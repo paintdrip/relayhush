@@ -1,0 +1,44 @@
+# Relayhush
+
+Native Rust desktop communications for private gaming groups. Windows 11 x64 is the target; Linux is experimental. Do not equate compilation or simulation with physical media verification.
+
+## Layout
+- `crates/core`: UI-independent room, call, privacy and quality state.
+- `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
+- `crates/desktop`: egui native app; performs no network or disk waits on UI thread.
+- `crates/media`: WebRTC integration and platform capture/audio.
+- `deploy`: self-host instructions, local and production constraints.
+- `docs`: design decisions, acceptance matrix, limits, measurements.
+
+## Commands
+`cargo fmt --all -- --check`; `cargo test --workspace --locked`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo build --workspace --release --locked` (as crates become members). See README for the actual implemented commands and feature flags. Commit lockfile; no hardcoded production secrets.
+
+## Required process
+Read this file and docs before changes. Work test-first; reproduce failures, verify full suite; update this file, README and acceptance matrix with evidence. No game injection, hooks, game memory access, automatic capture widening, silent downgrade, or unverified E2EE claims. No separate paid services or publishing without authorization. Native device tests are explicit gates.
+
+## Primary technical sources
+- https://docs.rs/eframe/0.31.1/eframe/
+- https://docs.rs/axum/latest/axum/
+- https://github.com/livekit/rust-sdks
+- https://github.com/livekit/rust-sdks/blob/3e9c6ef/libwebrtc/src/peer_connection_factory.rs
+- https://docs.livekit.io/transport/media/pre-encoded/
+- https://docs.livekit.io/transport/encryption/
+- https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture
+- https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
+- https://datatracker.ietf.org/doc/html/rfc8445
+- https://datatracker.ietf.org/doc/html/rfc8656
+- https://datatracker.ietf.org/doc/html/rfc8828
+
+## Implemented alpha build commands
+- Local text: `cargo run -p relayhush-server --locked`, `cargo run -p relayhush-desktop --locked`.
+- Native media: `cargo test --workspace --all-features --locked`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`; `cargo build -p relayhush-desktop --features voice --release --locked`. See `crates/media/README.md` for exact Linux Clang/GLib requirements and SFU lab. Windows MSVC uses upstream static CRT build flag.
+- Windows platform module: `crates/platform`; local no-network smoke `cargo run -p relayhush-platform --example local_capture_smoke --locked`. No actual device tests claimed.
+- `deploy/README.md`: isolated deployment; no public service readiness. `docs/ACCEPTANCE.md` lists remaining gates. CI diagnostic preview only (no stable or signed release).
+- Media workers hold gates independent of render thread; /call/heartbeat, /leave, /signal are lease-bound, direct consent is route-epoch scoped. Do not regress stale peer/lease or render stale frames on stop.
+
+## Expanded alpha stage
+- `crates/appaudio`: explicit Windows WASAPI process-tree loopback, bounded fresh 48k stereo PCM. Process choice never inferred from window or fallback. Revoke source and app-audio permit before stop; no protected/full-desktop capture.
+- `crates/platform/src/encoder_probe.rs`: hardware-only MF capability/type negotiation, not encoded frame producer. No hardware success claims. `examples/hardware_probe.rs`, `crates/appaudio/examples/local_audio_smoke.rs` are device lab commands, not physical proofs.
+- `crates/media/src/quality.rs` / `health.rs`: optional real SDK RTC stats and profile recommendations. Only republish same active user-authorized feed; revoke feed independent of command queue on stop, no auto widen. Account/channel/friend relation ACL in server. DMs peer-only until SFU eviction.
+- `crates/desktop`: non-secret persisted preferences via eframe; independent hotkey polling only configured keys. Any PTT mode toggle forces mute. Never persist bearer/TURN creds or raw media. Hidden preview continues only while explicit remote feed valid. Active voice-room/destination label independent of current chat channel.
+- Official platform process audio: https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/ ; MFT: https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenumex ; https://learn.microsoft.com/en-us/windows/win32/medfound/asynchronous-mfts ; SDK backend preference: https://docs.rs/libwebrtc/0.5.2/libwebrtc/rtp_sender/enum.VideoEncoderBackend.html .

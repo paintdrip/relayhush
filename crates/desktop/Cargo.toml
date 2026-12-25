@@ -1,0 +1,27 @@
+[package]
+name = "relayhush-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+relayhush-platform = {path = "../platform"}
+relayhush-appaudio = {path="../appaudio",optional=true}
+relayhush-media = {path = "../media", default-features = false, optional = true}
+tokio = {version = "1",features = ["rt", "sync", "macros", "time"],optional = true}
+
+[dev-dependencies]
+relayhush-server = {path = "../server"}
+axum = "0.8"
+tokio = {version = "1",features = ["rt", "net"]}
+
+[features]
+default = []
+voice = ["dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio"]
