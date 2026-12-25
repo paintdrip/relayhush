@@ -1,0 +1,19 @@
+[package]
+name = "relayhush-server"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+edition = "2021"
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+rand = "0.9"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+[dev-dependencies]
+tower = {version="0.5",features=["util"]}

@@ -1,0 +1,271 @@
+#![cfg(feature = "sfu")]
+//! Real SFU transport test with generated isolated PCM, not physical devices or performance.
+use futures_util::StreamExt;
+use livekit::{
+    prelude::*,
+    webrtc::{
+        audio_frame::AudioFrame,
+        audio_source::{AudioSourceOptions, native::NativeAudioSource},
+        audio_stream::native::NativeAudioStream,
+    },
+};
+use std::{f64::consts::TAU, time::Duration};
+
+const SAMPLE_RATE: u32 = 48_000;
+
+async fn publish(room: &Room, name: &str) -> NativeAudioSource {
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let track = LocalAudioTrack::create_audio_track(name, RtcAudioSource::Native(source.clone()));
+    room.local_participant()
+        .publish_track(
+            LocalTrack::Audio(track),
+            TrackPublishOptions {
+                source: TrackSource::Microphone,
+                dtx: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("publish actual audio track");
+    source
+}
+async fn stream(events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>) -> NativeAudioStream {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match events.recv().await.expect("room event channel") {
+                RoomEvent::TrackSubscribed {
+                    track: RemoteTrack::Audio(track),
+                    ..
+                } => return NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE as i32, 1),
+                RoomEvent::Disconnected { .. } => panic!("room closed before subscribing"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("subscribe to remote WebRTC audio")
+}
+async fn feed(source: NativeAudioSource, frequency: f64) {
+    for i in 0..250 {
+        let data = (0..480)
+            .map(|j| {
+                let phase = TAU * frequency * f64::from(i * 480 + j) / f64::from(SAMPLE_RATE);
+                (phase.sin() * 9000.0) as i16
+            })
+            .collect::<Vec<_>>();
+        let frame = AudioFrame {
+            data: data.into(),
+            sample_rate: SAMPLE_RATE,
+            num_channels: 1,
+            samples_per_channel: 480,
+        };
+        tokio::time::timeout(Duration::from_secs(3), source.capture_frame(&frame))
+            .await
+            .expect("capture did not stall")
+            .expect("capture PCM");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+fn spectral_power(samples: &[i16], frequency: f64) -> f64 {
+    let (a, b) = samples
+        .iter()
+        .enumerate()
+        .fold((0., 0.), |(a, b), (i, sample)| {
+            let p = TAU * frequency * i as f64 / f64::from(SAMPLE_RATE);
+            (
+                a + f64::from(*sample) * p.cos(),
+                b + f64::from(*sample) * p.sin(),
+            )
+        });
+    a * a + b * b
+}
+async fn expect_frequency(mut stream: NativeAudioStream, expected: f64, other: f64) {
+    let samples = tokio::time::timeout(Duration::from_secs(12), async {
+        let mut samples = Vec::new();
+        while samples.len() < 24_000 {
+            let frame = stream.next().await.expect("remote PCM frame");
+            // Skip initial silence before active sender packets.
+            if samples.is_empty() && frame.data.iter().all(|s| s.unsigned_abs() < 50) {
+                continue;
+            }
+            samples.extend_from_slice(&frame.data);
+        }
+        samples
+    })
+    .await
+    .expect("receive actual decoded samples");
+    let expected_power = spectral_power(&samples, expected);
+    let other_power = spectral_power(&samples, other);
+    assert!(
+        expected_power > 1e10 && expected_power > other_power * 10.0,
+        "expected {expected} Hz, expected_power={expected_power}, unexpected_power={other_power}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires isolated local self-hosted LiveKit SFU and two signed development participant tokens"]
+async fn actual_duplex_pcm_over_sfu() {
+    let url = std::env::var("RELAYHUSH_LAB_URL").expect("set lab URL");
+    let a = std::env::var("RELAYHUSH_LAB_TOKEN_A").expect("set lab token A");
+    let b = std::env::var("RELAYHUSH_LAB_TOKEN_B").expect("set lab token B");
+    let ((a_room, mut a_events), (b_room, mut b_events)) = tokio::try_join!(
+        Room::connect(&url, &a, RoomOptions::default()),
+        Room::connect(&url, &b, RoomOptions::default())
+    )
+    .expect("connect two actual clients");
+    let (a_source, b_source) = tokio::join!(publish(&a_room, "test-a"), publish(&b_room, "test-b"));
+    let (a_receive, b_receive) = tokio::join!(stream(&mut a_events), stream(&mut b_events));
+    tokio::join!(
+        feed(a_source, 400.),
+        feed(b_source, 700.),
+        expect_frequency(a_receive, 700., 400.),
+        expect_frequency(b_receive, 400., 700.)
+    );
+    tokio::try_join!(a_room.close(), b_room.close()).expect("close both clients");
+}
+
+#[tokio::test]
+async fn native_pcm_source_reaches_native_track_sink() {
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let local =
+        LocalAudioTrack::create_audio_track("native-lab", RtcAudioSource::Native(source.clone()));
+    let sink = NativeAudioStream::new(local.rtc_track(), SAMPLE_RATE as i32, 1);
+    tokio::join!(feed(source, 400.), expect_frequency(sink, 400., 700.));
+}
+
+#[tokio::test]
+async fn native_video_source_reaches_bounded_native_track_sink() {
+    use livekit::webrtc::{
+        native::yuv_helper::{argb_to_i420, i420_to_argb},
+        video_frame::{I420Buffer, VideoFrame, VideoRotation},
+        video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
+        video_stream::native::{NativeVideoStream, NativeVideoStreamOptions},
+    };
+    let (width, height) = (64, 64);
+    let source = NativeVideoSource::new(VideoResolution { width, height }, true);
+    let track = LocalVideoTrack::create_video_track(
+        "native-video-lab",
+        RtcVideoSource::Native(source.clone()),
+    );
+    let mut sink = NativeVideoStream::with_options(
+        track.rtc_track(),
+        NativeVideoStreamOptions {
+            queue_size_frames: Some(1),
+        },
+    );
+    let input = [20, 30, 200, 255].repeat((width * height) as usize);
+    let send = async {
+        for i in 0..15 {
+            let mut buffer = I420Buffer::new(width, height);
+            let (sy, su, sv) = buffer.strides();
+            let (y, u, v) = buffer.data_mut();
+            argb_to_i420(
+                &input,
+                width * 4,
+                y,
+                sy,
+                u,
+                su,
+                v,
+                sv,
+                width as i32,
+                height as i32,
+            );
+            let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buffer);
+            frame.timestamp_us = i * 33_333;
+            source.capture_frame(&frame);
+            tokio::time::sleep(Duration::from_millis(34)).await;
+        }
+    };
+    let receive = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = sink.next().await.expect("native decoded frame");
+                let buffer = frame.buffer.as_i420().expect("I420 video source buffer");
+                let (sy, su, sv) = buffer.strides();
+                let (y, u, v) = buffer.data();
+                let mut out = vec![0; (width * height * 4) as usize];
+                i420_to_argb(
+                    y,
+                    sy,
+                    u,
+                    su,
+                    v,
+                    sv,
+                    &mut out,
+                    width * 4,
+                    width as i32,
+                    height as i32,
+                );
+                if out[2] > 170 && out[0] < 60 && out[1] < 65 {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("native red screen frame reached bounded sink with correct BGRA byte order");
+    };
+    tokio::join!(send, receive);
+}
+
+#[tokio::test]
+async fn native_app_audio_stereo_source_preserves_distinct_channels() {
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 20);
+    let track = LocalAudioTrack::create_audio_track(
+        "native-stereo-app-lab",
+        RtcAudioSource::Native(source.clone()),
+    );
+    let mut sink = NativeAudioStream::new(track.rtc_track(), 48_000, 2);
+    let feed = async {
+        for i in 0..100 {
+            let mut data = Vec::with_capacity(960);
+            for j in 0..480 {
+                let time = f64::from(i * 480 + j) / 48_000.;
+                data.push((9000. * (TAU * 400. * time).sin()) as i16);
+                data.push((9000. * (TAU * 700. * time).sin()) as i16);
+            }
+            relayhush_media::validate_app_audio_pcm(&data).expect("exact app audio frame");
+            let frame = AudioFrame {
+                data: data.into(),
+                sample_rate: 48_000,
+                num_channels: 2,
+                samples_per_channel: 480,
+            };
+            tokio::time::timeout(Duration::from_secs(2), source.capture_frame(&frame))
+                .await
+                .expect("stereo frame not stalled")
+                .expect("stereo capture");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let receive = async {
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while left.len() < 12_000 {
+                let frame = sink.next().await.expect("native stereo PCM");
+                assert_eq!(frame.num_channels, 2);
+                if left.is_empty() && frame.data.iter().all(|sample| sample.unsigned_abs() < 50) {
+                    continue;
+                }
+                for i in (0..frame.data.len().saturating_sub(1)).step_by(2) {
+                    left.push(frame.data[i]);
+                    right.push(frame.data[i + 1]);
+                }
+            }
+        })
+        .await
+        .expect("receive independent stereo PCM");
+        assert!(spectral_power(&left, 400.) > 10. * spectral_power(&left, 700.));
+        assert!(spectral_power(&right, 700.) > 10. * spectral_power(&right, 400.));
+    };
+    tokio::join!(feed, receive);
+}
+
+#[test]
+fn native_encoder_runtime_reports_software_baseline() {
+    use livekit::webrtc::rtp_sender::VideoEncoderBackend;
+    let reported: Vec<_> = VideoEncoderBackend::list_available().into_iter().collect();
+    assert!(reported.contains(&VideoEncoderBackend::Software));
+    assert!(reported.contains(&VideoEncoderBackend::Auto));
+    eprintln!("runtime encoder capability list (not negotiated encoder): {reported:?}");
+}

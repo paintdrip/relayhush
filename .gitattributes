@@ -1,0 +1,5 @@
+# These are byte-for-byte, SHA-256 pinned upstream legal notices and evidence.
+# Windows Git checkout must not apply core.autocrlf to the original bytes.
+scripts/notice-sources/** -text
+# Preserve actual captured screenshot bytes.
+docs/screenshots/*.png -text

@@ -1,0 +1,17 @@
+{
+  "name": "api_angle",
+  "path": "khronos_api/api_angle",
+  "sha": "7403dd2cd3764fe96660fe09892e764e9ae1dbca",
+  "size": 0,
+  "url": "https://api.github.com/repos/rust-windowing/gl-rs/contents/khronos_api/api_angle?ref=f150967b1c44ae888e6676f93f639ebc82771bdc",
+  "html_url": "https://github.com/google/angle/tree/7403dd2cd3764fe96660fe09892e764e9ae1dbca",
+  "git_url": "https://api.github.com/repos/google/angle/git/trees/7403dd2cd3764fe96660fe09892e764e9ae1dbca",
+  "download_url": null,
+  "type": "submodule",
+  "submodule_git_url": "https://github.com/google/angle.git",
+  "_links": {
+    "self": "https://api.github.com/repos/rust-windowing/gl-rs/contents/khronos_api/api_angle?ref=f150967b1c44ae888e6676f93f639ebc82771bdc",
+    "git": "https://api.github.com/repos/google/angle/git/trees/7403dd2cd3764fe96660fe09892e764e9ae1dbca",
+    "html": "https://github.com/google/angle/tree/7403dd2cd3764fe96660fe09892e764e9ae1dbca"
+  }
+}

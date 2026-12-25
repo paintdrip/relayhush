@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/desktop", "crates/server", "crates/platform", "crates/media", "crates/appaudio"]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/paintdrip/relayhush"
+rust-version = "1.101"

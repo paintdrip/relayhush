@@ -1,0 +1,126 @@
+[
+  {
+    "phase": "idle-signin",
+    "process": "GUI",
+    "samples": 60,
+    "elapsed_s": 60.0001,
+    "rss_mib": {
+      "p50": 92.488,
+      "p95": 92.488,
+      "mean": 92.488
+    },
+    "private_mib": {
+      "p50": 72.418,
+      "p95": 72.418,
+      "mean": 72.418
+    },
+    "pss_mib": {
+      "p50": 78.591,
+      "p95": 78.591,
+      "mean": 78.591
+    },
+    "cpu_host_pct": {
+      "p50": 0.0,
+      "p95": 0.111,
+      "mean": 0.011
+    },
+    "cpu_one_core_pct": {
+      "p50": 0.0,
+      "p95": 1.0,
+      "mean": 0.1
+    }
+  },
+  {
+    "phase": "idle-signin",
+    "process": "server",
+    "samples": 60,
+    "elapsed_s": 60.0001,
+    "rss_mib": {
+      "p50": 5.559,
+      "p95": 5.559,
+      "mean": 5.558
+    },
+    "private_mib": {
+      "p50": 4.711,
+      "p95": 4.711,
+      "mean": 4.71
+    },
+    "pss_mib": {
+      "p50": 4.731,
+      "p95": 4.731,
+      "mean": 4.731
+    },
+    "cpu_host_pct": {
+      "p50": 0.0,
+      "p95": 0.0,
+      "mean": 0.0
+    },
+    "cpu_one_core_pct": {
+      "p50": 0.0,
+      "p95": 0.0,
+      "mean": 0.0
+    }
+  },
+  {
+    "phase": "local-text-poll",
+    "process": "GUI",
+    "samples": 60,
+    "elapsed_s": 60.0001,
+    "rss_mib": {
+      "p50": 93.797,
+      "p95": 93.797,
+      "mean": 93.797
+    },
+    "private_mib": {
+      "p50": 73.625,
+      "p95": 73.625,
+      "mean": 73.625
+    },
+    "pss_mib": {
+      "p50": 79.817,
+      "p95": 79.817,
+      "mean": 79.817
+    },
+    "cpu_host_pct": {
+      "p50": 0.221,
+      "p95": 1.11,
+      "mean": 0.447
+    },
+    "cpu_one_core_pct": {
+      "p50": 2.0,
+      "p95": 10.0,
+      "mean": 4.017
+    }
+  },
+  {
+    "phase": "local-text-poll",
+    "process": "server",
+    "samples": 60,
+    "elapsed_s": 60.0001,
+    "rss_mib": {
+      "p50": 6.0,
+      "p95": 6.012,
+      "mean": 6.002
+    },
+    "private_mib": {
+      "p50": 5.129,
+      "p95": 5.141,
+      "mean": 5.131
+    },
+    "pss_mib": {
+      "p50": 5.15,
+      "p95": 5.162,
+      "mean": 5.153
+    },
+    "cpu_host_pct": {
+      "p50": 0.0,
+      "p95": 0.0,
+      "mean": 0.006
+    },
+    "cpu_one_core_pct": {
+      "p50": 0.0,
+      "p95": 0.0,
+      "mean": 0.05
+    }
+  }
+]

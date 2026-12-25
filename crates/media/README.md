@@ -1,0 +1,68 @@
+# Native media adapter
+
+`relayhush-media` contains media intent/geometry policies and optional real native WebRTC client code (`sfu`, pinned LiveKit Rust SDK 0.15.0). Default features are empty, so the text/policy suite does not fetch or link libwebrtc. The optional feature includes separate SFU and lower-level peer signaling paths. Peer mode defaults to relay-only and allows direct ICE only after mutual scoped consent; it does not provide group E2EE or network anonymity. Actual direct/SFU network verification remains outstanding.
+
+## Controller contract
+
+- Connect on a background Tokio runtime using a short-lived participant token from Relayhush's server. `wss://` is mandatory except local `ws://` loopback development. No token is echoed in adapter errors. Only one native platform audio session per process because WebRTC ADM is shared. On connect, microphone is unpublished; only remote microphone audio subscribes automatically.
+- `MuteHandle` is a weak-lifetime guard. Issue `request_unmute()` on explicit UI intent, queue its opaque permit with `unmute_with_permit(permit)`. On mute/deafen/stop call the lock-free `cancel_unmute_now()` first, then `silence()` on an independent control worker and queue `set_muted(true)`/`set_deafened(true)`/`disconnect`; stale pending permits are revoked. The atomic cancellation methods do not call SDK APIs. Native `silence()` and stop methods may briefly block: use a control thread, not rendering or realtime callbacks. Actual native stopping occurs when that control thread runs; no instantaneous physical privacy guarantee is claimed. On authorization expiry, call permanent `cancel_all_now()` lock-free, then `stop_all_now()` on the watchdog control worker: this disables both local tracks and all remote subscriptions; a revoked session cannot resume. Async disconnect first revokes/stops media locally, then attempts all active unpublishes in parallel (5s timeout each) and room close (10s timeout). Reconnect invalidates transmit intent; deafen does not automatically unmute.
+- Device lists expose SDK IDs and labels. Selecting a recording device disables/unpublishes the mic first; require explicit reactivation. PlatformAudio's platform defaults configure AEC/NS/AGC, using platform capture/playout via WASAPI/PulseAudio/ALSA. `audio_processing_capabilities()` reports SDK hardware availability; `request_hardware_audio_processing(aec,ns,agc)` requests supported hardware preferences only. The pinned SDK implementation switches hardware effects and leaves software fallback; its active-type values are availability-derived, not verified software on/off status. No fabricated strength slider, software off switch, mic gain, or per-user gain: the PlatformAudio public API exposes none of those controls. `participants()` returns sorted remote participant IDs and `set_participant_muted()` controls actual subscriptions.
+- Raw screen transport only: the UI/OS capture layer must enforce the explicit selected target and stop on permission denial/closure. Issue `MuteHandle::request_screen_share()` on explicit action; call `start_screen_share_with_permit(ScreenGeometry, permit)` and then feed the selected source's BGRA frames with the returned permit. `cancel_screen_now()` invalidates the atomic intent without SDK calls; on the control worker `stop_screen_now()` disables the native track; follow with `stop_screen_share()`. Reconnect invalidates capture intent. Bound source to even dimensions <=1920x1080 and 1–30 fps; validate stride and exact length, rate-limit frames and reject old generations. CPU libyuv conversion. Actual SDK encode profile settings and runtime capability probe are described below; OS capture and process selection belong to the desktop capture layer, not this crate. Capability/codec acceptance gates remain pending.
+- Video receive is explicit (`available_screens`, `open_screen_receiver(track_sid)`), one track at a time; app audio is separate and also explicitly selected. No automatic video, app-audio, or system audio subscription. `ScreenReceiver` has a one-frame SDK queue; `latest_remote_screen_frame()` / `next_frame()` returns bounded I420-converted BGRA, `DecodedScreenFrame::into_rgba()` converts for UI. For queued viewing, issue `request_screen_view()` at user intent and call `open_screen_receiver_with_permit`. `cancel_viewing_now()` invalidates the frame generation lock-free; `stop_viewing_now()` unsubscribes on the control worker. Closing/dropping or cancelling pending selection unsubscribes; reconnect requires a new selection. Hardware-native non-I420 buffers and oversized frames fail visibly rather than allocate unbounded memory.
+
+## Real profile selection and measured health
+
+`ScreenProfile::{P480_15,P720_30,P1080_30,Auto}`, `ScreenPlan`, and `VoiceSession::screen_plan(profile)` map requested settings to actual publish parameters:
+
+| Profile | Capture geometry | RTP max bitrate |
+|---|---:|---:|
+| 480p15 | 854×480 at 15 fps | 650 kbps |
+| 720p30 | 1280×720 at 30 fps | 1.6 Mbps |
+| 1080p30 | 1920×1080 at 30 fps | 3.2 Mbps (requires runtime hardware capability) |
+| Auto | starts at 720p30 | 1.6 Mbps, adjusts by measured observations |
+
+`VideoEncoderBackend::list_available()` returns actual SDK runtime/build capability. Linux lab reported `[Auto, Software, PreEncoded]` (no hardware backend); software ceiling is 720p30. Preference is software VP8 or hardware-preferred H264. SDK may negotiate another codec or fall back to software, so a preference/capability is not proof of actual hardware use. `media_health()` obtains real sender stats via `LocalAudioTrack::get_stats()` / `LocalVideoTrack::get_stats()`, and selected publisher ICE candidate pair via `Room::get_stats()`, each bounded to two seconds. It reports measured sent bitrate from cumulative byte-counter delta over monotonic elapsed time (not target bitrate), packet/byte counters, correlated remote inbound RTCP loss/RTT/jitter, audio source level where available, encoded dimensions/fps, encoder implementation and explicit implementation-name hardware evidence, and separate positive power-efficiency evidence. Missing, stale, reset, invalid or timed-out data stay unknown. Upstream stats use serde defaults for missing fields, so evidence is deliberately conservative; reported RTCP loss requires a correlated report. Available outgoing bitrate and RTT must originate from the selected candidate pair.
+
+`ScreenQualityController` uses the requested profile as a ceiling (Auto may go to 1080 only with runtime hardware and actual reported hardware encoder evidence). Consecutive bad reports degrade (two observations; severe voice loss/RTT or detected software fallback may trigger immediately), upgrade one rung after five good observations with headroom, reserve 128 kbps for audio. Unknown samples break streaks; probe at >=1-second intervals. Thresholds are policy heuristics, not measured performance promises. These are **recommendations**: on a recommendation the control/capture worker must reconfigure the **same selected target** to `plan.geometry()`, issue a new `request_screen_share()` permit to invalidate older queued frames, and call `start_screen_share_with_plan(plan, permit)`; commit `commit_transition(plan)` only after actual publication succeeds; `cancel_transition()` on failure. The pinned production SDK does not expose its publisher sender (`Room::publisher_senders` is test-only); runtime bitrate changes therefore use explicit bounded unpublish/republish, not hidden/test-only APIs. The actual capture frame limiter also uses plan fps. No automatic target widening or source switch.
+
+## Process-scoped application audio transport
+
+The adapter provides distinct `AppAudioPermit` and `MuteHandle::request_app_audio()`, then `start_app_audio_with_permit(permit)`. It publishes real `TrackSource::ScreenshareAudio` as separate stereo NativeAudioSource with 128 kbps encoding request. The caller must enforce explicit process selection via OS process-loopback; never pass whole-desktop or mic fallback samples. Input is exactly 960 interleaved PCM16 samples per frame (48kHz, two channels, 10ms). `push_app_audio_pcm(permit, samples)` accepts one in-flight frame and uses a 20ms native buffer; concurrent frames drop, capture times out at 200ms and fails closed. Invalid frame length revokes the source. `cancel_app_audio_now()` invalidates the atomic intent; `stop_app_audio_now()` disables track and clears buffer on the control worker, then `stop_app_audio().await` removes the publication. Reconnect, authorization revoke, and disconnect stop the app-audio source and clear listening selection. App audio is independent of mic and screen generation; the desktop should stop it when the explicitly chosen process/capture closes. There is no physical or cross-network process-loopback proof in this crate.
+
+`available_app_audio()` and `set_app_audio_listening(track_sid, enabled)` select exactly one remote app-audio publication. No auto subscription. Deafen disables app and mic playback; participant mute also blocks separately selected application audio. Global shutdown disables app, screen, and mic tracks plus all remote subscriptions before device stop, then attempts all three unpublishes concurrently.
+
+## Build and verification
+
+```sh
+cargo test -p relayhush-media --locked
+cargo test -p relayhush-media --features sfu --locked
+cargo clippy -p relayhush-media --features sfu --all-targets --locked -- -D warnings
+```
+
+The feature depends on official LiveKit 0.15.0/libwebrtc 0.5.2/webrtc-sys 0.4.2 (Apache-2.0 SDK; native WebRTC artifact includes third-party components, whose notices must accompany distributions). Linux requires Clang >=21 with Chromium's hermetic ABI, plus GLib/GObject/GIO pkg-config metadata and headers. Do not substitute GCC: it ignores `trivial_abi`, breaking the native calling convention. The verified build used the exact Chromium toolchain revision in the SDK artifact's `webrtc.ninja`: llvmorg-23-init-10931-g20b6ec66-11, Clang 23.0.0git. For the restricted lab only, pkg-config referred to the actual SDK bundled Bullseye GLib 2.66.8 headers and existing host GLib runtime; no downloaded/modified project system dependencies were shipped. Native test profile disabled debug information to bound build disk usage. Windows MSVC build and real audio hardware remain separate gates.
+
+Verified in isolated Linux lab: native compilation and linkage; seven pure policy tests (including lock-free cancellation and app-audio intent), four quality policy tests, two RTC stats extraction tests; actual generated 400Hz PCM reaches native track sink with spectral discrimination; independent left/right 400/700Hz stereo channels reach native app-audio track sink; actual 64x64 generated red BGRA frame reaches bounded native video sink and verifies channel conversion; runtime encoder capability probe returned software baseline. These are native FFI/source/sink tests, not compressed network/codec, physical mic/speaker, capture picker, or cross-platform proofs.
+
+### Self-hosted SFU lab (not yet passed in restricted environment)
+
+Official Linux AMD64 LiveKit server 1.14.1 release archive was downloaded and SHA-256 matched the GitHub release metadata: `29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54`.
+
+An isolated loopback configuration with randomized development JWTs and `--bind 127.0.0.1 --node-ip 127.0.0.1 --rtc.enable_loopback_candidate` was attempted. Server startup failed before any client media: `failed to get create network: route ip+net: netlinkrib: operation not permitted`; clients consequently reported signaling timeout. This is an environment blocker, not a passed duplex test. On a normal isolated lab host, configure a local SFU and generate two short-lived, distinct identities in one test room; then:
+
+```sh
+# Values supplied locally, never committed. Two distinct participant JWTs for the same room.
+export RELAYHUSH_LAB_URL=ws://127.0.0.1:7880
+export RELAYHUSH_LAB_TOKEN_A=...
+export RELAYHUSH_LAB_TOKEN_B=...
+cargo test -p relayhush-media --features sfu --test sfu_lab actual_duplex_pcm_over_sfu -- --ignored --nocapture
+```
+
+The test creates two real SDK clients, publishes generated isolated 400Hz/700Hz test tones, and requires decoded PCM with the relevant remote frequency. Do not expose a dev SFU to the internet. Real SFU, TURN, direct transport, physical audio/video, codec/latency/footprint measurements, actual peer consent, Windows devices and anti-cheat compatibility are still unverified or unimplemented; do not infer them from local source/sink tests.
+
+## Primary technical sources
+
+- LiveKit official Rust SDK: https://github.com/livekit/rust-sdks and https://docs.rs/livekit/0.15.0/livekit/struct.PlatformAudio.html
+- Room and native source/stream APIs: https://docs.rs/livekit/0.15.0/livekit/struct.Room.html and https://docs.rs/libwebrtc/0.5.2/libwebrtc/
+- LiveKit SFU release: https://github.com/livekit/livekit/releases/tag/v1.14.1
+- Chromium Clang artifact (exact revision): https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz
+- LiveKit self-hosting: https://docs.livekit.io/transport/self-hosting/

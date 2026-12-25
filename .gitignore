@@ -1,0 +1,8 @@
+/target/
+/.superpowers/
+/.env
+*.sqlite*
+*.log
+/dist/
+__pycache__/
+*.pyc
