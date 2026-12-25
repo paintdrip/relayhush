@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           cargo test -p relayhush-media --features sfu --locked --test sfu_lab --no-run --message-format=json \
             > "$RUNNER_TEMP/relayhush-sfu-build.jsonl"
-      - name: Run compressed SFU test inside private loopback-only namespace
+      - name: Run compressed SFU test in explicit private TEST-NET dummy namespace
         shell: bash
         run: |
           set -euo pipefail
@@ -72,9 +72,16 @@ jobs:
           # If the runner cannot create a namespace, fail; do not use host networking.
           timeout --signal=TERM --kill-after=20s 150s \
             sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
+              test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
               ip link set lo up
+              # Kernel dummy has no peer or host uplink. Documentation-only /32.
+              ip link add rh-lab0 type dummy
+              ip link set rh-lab0 addrgenmode none
+              sysctl -qw net.ipv6.conf.rh-lab0.disable_ipv6=1
+              ip addr add 192.0.2.1/32 dev rh-lab0
+              ip link set rh-lab0 up
               exec runuser -u "$1" -- /usr/bin/python3 "$2" run \
-                --archive "$3" --cargo-json "$4" --host-netns-inode "$5"
+                --archive "$3" --cargo-json "$4" --host-netns-inode "$5" --topology testnet
             ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_sfu_loopback_lab.py" \
               "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-sfu-build.jsonl" "$host_netns_inode"
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.

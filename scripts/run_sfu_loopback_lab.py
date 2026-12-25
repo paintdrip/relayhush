@@ -28,6 +28,9 @@ TOKEN_TTL_SECONDS = 180
 READY_TIMEOUT_SECONDS = 25
 CLIENT_TIMEOUT_SECONDS = 90
 TEST_NAME = 'actual_duplex_pcm_over_sfu'
+TESTNET_IP = '192.0.2.1' # RFC 5737 documentation-only address
+TESTNET_DEV = 'rh-lab0'
+IP_COMMAND = '/usr/sbin/ip'
 
 
 class LabError(Exception):
@@ -86,22 +89,23 @@ def write_private_json(path: Path, data: object) -> None:
         out.write('\n')
 
 
-def build_config(ports: Ports) -> dict:
+def build_config(ports: Ports, topology: str = "loopback") -> dict:
+    iface, cidr = (TESTNET_DEV, TESTNET_IP + "/32") if topology == "testnet" else ("lo", "127.0.0.0/8")
     return {
         'port': ports.signal, 'bind_addresses': ['127.0.0.1'],
         'rtc': {'tcp_port': ports.rtc_tcp, 'udp_port': ports.rtc_udp,
-                'use_external_ip': False, 'enable_loopback_candidate': True,
-                'interfaces': {'includes': ['lo']}, 'ips': {'includes': ['127.0.0.0/8']}},
+                'use_external_ip': False, 'enable_loopback_candidate': topology == 'loopback',
+                'interfaces': {'includes': [iface]}, 'ips': {'includes': [cidr]}},
         'turn': {'enabled': False}, 'logging': {'level': 'error'},
     }
 
 
-def server_command(server: Path, config: Path, keys: Path, ports: Ports) -> list[str]:
+def server_command(server: Path, config: Path, keys: Path, ports: Ports, topology: str = "loopback") -> list[str]:
     # CLI options verified against 1.14.1 help-verbose; key only in 0600 file.
     return [str(server), '--config', str(config), '--key-file', str(keys),
-            '--bind', '127.0.0.1', '--node-ip', '127.0.0.1', '--port', str(ports.signal),
+            '--bind', '127.0.0.1', '--node-ip', TESTNET_IP if topology == 'testnet' else '127.0.0.1', '--port', str(ports.signal),
             '--udp-port', str(ports.rtc_udp), '--rtc.tcp_port', str(ports.rtc_tcp),
-            '--rtc.enable_loopback_candidate']
+            *([] if topology == 'testnet' else ['--rtc.enable_loopback_candidate'])]
 
 
 def build_env(private_dir: Path, inherited: dict[str, str] | None = None) -> dict[str, str]:
@@ -118,28 +122,82 @@ def validate_loopback_interfaces(interfaces: list[tuple[int, str]]) -> None:
         raise LabError('FAIL_NETWORK_NOT_LOOPBACK_ONLY')
 
 
-def require_isolation(host_netns_inode: int) -> None:
+def read_ip_json(*args: str) -> list:
+    try:
+        proc = subprocess.run([IP_COMMAND, '-j', *args], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, check=True, timeout=3)
+        result = json.loads(proc.stdout)
+        if not isinstance(result, list): raise ValueError()
+        return result
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise LabError('FAIL_TESTNET_TOPOLOGY_QUERY') from None
+
+
+def validate_testnet_topology(links: list, addresses: list, v4_routes: list, v6_routes: list) -> None:
+    # Only an unconnected kernel dummy device, not a veth/bridge/tunnel connected to a host.
+    if len(links) != 2 or {link.get('ifname') for link in links} != {'lo', TESTNET_DEV}:
+        raise LabError('FAIL_TESTNET_LINKS')
+    dev = next(link for link in links if link['ifname'] == TESTNET_DEV)
+    lo = next(link for link in links if link['ifname'] == 'lo')
+    if (dev.get('linkinfo', {}).get('info_kind') != 'dummy' or dev.get('master') is not None
+            or dev.get('link_netnsid') is not None or dev.get('link_index') is not None
+            or 'UP' not in dev.get('flags', []) or 'LOOPBACK' not in lo.get('flags', [])
+            or 'UP' not in lo.get('flags', [])):
+        raise LabError('FAIL_TESTNET_LINK_TYPE')
+    if len(addresses) != 2 or {entry.get('ifname') for entry in addresses} != {'lo', TESTNET_DEV}:
+        raise LabError('FAIL_TESTNET_ADDRESSES')
+    daddrs = next(entry.get('addr_info', []) for entry in addresses if entry['ifname'] == TESTNET_DEV)
+    laddrs = next(entry.get('addr_info', []) for entry in addresses if entry['ifname'] == 'lo')
+    def addr(entry): return (entry.get('family'), entry.get('local'), entry.get('prefixlen'))
+    if ([addr(e) for e in daddrs] != [('inet', TESTNET_IP, 32)]
+            or not {('inet', '127.0.0.1', 8)} <= {addr(e) for e in laddrs}
+            or not {addr(e) for e in laddrs} <= {('inet', '127.0.0.1', 8), ('inet6', '::1', 128)}):
+        raise LabError('FAIL_TESTNET_ADDRESSES')
+    allowed_v4 = {'lo': {'127.0.0.0/8', '127.0.0.1', '127.0.0.1/32', '127.255.255.255'},
+                  TESTNET_DEV: {TESTNET_IP, TESTNET_IP+'/32'}}
+    has_local = False
+    for route in v4_routes:
+        dev = route.get('dev'); dst = route.get('dst')
+        if (dst not in allowed_v4.get(dev, set()) or route.get('table') != 'local'
+                or route.get('type') not in ('local', 'broadcast')
+                or route.get('gateway') or route.get('via') or route.get('multipath')):
+            raise LabError('FAIL_TESTNET_ROUTES')
+        has_local |= dev == TESTNET_DEV and route.get('type') == 'local'
+    if not has_local: raise LabError('FAIL_TESTNET_ROUTES')
+    for route in v6_routes:
+        if (route.get('dev') != 'lo' or route.get('dst') not in ('::1', '::1/128', 'ff00::/8')
+                or route.get('table') != 'local' or route.get('type') not in ('local', 'multicast')
+                or route.get('gateway') or route.get('via') or route.get('multipath')):
+            raise LabError('FAIL_TESTNET_ROUTES')
+
+
+def require_isolation(host_netns_inode: int, topology: str = 'loopback') -> None:
     if sys.platform != 'linux' or os.geteuid() == 0:
         raise LabError('FAIL_NONROOT_LINUX_REQUIRED')
     try:
         actual = os.stat('/proc/self/ns/net').st_ino
         if actual == host_netns_inode or host_netns_inode <= 0:
             raise LabError('FAIL_PRIVATE_NETWORK_NAMESPACE_REQUIRED')
-        validate_loopback_interfaces(socket.if_nameindex())
+        if topology == 'testnet':
+            validate_testnet_topology(read_ip_json('-d', 'link', 'show'), read_ip_json('address', 'show'),
+                read_ip_json('-4', 'route', 'show', 'table', 'all'), read_ip_json('-6', 'route', 'show', 'table', 'all'))
+        elif topology == 'loopback':
+            validate_loopback_interfaces(socket.if_nameindex())
+        else: raise LabError('FAIL_UNKNOWN_TOPOLOGY')
     except OSError:
         raise LabError('FAIL_NETWORK_NAMESPACE_CAPABILITY') from None
 
 
-def allocate_ports() -> Ports:
+def allocate_ports(topology: str = 'loopback') -> Ports:
     # Hold all sockets until selection is complete; private namespace has no other workers.
     sockets = []
     try:
         ports = []
-        for kind in (socket.SOCK_STREAM, socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        for index, kind in enumerate((socket.SOCK_STREAM, socket.SOCK_STREAM, socket.SOCK_DGRAM)):
             for _ in range(10):
                 s = socket.socket(socket.AF_INET, kind)
                 sockets.append(s)
-                s.bind(('127.0.0.1', 0))
+                s.bind((TESTNET_IP if topology == 'testnet' and index > 0 else '127.0.0.1', 0))
                 port = s.getsockname()[1]
                 if port not in ports:
                     ports.append(port)
@@ -217,6 +275,29 @@ def wait_ready(server: subprocess.Popen, port: int) -> None:
     raise LabError('FAIL_SERVER_READY_TIMEOUT')
 
 
+def validate_status(port: int, token: str) -> int:
+    # Official v0 validation endpoint needs no serialized join_request. Only status,
+    # never the response body/headers or exception message, escapes this function.
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3.0)
+    try:
+        connection.request('GET', '/rtc/validate', headers={'Authorization': 'Bearer ' + token})
+        return connection.getresponse().status
+    except (OSError, http.client.HTTPException):
+        raise LabError('FAIL_AUTH_VALIDATION_TRANSPORT') from None
+    finally:
+        connection.close()
+
+
+def verify_authorization(port: int, a: str, b: str, invalid: str) -> None:
+    # Reject unexpected statuses rather than hide auth errors beneath a Room timeout.
+    for token in (a, b):
+        status = validate_status(port, token)
+        if status in (401, 403): raise LabError('FAIL_AUTH_VALIDATION_REJECTED')
+        if status != 200: raise LabError('FAIL_AUTH_VALIDATION_OTHER_STATUS')
+    if validate_status(port, invalid) not in (401, 403):
+        raise LabError('FAIL_AUTH_NEGATIVE_CONTROL')
+
+
 def classify_test_result(returncode: int, output: bytes) -> str:
     # Do NOT return output or library errors: they can include JWTs/SDP/path details.
     if returncode == 0:
@@ -224,7 +305,11 @@ def classify_test_result(returncode: int, output: bytes) -> str:
                 and b'test result: ok. 1 passed; 0 failed;' in output):
             return 'PASS' if b'SFU_LAB_OPUS_STATS_VERIFIED' in output else 'FAIL_TEST_EVIDENCE_INCOMPLETE'
         return 'FAIL_TEST_NOT_EXECUTED'
-    for clue, label in ((b'connect two actual clients', 'FAIL_SIGNAL_CONNECT'),
+    for label in ('FAIL_PEER_CONNECTION_TIMEOUT', 'FAIL_PEER_CONNECTION_OTHER',
+                  'FAIL_SDK_SIGNAL', 'FAIL_SDK_RTC', 'FAIL_SDK_INTERNAL', 'FAIL_SDK_ROOM'):
+        if ('SFU_LAB_' + label).encode('ascii') in output:
+            return label
+    for clue, label in ((b'connect two actual clients', 'FAIL_OLD_CONNECT_DIAGNOSTIC'),
                         (b'publish actual audio track', 'FAIL_TRACK_PUBLISH'),
                         (b'subscribe to remote WebRTC audio', 'FAIL_REMOTE_SUBSCRIBE'),
                         (b'receive actual decoded samples', 'FAIL_DECODED_PCM'),
@@ -259,8 +344,8 @@ def terminate_group(process: subprocess.Popen | None) -> None:
         raise LabError('FAIL_PROCESS_TEARDOWN') from None
 
 
-def run(server_archive: Path, cargo_json: Path, host_netns_inode: int) -> None:
-    require_isolation(host_netns_inode)
+def run(server_archive: Path, cargo_json: Path, host_netns_inode: int, topology: str = 'loopback') -> None:
+    require_isolation(host_netns_inode, topology)
     binary = parse_test_binary(cargo_json)
     old_umask = os.umask(0o077)
     server = client = None
@@ -272,23 +357,29 @@ def run(server_archive: Path, cargo_json: Path, host_netns_inode: int) -> None:
             # Hash/extract within the private network namespace; no external traffic.
             server_path = extract_verified_server(server_archive, directory/'livekit-server')
             credentials = mint_credentials()
-            ports = allocate_ports()
+            ports = allocate_ports(topology)
             keys = directory/'keys.json'; config = directory/'config.json'
             write_private_json(keys, {credentials.key: credentials.secret})
-            write_private_json(config, build_config(ports))
+            write_private_json(config, build_config(ports, topology))
             environment = build_env(directory)
             try:
-                server = subprocess.Popen(server_command(server_path, config, keys, ports),
+                server = subprocess.Popen(server_command(server_path, config, keys, ports, topology),
                     cwd=directory, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, start_new_session=True)
                 wait_ready(server, ports.signal)
-                print('SFU_LAB_SERVER_READY (isolated loopback)', flush=True)
+                print('SFU_LAB_SERVER_READY (isolated TEST-NET dummy)' if topology == 'testnet' else 'SFU_LAB_SERVER_READY (isolated loopback)', flush=True)
                 # Mint immediately before client startup, not during dependency downloads.
                 client_env = environment | {
                     'RELAYHUSH_LAB_URL': f'ws://127.0.0.1:{ports.signal}',
                     'RELAYHUSH_LAB_TOKEN_A': mint_token(credentials, credentials.identity_a),
                     'RELAYHUSH_LAB_TOKEN_B': mint_token(credentials, credentials.identity_b),
                 }
+                # Correctly scoped token with a deliberately incorrect signing secret.
+                invalid_credentials = Credentials(credentials.key, secrets.token_urlsafe(36),
+                    credentials.room, credentials.identity_a, credentials.identity_b)
+                verify_authorization(ports.signal, client_env['RELAYHUSH_LAB_TOKEN_A'],
+                    client_env['RELAYHUSH_LAB_TOKEN_B'], mint_token(invalid_credentials, credentials.identity_a))
+                print('SFU_LAB_AUTH_VALIDATED (two accepted, invalid signature rejected)', flush=True)
                 output_file = directory/'client-output'
                 fd = os.open(output_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'wb') as output:
@@ -324,12 +415,13 @@ def main() -> int:
     prep.add_argument('--archive',type=Path,required=True);prep.add_argument('--destination',type=Path,required=True)
     lab=sub.add_parser('run',help='Execute only inside an isolated non-root loopback network namespace')
     lab.add_argument('--archive',type=Path,required=True);lab.add_argument('--cargo-json',type=Path,required=True);lab.add_argument('--host-netns-inode',type=int,required=True)
+    lab.add_argument('--topology', choices=('loopback','testnet'), default='loopback')
     args=parser.parse_args()
     try:
         if args.operation=='prepare':
             extract_verified_server(args.archive,args.destination)
             print(f'SFU_LAB_PREPARED: LiveKit {SERVER_VERSION}, pinned archive SHA-256 verified (no network test)')
-        else:run(args.archive.resolve(),args.cargo_json.resolve(),args.host_netns_inode)
+        else:run(args.archive.resolve(),args.cargo_json.resolve(),args.host_netns_inode,args.topology)
         return 0
     except LabError as exc:
         print(f'SFU_LAB_{exc}',file=sys.stderr)

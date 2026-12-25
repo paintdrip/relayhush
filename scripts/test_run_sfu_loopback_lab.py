@@ -1,4 +1,5 @@
 import base64
+import copy
 import hashlib
 import hmac
 import io
@@ -10,10 +11,12 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 from run_sfu_loopback_lab import (
     LabError, Ports, build_config, build_env, classify_test_result, decode_segment,
     extract_verified_server, mint_credentials, mint_token, parse_test_binary,
-    server_command, validate_loopback_interfaces, write_private_json, require_isolation, terminate_group,
+    server_command, validate_loopback_interfaces, write_private_json, require_isolation, terminate_group, verify_authorization, validate_status,
+    validate_testnet_topology, TESTNET_IP, TESTNET_DEV,
 )
 
 
@@ -78,10 +81,82 @@ class LabPrepTests(unittest.TestCase):
         self.assertEqual(classify_test_result(0,b'test actual_duplex_pcm_over_sfu ... SFU_LAB_OPUS_STATS_VERIFIED\nok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished'), 'PASS')
         self.assertEqual(classify_test_result(0,b'test result: ok. 0 passed; 0 failed'), 'FAIL_TEST_NOT_EXECUTED')
         self.assertEqual(classify_test_result(0,b'test actual_duplex_pcm_over_sfu ... ok\ntest result: ok. 1 passed; 0 failed;'), 'FAIL_TEST_EVIDENCE_INCOMPLETE')
-        self.assertEqual(classify_test_result(101,b'connect two actual clients\nsecret-token'), 'FAIL_SIGNAL_CONNECT')
+        self.assertEqual(classify_test_result(101,b'connect two actual clients\nsecret-token'), 'FAIL_OLD_CONNECT_DIAGNOSTIC')
         self.assertEqual(classify_test_result(101,b'codec stats prove audio/opus\nprivate'), 'FAIL_OPUS_STATS')
         self.assertEqual(classify_test_result(101,b'receive actual decoded samples\nprivate'), 'FAIL_DECODED_PCM')
         self.assertEqual(classify_test_result(101,b'private-token'), 'FAIL_TEST')
+
+    def test_authorization_probe_classifies_status_and_negative_control(self):
+        for statuses, expected in (([200,200,401], None), ([200,200,403], None),
+                                   ([401], 'FAIL_AUTH_VALIDATION_REJECTED'),
+                                   ([503], 'FAIL_AUTH_VALIDATION_OTHER_STATUS'),
+                                   ([200,200,200], 'FAIL_AUTH_NEGATIVE_CONTROL')):
+            with patch('run_sfu_loopback_lab.validate_status', side_effect=statuses) as probe:
+                if expected:
+                    with self.assertRaisesRegex(LabError, expected):
+                        verify_authorization(1234, 'secret-a', 'secret-b', 'secret-bad')
+                else:
+                    verify_authorization(1234, 'secret-a', 'secret-b', 'secret-bad')
+                    self.assertEqual(probe.call_count, 3)
+
+    def test_auth_http_probe_is_local_header_only_and_sanitized(self):
+        with patch('run_sfu_loopback_lab.http.client.HTTPConnection') as http:
+            connection = http.return_value
+            connection.getresponse.return_value.status = 200
+            self.assertEqual(validate_status(1234,'private-token'),200)
+            http.assert_called_once_with('127.0.0.1',1234,timeout=3.0)
+            connection.request.assert_called_once_with('GET','/rtc/validate',headers={'Authorization':'Bearer private-token'})
+            connection.getresponse.return_value.read.assert_not_called()
+            connection.close.assert_called_once()
+            connection.request.side_effect = OSError('private-token')
+            with self.assertRaisesRegex(LabError, '^FAIL_AUTH_VALIDATION_TRANSPORT$'):
+                validate_status(1234,'private-token')
+
+    def test_sdk_connection_diagnostic_allowlist(self):
+        for label in ('FAIL_PEER_CONNECTION_TIMEOUT', 'FAIL_PEER_CONNECTION_OTHER',
+                      'FAIL_SDK_SIGNAL', 'FAIL_SDK_RTC', 'FAIL_SDK_INTERNAL','FAIL_SDK_ROOM'):
+            self.assertEqual(classify_test_result(101, ('SFU_LAB_'+label+' private-token').encode()),label)
+        self.assertEqual(classify_test_result(101,b'SFU_LAB_UNKNOWN secret'),'FAIL_TEST')
+
+    def test_explicit_testnet_config_keeps_signaling_loopback_and_media_dummy(self):
+        ports=Ports(41234,41235,41236)
+        config=build_config(ports,'testnet')
+        self.assertEqual(config['bind_addresses'],['127.0.0.1'])
+        self.assertEqual(config['rtc']['interfaces']['includes'],[TESTNET_DEV])
+        self.assertEqual(config['rtc']['ips']['includes'],[TESTNET_IP+'/32'])
+        self.assertFalse(config['rtc']['enable_loopback_candidate'])
+        self.assertFalse(config['rtc']['use_external_ip'])
+        self.assertFalse(config['turn']['enabled'])
+        command=server_command(Path('/tmp/server'),Path('/tmp/config'),Path('/tmp/keys'),ports,'testnet')
+        self.assertEqual(command[command.index('--node-ip')+1],TESTNET_IP)
+        self.assertEqual(command[command.index('--bind')+1],'127.0.0.1')
+        self.assertNotIn('--rtc.enable_loopback_candidate',command)
+
+    def test_testnet_topology_only_accepts_disconnected_dummy_exact_address_and_local_routes(self):
+        links=[{'ifname':'lo','flags':['UP','LOOPBACK']},
+               {'ifname':TESTNET_DEV,'flags':['UP'],'linkinfo':{'info_kind':'dummy'}}]
+        addresses=[{'ifname':'lo','addr_info':[{'family':'inet','local':'127.0.0.1','prefixlen':8},
+                                               {'family':'inet6','local':'::1','prefixlen':128}]},
+                   {'ifname':TESTNET_DEV,'addr_info':[{'family':'inet','local':TESTNET_IP,'prefixlen':32}]}]
+        v4=[{'dev':TESTNET_DEV,'dst':TESTNET_IP,'table':'local','type':'local'},
+            {'dev':'lo','dst':'127.0.0.0/8','table':'local','type':'local'}]
+        v6=[{'dev':'lo','dst':'::1','table':'local','type':'local'}]
+        validate_testnet_topology(links,addresses,v4,v6)
+        variants=[]
+        for extra in ({'ifname':'eth0'},):
+            variants.append((links+[extra],addresses,v4,v6))
+        for changed in ({'linkinfo':{'info_kind':'veth'}},{'master':'bridge'}, {'link_netnsid':1}, {'flags':[]}):
+            bad=copy.deepcopy(links);bad[1].update(changed);variants.append((bad,addresses,v4,v6))
+        bad=copy.deepcopy(addresses);bad[1]['addr_info'][0]['prefixlen']=24;variants.append((links,bad,v4,v6))
+        bad=copy.deepcopy(addresses);bad[1]['addr_info'].append({'family':'inet6','local':'fe80::1','prefixlen':64});variants.append((links,bad,v4,v6))
+        for route in ({'dev':TESTNET_DEV,'dst':'default','gateway':'192.0.2.254'},
+                      {'dev':TESTNET_DEV,'dst':TESTNET_IP,'table':'main','type':'unicast'},
+                      {'dev':TESTNET_DEV,'dst':TESTNET_IP,'table':'local','type':'local','gateway':'192.0.2.254'}):
+            variants.append((links,addresses,v4+[route],v6))
+        variants.append((links,addresses,v4,v6+[{'dev':TESTNET_DEV,'dst':'default'}]))
+        variants.append((links,addresses,[],v6))
+        for args in variants:
+            with self.assertRaises(LabError): validate_testnet_topology(*args)
 
     def test_compiler_json_selects_only_exact_test_binary(self):
         with tempfile.TemporaryDirectory() as tmp:

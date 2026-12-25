@@ -156,6 +156,39 @@ fn require_opus_stats(report: &[livekit::webrtc::stats::RtcStats], outbound: boo
     );
 }
 
+// The SDK's Room::connect encompasses both signaling and the peer connection wait.
+// Never propagate SDK error strings into test output: even their Debug may contain secrets.
+fn connect_failure(error: &livekit::RoomError) -> &'static str {
+    use livekit::RoomError;
+    use livekit::rtc_engine::EngineError;
+    match error {
+        RoomError::Engine(EngineError::Connection(reason))
+            if reason == "wait_pc_connection timed out" =>
+        {
+            "FAIL_PEER_CONNECTION_TIMEOUT"
+        }
+        RoomError::Engine(EngineError::Connection(_)) => "FAIL_PEER_CONNECTION_OTHER",
+        RoomError::Engine(EngineError::Signal(_)) => "FAIL_SDK_SIGNAL",
+        RoomError::Engine(EngineError::Rtc(_)) | RoomError::Rtc(_) => "FAIL_SDK_RTC",
+        RoomError::Engine(EngineError::Internal(_)) | RoomError::Internal(_) => "FAIL_SDK_INTERNAL",
+        _ => "FAIL_SDK_ROOM",
+    }
+}
+
+#[test]
+fn connect_failure_is_sanitized_and_distinguishes_peer_connection_timeout() {
+    use livekit::RoomError;
+    use livekit::rtc_engine::EngineError;
+    let error = RoomError::Engine(EngineError::Connection(
+        "wait_pc_connection timed out".into(),
+    ));
+    assert_eq!(connect_failure(&error), "FAIL_PEER_CONNECTION_TIMEOUT");
+    let error = RoomError::Engine(EngineError::Connection("private token value".into()));
+    assert_eq!(connect_failure(&error), "FAIL_PEER_CONNECTION_OTHER");
+    let error = RoomError::Internal("private room".into());
+    assert_eq!(connect_failure(&error), "FAIL_SDK_INTERNAL");
+}
+
 #[tokio::test]
 #[ignore = "requires isolated local self-hosted LiveKit SFU and two signed development participant tokens"]
 async fn actual_duplex_pcm_over_sfu() {
@@ -163,13 +196,13 @@ async fn actual_duplex_pcm_over_sfu() {
     let a = std::env::var("RELAYHUSH_LAB_TOKEN_A").expect("set lab token A");
     let b = std::env::var("RELAYHUSH_LAB_TOKEN_B").expect("set lab token B");
     let mut options = RoomOptions::default();
-    options.join_retries = 1;
+    options.join_retries = 0; // one attempt; preserve first observed failure category
     options.connect_timeout = Duration::from_secs(10);
     let ((a_room, mut a_events), (b_room, mut b_events)) = tokio::try_join!(
         Room::connect(&url, &a, options.clone()),
         Room::connect(&url, &b, options)
     )
-    .expect("connect two actual clients");
+    .unwrap_or_else(|error| panic!("SFU_LAB_{}", connect_failure(&error)));
     let a_identity = a_room.local_participant().identity();
     let b_identity = b_room.local_participant().identity();
     assert_ne!(a_identity, b_identity, "two distinct local SFU identities");
