@@ -49,3 +49,9 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - CI syntax and release references: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax ; https://cli.github.com/manual/gh_release_create .
 
 - Text-only distribution scripts: `scripts/build_and_verify_text_pe.ps1`, `scripts/smoke_text_package.py`, `scripts/verify_pe_imports.py`, `scripts/collect_notices.py`, unit tests `python -m unittest discover -s scripts -p "test_*.py"`. Exact Windows review graph and upstream notice hashes are pinned; fail closed on mismatches. Only text preview and source ZIP may be published after all CI checks. The release job creates a prerelease and re-downloads SHA256 assets; it never replaces an existing version.
+
+- Independent actual compressed media lab: `docs/SFU-LOOPBACK-LAB.md` and `SFU compressed loopback lab` workflow on `rtc-network-lab`; actual isolated same-host synthetic media and codec stats only if job succeeds. No native binary uploads, no credentials or private device activity, no WAN or physical proof.
+
+- Actual same-host synthetic SFU Opus transport passed 2026-12-25 on [hosted isolated TEST-NET run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265), distinct JWT auth + wrong signature rejected, two decoded spectra and correlated RTP stats, no raw logs. Preserve this distinction from all outstanding physical and WAN gates.
+
+- Published alpha tag/assets are immutable by workflow policy; release verification recorded in `docs/RELEASE-RECORD.md`. Do not replace v0.1.0-alpha.1 or republish the same tag. New release requires an explicit new version, criteria and authorization.

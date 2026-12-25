@@ -13,30 +13,47 @@ use std::{f64::consts::TAU, time::Duration};
 
 const SAMPLE_RATE: u32 = 48_000;
 
-async fn publish(room: &Room, name: &str) -> NativeAudioSource {
+async fn publish(room: &Room, name: &str) -> (NativeAudioSource, LocalAudioTrack) {
     let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
     let track = LocalAudioTrack::create_audio_track(name, RtcAudioSource::Native(source.clone()));
     room.local_participant()
         .publish_track(
-            LocalTrack::Audio(track),
+            LocalTrack::Audio(track.clone()),
             TrackPublishOptions {
                 source: TrackSource::Microphone,
                 dtx: false,
+                // Diagnostic mode requests ordinary Opus (not the RED wrapper),
+                // so the correlated RTC codec stats prove compressed media.
+                red: false,
                 ..Default::default()
             },
         )
         .await
         .expect("publish actual audio track");
-    source
+    (source, track)
 }
-async fn stream(events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>) -> NativeAudioStream {
+async fn stream(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
+    expected_peer: &str,
+) -> (NativeAudioStream, RemoteAudioTrack) {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             match events.recv().await.expect("room event channel") {
                 RoomEvent::TrackSubscribed {
                     track: RemoteTrack::Audio(track),
+                    participant,
                     ..
-                } => return NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE as i32, 1),
+                } => {
+                    assert_eq!(
+                        participant.identity().as_str(),
+                        expected_peer,
+                        "unexpected SFU peer identity"
+                    );
+                    return (
+                        NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE as i32, 1),
+                        track,
+                    );
+                }
                 RoomEvent::Disconnected { .. } => panic!("room closed before subscribing"),
                 _ => {}
             }
@@ -102,26 +119,129 @@ async fn expect_frequency(mut stream: NativeAudioStream, expected: f64, other: f
     );
 }
 
+/// Correlate actual packet counters with a negotiated audio/opus codec id.
+/// Source/sink PCM alone is not sufficient proof of encoded RTP.
+fn require_opus_stats(report: &[livekit::webrtc::stats::RtcStats], outbound: bool) {
+    use livekit::webrtc::stats::RtcStats;
+    let codec_ids: std::collections::HashSet<&str> = report
+        .iter()
+        .filter_map(|stat| match stat {
+            RtcStats::Codec(codec)
+                if codec.codec.mime_type.eq_ignore_ascii_case("audio/opus")
+                    && !codec.rtc.id.is_empty() =>
+            {
+                Some(codec.rtc.id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let actual = report.iter().any(|stat| match stat {
+        RtcStats::OutboundRtp(rtp) if outbound => {
+            rtp.stream.kind == "audio"
+                && rtp.sent.packets_sent > 0
+                && rtp.sent.bytes_sent > 0
+                && codec_ids.contains(rtp.stream.codec_id.as_str())
+        }
+        RtcStats::InboundRtp(rtp) if !outbound => {
+            rtp.stream.kind == "audio"
+                && rtp.received.packets_received > 0
+                && rtp.inbound.bytes_received > 0
+                && codec_ids.contains(rtp.stream.codec_id.as_str())
+        }
+        _ => false,
+    });
+    assert!(
+        actual,
+        "codec stats prove audio/opus with positive correlated RTP counters"
+    );
+}
+
+// The SDK's Room::connect encompasses both signaling and the peer connection wait.
+// Never propagate SDK error strings into test output: even their Debug may contain secrets.
+fn connect_failure(error: &livekit::RoomError) -> &'static str {
+    use livekit::RoomError;
+    use livekit::rtc_engine::EngineError;
+    match error {
+        RoomError::Engine(EngineError::Connection(reason))
+            if reason == "wait_pc_connection timed out" =>
+        {
+            "FAIL_PEER_CONNECTION_TIMEOUT"
+        }
+        RoomError::Engine(EngineError::Connection(_)) => "FAIL_PEER_CONNECTION_OTHER",
+        RoomError::Engine(EngineError::Signal(_)) => "FAIL_SDK_SIGNAL",
+        RoomError::Engine(EngineError::Rtc(_)) | RoomError::Rtc(_) => "FAIL_SDK_RTC",
+        RoomError::Engine(EngineError::Internal(_)) | RoomError::Internal(_) => "FAIL_SDK_INTERNAL",
+        _ => "FAIL_SDK_ROOM",
+    }
+}
+
+#[test]
+fn connect_failure_is_sanitized_and_distinguishes_peer_connection_timeout() {
+    use livekit::RoomError;
+    use livekit::rtc_engine::EngineError;
+    let error = RoomError::Engine(EngineError::Connection(
+        "wait_pc_connection timed out".into(),
+    ));
+    assert_eq!(connect_failure(&error), "FAIL_PEER_CONNECTION_TIMEOUT");
+    let error = RoomError::Engine(EngineError::Connection("private token value".into()));
+    assert_eq!(connect_failure(&error), "FAIL_PEER_CONNECTION_OTHER");
+    let error = RoomError::Internal("private room".into());
+    assert_eq!(connect_failure(&error), "FAIL_SDK_INTERNAL");
+}
+
 #[tokio::test]
 #[ignore = "requires isolated local self-hosted LiveKit SFU and two signed development participant tokens"]
 async fn actual_duplex_pcm_over_sfu() {
     let url = std::env::var("RELAYHUSH_LAB_URL").expect("set lab URL");
     let a = std::env::var("RELAYHUSH_LAB_TOKEN_A").expect("set lab token A");
     let b = std::env::var("RELAYHUSH_LAB_TOKEN_B").expect("set lab token B");
+    let mut options = RoomOptions::default();
+    options.join_retries = 0; // one attempt; preserve first observed failure category
+    options.connect_timeout = Duration::from_secs(10);
     let ((a_room, mut a_events), (b_room, mut b_events)) = tokio::try_join!(
-        Room::connect(&url, &a, RoomOptions::default()),
-        Room::connect(&url, &b, RoomOptions::default())
+        Room::connect(&url, &a, options.clone()),
+        Room::connect(&url, &b, options)
     )
-    .expect("connect two actual clients");
-    let (a_source, b_source) = tokio::join!(publish(&a_room, "test-a"), publish(&b_room, "test-b"));
-    let (a_receive, b_receive) = tokio::join!(stream(&mut a_events), stream(&mut b_events));
+    .unwrap_or_else(|error| panic!("SFU_LAB_{}", connect_failure(&error)));
+    let a_identity = a_room.local_participant().identity();
+    let b_identity = b_room.local_participant().identity();
+    assert_ne!(a_identity, b_identity, "two distinct local SFU identities");
+    let ((a_source, a_track), (b_source, b_track)) =
+        tokio::join!(publish(&a_room, "test-a"), publish(&b_room, "test-b"));
+    let ((a_receive, a_remote_track), (b_receive, b_remote_track)) = tokio::join!(
+        stream(&mut a_events, b_identity.as_str()),
+        stream(&mut b_events, a_identity.as_str())
+    );
     tokio::join!(
         feed(a_source, 400.),
         feed(b_source, 700.),
         expect_frequency(a_receive, 700., 400.),
         expect_frequency(b_receive, 400., 700.)
     );
-    tokio::try_join!(a_room.close(), b_room.close()).expect("close both clients");
+    let stats = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(
+            a_track.get_stats(),
+            b_track.get_stats(),
+            a_remote_track.get_stats(),
+            b_remote_track.get_stats()
+        )
+    })
+    .await
+    .expect("get actual RTP stats before deadline")
+    .expect("get actual RTP stats");
+    require_opus_stats(&stats.0, true);
+    require_opus_stats(&stats.1, true);
+    require_opus_stats(&stats.2, false);
+    require_opus_stats(&stats.3, false);
+    // Fixed non-secret proof marker consumed by the isolated lab harness; an older
+    // test binary without it must not be reported as compressed RTP verification.
+    println!("SFU_LAB_OPUS_STATS_VERIFIED");
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::try_join!(a_room.close(), b_room.close())
+    })
+    .await
+    .expect("close both clients within deadline")
+    .expect("close both clients");
 }
 
 #[tokio::test]

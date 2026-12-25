@@ -25,6 +25,14 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 </details>
 
+## Download the development alpha
+
+- [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip) — 7.48 MiB, actual optimized desktop and server executables, private chat only; **no voice or remote streaming in this binary**. [Installation and scope](docs/WINDOWS-TEXT-PREVIEW.md).
+- [Complete source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-source.zip), including optional native media implementation.
+- [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) and [full published release record](docs/RELEASE-RECORD.md).
+
+The [v0.1.0-alpha.1 prerelease](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.1) was published after all hosted CI checks; both direct public downloads and all packaged notice hashes were independently verified. These unsigned artifacts are development previews, not stable software.
+
 ## Quick start
 
 1. Clone the repository: `git clone https://github.com/paintdrip/relayhush.git` then `cd relayhush`.
@@ -37,7 +45,7 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | Capability | Alpha status |
 |---|---|
 | Private chat, invites, profiles, friends, DMs and channels | Implemented; automated native TCP API tests |
-| Peer voice, relay/direct consent and SFU | Implemented code; native local source/sink tests; actual network lab outstanding |
+| Peer voice, relay/direct consent and SFU | Implemented code; native local source/sink tests; same-host compressed SFU lab passed; WAN/relay/direct and physical tests outstanding |
 | Selected screen/window, quality profiles and independent app audio | Implemented Windows adapters and policies; physical Windows and WAN acceptance pending |
 | HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
 | Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
@@ -106,3 +114,7 @@ cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
 
 Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
+
+## Actual compressed SFU transport test
+
+[GitHub-hosted private TEST-NET lab run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) passed on December 25, 2026. Two native SDK clients joined a real LiveKit 1.14.1 instance in an isolated Linux namespace, authenticated with distinct generated identities, exchanged synthetic 400/700Hz audio and verified decoded remote audio plus correlated **Opus RTP counters in both directions**. See [reproducible lab and evidence](docs/SFU-LOOPBACK-LAB.md). This is same-host synthetic media, not a physical Windows call or WAN/NAT/TURN/P2P/GPU, performance, or E2EE proof; native binary redistribution is still blocked.
