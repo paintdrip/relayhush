@@ -6,7 +6,9 @@ import re
 
 # System DLLs provided by supported Windows 11 installations, plus only the
 # official Microsoft Visual C++ Redistributable runtime (not bundled here).
-SYSTEM = frozenset('''advapi32 bcrypt bcryptprimitives cfgmgr32 combase comctl32 comdlg32 crypt32 cryptbase cryptsp dlgcore dnsapi dwmapi dcomp d3d11 d3d12 dxgi dxguid gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mmdevapi mpr msimg32 mswsock ncrypt netapi32 normaliz ntdll ole32 oleaut32 opengl32 powrprof propsys psapi rpcrt4 secur32 setupapi shell32 shcore shlwapi sppc sspicli user32 userenv uxtheme version windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wtsapi32'''.split())
+# CoreMessaging.dll is Windows 10 1709+ DispatcherQueue system runtime:
+# https://learn.microsoft.com/en-us/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller
+SYSTEM = frozenset('''advapi32 bcrypt bcryptprimitives cfgmgr32 combase comctl32 comdlg32 coremessaging crypt32 cryptbase cryptsp dlgcore dnsapi dwmapi dcomp d3d11 d3d12 dxgi dxguid gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mmdevapi mpr msimg32 mswsock ncrypt netapi32 normaliz ntdll ole32 oleaut32 opengl32 powrprof propsys psapi rpcrt4 secur32 setupapi shell32 shcore shlwapi sppc sspicli user32 userenv uxtheme version windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wtsapi32'''.split())
 CRT = frozenset(['ucrtbase','vcruntime140','vcruntime140_1','msvcp140','msvcp140_1','msvcp140_2'])
 
 def dlls(output):

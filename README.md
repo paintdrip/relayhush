@@ -41,8 +41,19 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | Selected screen/window, quality profiles and independent app audio | Implemented Windows adapters and policies; physical Windows and WAN acceptance pending |
 | HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
 | Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
-| Low-memory and low-latency goals | Targets defined, **not measured** |
+| Low-memory and low-latency goals | Preliminary Linux idle/text measurements below; physical Windows/call targets not measured |
 | End-to-end encryption, signed updater and production hardening | Not implemented / verified |
+
+## Preliminary footprint
+
+Actual Linux native voice-feature GUI in an isolated virtual machine (software OpenGL; two sequential phases, each 60s warmup and 60 one-second samples). No call, device, game or network media was active.
+
+| Scenario | GUI RSS p95 | GUI private memory p95 | GUI CPU mean (9 visible logical CPUs) |
+|---|---:|---:|---:|
+| Idle sign-in | 92.5 MiB | 72.4 MiB | 0.011% |
+| Local synthetic text chat | 93.8 MiB | 73.6 MiB | 0.447% |
+
+The local server separately used 5.6–6.0 MiB RSS p95. These are preliminary unoptimized Linux development-build observations, not Windows, end-to-end voice, installation-size or in-game results. [Method, raw observations and exact binary hashes](docs/benchmarks/2026-12-25-linux/REPORT.md).
 
 ## What exists today
 
@@ -92,6 +103,6 @@ cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 ```
 
-Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No claimed memory/latency targets measured yet.
+Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
 
 Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.

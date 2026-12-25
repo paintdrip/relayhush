@@ -11,7 +11,7 @@ A compiling build, control-policy unit tests, same-host integration tests, and C
 | P2P / relay / SFU real WAN | NOT RUN; local actual two-client SFU test failed to start local server (netlink policy) | real W11 devices on separate networks; direct, relay-only & protected addresses, group 3–8; UDP blocked; no stale packets |
 | Hardware audio / AEC / noise / screen hardware | NOT RUN; CPU BGRA and PCM native FFI source/sink verified independently | speakers + headphones; USB/Bluetooth; fan/keyboards; monitor/window closure; media engine reports real capabilities |
 | Game HUD & global shortcuts | Windows GNU platform cross-check passed; actual game/physical PTT NOT RUN | borderless game, overlay off/on, PTT released on sleep/focus; exclusive fullscreen documented fallback; no hooks |
-| Performance targets | NOT MEASURED | see procedure below |
+| Performance targets | Preliminary Linux idle/text observations only; Windows/call targets NOT MEASURED | see procedure below |
 | Clean Windows package and install | NOT RUN; Windows CI results are tracked in GitHub Actions; physical installation is separate | clean Windows 11 standard user, no Rust or SDK, portable install, start/exit |
 
 ## Manual lab procedure
@@ -41,3 +41,7 @@ A compiling build, control-policy unit tests, same-host integration tests, and C
 ## Actual GUI visual evidence (2026-12-25)
 
 Actual Linux native voice-feature application opened in isolated Xorg, connected to the local real server and rendered synthetic identities, rooms and messages. [Screenshots and exact provenance](screenshots/README.md). No physical device or network media test is inferred.
+
+## Preliminary Linux resource measurement
+
+Actual native voice-feature GUI (not an active call), synthetic local chat, 60s warmup and 60 one-second samples for each phase. GUI RSS p95 92.488 MiB idle and 93.797 MiB local text, private p95 72.418 and 73.625 MiB. Mean process CPU normalized across 9 visible logical CPUs 0.011% and 0.447%; separate server RSS p95 5.559 and 6.012 MiB. Raw sample calculations independently rechecked. [Full report, raw CSV and summary](benchmarks/2026-12-25-linux/REPORT.md) (virtualized Linux/software OpenGL, unoptimized debug build, no independent repetition, excludes Xorg and OS). This does not pass the physical Windows/call/disk/game budget.
