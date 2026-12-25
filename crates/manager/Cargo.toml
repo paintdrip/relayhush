@@ -17,7 +17,8 @@ relayhush-updater = {path="../updater",features=["managed-provenance"]}
 relayhush-managed-protocol = {path="../managed-protocol"}
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_Com","Win32_UI_Shell","Win32_Security","Win32_Security_Authorization","Win32_System_JobObjects","Win32_System_Threading"]}
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_Com","Win32_UI_Shell","Win32_Security","Win32_Security_Authorization","Win32_System_JobObjects","Win32_System_Threading","Win32_UI_WindowsAndMessaging"]}
 
 [dev-dependencies]
 tempfile = "3"
+ron = "=0.8.1"

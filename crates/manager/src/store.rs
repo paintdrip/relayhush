@@ -300,8 +300,11 @@ impl ManagedStore {
         })
     }
     pub fn open_current_manager() -> Result<Self, StoreError> {
+        Self::open_manager_at(&std::env::current_exe()?)
+    }
+
+    fn validate_manager_path(exe: &Path) -> Result<(PathBuf, Guard), StoreError> {
         let base = fs_guard::known_folder()?.join("Relayhush").join("Managed");
-        let exe = std::env::current_exe()?;
         let root = exe.parent().ok_or(StoreError::UnsafePath)?.to_owned();
         if exe.file_name().and_then(|n| n.to_str()) != Some(MANAGER)
             || Guard::new(root.parent().ok_or(StoreError::UnsafePath)?)?.id()?
@@ -320,10 +323,15 @@ impl ManagedStore {
             || marker.identity != guard.id()?
             || root.file_name().and_then(|n| n.to_str()) != Some(&marker.id)
             || !hex(&marker.manager_digest, 64)
-            || digest_file(guard.file(&exe)?)? != marker.manager_digest
+            || digest_file(guard.file(exe)?)? != marker.manager_digest
         {
             return Err(StoreError::UnsafePath);
         }
+        Ok((root, guard))
+    }
+
+    fn open_manager_at(exe: &Path) -> Result<Self, StoreError> {
+        let (root, guard) = Self::validate_manager_path(exe)?;
         let lock = open_lock(&root, false)?;
         let db = setup_db(&root, false)?;
         let s = Self {
@@ -730,10 +738,26 @@ fn extract_artifact(
 ) -> Result<(String, String), StoreError> {
     // PublisherVerified is opaque and can only be obtained from the managed
     // flavor's verified provenance route. Rehash and parse the same held file.
+    let file = artifact.file().map_err(|_| StoreError::InvalidPackage)?;
+    extract_held(file, artifact.version(), artifact.digest(), dir)
+}
+
+/// Shared private extractor. The only production caller receives an opaque
+/// PublisherVerified; the separate unsigned fixture caller is compiled only
+/// in test builds and guarded by the isolated Windows runner contract.
+fn extract_held(
+    mut file: File,
+    expected_version: &str,
+    expected_digest: &str,
+    dir: &Path,
+) -> Result<(String, String), StoreError> {
     use std::io::{Seek, SeekFrom};
-    let mut file = artifact.file().map_err(|_| StoreError::InvalidPackage)?;
-    if file.metadata()?.len() > MAX_ARCHIVE || digest_file(file.try_clone()?)? != artifact.digest()
-    {
+    version(expected_version)?;
+    if !hex(expected_digest, 64) || file.metadata()?.len() > MAX_ARCHIVE {
+        return Err(StoreError::InvalidPackage);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    if digest_file(file.try_clone()?)? != expected_digest {
         return Err(StoreError::InvalidPackage);
     }
     file.seek(SeekFrom::Start(0))?;
@@ -750,7 +774,7 @@ fn extract_artifact(
         }
         read_bounded(entry, MAX_MANIFEST)?
     };
-    let manifest = parse_manifest(&manifest_bytes, artifact.version())?;
+    let manifest = parse_manifest(&manifest_bytes, expected_version)?;
     let expected: std::collections::BTreeMap<_, _> = manifest
         .files
         .iter()
@@ -810,6 +834,17 @@ fn extract_artifact(
 }
 impl ManagedStore {
     pub fn initialize(artifact: &relayhush_updater::PublisherVerified) -> Result<Self, StoreError> {
+        Self::initialize_with(artifact.version(), artifact.digest(), |dir| {
+            extract_artifact(artifact, dir)
+        })
+    }
+
+    fn initialize_with(
+        expected_version: &str,
+        digest: &str,
+        extract: impl FnOnce(&Path) -> Result<(String, String), StoreError>,
+    ) -> Result<Self, StoreError> {
+        let v = Self::new_ref(expected_version, digest)?;
         let local = fs_guard::known_folder()?;
         let base = local.join("Relayhush");
         let _base = fs_guard::existing_or_create(&base)?;
@@ -817,11 +852,10 @@ impl ManagedStore {
         let _managed = fs_guard::existing_or_create(&managed)?;
         let root = managed.join(nonce());
         let _root = fs_guard::private_root(&root)?;
-        let v = Self::new_ref(artifact.version(), artifact.digest())?;
         fs_guard::create_dir(&root.join("versions"))?;
         let dir = root.join("versions").join(&v.code_id);
         let guard = fs_guard::create_dir(&dir)?;
-        let (manager_digest, manifest_digest) = extract_artifact(artifact, &dir)?;
+        let (manager_digest, manifest_digest) = extract(&dir)?;
         let mut mgr = guard.file(&dir.join(MANAGER))?;
         let manager_size = mgr.metadata()?.len();
         write_extracted(&root.join(MANAGER), &mut mgr, manager_size, &manager_digest)?;
@@ -833,13 +867,94 @@ impl ManagedStore {
         &mut self,
         artifact: &relayhush_updater::PublisherVerified,
     ) -> Result<VersionRef, StoreError> {
-        let v = Self::new_ref(artifact.version(), artifact.digest())?;
+        self.stage_with(artifact.version(), artifact.digest(), |dir| {
+            extract_artifact(artifact, dir)
+        })
+    }
+
+    fn stage_with(
+        &mut self,
+        expected_version: &str,
+        digest: &str,
+        extract: impl FnOnce(&Path) -> Result<(String, String), StoreError>,
+    ) -> Result<VersionRef, StoreError> {
+        let v = Self::new_ref(expected_version, digest)?;
         self.stage_ref(&v)?;
         let dir = self.root.join("versions").join(&v.code_id);
         let _guard = Guard::new(&dir)?;
-        let (_, manifest_digest) = extract_artifact(artifact, &dir)?;
+        let (_, manifest_digest) = extract(&dir)?;
         self.prepare(v, Some(manifest_digest))
     }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_initialize_archive(
+        path: &Path,
+        expected_version: &str,
+        digest: &str,
+    ) -> Result<Self, StoreError> {
+        let file = fixture_archive(path)?;
+        Self::initialize_with(expected_version, digest, |dir| {
+            extract_held(file, expected_version, digest, dir)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_reopen_root(root: &Path) -> Result<Self, StoreError> {
+        fixture_environment()?;
+        // Never accepts a generic DB or directory: same production root
+        // parent identity, manager digest, marker and exclusive lock checks.
+        Self::open_manager_at(&root.join(MANAGER))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_stage_archive(
+        &mut self,
+        path: &Path,
+        expected_version: &str,
+        digest: &str,
+    ) -> Result<VersionRef, StoreError> {
+        let file = fixture_archive(path)?;
+        // This live fixture must never operate on an arbitrary test-created
+        // directory. It only uses the same fresh, marker-bound layout as
+        // production initialization under the OS known local folder.
+        let (_, _guard) = Self::validate_manager_path(&self.root.join(MANAGER))?;
+        self.stage_with(expected_version, digest, |dir| {
+            extract_held(file, expected_version, digest, dir)
+        })
+    }
+}
+
+/// Unsigned GUI fixtures are never reachable in release builds. The explicit
+/// flags are an accident-prevention guard, not a publisher trust substitute.
+#[cfg(test)]
+fn fixture_allowed(windows: bool, github: Option<&str>, e2e: Option<&str>) -> bool {
+    windows && github == Some("true") && e2e == Some("1")
+}
+
+#[cfg(test)]
+fn fixture_environment() -> Result<(), StoreError> {
+    if !fixture_allowed(
+        cfg!(all(windows, target_arch = "x86_64")),
+        std::env::var("GITHUB_ACTIONS").ok().as_deref(),
+        std::env::var("RELAYHUSH_MANAGED_E2E_ALLOWED")
+            .ok()
+            .as_deref(),
+    ) {
+        return Err(StoreError::Unsupported);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn fixture_archive(path: &Path) -> Result<File, StoreError> {
+    fixture_environment()?;
+    if !path.is_absolute() || path.extension().and_then(|x| x.to_str()) != Some("zip") {
+        return Err(StoreError::UnsafePath);
+    }
+    // Same Windows path and handle restrictions as managed launch: fixed
+    // local NTFS, guarded ancestor chain, no reparse or hardlinks, hold the
+    // exact read-only file without shared writes/deletes until extraction ends.
+    fs_guard::locked_code(path)
 }
 
 /// Holds the exact validated package files and their ancestor directories.

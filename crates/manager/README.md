@@ -76,3 +76,30 @@ Primary references: [Known folders](https://learn.microsoft.com/en-us/windows/wi
 [Windows security descriptor strings](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format),
 [SQLite atomic commit](https://sqlite.org/atomiccommit.html),
 [SQLite synchronous pragma](https://sqlite.org/pragma.html#pragma_synchronous).
+
+## Isolated hosted GUI lifecycle fixture
+
+The `cfg(test)`-only store entry points
+`fixture_initialize_archive(path, version, digest)`,
+`fixture_stage_archive(path, version, digest)`, and
+`fixture_reopen_root(root)` exist solely for the separate hosted Windows x64
+actual GUI lifecycle lab. They refuse execution unless both
+`GITHUB_ACTIONS=true` and `RELAYHUSH_MANAGED_E2E_ALLOWED=1` are explicitly set.
+Archive inputs must be absolute `.zip` paths on ordinary fixed local NTFS,
+with guarded ancestors, single-link read-only handles denying write/delete
+sharing. The fixture rehashes the exact held file, verifies manifest version,
+schema and each entry and uses the same private extractor, initialization,
+staging and manager identity/receipt validation as production. The fixture is
+unsigned **only** because the binaries are locally built isolated runner test
+inputs. Neither the fixture entry points nor an unsigned caller exists in a
+non-test build. The production API still accepts only opaque
+`PublisherVerified` from the independent provenance policy.
+
+The harness retains only the newly generated UUID root and may clean up that
+specific owned root after the manager, child and all guards exit. Never delete
+the common Managed directory, any existing root, any portable files or any
+external database. An inert failed fixture remains under its fresh root on the
+disposable runner. No fixture binary, archive or runtime artifact is published.
+Passing the GUI fixture would establish that one controlled hosted lifecycle
+worked, not publisher provenance, physical Windows device acceptance, or a
+complete release authorization.

@@ -65,11 +65,11 @@ fn perform_swap(swap: &mut impl Swap) -> SwapOutcome {
     SwapOutcome::Active
 }
 
+use crate::{ManagedStore, StoreError, ValidatedDesktop, VersionRef};
 use relayhush_managed_protocol::{
     Phase, Ready, Request, SCHEMA, Signal, Status, new_nonce, read_json, valid_version, write_once,
     write_status,
 };
-use relayhush_manager::{ManagedStore, StoreError, ValidatedDesktop, VersionRef};
 use relayhush_updater::{
     BuildFlavor, Channel, Progress, ProvenanceProgress, PublisherVerified, UpdateError,
     VerifiedDownload, check_for_update, check_for_update_cancellable, download_verified,
@@ -331,6 +331,8 @@ struct ChildSession {
     mailbox: Mailbox,
     version: VersionRef,
     _job: OwnedJob,
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+    fixture_stderr: Option<PathBuf>,
     // Keep the validated executable and ordinary version/prefs directories
     // guarded for the entire owned child lifetime, including creation.
     _image: ValidatedDesktop,
@@ -359,14 +361,40 @@ impl ChildSession {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+        let diagnostics = if e2e::hosted_enabled() {
+            command.stderr(Stdio::piped());
+            Some(e2e::prepare_diagnostics(&mailbox.path)?)
+        } else {
+            None
+        };
         let (process, job) = spawn_desktop_in_job(command)?;
+        #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+        let (process, fixture_stderr) = {
+            let mut process = process;
+            let path = if let Some((path, file)) = diagnostics {
+                e2e::drain_diagnostics(&mut process, file)?;
+                Some(path)
+            } else {
+                None
+            };
+            (process, path)
+        };
         Ok(Self {
             process,
             mailbox,
             version,
             _job: job,
+            #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+            fixture_stderr,
             _image: image,
         })
+    }
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+    fn fixture_report(&mut self, context: &'static str) {
+        if let Some(path) = &self.fixture_stderr {
+            e2e::report_diagnostics(path, &mut self.process, context);
+        }
     }
     /// A failed pre-activation *candidate* is the only process forcibly
     /// stopped. This exact Child was created by this manager, never discovered
@@ -574,6 +602,15 @@ fn download_for(old: &mut ChildSession, target: String) -> ResultCode<PreparedDo
     }
 }
 
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+struct FixtureStage {
+    path: PathBuf,
+    version: String,
+    digest: String,
+}
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+type FixtureQuiescedHook = fn(&ManagedStore, &VersionRef, &VersionRef) -> ResultCode<()>;
+
 struct StoreSwap<'a> {
     store: &'a mut ManagedStore,
     old: &'a mut ChildSession,
@@ -581,6 +618,12 @@ struct StoreSwap<'a> {
     new: Option<VersionRef>,
     candidate: Option<ChildSession>,
     close_requested: bool,
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+    fixture: Option<FixtureStage>,
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+    fixture_native_close: bool,
+    #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+    fixture_after_quiesced: Option<FixtureQuiescedHook>,
 }
 impl StoreSwap<'_> {
     fn check_cancel(&self) -> ResultCode<()> {
@@ -601,6 +644,17 @@ impl Swap for StoreSwap<'_> {
             return Err(ErrorCode::Cancelled);
         }
         self.old.mailbox.phase(Phase::Preparing)?;
+        // Never compiled into the shipping manager; the store additionally
+        // requires both explicit hosted fixture gates before accepting a ZIP.
+        #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+        if let Some(fixture) = self.fixture.take() {
+            self.new = Some(
+                self.store
+                    .fixture_stage_archive(&fixture.path, &fixture.version, &fixture.digest)
+                    .map_err(map_store)?,
+            );
+            return Ok(());
+        }
         let prepared = self.prepared.take().ok_or(ErrorCode::Integrity)?;
         let artifact = prepared.artifact.as_ref().ok_or(ErrorCode::Integrity)?;
         self.new = Some(self.store.stage(artifact).map_err(map_store)?);
@@ -617,6 +671,13 @@ impl Swap for StoreSwap<'_> {
         // this point a subsequent exit may have been caused by our request.
         self.close_requested = true;
         self.old.mailbox.signal("command-close.json")?;
+        // The unsigned hosted fixture has no production UI Install request.
+        // Exercise the real GUI's normal close/persistence path on this exact
+        // owned Child, without bypassing the desktop's production IPC gate.
+        #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+        if self.fixture_native_close {
+            e2e::graceful_close_owned(&mut self.old.process)?;
+        }
         let deadline = Instant::now() + CLOSE_TIMEOUT;
         loop {
             if let Some(status) = self.old.process.try_wait().map_err(|_| ErrorCode::Io)? {
@@ -639,7 +700,16 @@ impl Swap for StoreSwap<'_> {
         if self.old.alive()? {
             return Err(ErrorCode::Busy);
         }
-        self.store.quiesced().map_err(map_store)
+        self.store.quiesced().map_err(map_store)?;
+        #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+        if let Some(hook) = self.fixture_after_quiesced {
+            hook(
+                self.store,
+                &self.old.version,
+                self.new.as_ref().ok_or(ErrorCode::Rollback)?,
+            )?;
+        }
+        Ok(())
     }
     fn launch_probe(&mut self) -> ResultCode<()> {
         self.check_cancel()?;
@@ -655,6 +725,8 @@ impl Swap for StoreSwap<'_> {
             self.check_cancel()?;
             let candidate = self.candidate()?;
             if !candidate.alive()? {
+                #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+                candidate.fixture_report("READY_CHILD_EXIT");
                 return Err(ErrorCode::Rollback);
             }
             if let Ok(ready) = read_json::<Ready>(&candidate.mailbox.path.join("ready.json")) {
@@ -672,6 +744,8 @@ impl Swap for StoreSwap<'_> {
                 };
             }
             if Instant::now() >= deadline {
+                #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+                candidate.fixture_report("READY_TIMEOUT");
                 return Err(ErrorCode::Busy);
             }
             thread::sleep(POLL);
@@ -805,6 +879,12 @@ fn supervise(mut store: ManagedStore) -> ResultCode<()> {
             new: None,
             candidate: None,
             close_requested: false,
+            #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+            fixture: None,
+            #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+            fixture_native_close: false,
+            #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+            fixture_after_quiesced: None,
         };
         let outcome = perform_swap(&mut transaction);
         let candidate = transaction.candidate.take();
@@ -849,6 +929,10 @@ pub fn run(args: Vec<OsString>) -> ResultCode<()> {
         _ => Err(ErrorCode::InvalidVersion),
     }
 }
+
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+#[path = "runtime_e2e.rs"]
+mod e2e;
 
 #[cfg(test)]
 mod tests {

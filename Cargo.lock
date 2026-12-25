@@ -3518,6 +3518,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "relayhush-managed-protocol",
  "relayhush-updater",
+ "ron",
  "rusqlite",
  "semver",
  "serde",

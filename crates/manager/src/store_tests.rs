@@ -268,3 +268,80 @@ mod isolated_dummy_apply {
         println!("MANAGED_DUMMY_JOURNAL_APPLY_ROLLBACK_EXTERNAL_BYTES_UNCHANGED_PASS");
     }
 }
+
+#[cfg(test)]
+mod archive_fixture {
+    use super::super::*;
+    fn zip_fixture(path: &Path, version: &str) -> String {
+        let f = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(f);
+        let options = zip::write::SimpleFileOptions::default();
+        let mut files = Vec::new();
+        for name in [
+            MANAGER,
+            DESKTOP,
+            "relayhush-server.exe",
+            "LICENSE",
+            "WINDOWS-MANAGED-TEXT-PREVIEW.md",
+            "relayhush-desktop.reviewed-dlls.txt",
+            "relayhush-server.reviewed-dlls.txt",
+            "relayhush-manager.reviewed-dlls.txt",
+            "third-party/crate-notice-index.json",
+        ] {
+            let bytes = name.as_bytes();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+            files.push(serde_json::json!({"path":name,"size":bytes.len(),"sha256":format!("{:x}",Sha256::digest(bytes))}));
+        }
+        let manifest=serde_json::to_vec(&serde_json::json!({"schema":1,"version":version,"flavor":"managed-text-preview","manager_api":1,"files":files})).unwrap();
+        zip.start_file(MANIFEST, options).unwrap();
+        zip.write_all(&manifest).unwrap();
+        zip.finish().unwrap();
+        digest_file(File::open(path).unwrap()).unwrap()
+    }
+    #[test]
+    fn exact_held_fixture_extraction_rejects_mismatched_hash_or_version() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("archive.zip");
+        let v = "0.1.0-alpha.3";
+        let hash = zip_fixture(&archive, v);
+        let dir = root.path().join("out");
+        fs::create_dir(&dir).unwrap();
+        assert!(extract_held(File::open(&archive).unwrap(), v, &"a".repeat(64), &dir).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(extract_held(File::open(&archive).unwrap(), "0.1.0-alpha.4", &hash, &dir).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        extract_held(File::open(&archive).unwrap(), v, &hash, &dir).unwrap();
+        assert_eq!(fs::read(dir.join(DESKTOP)).unwrap(), DESKTOP.as_bytes());
+        assert!(extract_held(File::open(&archive).unwrap(), v, &hash, &dir).is_err());
+    }
+    #[test]
+    fn fixture_gate_is_specific_to_runner_and_explicit_flag() {
+        assert!(fixture_allowed(true, Some("true"), Some("1")));
+        assert!(!fixture_allowed(false, Some("true"), Some("1")));
+        assert!(!fixture_allowed(true, None, Some("1")));
+        assert!(!fixture_allowed(true, Some("true"), None));
+        assert!(!fixture_allowed(true, Some("TRUE"), Some("1")));
+        assert!(!fixture_allowed(true, Some("true"), Some("true")));
+        // No real root creation: deliberately nonexistent archive.
+        assert!(
+            ManagedStore::fixture_initialize_archive(
+                Path::new("not-an-absolute-fixture.zip"),
+                "0.1.0-alpha.3",
+                &"a".repeat(64)
+            )
+            .is_err()
+        );
+        assert!(ManagedStore::fixture_reopen_root(Path::new("not-an-absolute-root")).is_err());
+        let root = tempfile::tempdir().unwrap();
+        let mut s = ManagedStore::fixture(root.path()).unwrap();
+        assert!(
+            s.fixture_stage_archive(
+                Path::new("not-an-absolute-fixture.zip"),
+                "0.1.0-alpha.4",
+                &"b".repeat(64)
+            )
+            .is_err()
+        );
+    }
+}

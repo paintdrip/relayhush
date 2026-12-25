@@ -24,3 +24,5 @@ The ignored test `provenance::windows::tests::actual_pinned_alpha2_tokenless_pub
 ## Exact subject-binding correction
 
 See [live failure, independent review, corrected verifier and one-shot gate](MANAGED-UPDATE-EVIDENCE-2026-12-25.md). The earlier result had a valid co-subject substitution boundary flaw; the corrected `run_verify` binds the actual held leaf/size/SHA before CLI, and rechecks the exact file identity+bytes afterward. Exact name/digest and unambiguous signed subject enforced. No managed release.
+
+**Corrected actual historical verification PASS:** [51844181838](https://github.com/paintdrip/relayhush/actions/runs/51844181838), both signatures and negative commit/subject controls, subject substitution refused before helper output creation, positive recheck and verified cleanup. No managed release, no actual install; separate dummy durable journal/rollback fixture also passed. Do not rerun without specific authorization.

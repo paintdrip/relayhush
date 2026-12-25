@@ -1,5 +1,5 @@
 //! Stable Windows managed desktop launcher; never launches server binaries.
-mod runtime;
+use relayhush_manager::runtime;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args_os().skip(1).collect();
