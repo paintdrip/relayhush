@@ -14,6 +14,8 @@ use key_settings::SharedPreferences;
 use platform_ui::PlatformUi;
 use relayhush_desktop::{Language, Preferences, language, localized_notice, set_language, tr};
 use theme::Palette;
+#[cfg(all(feature = "managed", not(feature = "voice")))]
+mod managed_ui;
 mod update_ui;
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "voice")]
@@ -46,6 +48,10 @@ fn channel_reply_matches(active: Option<i64>, pending: &Option<Request>) -> bool
 struct App {
     worker: Worker,
     update: update_ui::UpdateUi,
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    managed: Option<managed_ui::ManagedHandle>,
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    managed_probe_required: bool,
     register_mode: bool,
     updates_open: bool,
     dialog: Option<SpaceDialog>,
@@ -95,7 +101,12 @@ struct App {
     pending_request: Option<Request>,
 }
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        #[cfg(all(feature = "managed", not(feature = "voice")))] managed_spec: Option<
+            managed_ui::SessionSpec,
+        >,
+    ) -> Self {
         let prefs = Arc::new(Mutex::new(
             cc.storage
                 .and_then(|storage| {
@@ -109,13 +120,25 @@ impl App {
         let current = *prefs.lock().unwrap_or_else(|e| e.into_inner());
         set_language(current.language);
         theme::install(&cc.egui_ctx, current.dark_theme);
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        let managed_probe_required = managed_spec.as_ref().is_some_and(|s| s.probe())
+            || std::env::var("RELAYHUSH_MANAGED_PROBE").is_ok_and(|v| v == "1");
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        let managed = managed_spec
+            .and_then(|spec| managed_ui::ManagedHandle::start(spec, cc.egui_ctx.clone()).ok());
         Self {
             worker,
             update: {
                 let mut update = update_ui::UpdateUi::new(cc.egui_ctx.clone());
                 update.set_startup_check(current.check_updates_on_startup);
+                #[cfg(all(feature = "managed", not(feature = "voice")))]
+                update.set_managed(managed.clone());
                 update
             },
+            #[cfg(all(feature = "managed", not(feature = "voice")))]
+            managed,
+            #[cfg(all(feature = "managed", not(feature = "voice")))]
+            managed_probe_required,
             register_mode: true,
             updates_open: false,
             dialog: None,
@@ -920,7 +943,20 @@ impl App {
     }
 }
 impl eframe::App for App {
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // In the managed build, only a valid, activated session can write its
+        // private preferences. A blocked candidate must not save before activation.
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        if !self.managed.as_ref().is_some_and(|m| {
+            let s = m.snapshot();
+            s.safe_paths && s.active
+        }) {
+            return;
+        }
         if let Ok(p) = self.prefs.lock() {
             eframe::set_value(storage, "relayhush-preferences-v1", &*p);
         }
@@ -932,6 +968,39 @@ impl eframe::App for App {
             .unwrap_or_else(|e| e.into_inner())
             .language;
         set_language(selected_language);
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        {
+            if self.managed_probe_required
+                && !self.managed.as_ref().is_some_and(|m| m.snapshot().active)
+            {
+                // No network/update tick, input controls, session requests or capture
+                // actions until the stable manager explicitly activates this candidate.
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    ui.add_space((ui.available_height()*0.32).min(180.0));
+                    ui.vertical_centered(|ui|{
+                        theme::mark(ui,66.0);ui.add_space(16.0);
+                        ui.label(RichText::new(tr("Checking new version…","Проверка новой версии…")).size(24.0).strong());
+                        ui.add_space(8.0);
+                        if let Some(manager)=&self.managed {let s=manager.snapshot();if let Some(error)=s.error{ui.label(managed_ui::error_text(error));}else{ui.spinner();theme::muted(ui,tr("Waiting for the manager to activate the verified candidate.","Ожидание активации проверенного клиента менеджером."));}}else{ui.label(tr("The managed session is invalid. Return to the manager.","Сессия менеджера недействительна. Вернитесь в менеджер."));}
+                    });
+                });
+                if let Some(manager) = &self.managed {
+                    manager.first_probe_frame();
+                }
+                return;
+            }
+            if let Some(manager) = &self.managed
+                && manager.take_close()
+            {
+                if !self.control.busy() && !self.update.is_busy() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    return;
+                }
+                // Never defer a close command while a different operation is
+                // underway; manager times out and leaves the old slot active.
+                self.notice=tr("Cannot close safely while an operation is active. The manager must retry.","Нельзя безопасно закрыть клиент во время операции. Менеджер должен повторить попытку.").into();
+            }
+        }
         self.update.tick(ctx);
         self.results();
         if self.account.is_none() {
@@ -1506,7 +1575,24 @@ fn main() -> eframe::Result<()> {
         );
         return Ok(());
     }
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    let managed_spec =
+        managed_ui::from_env().map_err(|err| eframe::Error::AppCreation(Box::new(err)))?;
+    // This local is intentionally outside the App: eframe may save preferences
+    // while destructing the app and renderer. A crash releases the OS handle.
+    #[cfg(all(feature = "managed", not(feature = "voice"), windows))]
+    let _generation_writer = managed_spec
+        .as_ref()
+        .map(|session| session.acquire_writer_lock())
+        .transpose()
+        .map_err(|err| eframe::Error::AppCreation(Box::new(err)))?;
     let options = eframe::NativeOptions {
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        persistence_path: managed_spec
+            .as_ref()
+            .map(|session| session.prefs_path().to_path_buf()),
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        persist_window: false,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180., 760.])
             .with_min_inner_size([760., 520.])
@@ -1517,7 +1603,13 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Relayhush",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(move |cc| {
+            #[cfg(all(feature = "managed", not(feature = "voice")))]
+            let app = App::new(cc, managed_spec);
+            #[cfg(not(all(feature = "managed", not(feature = "voice"))))]
+            let app = App::new(cc);
+            Ok(Box::new(app))
+        }),
     )
 }
 

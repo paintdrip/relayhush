@@ -169,3 +169,7 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 ### Isolated alpha.2 updater runtime lab
 
 A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
+
+### Managed desktop update (development branch only)
+
+The public **alpha.2 portable** continues to check/download verified ZIPs with a manual apply step. A separate experimental managed Windows x64 desktop lifecycle is under development; official tokenless verification [passed independently](https://github.com/paintdrip/relayhush/actions/runs/51837715037), but no managed installer is released. It deliberately leaves existing portable folders and server/SQLite databases untouched. See [scope/setup](docs/WINDOWS-MANAGED-TEXT-PREVIEW.md), [acceptance](docs/MANAGED-UPDATE-ACCEPTANCE.md).

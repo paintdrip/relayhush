@@ -1,7 +1,11 @@
 //! Official-release discovery and verified manual-only ZIP staging. This unsigned
 //! alpha deliberately has no installation, execution, or signature bypass API.
 mod archive;
+#[cfg(feature = "managed-provenance")]
+mod provenance;
 use archive::validate_archive;
+#[cfg(feature = "managed-provenance")]
+pub use provenance::{ProvenanceProgress, PublisherVerified, verify_managed_publisher};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -25,12 +29,14 @@ const ROOT: &str = "https://github.com/paintdrip/relayhush/releases";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildFlavor {
     TextPreview,
+    ManagedTextPreview,
     NativeVoice,
 }
 impl BuildFlavor {
     fn suffix(self) -> &'static str {
         match self {
             Self::TextPreview => "text-preview",
+            Self::ManagedTextPreview => "managed-text-preview",
             Self::NativeVoice => "native-voice",
         }
     }
@@ -48,6 +54,7 @@ pub enum UpdateError {
     Network,
     TooLarge,
     Integrity,
+    PublisherVerification,
     UnsafeArchive,
     Cancelled,
     Io,
@@ -62,6 +69,7 @@ impl fmt::Display for UpdateError {
             Self::Network => "Could not contact the official GitHub release service",
             Self::TooLarge => "Update exceeds a safe size limit",
             Self::Integrity => "Update SHA-256 or checksum file did not match",
+            Self::PublisherVerification => "Update publisher provenance could not be verified",
             Self::UnsafeArchive => "Update archive failed safety or Windows x64 executable checks",
             Self::Cancelled => "Update cancelled",
             Self::Io => "Could not stage or remove the update file",
@@ -91,6 +99,9 @@ impl Offer {
     }
     pub fn notes(&self) -> &str {
         &self.notes
+    }
+    pub fn sha256(&self) -> &str {
+        &self.asset.digest
     }
     pub fn asset_name(&self) -> &str {
         &self.asset.name

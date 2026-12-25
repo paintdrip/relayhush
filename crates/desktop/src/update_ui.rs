@@ -55,6 +55,8 @@ impl OperationGate {
 
 // GUI and I/O orchestration: terminal events occupy one bounded slot;
 // download progress overwrites one snapshot rather than queuing packets.
+#[cfg(all(feature = "managed", not(feature = "voice")))]
+use crate::managed_ui::{self, ManagedHandle};
 use eframe::egui;
 use relayhush_desktop::{localized_notice, tr};
 use relayhush_updater::{
@@ -83,8 +85,19 @@ fn flavor() -> BuildFlavor {
     if cfg!(feature = "voice") {
         BuildFlavor::NativeVoice
     } else {
-        BuildFlavor::TextPreview
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        {
+            BuildFlavor::ManagedTextPreview
+        }
+        #[cfg(not(all(feature = "managed", not(feature = "voice"))))]
+        {
+            BuildFlavor::TextPreview
+        }
     }
+}
+#[cfg(any(test, all(feature = "managed", not(feature = "voice"))))]
+fn managed_feature_allowed(managed: bool, voice: bool, windows_x64: bool) -> bool {
+    managed && !voice && windows_x64
 }
 fn supported() -> bool {
     cfg!(all(target_os = "windows", target_arch = "x86_64"))
@@ -169,6 +182,8 @@ pub struct UpdateUi {
     offer: Option<Arc<Offer>>,
     verified: Option<VerifiedDownload>,
     notice: String,
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    managed: Option<ManagedHandle>,
 }
 
 impl UpdateUi {
@@ -183,6 +198,8 @@ impl UpdateUi {
             offer: None,
             verified: None,
             notice: String::new(),
+            #[cfg(all(feature = "managed", not(feature = "voice")))]
+            managed: None,
         }
     }
 
@@ -192,6 +209,14 @@ impl UpdateUi {
     }
     pub fn startup_check(&self) -> bool {
         self.startup_check
+    }
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    pub fn set_managed(&mut self, handle: Option<ManagedHandle>) {
+        self.managed = handle;
+    }
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    pub fn is_busy(&self) -> bool {
+        self.gate.busy()
     }
 
     fn launch(&mut self, operation: Operation, status: Status, run: Box<JobAction>) {
@@ -235,6 +260,14 @@ impl UpdateUi {
     }
 
     fn check(&mut self) {
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        if !self
+            .managed
+            .as_ref()
+            .is_some_and(|m| m.snapshot().may_discover())
+        {
+            return;
+        }
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -243,6 +276,9 @@ impl UpdateUi {
     }
 
     fn download(&mut self) {
+        if cfg!(all(feature = "managed", not(feature = "voice"))) {
+            return;
+        }
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -396,6 +432,11 @@ impl UpdateUi {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        if cfg!(all(feature = "managed", not(feature = "voice"))) {
+            self.managed_panel(ui);
+            return;
+        }
         ui.heading(tr("Updates", "Обновления"));
         ui.label(format!(
             "{} · {} · {}",
@@ -517,6 +558,138 @@ impl UpdateUi {
                     }
                 }
             });
+        }
+    }
+
+    #[cfg(all(feature = "managed", not(feature = "voice")))]
+    fn managed_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading(tr("Updates", "Обновления"));
+        ui.label(format!(
+            "{} · {}",
+            CURRENT_VERSION,
+            tr("Managed text preview", "Управляемая текстовая версия")
+        ));
+        if !managed_feature_allowed(
+            cfg!(feature = "managed"),
+            cfg!(feature = "voice"),
+            supported(),
+        ) {
+            ui.weak(tr(
+                "Managed updates are available only in the Windows x64 desktop preview.",
+                "Управляемые обновления доступны только в текстовой версии Windows x64.",
+            ));
+            return;
+        }
+        let Some(manager) = self.managed.clone() else {
+            ui.weak(tr("Launch this managed preview through the stable Relayhush manager. This copy cannot apply updates; no manager is installed automatically.","Запускайте эту версию через стабильный менеджер Relayhush. Эта копия не может устанавливать обновления; менеджер автоматически не устанавливается."));
+            return;
+        };
+        let state = manager.snapshot();
+        ui.small(tr("Only official releases are checked using HTTPS. No account, token, call data or server database is sent.","Проверяются только официальные релизы по HTTPS. Данные аккаунта, токен, звонки и база сервера не отправляются."));
+        ui.checkbox(
+            &mut self.startup_check,
+            tr("Check once on startup", "Проверять один раз при запуске"),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    state.may_discover() && !self.gate.busy(),
+                    egui::Button::new(tr("Check for updates", "Проверить обновления")),
+                )
+                .clicked()
+            {
+                self.check();
+            }
+            if let Some(job) = &self.job
+                && matches!(job.ticket.operation, Operation::Check)
+                && ui
+                    .add_enabled(
+                        !job.cancel.load(Ordering::Acquire),
+                        egui::Button::new(tr("Cancel check", "Отменить проверку")),
+                    )
+                    .clicked()
+            {
+                self.cancel();
+            }
+        });
+        if !state.requested {
+            self.status_ui(ui);
+        }
+        if let Some(offer) = &self.offer {
+            ui.label(format!(
+                "{} {}",
+                tr("Available version:", "Доступная версия:"),
+                offer.version()
+            ));
+            ui.small(format!(
+                "{} · {:.1} MiB",
+                offer.asset_name(),
+                offer.size_bytes() as f64 / 1_048_576.0
+            ));
+            ui.small(tr("Installation requires a temporary official GitHub verification helper: about 15.4 MB download and 42.4 MB extracted, in addition to the desktop package. The manager verifies archive integrity and official provenance before applying. Desktop restarts; you will be signed out and must sign in again using your private session token. If needed, copy it privately before installing. The external server and its SQLite database are not modified or migrated.","Для установки нужен временный официальный помощник проверки GitHub: около 15,4 МБ загрузки и 42,4 МБ после распаковки, дополнительно к пакету клиента. Менеджер проверяет целостность архива и официальное происхождение до установки. Клиент перезапустится, сессия завершится; войдите снова с личным токеном. При необходимости заранее скопируйте его приватно. Внешний сервер и его база SQLite не изменяются и не мигрируют."));
+            if ui
+                .add_enabled(
+                    state.may_install()
+                        && !self.gate.busy()
+                        && offer.flavor() == BuildFlavor::ManagedTextPreview,
+                    egui::Button::new(tr(
+                        "Install verified update",
+                        "Установить проверенное обновление",
+                    )),
+                )
+                .clicked()
+            {
+                let _ = manager.install(offer.version());
+            }
+        }
+        if state.requested || state.error.is_some() {
+            ui.separator();
+            ui.label(tr("Stable manager", "Стабильный менеджер"));
+            if let Some(status) = &state.status {
+                ui.label(managed_ui::phase_text(status.phase));
+                if status.total > 0 {
+                    ui.add(
+                        egui::ProgressBar::new(
+                            (status.received as f64 / status.total as f64) as f32,
+                        )
+                        .show_percentage(),
+                    );
+                    ui.small(format!(
+                        "{} / {} MiB",
+                        status.received / 1_048_576,
+                        status.total / 1_048_576
+                    ));
+                }
+                if let Some(error) = status.error {
+                    ui.colored_label(ui.visuals().error_fg_color, managed_ui::error_text(error));
+                }
+            } else {
+                ui.weak(tr(
+                    "Waiting for the manager status…",
+                    "Ожидание статуса менеджера…",
+                ));
+            }
+            if let Some(error) = state.error {
+                ui.colored_label(ui.visuals().error_fg_color, managed_ui::error_text(error));
+            }
+            if state.cancel_requested {
+                ui.weak(tr(
+                    "Cancellation requested; waiting for the manager.",
+                    "Запрошена отмена; ожидание менеджера.",
+                ));
+            }
+            if ui
+                .add_enabled(
+                    state.may_cancel(),
+                    egui::Button::new(tr("Cancel installation", "Отменить установку")),
+                )
+                .clicked()
+            {
+                let _ = manager.cancel();
+            }
+            if state.requested {
+                ui.small(tr("One installation request per manager session. After a terminal error or cancellation, relaunch through the stable manager to retry.","Один запрос установки на сессию менеджера. После ошибки или отмены перезапустите клиент через менеджер для повторной попытки."));
+            }
         }
     }
 
@@ -645,6 +818,24 @@ impl UpdateUi {
 
     /// Passive notification. No duplicated network work or automatic actions.
     pub fn banner(&mut self, ui: &mut egui::Ui) {
+        #[cfg(all(feature = "managed", not(feature = "voice")))]
+        if let Some(manager) = &self.managed {
+            let s = manager.snapshot();
+            if s.requested {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        s.status
+                            .as_ref()
+                            .map(|status| managed_ui::phase_text(status.phase))
+                            .unwrap_or_else(|| {
+                                tr("Waiting for the manager…", "Ожидание менеджера…")
+                            }),
+                    );
+                    ui.weak(tr("see Updates", "см. Обновления"));
+                });
+                return;
+            }
+        }
         if !supported() {
             return;
         }
@@ -753,6 +944,20 @@ fn open_verified_folder(directory: PathBuf, archive: PathBuf) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn managed_installation_is_not_available_for_portable_or_voice_or_other_os() {
+        assert!(managed_feature_allowed(true, false, true));
+        assert!(!managed_feature_allowed(false, false, true));
+        assert!(!managed_feature_allowed(true, true, true));
+        assert!(!managed_feature_allowed(true, false, false));
+        if cfg!(feature = "voice") {
+            assert_eq!(flavor(), BuildFlavor::NativeVoice);
+        } else if cfg!(feature = "managed") {
+            assert_eq!(flavor(), BuildFlavor::ManagedTextPreview);
+        } else {
+            assert_eq!(flavor(), BuildFlavor::TextPreview);
+        }
+    }
 
     #[test]
     fn rejects_duplicate_actions_until_worker_finishes() {

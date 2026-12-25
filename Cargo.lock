@@ -3488,6 +3488,7 @@ dependencies = [
  "axum",
  "eframe",
  "relayhush-appaudio",
+ "relayhush-managed-protocol",
  "relayhush-media",
  "relayhush-platform",
  "relayhush-server",
@@ -3497,6 +3498,34 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "relayhush-managed-protocol"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "rand 0.9.5",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "relayhush-manager"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "relayhush-managed-protocol",
+ "relayhush-updater",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -3546,9 +3575,11 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snap",
  "tempfile",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -4033,6 +4064,12 @@ checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "snap"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b"
 
 [[package]]
 name = "socket2"

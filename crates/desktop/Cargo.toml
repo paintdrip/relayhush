@@ -13,6 +13,7 @@ serde_json = "1"
 ureq = { version = "3", features = ["json"] }
 url = "2"
 relayhush-updater = {path = "../updater"}
+relayhush-managed-protocol = {path = "../managed-protocol", optional = true}
 relayhush-platform = {path = "../platform"}
 relayhush-appaudio = {path="../appaudio",optional=true}
 relayhush-media = {path = "../media", default-features = false, optional = true}
@@ -25,4 +26,5 @@ tokio = {version = "1",features = ["rt", "net"]}
 
 [features]
 default = []
+managed = ["dep:relayhush-managed-protocol"]
 voice = ["dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio"]

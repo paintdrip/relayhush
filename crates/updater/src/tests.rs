@@ -569,3 +569,89 @@ fn discard_rejects_replaced_ancestor_link_even_if_leaf_is_normal_directory() {
     assert!(matches!(verified.discard(), Err(UpdateError::Io)));
     assert_eq!(fs::read(archive).unwrap(), b"keep other backup");
 }
+
+#[test]
+fn managed_archive_is_distinct_and_exact() {
+    let mut entries = vec![
+        ("relayhush-desktop.exe", pe(0x8664)),
+        ("relayhush-server.exe", pe(0x8664)),
+        ("relayhush-manager.exe", pe(0x8664)),
+        ("LICENSE", b"MIT".to_vec()),
+        (
+            "relayhush-desktop.reviewed-dlls.txt",
+            b"kernel32.dll".to_vec(),
+        ),
+        (
+            "relayhush-server.reviewed-dlls.txt",
+            b"kernel32.dll".to_vec(),
+        ),
+        ("third-party/crate-notice-index.json", b"{}".to_vec()),
+        ("managed-package.json", b"{}".to_vec()),
+        ("WINDOWS-MANAGED-TEXT-PREVIEW.md", b"managed".to_vec()),
+        (
+            "relayhush-manager.reviewed-dlls.txt",
+            b"kernel32.dll".to_vec(),
+        ),
+    ];
+    let zip = zip_with(&entries);
+    let cancel = AtomicBool::new(false);
+    assert!(validate_archive(Cursor::new(&zip), BuildFlavor::ManagedTextPreview, &cancel).is_ok());
+    for i in 0..entries.len() {
+        let mut missing = entries.clone();
+        missing.remove(i);
+        assert!(
+            validate_archive(
+                Cursor::new(zip_with(&missing)),
+                BuildFlavor::ManagedTextPreview,
+                &cancel
+            )
+            .is_err()
+        );
+    }
+    entries.push(("README.md", b"unexpected root".to_vec()));
+    assert!(
+        validate_archive(
+            Cursor::new(zip_with(&entries)),
+            BuildFlavor::ManagedTextPreview,
+            &cancel
+        )
+        .is_err()
+    );
+    assert!(validate_archive(Cursor::new(&zip), BuildFlavor::TextPreview, &cancel).is_err());
+    assert!(
+        validate_archive(
+            Cursor::new(valid_zip()),
+            BuildFlavor::ManagedTextPreview,
+            &cancel
+        )
+        .is_err()
+    );
+    let (release, _) = release("0.1.0-alpha.3", BuildFlavor::ManagedTextPreview, &zip);
+    let offer = select_offer(
+        &serde_json::to_vec(&json!([release])).unwrap(),
+        "0.1.0-alpha.2",
+        BuildFlavor::ManagedTextPreview,
+        Channel::Alpha,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(offer.sha256(), digest_hex(&zip));
+}
+
+#[test]
+#[ignore = "uses locally built unsigned managed package fixture; archive validation only"]
+fn managed_candidate_archive_fixture() {
+    let path = std::env::var_os("RELAYHUSH_MANAGED_PACKAGE_FIXTURE").expect("fixture path");
+    let file = std::fs::File::open(&path).expect("candidate archive");
+    assert!(
+        validate_archive(
+            file,
+            BuildFlavor::ManagedTextPreview,
+            &AtomicBool::new(false)
+        )
+        .is_ok()
+    );
+    let file = std::fs::File::open(&path).expect("candidate archive");
+    assert!(validate_archive(file, BuildFlavor::TextPreview, &AtomicBool::new(false)).is_err());
+    println!("MANAGED_REAL_ZIP_POLICY_PASS_NO_INSTALL");
+}

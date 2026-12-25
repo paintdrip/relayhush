@@ -251,7 +251,18 @@ fn forbidden_payload(name: &str) -> bool {
             | "rar"
     ) || lower.contains(".so.")
 }
+const MANAGED_ROOT_DOCUMENTS: &[&str] = &[
+    "LICENSE",
+    "WINDOWS-MANAGED-TEXT-PREVIEW.md",
+    "managed-package.json",
+    "relayhush-desktop.reviewed-dlls.txt",
+    "relayhush-server.reviewed-dlls.txt",
+    "relayhush-manager.reviewed-dlls.txt",
+];
 fn known_root(name: &str, flavor: BuildFlavor) -> bool {
+    if flavor == BuildFlavor::ManagedTextPreview {
+        return MANAGED_ROOT_DOCUMENTS.contains(&name);
+    }
     matches!(
         name,
         "LICENSE"
@@ -261,6 +272,7 @@ fn known_root(name: &str, flavor: BuildFlavor) -> bool {
     ) || match flavor {
         BuildFlavor::TextPreview => name == "WINDOWS-TEXT-PREVIEW.md",
         BuildFlavor::NativeVoice => name == "WINDOWS-NATIVE-VOICE.md",
+        BuildFlavor::ManagedTextPreview => false,
     }
 }
 fn pe_x64(b: &[u8], file_len: u64) -> bool {
@@ -415,7 +427,9 @@ pub(super) fn validate_archive<R: Read + Seek>(
         }
         let exe = !dir
             && parts.len() == 1
-            && matches!(parts[0], "relayhush-desktop.exe" | "relayhush-server.exe");
+            && (matches!(parts[0], "relayhush-desktop.exe" | "relayhush-server.exe")
+                || flavor == BuildFlavor::ManagedTextPreview
+                    && parts[0] == "relayhush-manager.exe");
         if dir {
             if parts[0] != "third-party" || entry.size() != 0 {
                 return unsafe_archive();
@@ -469,8 +483,28 @@ pub(super) fn validate_archive<R: Read + Seek>(
             return unsafe_archive();
         }
     }
-    if executables.len() != 2 {
+    if executables.len()
+        != if flavor == BuildFlavor::ManagedTextPreview {
+            3
+        } else {
+            2
+        }
+    {
         return unsafe_archive();
+    }
+    if flavor == BuildFlavor::ManagedTextPreview {
+        for required in MANAGED_ROOT_DOCUMENTS
+            .iter()
+            .copied()
+            .chain(["third-party/crate-notice-index.json"])
+        {
+            if !nodes
+                .get(&required.to_ascii_lowercase())
+                .is_some_and(|(path, is_dir)| path == required && !is_dir)
+            {
+                return unsafe_archive();
+            }
+        }
     }
     let mut r = z.into_inner();
     for (offset, name) in local_headers {
