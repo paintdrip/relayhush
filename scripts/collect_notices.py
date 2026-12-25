@@ -30,9 +30,17 @@ def validate_scope(scope, platform, graph):
         raise ValueError('native dependency found in text-only scope; do not package')
 
 
-def verify_audit_graph(rows, audit):
+def verify_audit_graph(rows, audit, host='x86_64-unknown-linux-gnu'):
     def key(row): return (row['name'],row['version'],row['checksum'],row['license'])
+    variants=audit.get('host_graph_variants', {'x86_64-unknown-linux-gnu':{'add':[],'remove':[]}})
+    if host not in variants:
+        raise ValueError(f'license scope host not reviewed: {host}')
+    variant=variants[host]
     actual={key(row) for row in rows}; expected={key(row) for row in audit['packages']}
+    remove={key(row) for row in variant['remove']}; add={key(row) for row in variant['add']}
+    if not remove <= expected or add & (expected - remove):
+        raise ValueError(f'license scope invalid host variant: {host}')
+    expected=(expected-remove)|add
     if actual != expected:
         added=sorted(actual-expected); removed=sorted(expected-actual)
         raise ValueError(f'license scope lock mismatch: added={added}, removed={removed}; re-audit before packaging')
@@ -166,7 +174,6 @@ def collect(project, destination, scope, platform, verify_network=False):
     packages=[p for p in metadata['packages'] if p.get('source') and (p['name'],p['version']) in graph]
     actual=[{'name':p['name'],'version':p['version'],'checksum':checksums.get((p['name'],p['version'])),'license':p.get('license')} for p in packages]
     if any(not p['checksum'] or not p['license'] for p in actual):raise ValueError('unverified crate checksum/license in text scope')
-    verify_audit_graph(actual,audit)
     if {(p['name'],p['version']) for p in packages} != {key for key in graph if key[0] not in {'relayhush-desktop','relayhush-server','relayhush-platform'}}:
         raise ValueError('cargo scope resolution incomplete or unexpected workspace package; re-audit')
     # Installed exact rustc documentation is the distribution-specific license inventory
@@ -175,6 +182,8 @@ def collect(project, destination, scope, platform, verify_network=False):
     for key in ('release','commit-hash'):
         line=next((x for x in version.splitlines() if x.startswith(f'{key}: ')), '')
         if line != f'{key}: {audit["rustc"][key]}': raise ValueError('Rust toolchain provenance changed; re-audit')
+    host=next((x.removeprefix('host: ') for x in version.splitlines() if x.startswith('host: ')), '')
+    verify_audit_graph(actual,audit,host=host)
     sysroot=Path(subprocess.check_output(['rustc','--print','sysroot'],cwd=project,text=True).strip())
     rustdocs=sysroot/'share/doc/rust'
     rust_notices=[checked_file(rustdocs,name) for name in ('COPYRIGHT-library.html','COPYRIGHT.html')]
@@ -191,7 +200,7 @@ def collect(project, destination, scope, platform, verify_network=False):
         rustdir=stage/'rust-toolchain';rustdir.mkdir()
         for file in rust_notices:shutil.copyfile(file,rustdir/file.name)
         (rustdir/'rustc-version.txt').write_text(version,encoding='utf-8')
-        (stage/'crate-notice-index.json').write_text(json.dumps({'scope':'reviewed Windows text-only desktop/server normal/build graph; no native WebRTC; actual binary imports/release checks still required','target':platform,'packages':rows,'rust_toolchain':[{ 'path':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest() } for p in rust_notices]},indent=2)+'\n',encoding='utf-8')
+        (stage/'crate-notice-index.json').write_text(json.dumps({'scope':'reviewed Windows text-only desktop/server normal/build graph; no native WebRTC; actual binary imports/release checks still required','target':platform,'host':host,'packages':rows,'rust_toolchain':[{ 'path':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest() } for p in rust_notices]},indent=2)+'\n',encoding='utf-8')
         stage.rename(destination)
     except BaseException:
         shutil.rmtree(stage,ignore_errors=True)

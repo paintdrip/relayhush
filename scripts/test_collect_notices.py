@@ -13,6 +13,16 @@ class NoticeTests(unittest.TestCase):
    validate_scope('text','aarch64-pc-windows-msvc',set())
   with self.assertRaisesRegex(ValueError,'scope'):
    verify_audit_graph([{'name':'new','version':'1','checksum':'abc','license':'MIT'}],{'packages':[]})
+ def test_windows_host_graph_is_an_exact_independently_reviewed_variant(self):
+  libc={'name':'libc','version':'1','checksum':'abc','license':'MIT'}
+  rng={'name':'getrandom','version':'2','checksum':'def','license':'MIT OR Apache-2.0'}
+  audit={'packages':[libc],'host_graph_variants':{'x86_64-unknown-linux-gnu':{'add':[],'remove':[]},'x86_64-pc-windows-msvc':{'add':[rng],'remove':[libc]}}}
+  verify_audit_graph([rng],audit,host='x86_64-pc-windows-msvc')
+  verify_audit_graph([libc],audit,host='x86_64-unknown-linux-gnu')
+  with self.assertRaisesRegex(ValueError,'scope'):
+   verify_audit_graph([libc,rng],audit,host='x86_64-pc-windows-msvc')
+  with self.assertRaisesRegex(ValueError,'scope'):
+   verify_audit_graph([rng],audit,host='aarch64-pc-windows-msvc')
  def test_inherited_licenses_and_nested_fonts_are_copied_with_verified_hashes(self):
   with tempfile.TemporaryDirectory() as temp:
    root=pathlib.Path(temp); crate=root/'crate';crate.mkdir();fonts=crate/'fonts';fonts.mkdir();out=root/'out';vendor=root/'vendor';vendor.mkdir()

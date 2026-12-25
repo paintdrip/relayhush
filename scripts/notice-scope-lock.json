@@ -1271,5 +1271,29 @@
       "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
       "license": "MIT"
     }
-  ]
+  ],
+  "host_graph_variants": {
+    "x86_64-unknown-linux-gnu": {
+      "add": [],
+      "remove": []
+    },
+    "x86_64-pc-windows-msvc": {
+      "add": [
+        {
+          "name": "getrandom",
+          "version": "0.4.4",
+          "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+          "license": "MIT OR Apache-2.0"
+        }
+      ],
+      "remove": [
+        {
+          "name": "libc",
+          "version": "0.2.192",
+          "checksum": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
+          "license": "MIT OR Apache-2.0"
+        }
+      ]
+    }
+  }
 }
