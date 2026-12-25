@@ -1,0 +1,198 @@
+//! Localized interface text only. Never translate user names, messages, credentials or URLs.
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Language {
+    #[default]
+    English = 0,
+    Russian = 1,
+}
+
+static LANGUAGE: AtomicU8 = AtomicU8::new(Language::English as u8);
+
+pub fn set_language(value: Language) {
+    LANGUAGE.store(value as u8, Ordering::Relaxed);
+}
+pub fn language() -> Language {
+    match LANGUAGE.load(Ordering::Relaxed) {
+        1 => Language::Russian,
+        _ => Language::English,
+    }
+}
+/// Choose interface text at render time so existing notices and controls switch immediately.
+pub fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
+    match language() {
+        Language::English => en,
+        Language::Russian => ru,
+    }
+}
+
+/// Format translated literals with the same dynamic values; Rust checks each format string.
+#[macro_export]
+macro_rules! tr_format {
+    ($en:literal, $ru:literal $(, $arg:expr)* $(,)?) => {{
+        match $crate::language() {
+            $crate::Language::English => format!($en $(, $arg)*),
+            $crate::Language::Russian => format!($ru $(, $arg)*),
+        }
+    }};
+}
+
+/// Exact known notices. Unknown details remain verbatim; callers must never pass user content.
+fn russian_notice(source: &str) -> Option<String> {
+    let translated = match source {
+        "Invalid server URL" => "Некорректный адрес сервера",
+        "Use a server origin without credentials, path or query" => {
+            "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"
+        }
+        "HTTPS is required except for loopback development servers" => {
+            "Требуется HTTPS, кроме локальных серверов разработки"
+        }
+        "Request queue is busy; try again" => "Очередь запросов занята. Попробуйте ещё раз",
+        "Connection failed (check URL, server and TLS)" => {
+            "Не удалось подключиться (проверьте адрес, сервер и TLS)"
+        }
+        "Invalid or oversized response" => "Некорректный или слишком большой ответ сервера",
+        "Invalid JSON response" => "Некорректный JSON-ответ сервера",
+        "Unexpected response; check server version" => {
+            "Неожиданный ответ. Проверьте версию сервера"
+        }
+        "Wait for the current voice operation" => "Дождитесь окончания текущей голосовой операции",
+        "Disconnected locally" => "Локальное подключение закрыто",
+        "Invitation created" => "Приглашение создано",
+        "Media engine unavailable in this build" => "Медиафункции недоступны в этой сборке",
+        "Wait for active network request" => "Дождитесь окончания текущего сетевого запроса",
+        "Token copied; keep it private" => "Токен скопирован. Не передавайте его другим",
+        "Voice stopped: authorization timeout" => {
+            "Голосовая связь остановлена: истекло время ожидания авторизации"
+        }
+        "Voice stopped: authorization expired or ended" => {
+            "Голосовая связь остановлена: авторизация истекла или завершена"
+        }
+        "Video paused to protect voice / hardware-only constraint" => {
+            "Видео приостановлено для защиты голосовой связи или соблюдения требования аппаратного кодирования"
+        }
+        "Could not apply same-source quality transition" => {
+            "Не удалось изменить качество с сохранением того же источника"
+        }
+        "Unsupported capture geometry" => "Размеры захватываемого изображения не поддерживаются",
+        "Voice worker busy" => "Модуль голосовой связи занят",
+        "Configure temporary TURN credentials in Settings before joining a peer call" => {
+            "Перед прямым звонком укажите временные учётные данные TURN в настройках"
+        }
+        "Peer worker stopped" => "Модуль прямого звонка остановлен",
+        "Peer call failed; verify TURN and network" => {
+            "Ошибка прямого звонка. Проверьте TURN и сеть"
+        }
+        "Room requires SFU: peer call closed. Join SFU explicitly." => {
+            "Для комнаты нужен SFU: прямой звонок завершён. Подключитесь к SFU явно."
+        }
+        "Peer call ended" => "Прямой звонок завершён",
+        "Screen capture source enumeration unavailable" => {
+            "Список источников захвата экрана недоступен"
+        }
+        "Capture unavailable or selection expired; choose the source again" => {
+            "Захват недоступен или выбор устарел. Выберите источник заново"
+        }
+        "Platform worker busy; retry" => "Модуль платформы занят. Попробуйте ещё раз",
+        "Hardware probe unavailable" => "Проверка аппаратных кодеков недоступна",
+        "HUD unavailable" => "Игровой оверлей недоступен",
+        "invalid media credentials or insecure endpoint" => {
+            "Недействительные учётные данные медиа или небезопасный адрес"
+        }
+        "another native voice session is active" | "another media session is active" => {
+            "Другая медиасессия уже активна"
+        }
+        "native audio devices unavailable" => "Нативные аудиоустройства недоступны",
+        "audio device operation failed" => "Не удалось выполнить операцию с аудиоустройством",
+        "media connection failed" => "Не удалось установить медиасоединение",
+        "media session is not connected" => "Медиасессия не подключена",
+        "microphone requires connected, undeafened session" => {
+            "Для микрофона нужно активное подключение со включённым звуком"
+        }
+        "could not publish microphone" => "Не удалось начать передачу звука микрофона",
+        "could not close media session" => "Не удалось закрыть медиасессию",
+        "screen frame geometry or stride is invalid" => {
+            "Некорректный размер или шаг строки кадра экрана"
+        }
+        "screen source is not active or selected" => "Источник экрана не выбран или неактивен",
+        "app audio requires exactly 960 interleaved stereo PCM16 samples" => {
+            "Для звука приложения требуется ровно 960 чередующихся стереосэмплов PCM16"
+        }
+        "app audio source is not active or selected" => {
+            "Источник звука приложения не выбран или неактивен"
+        }
+        "invalid microphone selection" => "Некорректный выбор микрофона",
+        "microphone selection unavailable" => "Выбор микрофона недоступен",
+        "peer call stopped" => "Прямой звонок остановлен",
+        "peer command unavailable" => "Команда прямого звонка недоступна",
+        "invalid peer credentials" => "Недействительные учётные данные прямого звонка",
+        "could not start microphone guard" => "Не удалось запустить защиту микрофона",
+        "could not start peer worker" => "Не удалось запустить модуль прямого звонка",
+        "invalid server origin" => "Некорректный адрес сервера",
+        "HTTPS origin required (HTTP only on loopback)" => {
+            "Требуется HTTPS (HTTP допустим только локально)"
+        }
+        "Unsupported" => "Не поддерживается",
+        "NotApproved" => "Доступ не разрешён",
+        "InvalidTarget" => "Некорректный источник",
+        "InvalidFrame" => "Некорректный кадр",
+        "Hardware" => "Аппаратная",
+        "Software" => "Программная",
+        "None" => "Нет",
+        "Unknown" | "unknown" => "Неизвестно",
+        _ => {
+            if let Some(status) = source
+                .strip_prefix("Server rejected request (HTTP ")
+                .and_then(|s| s.strip_suffix(')'))
+                .filter(|s| s.parse::<u16>().is_ok())
+            {
+                return Some(format!("Сервер отклонил запрос (HTTP {status})"));
+            }
+            return None;
+        }
+    };
+    Some(translated.to_owned())
+}
+
+pub fn localized_notice(source: &str) -> String {
+    if language() == Language::Russian {
+        russian_notice(source).unwrap_or_else(|| source.to_owned())
+    } else {
+        source.to_owned()
+    }
+}
+
+/// Unknown errors preserve original diagnostic text and identify it as technical information.
+pub fn localized_error(source: &str) -> String {
+    if let Some(known) = russian_notice(source) {
+        return if language() == Language::Russian {
+            known
+        } else {
+            source.to_owned()
+        };
+    }
+    format!(
+        "{}: {source}",
+        tr("Technical details", "Технические сведения")
+    )
+}
+
+/// Key legends retain the physical keyboard designation where useful.
+pub fn hotkey_label(key: &str) -> &str {
+    match key {
+        "Pause" => tr(key, "Пауза (Pause)"),
+        "Scroll Lock" => tr(key, "Scroll Lock"),
+        "Insert" => tr(key, "Вставка (Insert)"),
+        "Home" => tr(key, "В начало (Home)"),
+        "End" => tr(key, "В конец (End)"),
+        "Page Up" => tr(key, "Страница вверх (Page Up)"),
+        "Page Down" => tr(key, "Страница вниз (Page Down)"),
+        "Mouse X1" => tr(key, "Мышь X1"),
+        "Mouse X2" => tr(key, "Мышь X2"),
+        "Unknown" => tr(key, "Неизвестно"),
+        _ => key,
+    }
+}

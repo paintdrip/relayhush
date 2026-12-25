@@ -14,18 +14,46 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## A look inside
 
-![Actual Relayhush native desktop with private space and example chat](docs/screenshots/private-chat.png)
+![Relayhush alpha.2 native text workspace in English](docs/screenshots/alpha2-chat-en.png)
 
-*Actual Linux native voice-feature build, connected to an isolated local server with fictional names and messages. This is the text interface, not a screen-sharing or voice-call test. [Capture provenance](docs/screenshots/README.md).*
+*Actual alpha.2 Linux text-preview desktop, running against an isolated local server with fictional names and messages. A native interface, not a mockup. Windows visual/DPI and voice device acceptance are separate gates. [Exact screenshot provenance](docs/screenshots/README.md).*
 
 <details>
-<summary>Sign-in and local session</summary>
+<summary>Russian interface · Русский интерфейс</summary>
 
-![Actual Relayhush sign-in window](docs/screenshots/sign-in.png)
+![Relayhush alpha.2 chat in Russian](docs/screenshots/alpha2-chat-ru.png)
+
+![Relayhush alpha.2 sign-in in Russian](docs/screenshots/alpha2-login-ru.png)
+
+</details>
+
+<details>
+<summary>Sign-in, compact layout and keyboard focus</summary>
+
+![Relayhush alpha.2 sign-in](docs/screenshots/alpha2-login-en.png)
+
+![Signed-out update panel on Linux](docs/screenshots/alpha2-updates-signed-out.png)
+
+![Actual compact native window in English](docs/screenshots/alpha2-compact-en.png)
+
+![Visible focus on native composer](docs/screenshots/alpha2-composer-focus.png)
+
+</details>
+
+<details>
+<summary>Before: previous alpha.1 actual screenshots</summary>
+
+![Previous alpha.1 private chat](docs/screenshots/private-chat.png)
+
+![Previous alpha.1 sign-in](docs/screenshots/sign-in.png)
 
 </details>
 
 ## Download the development alpha
+
+**Current development source: v0.1.0-alpha.2** — English/Russian, redesigned native workspace, and verified-download notifications. Download from [official Releases](https://github.com/paintdrip/relayhush/releases) after the gated v0.1.0-alpha.2 prerelease appears; select the Windows x64 text preview ZIP or source ZIP, plus `SHA256SUMS.txt`. Do not use a guessed URL.
+
+### Previously verified v0.1.0-alpha.1
 
 - [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip) — 7.48 MiB, actual optimized desktop and server executables, private chat only; **no voice or remote streaming in this binary**. [Installation and scope](docs/WINDOWS-TEXT-PREVIEW.md).
 - [Complete source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-source.zip), including optional native media implementation.
@@ -50,7 +78,9 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
 | Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
 | Low-memory and low-latency goals | Preliminary Linux idle/text measurements below; physical Windows/call targets not measured |
-| End-to-end encryption, signed updater and production hardening | Not implemented / verified |
+| RU/EN native interface | Persistent language choice; updated sign-in, channels, chat and settings |
+| Windows x64 update discovery / verified download | Alpha channel, exact compatible ZIP, explicit confirmation, cancellation and staging; unsigned artifacts require manual installation |
+| End-to-end encryption, signed automatic installation and production hardening | Not implemented / verified |
 
 ## Preliminary footprint
 
@@ -65,13 +95,15 @@ The local server separately used 5.6–6.0 MiB RSS p95. These are preliminary un
 
 ## What exists today
 
+- Native egui UI with separate spaces, channels and chat, readable message composer and sign-in inputs; switch between English and Russian in sign-in/settings. Non-secret preferences persist locally.
+- Update check (Windows x64 only): optional startup discovery and manual check of public GitHub alpha releases, applicable build flavor, strict semver, verified ZIP staging by explicit button. The app never applies or launches an unsigned ZIP; see [safe manual update and rollback](crates/updater/README.md). Linux shows unsupported, and alpha.1 must be manually upgraded once to alpha.2 before update discovery becomes available. Release CI verifies [official keyless provenance](docs/UPDATE-PROVENANCE.md) for the exact published bytes; one-click installation remains blocked until a trusted client-side verifier and safe Windows transaction/rollback exist.
 - Native egui UI, asynchronous HTTP, bearer identities, invite-only spaces, separate text/voice channels, persisted chat, exact-ID friend requests, accept/reject/remove/block/unblock and private DMs. Existing database schema migration and actual two-client TCP API tests verified. No public personal directory or implicit friendship. DMs are peer-call only until production SFU eviction is implemented; text is server-readable.
 - Optional `voice` build: native LiveKit WebRTC SFU and separate peer-call mode with TURN-only default. Mutual direct opt-in is tied to current membership/route epoch and the displayed peer generation. Choose the same call mode as the other caller. Group promotion ends peer mode, then explicitly join SFU. Direct-permitted means ICE policy, not measured candidate pair.
-- Native device list and recording selection in both modes, mute/deafen and individual remote mute (including shared app audio), configurable Windows F-key/navigation/mouse hotkeys on an independent polling worker, explicit hold-to-talk; SDK platform AEC/NS/AGC defaults and runtime-reported **hardware preferences only**. No fabricated software-off control or gain slider where the pinned public API has no implementation. Settings persist only non-secret keyboard/theme/HUD preferences, not sessions, TURN, or captured content.
+- Native device list and recording selection in both modes, mute/deafen and individual remote mute (including shared app audio), configurable Windows F-key/navigation/mouse hotkeys on an independent polling worker, explicit hold-to-talk; SDK platform AEC/NS/AGC defaults and runtime-reported **hardware preferences only**. No fabricated software-off control or gain slider where the pinned public API has no implementation. Settings persist only non-secret language/update/keyboard/theme/HUD preferences, not sessions, TURN, or captured content.
 - Windows WGC selected-source preview and own-window non-injecting status HUD during calls (position and hide while sharing settings). Explicit selected window/monitor can be shared via SFU. Encoder profiles Auto/480p15/720p30/1080p30 use 650/1600/3200 kbps ceilings; software fallback capped at 720p30. Real SDK RTCP/rate/RTT/loss and encoder stats drive bounded same-source resolution/FPS/bitrate republish recommendations; voice severe-loss gate can pause video. The viewport can close while explicitly authorized share remains, with local preview hidden and a Stop control/hotkey; when stopped hidden capture is revoked. No source widening.
 - Windows Media Foundation hardware-only NV12/H264 discovery and exact media-type negotiation probe. Pinned LiveKit video encoder backend enum specifies **preference**, not strict guarantee; hardware-only share is disabled until a packet-producing hardware path is verified. Windows native SDK hardware/MFT end-to-end output is not delivered/verified, CPU conversion into software encoder is functional code. Actual hardware encoder implementation is separately reported if SDK provides stats, not inferred from GPU name.
 - Explicit Windows WASAPI selected process **and its child tree** as separate 48k stereo 10ms PCM track, only when operator consents to this exact process separately from screen. Other windows/tabs of that process can be heard; no desktop loopback fallback. Separate bounded source queue and RTC AppAudioPermit, immediate source cancellation on stop/closure. Receiving shared app sound requires an explicit selection. Application sound and screen/audio network and physical Windows acceptance still require device tests.
-- Session and TURN credentials held in memory only. Explicit session token copy/reconnect; password recovery, production moderation/abuse controls, signed updater, E2EE and SFU server-side participant revocation remain missing. Blocking revokes DM API access and closes affected local calls; it cannot yet eject already-active SFU participants, so SFU-issued DM tokens are refused. No production service readiness.
+- Session and TURN credentials held in memory only. Explicit session token copy/reconnect; password recovery, production moderation/abuse controls, signed automatic update installation, E2EE and SFU server-side participant revocation remain missing. Blocking revokes DM API access and closes affected local calls; it cannot yet eject already-active SFU participants, so SFU-issued DM tokens are refused. No production service readiness.
 
 ## Build and local text test
 

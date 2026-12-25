@@ -1,6 +1,6 @@
 [package]
 name = "relayhush-platform"
-version = "0.1.0-alpha.1"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 rust-version.workspace = true
@@ -8,4 +8,4 @@ rust-version.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-capture = "=2.0.1"
 windows = { version = "0.62.2", features = ["Graphics_Capture", "Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_Foundation"] }
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }

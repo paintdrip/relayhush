@@ -7,17 +7,20 @@ The artifact still requires release/PE dependency checks; this is not legal advi
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
+import tarfile
 import urllib.request
 import xml.etree.ElementTree as ET
 
 TEXT_TARGET = 'x86_64-pc-windows-msvc'
 FONT_NOTICES = ('fonts/Hack-Regular.txt', 'fonts/OFL.txt', 'fonts/UFL.txt', 'fonts/emoji-icon-font-mit-license.txt')
+TEXT_PACKAGES = ('relayhush-desktop','relayhush-server','relayhush-updater')
+TEXT_WORKSPACE = {*TEXT_PACKAGES,'relayhush-platform'}
 NATIVE_NAMES = {'relayhush-media','relayhush-appaudio','livekit','libwebrtc','webrtc-sys','webrtc-sys-build'}
 
 
@@ -50,6 +53,66 @@ def checked_file(root, relative):
     root=root.resolve(); p=(root/relative).resolve()
     if not p.is_relative_to(root) or not p.is_file(): raise ValueError(f'missing/outside notice: {relative}')
     return p
+
+
+def read_registry_snapshot_lock(script_dir):
+    document=json.loads((script_dir/'alpha2-registry-notice-lock.json').read_text(encoding='utf-8'))
+    entries={}
+    for row in document['packages']:
+        key=(row['name'],row['version'])
+        if key in entries or not re.fullmatch(r'[0-9a-f]{64}',row['checksum']) or not re.fullmatch(r'[0-9a-f]{40}',row['crate_revision']):
+            raise ValueError(f'invalid registry snapshot identity: {key}')
+        identifier='-'.join(key)
+        if row['crate_download_url']!=f'https://static.crates.io/crates/{key[0]}/{identifier}.crate':
+            raise ValueError(f'unpinned registry snapshot URL: {key}')
+        seen=set()
+        for file in row['files']:
+            name=file['crate_path']
+            pure=PurePosixPath(name)
+            if pure.is_absolute() or '..' in pure.parts or name!=pure.as_posix() or '\\' in name or name in seen or file['local_path']!=f'notice-sources/registry-alpha2/{identifier}/{name}':
+                raise ValueError(f'invalid registry snapshot path: {key}')
+            seen.add(name)
+            if hashlib.sha256(checked_file(script_dir,file['local_path']).read_bytes()).hexdigest()!=file['sha256']:
+                raise ValueError(f'registry snapshot checksum mismatch: {key}/{name}')
+        if not seen or not any('/' not in name for name in seen):raise ValueError(f'missing root registry snapshot: {key}')
+        entries[key]=row
+    audit=json.loads((script_dir/'notice-scope-lock.json').read_text(encoding='utf-8'))
+    key=lambda row:(row['name'],row['version'],row['checksum'],row['license'])
+    if not entries or {key(row) for row in entries.values()}!={key(row) for row in audit['registry_snapshot_packages']}:
+        raise ValueError('alpha2 registry snapshot package set mismatch')
+    return entries
+
+
+def verify_registry_snapshot(package,checksum,entry,script_dir):
+    key=(package['name'],package['version']);identifier='-'.join(key)
+    if entry['checksum']!=checksum or entry['license']!=package.get('license') or entry['repository']!=package.get('repository'):
+        raise ValueError(f'registry snapshot metadata mismatch: {identifier}')
+    directory=Path(package['manifest_path']).parent
+    vcs=json.loads(checked_file(directory,'.cargo_vcs_info.json').read_text(encoding='utf-8'))
+    if vcs['git']['sha1']!=entry['crate_revision'] or vcs.get('path_in_vcs','')!=entry['path_in_vcs']:
+        raise ValueError(f'registry snapshot crate revision mismatch: {identifier}')
+    # Cargo's exact registry cache archive, not a mutable Git branch or an unverified extracted file.
+    archive=directory.parents[2]/'cache'/directory.parent.name/f'{identifier}.crate'
+    if not archive.is_file():raise ValueError(f'missing original registry archive: {identifier}')
+    with archive.open('rb') as f:actual_checksum=hashlib.file_digest(f,'sha256').hexdigest()
+    if actual_checksum!=checksum:raise ValueError(f'original registry archive checksum mismatch: {identifier}')
+    expected={f['crate_path']:f for f in entry['files']}
+    actual={p.relative_to(directory).as_posix() for p in directory.rglob('*') if p.is_file() and named_notice(p)}
+    if package.get('license_file'):actual.add(package['license_file'])
+    if set(expected)!=actual:raise ValueError(f'registry snapshot notice inventory mismatch: {identifier}')
+    # Re-read the original validated archive too; extraction and checked-in
+    # snapshots alone must not be able to agree on a tampered notice.
+    with tarfile.open(archive,mode='r:gz') as tar:
+        members=tar.getmembers()
+        for name,file in expected.items():
+            original=checked_file(script_dir,file['local_path']).read_bytes()
+            extracted=checked_file(directory,name).read_bytes()
+            matches=[m for m in members if m.name==f'{identifier}/{name}']
+            if len(matches)!=1 or not matches[0].isfile():raise ValueError(f'invalid registry archive notice member: {identifier}/{name}')
+            member=tar.extractfile(matches[0])
+            if member is None or member.read()!=original or extracted!=original or hashlib.sha256(original).hexdigest()!=file['sha256']:
+                raise ValueError(f'registry snapshot notice mismatch: {identifier}/{name}')
+    return {'crate_download_url':entry['crate_download_url'],'crate_revision':entry['crate_revision'],'path_in_vcs':entry['path_in_vcs'],'original_archive_sha256':checksum,'snapshot_files':[{'path':f['crate_path'],'sha256':f['sha256']} for f in entry['files']]}
 
 
 def read_overrides(package, entries, sources_root, verify_network=False):
@@ -155,7 +218,7 @@ def cargo_json(args,root):
 
 
 def text_graph(project,platform):
-    output=subprocess.check_output(['cargo','tree','--locked','--offline','--target',platform,'-p','relayhush-desktop','-p','relayhush-server','--no-default-features','-e','normal,build','--prefix','none','--format','{p}'],cwd=project,text=True)
+    output=subprocess.check_output(['cargo','tree','--locked','--offline','--target',platform,*[arg for package in TEXT_PACKAGES for arg in ('-p',package)],'--no-default-features','-e','normal,build','--prefix','none','--format','{p}'],cwd=project,text=True)
     graph=set()
     for line in output.splitlines():
         match=re.match(r'^([^ ]+) v([^ ]+)',line.strip())
@@ -168,13 +231,15 @@ def collect(project, destination, scope, platform, verify_network=False):
     validate_scope(scope,platform,set())
     script_dir=Path(__file__).resolve().parent
     audit=json.loads((script_dir/'notice-scope-lock.json').read_text()); entries=json.loads((script_dir/'notice-overrides.json').read_text())['entries']
+    registry_snapshots=read_registry_snapshot_lock(script_dir)
     graph=text_graph(project,platform);validate_scope(scope,platform,graph)
+    if not TEXT_WORKSPACE <= {name for name,_ in graph}:raise ValueError('missing reviewed workspace package in text graph')
     metadata=cargo_json(['metadata','--locked','--offline','--no-default-features','--format-version','1','--filter-platform',platform],project)
     lock=tomllib.loads((project/'Cargo.lock').read_text());checksums={(p['name'],p['version']):p.get('checksum') for p in lock['package'] if p.get('source')}
     packages=[p for p in metadata['packages'] if p.get('source') and (p['name'],p['version']) in graph]
     actual=[{'name':p['name'],'version':p['version'],'checksum':checksums.get((p['name'],p['version'])),'license':p.get('license')} for p in packages]
     if any(not p['checksum'] or not p['license'] for p in actual):raise ValueError('unverified crate checksum/license in text scope')
-    if {(p['name'],p['version']) for p in packages} != {key for key in graph if key[0] not in {'relayhush-desktop','relayhush-server','relayhush-platform'}}:
+    if {(p['name'],p['version']) for p in packages} != {key for key in graph if key[0] not in TEXT_WORKSPACE}:
         raise ValueError('cargo scope resolution incomplete or unexpected workspace package; re-audit')
     # Installed exact rustc documentation is the distribution-specific license inventory
     # (including standard library components not in Cargo.lock).
@@ -184,6 +249,7 @@ def collect(project, destination, scope, platform, verify_network=False):
         if line != f'{key}: {audit["rustc"][key]}': raise ValueError('Rust toolchain provenance changed; re-audit')
     host=next((x.removeprefix('host: ') for x in version.splitlines() if x.startswith('host: ')), '')
     verify_audit_graph(actual,audit,host=host)
+    if not set(registry_snapshots) <= {(p['name'],p['version']) for p in actual}:raise ValueError('missing reviewed alpha2 registry snapshot package')
     sysroot=Path(subprocess.check_output(['rustc','--print','sysroot'],cwd=project,text=True).strip())
     rustdocs=sysroot/'share/doc/rust'
     rust_notices=[checked_file(rustdocs,name) for name in ('COPYRIGHT-library.html','COPYRIGHT.html')]
@@ -195,12 +261,16 @@ def collect(project, destination, scope, platform, verify_network=False):
     try:
         rows=[]
         for package in sorted(packages,key=lambda p:(p['name'],p['version'])):
+            key=(package['name'],package['version'])
+            proof=verify_registry_snapshot(package,checksums[key],registry_snapshots[key],script_dir) if key in registry_snapshots else None
             row=collect_crate_notices(package,stage/'rust'/f"{package['name']}-{package['version']}",entries,script_dir,verify_network)
-            row['crate_checksum']=checksums[(package['name'],package['version'])];rows.append(row)
+            row['crate_checksum']=checksums[key]
+            if proof is not None:row['registry_snapshot']=proof
+            rows.append(row)
         rustdir=stage/'rust-toolchain';rustdir.mkdir()
         for file in rust_notices:shutil.copyfile(file,rustdir/file.name)
         (rustdir/'rustc-version.txt').write_text(version,encoding='utf-8')
-        (stage/'crate-notice-index.json').write_text(json.dumps({'scope':'reviewed Windows text-only desktop/server normal/build graph; no native WebRTC; actual binary imports/release checks still required','target':platform,'host':host,'packages':rows,'rust_toolchain':[{ 'path':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest() } for p in rust_notices]},indent=2)+'\n',encoding='utf-8')
+        (stage/'crate-notice-index.json').write_text(json.dumps({'scope':'reviewed Windows text-only desktop/server/updater normal/build graph; no native WebRTC; actual binary imports/release checks still required','target':platform,'host':host,'packages':rows,'rust_toolchain':[{ 'path':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest() } for p in rust_notices]},indent=2)+'\n',encoding='utf-8')
         stage.rename(destination)
     except BaseException:
         shutil.rmtree(stage,ignore_errors=True)
@@ -211,7 +281,7 @@ def collect(project, destination, scope, platform, verify_network=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('destination',type=Path);parser.add_argument('--platform',required=True);parser.add_argument('--scope',choices=('text','native'),required=True);parser.add_argument('--project',type=Path,default=Path.cwd());parser.add_argument('--verify-upstream',action='store_true',help='Re-download each exact URL and compare its checked-in hash (optional network provenance verification)');args=parser.parse_args()
     try:collect(args.project.resolve(),args.destination,args.scope,args.platform,args.verify_upstream)
-    except (ValueError,OSError,subprocess.CalledProcessError,KeyError) as error:print(f'NOTICE PACK BLOCKED: {error}',file=sys.stderr);sys.exit(1)
+    except (ValueError,OSError,subprocess.CalledProcessError,KeyError,tarfile.TarError) as error:print(f'NOTICE PACK BLOCKED: {error}',file=sys.stderr);sys.exit(1)
 
 
 if __name__=='__main__':main()

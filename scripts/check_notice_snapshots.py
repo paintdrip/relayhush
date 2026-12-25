@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from collect_notices import checked_file
+from collect_notices import checked_file, read_registry_snapshot_lock
 
 root = Path(__file__).resolve().parent
 entries = json.loads((root/'notice-overrides.json').read_text())['entries']
@@ -18,3 +18,6 @@ for row in entries:
             raise SystemExit(f'Pinned upstream file checksum mismatch: {row[path_key]} (check Git line endings; do not normalize the pinned bytes)')
         verified.add(row[path_key])
 print(f'Verified {len(verified)} pinned byte-identical upstream notice/evidence snapshots')
+
+registry=read_registry_snapshot_lock(root)
+print(f'Verified {sum(len(row["files"]) for row in registry.values())} original registry license files across {len(registry)} alpha2 packages')

@@ -1,7 +1,18 @@
 //! Explicit local process-tree selection. No capture is started by listing processes.
+use crate::theme::Palette;
 use eframe::egui;
 use relayhush_appaudio::{AppAudioSession, AppAudioStatus, PcmSource, ProcessTarget};
+use relayhush_desktop::{localized_error, tr, tr_format};
 use std::sync::{Arc, Mutex};
+fn app_audio_status_label(status: AppAudioStatus) -> &'static str {
+    match status {
+        AppAudioStatus::Starting => tr("Starting", "Запуск"),
+        AppAudioStatus::Running => tr("Running", "Активно"),
+        AppAudioStatus::Stopped => tr("Stopped", "Остановлено"),
+        AppAudioStatus::Ended => tr("Ended", "Завершено"),
+        AppAudioStatus::Failed => tr("Failed", "Ошибка"),
+    }
+}
 type ProcessList = Arc<Mutex<Option<Result<Vec<ProcessTarget>, String>>>>;
 pub struct AppAudioUi {
     result: ProcessList,
@@ -51,20 +62,30 @@ impl AppAudioUi {
                 }
             }
         }
-        ui.label("Share application sound — separate permission");
-        ui.small("Select exactly one running executable and its child process tree. All windows/tabs of that process may be heard. No entire-system or microphone fallback.");
+        ui.label(tr(
+            "Share application sound — separate permission",
+            "Передача звука приложения (отдельное разрешение)",
+        ));
+        ui.small(tr("Select exactly one running executable and its child process tree. All windows/tabs of that process may be heard. No entire-system or microphone fallback.", "Выберите ровно один работающий процесс и его дочерние процессы. Может быть слышен звук всех окон и вкладок этого процесса. Захват звука всей системы или микрофона не используется как резервный вариант."));
         if !cfg!(target_os = "windows") {
-            ui.weak("Windows 11 WASAPI process loopback only.");
+            ui.weak(tr(
+                "Windows 11 WASAPI process loopback only.",
+                "Только захват звука процесса через WASAPI в Windows 11.",
+            ));
             return None;
         }
         if !allowed {
             self.stop();
-            ui.weak("First start sharing the explicitly selected screen source to the current SFU room.");
+            ui.weak(tr("First start sharing the explicitly selected screen source to the current SFU room.", "Сначала начните демонстрацию явно выбранного источника экрана в текущей комнате SFU."));
         }
         if let Some(source) = &self.source {
-            ui.label(format!("Process audio: {:?}", source.status()));
+            ui.label(tr_format!(
+                "Process audio: {}",
+                "Звук процесса: {}",
+                app_audio_status_label(source.status())
+            ));
             if let Some(err) = source.error() {
-                ui.colored_label(egui::Color32::LIGHT_RED, err);
+                ui.colored_label(Palette::get(ui).danger, localized_error(&err));
             }
             if self.active() {
                 return None;
@@ -73,7 +94,10 @@ impl AppAudioUi {
         if ui
             .add_enabled(
                 allowed && !self.pending,
-                egui::Button::new("List running executable identities"),
+                egui::Button::new(tr(
+                    "List running executable identities",
+                    "Показать запущенные процессы",
+                )),
             )
             .clicked()
         {
@@ -93,7 +117,7 @@ impl AppAudioUi {
             ui.spinner();
         }
         if !self.notice.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.notice);
+            ui.colored_label(Palette::get(ui).danger, localized_error(&self.notice));
         }
         egui::ScrollArea::vertical()
             .max_height(130.)
@@ -113,7 +137,10 @@ impl AppAudioUi {
         if allowed
             && let Some(target) = &self.selected
             && ui
-                .button("Authorize and share only this process tree")
+                .button(tr(
+                    "Authorize and share only this process tree",
+                    "Разрешить передачу звука только этого процесса и его дочерних процессов",
+                ))
                 .clicked()
         {
             match relayhush_appaudio::start(target, true) {

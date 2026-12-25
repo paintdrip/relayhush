@@ -21,3 +21,7 @@ The locked normal/build dependency closure of `relayhush-desktop` and `relayhush
 CI builds isolated text-only release EXEs and inspects x64 architecture, actual linker maps and dependent/imported DLLs (including delay imports where listed by dumpbin), permits only a reviewed Windows system/official C++ runtime list, and rejects SDK/codec references. External VC redistributables are not packaged. Actual executable smoke must pass before any ZIP upload. This limited notice audit is not legal advice or a native SDK/SBOM/patent clearance.
 
 Detailed evidence, package terms and exact compliance next steps are in [WINDOWS-DISTRIBUTION-AUDIT.md](WINDOWS-DISTRIBUTION-AUDIT.md). CI verifies the SHA-256 of both exact SDK archives before native compilation and uses the SDK-supported `LK_CUSTOM_WEBRTC` path.
+
+## Alpha.2 text updater scope expansion
+
+See [ALPHA2-UPDATER-NOTICE-AUDIT.md](ALPHA2-UPDATER-NOTICE-AUDIT.md). The actual integrated alpha.2 normal/build Windows-target text closure (desktop, server and updater) was re-audited with 225 external registry packages on the Linux host and 224 in the independently modeled Windows-host variant. Actual hosted Windows collection must match the pinned lock exactly. All 14 new original registry archives matched their Cargo.lock checksums, and 27 original notice files are checked in byte-for-byte; the collector additionally checks the archive, revision, original tar members and snapshot bytes. No native SDK distribution gate changed. Alpha.1 figures above remain historical.
