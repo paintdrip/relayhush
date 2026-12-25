@@ -17,3 +17,29 @@ Primary references: [Cargo rustc](https://doc.rust-lang.org/cargo/commands/cargo
 Python regression tests for exact CRLF/local-only version patch, complete inventory/ZIP match and stable component/mismatch checks: RED reproduced missing implementation, GREEN 3 tests pass; actual source root/lock parsed and patched in memory only, exact starting files unchanged. Python AST/YAML branch/time/permissions validated. PowerShell and Windows compiler/GUI unavailable in the preparation cloud; no live build/workflow, binary or UI execution claimed. This diagnostic is not automatically run by the main or release workflows.
 
 Integrated final local verification: 57 Rust scoped manager/protocol/updater fixture tests passed (22 manager, 5 protocol, 25 updater unit +5 integration), strict Clippy, and 39 Python policies. Windows exact source/all-targets strict Clippy diagnostic passed with temporary no-provider TLS/unbundled SQLite in a disposable cross-check only (no native linking or runtime, production manifests preserved). Independent source review found no production unsigned bypass or unrelated process ownership; fixture-only final delta requires actual synthetic DB base byte equality, fresh UUID volume/file identity check before cleanup and actual old desktop visible/graceful canonical-save preflight. Existing audited release dependency graph remains unchanged (Linux-host Windows-target external portable 225, managed 226). Hosted GUI evidence is still pending; the actual one-shot branch must not be rerun automatically.
+
+## Observed single hosted result — GUI renderer blocked (no release)
+
+[Run 51846325108](https://github.com/paintdrip/relayhush/actions/runs/51846325108), job `160288593664`, exact source commit `0fb4267f244207734b320be334177ae5765d9c69`, tree `d345c520366177d2abafa903eab01abb1b61f280`, disposable `windows-latest`, first and only authorized attempt. **FAIL**, no uploads (`artifacts=0`), no alpha.3 tag or release. Do not retry this branch without new authorization.
+
+Actual baseline MSVC x64 production manager/desktop/server built, reviewed PE imports/linker maps and 225 external notices, 431 manifest files, real loopback text smoke and managed ZIP policy passed. Actual alpha.2 desktop `--self-check` passed; actual alpha.3 compiled desktop `--self-check` and new PE imports/map passed. Source Cargo.toml/Cargo.lock restored byte-for-byte; all three exact manifest/inventory, managed archive production validator and portable refusal tests passed:
+
+| Fixture | Local test archive SHA-256 |
+| --- | --- |
+| alpha.2 actual managed desktop | `c56f56f698ccdc7ff612d87cd82f1a5102556f87ecde8cc3bcb0e11d8ff1d2a7` |
+| alpha.3 actual recompiled desktop | `a46c6a2d54a5ff8d2c0c82491e8170028212525d380fa9f68c70a0ff482ed30c` |
+| alpha.4 declared manifest, actual alpha.3 desktop (intentional wrong READY) | `69e077a902759cb44a4b92172f2964cc4b7123059369a83f327b6ea35abe78fd` |
+
+The actual ignored lifecycle test began and reached the baseline `ChildSession::spawn` GUI preflight after fixture-only root initialization and synthetic server setup. Actual desktop exited with status `1` before an owned visible window was observed. Fixed diagnostic:
+
+```
+MANAGED_DESKTOP_E2E_GUI_DIAGNOSTIC context=NORMAL_GUI_NOT_VISIBLE category=GUI_RENDERER exit_code=Some(1)
+E2E_NORMAL_GUI_NOT_VISIBLE: Rollback
+MANAGED_E2E_ACTUAL_LIFECYCLE_NOT_VERIFIED
+```
+
+The classification means bounded child stderr contained a renderer-related term (`glutin`, `OpenGL`, `WGL`, `renderer`, or `graphics context`); no raw stderr or private runner path is published. This is a concrete GUI initialization/renderer gate failure on this hosted runner, **not proof of the exact GPU/driver/desktop mechanism**. The pinned project uses eframe `glow`/native winit ([eframe 0.31.1 source](https://github.com/emilk/egui/tree/0.31.1/crates/eframe)); host graphical context availability must be established separately. Real stable manager boot/restart, candidate READY/activation, deliberately mismatched READY rollback, real GUI preference rewrite and final external SQLite/cleanup PASS markers were not reached. Earlier actual publisher verifier, controlled dummy journal/Job/IPC/writer-lock tests remain green; they are not a substitute for this failed actual window lifecycle test. No claimed physical user update or actual Install click.
+
+**Release blocked:** no managed alpha.3 published. Release pipeline draft remains unpublished and placeholder-gated. Public [alpha.2 portable](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2) with RU/EN native UI and verified download/manual apply remains available, tag `a27f922b5b6585abfff5f4c884fd737a2b9d8c55`. No owner computer or real user/server data touched; disposable runner teardown is not a successful actual lifecycle fixture cleanup assertion.
+
+**Concrete next step (separate authorization needed):** use an isolated interactive Windows 11 VM/test profile with a working graphics context for the exact production eframe renderer, verify a visible normal text desktop before test; use exact same actual baseline/next/wrong-version fixture package construction, private fresh managed root and synthetic external server/SQLite, no existing portable files/real credentials. Exercise normal visible HWND and preference rewrite, stable manager restart, actual good READY/activation, actual mismatched READY rollback/restart and strict external bytes+cleanup. Preserve production publisher verification and no unsigned production bypass; do not spoof the hosted-only guard on the owner's existing machine. A production alternative renderer/fallback would require a separately designed and measured change (memory, latency, compatibility), not a test-only unreviewed graphics DLL workaround. No second diagnostic or release solely because archive/build tests passed.
