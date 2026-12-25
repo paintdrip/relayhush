@@ -49,3 +49,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - CI syntax and release references: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax ; https://cli.github.com/manual/gh_release_create .
 
 - Text-only distribution scripts: `scripts/build_and_verify_text_pe.ps1`, `scripts/smoke_text_package.py`, `scripts/verify_pe_imports.py`, `scripts/collect_notices.py`, unit tests `python -m unittest discover -s scripts -p "test_*.py"`. Exact Windows review graph and upstream notice hashes are pinned; fail closed on mismatches. Only text preview and source ZIP may be published after all CI checks. The release job creates a prerelease and re-downloads SHA256 assets; it never replaces an existing version.
+
+- Independent actual compressed media lab: `docs/SFU-LOOPBACK-LAB.md` and `SFU compressed loopback lab` workflow on `rtc-network-lab`; actual isolated same-host synthetic media and codec stats only if job succeeds. No native binary uploads, no credentials or private device activity, no WAN or physical proof.
