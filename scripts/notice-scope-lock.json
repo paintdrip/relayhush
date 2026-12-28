@@ -1,5 +1,5 @@
 {
-  "scope": "alpha2 text-only x86_64-pc-windows-msvc relayhush-desktop/server/updater normal/build graph, exact Cargo.lock checksums",
+  "scope": "alpha3 text-only x86_64-pc-windows-msvc relayhush-desktop/server/updater normal/build graph, exact Cargo.lock checksums; provisioned relay ring/getrandom",
   "rustc": {
     "commit-hash": "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25",
     "release": "1.101.0"
@@ -370,6 +370,12 @@
       "version": "0.14.7",
       "checksum": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a",
       "license": "MIT"
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "checksum": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "license": "MIT OR Apache-2.0"
     },
     {
       "name": "getrandom",
@@ -796,6 +802,12 @@
       "version": "1.13.0",
       "checksum": "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91",
       "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "checksum": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+      "license": "Apache-2.0 AND ISC"
     },
     {
       "name": "ron",
@@ -1394,6 +1406,12 @@
     },
     {
       "name": "getrandom",
+      "version": "0.2.17",
+      "checksum": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "getrandom",
       "version": "0.4.4",
       "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
       "license": "MIT OR Apache-2.0"
@@ -1409,6 +1427,12 @@
       "version": "2.15.0",
       "checksum": "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78",
       "license": "Apache-2.0 OR MIT"
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "checksum": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+      "license": "Apache-2.0 AND ISC"
     },
     {
       "name": "rustversion",

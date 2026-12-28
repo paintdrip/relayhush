@@ -182,3 +182,5 @@ Local feedback is optional: Windows uses the application’s in-memory WinMM cue
 Settings → Account & appearance → Profile avatar: upload or reset a local PNG. Pictures are available only to you, accepted friends and members of common private groups, except blocked relationships. No public image URL. See [limits, privacy and setup](docs/PRIVATE-AVATARS.md).
 
 In Settings, **Close settings** (or Esc outside key rebinding) returns to the active chat/call without leaving it; closing a capture preview still follows the separate share-consent rules.
+
+The [text relay and Credential Manager notice audit](docs/WINDOWS-TEXT-TURN-NOTICE-REVIEW.md) documents exact original package notices and independent final ZIP checks; native voice/renderer installer compliance remains separate.
