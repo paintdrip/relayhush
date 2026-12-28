@@ -178,7 +178,7 @@ public static class Program {
         # runner account, explicitly excluding any standard-user success claim.
         $runnerIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $runnerArgs = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount `"$runnerIdentity`" -AsFixtureUser -RunnerAccountOnly"
-        $runnerInfo = [System.Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", $runnerArgs)
+        $runnerInfo = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'), $runnerArgs)
         $runnerInfo.WorkingDirectory = $FixtureRoot
         $runnerInfo.UseShellExecute = $false
         $runnerInfo.RedirectStandardOutput = $true
