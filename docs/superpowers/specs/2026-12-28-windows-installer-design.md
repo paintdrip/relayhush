@@ -1,0 +1,7 @@
+# Per-user Windows installer
+
+Intent: after the independent clean-native redistribution gate passes, a Windows 11 x64 friend gets one local MSI, launches a client without a compiler or administrator credentials, and joins the administrator's existing private service. No app-server executable, credentials, downloads, service, firewall changes, auto-start, or option to elevate.
+
+Approaches: MSI (WiX 3 pinned hosted compiler) uses Windows' own transactional install/remove and standard UI; a custom first-party executable would need to implement rollback, file lock handling and registration, and Inno Setup adds another downloadable runtime/compiler and license review. Choose MSI.
+
+Fixed installation root LocalAppData/Relayhush Program, current-user Start Menu shortcut, explicit optional launch at Finish. App data outside the managed application path is never inventoried for removal; no DB or prefs authored in MSI. Even unmanaged data in the app directory must not be deleted. New product codes and monotonically increasing MSI product version, stable upgrade code, rollback on failed upgrade. Fixture is deliberately harmless, never the native product identity. Actual native artifact input needs independently reviewed exact seal binding source, candidate inventory, full payload, runtime evidence, notice and static-CRT review; no checked-in approval until the gate is real. No public artifacts yet. Future final release signs/attests the exact MSI and repeats installed-media smoke.

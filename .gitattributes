@@ -14,3 +14,7 @@ tools/native-notices/notice-sources/** -text
 tools/native-notices/evidence/*.json -text
 tools/native-notices/expected-native-graph-reference.json -text
 tools/native-notices/native-source-notice-reference.json -text
+
+# The exact original patch/installer-tool identities are independently hashed before use on Windows.
+tools/native-sdk/patches/no-g722-builtins.patch -text
+tools/windows-installer/wix-toolchain-lock.json -text

@@ -185,3 +185,5 @@ The next release target is **v0.2.0**. Merging development work does not publish
 [Text relay/Credential Manager notice verification](docs/WINDOWS-TEXT-TURN-NOTICE-REVIEW.md) is independent of the native renderer/voice distribution gate.
 
 [Private native SDK source/codec evidence](tools/native-sdk/README.md) explains why an unreviewed archive is not offered as a finished member download.
+
+[Windows MSI/portable delivery and verification](docs/WINDOWS-USER-INSTALLER.md): client-only per-account installation, data-preserving rollback, ordinary-user portable option. Evidence uses harmless fixture payloads; the published media build remains gated.
