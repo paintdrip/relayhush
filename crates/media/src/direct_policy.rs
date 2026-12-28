@@ -26,6 +26,23 @@ impl fmt::Display for PolicyError {
     }
 }
 impl std::error::Error for PolicyError {}
+/// Silencing output is immediate. Resuming requires both the current UI action and fresh
+/// authoritative room membership; a failed check never falls back to a cached route.
+pub fn authorize_playout_change<E>(
+    deafen: bool,
+    current: bool,
+    refresh: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
+    if deafen {
+        return Ok(true);
+    }
+    if !current {
+        return Ok(false);
+    }
+    refresh()?;
+    Ok(true)
+}
+
 impl Snapshot {
     /// `route`, `lease`, and `members` must come from the authenticated route response; `local_consent` must come from this client's explicit current action.
     pub fn new(

@@ -203,3 +203,21 @@ fn relay_sdp_normalizes_only_the_standard_sdk_origin_placeholder() {
             .contains("127.0.0.1")
     );
 }
+
+#[test]
+fn hide_output_is_immediate_but_resume_checks_a_fresh_current_membership() {
+    let not_called = || -> Result<(), &str> { panic!("no request expected") };
+    assert_eq!(authorize_playout_change(true, false, not_called), Ok(true));
+    assert_eq!(
+        authorize_playout_change(false, false, not_called),
+        Ok(false)
+    );
+    assert_eq!(
+        authorize_playout_change(false, true, || Err("expired membership")),
+        Err("expired membership")
+    );
+    assert_eq!(
+        authorize_playout_change(false, true, || Ok::<(), &str>(())),
+        Ok(true)
+    );
+}

@@ -2,7 +2,8 @@ name: Production isolated DM TURN lab
 on:
   workflow_call:
   push:
-    branches: [media-dm-fixed-20261228]
+    branches: [media-dm-fixed-20261228, media-release-integration-20261228]
+    paths: [crates/media/src/direct.rs, crates/media/src/direct_policy.rs, crates/media/src/direct_worker.rs, scripts/run_dm_peer_lab.py, .github/workflows/dm-peer-media-lab.yml]
 permissions:
   contents: read
 jobs:

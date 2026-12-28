@@ -495,7 +495,7 @@ fn run(
                             }
                         }
                     }
-                    Ok((command @ (Command::Deafen(_) | Command::UserDeafen(_, _)), _)) => {
+                    Ok((command @ (Command::Deafen(_) | Command::UserDeafen(_, _)), epoch)) => {
                         let (d, observed) = match command {
                             Command::Deafen(d) => (d, None),
                             Command::UserDeafen(d, observed) => (d, Some(observed)),
@@ -509,6 +509,24 @@ fn run(
                                 let before = effective_status;
                                 let connected =
                                     s.connection_state() == PeerConnectionState::Connected;
+                                let permitted = crate::direct_policy::authorize_playout_change(
+                                    d,
+                                    current && intent.current(epoch),
+                                    || {
+                                        let route = http.route()?;
+                                        s.check_authorization(
+                                            route.snapshot(user, consent).as_ref(),
+                                        )
+                                        .map_err(|_| ())?;
+                                        if route.lease != initial_lease || !intent.authorize() {
+                                            return Err(());
+                                        }
+                                        Ok(())
+                                    },
+                                )?;
+                                if !permitted {
+                                    continue;
+                                }
                                 s.set_deafened(d).map_err(|_| ())?;
                                 deafened = d;
                                 if let Some(original) = before {
@@ -528,8 +546,9 @@ fn run(
                                     }
                                     effective_status = Some(after);
                                 }
-                            } else {
-                                deafened = d;
+                            } else if d {
+                                // Before a session exists, only a request to silence is meaningful.
+                                deafened = true;
                             }
                         }
                     }
