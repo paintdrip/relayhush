@@ -107,6 +107,32 @@ fn production_dm_worker() {
         }
     }
     milestone("W5_MIC_SELECT_CONFIRMED");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let output = loop {
+        assert!(Instant::now() < deadline, "DM_VIRTUAL_OUTPUT_UNAVAILABLE");
+        if let Ok(d) = worker
+            .playout_devices
+            .recv_timeout(Duration::from_millis(300))
+            && let Some(output) = d.devices.into_iter().find(|dev| dev.name == "RH_LAB_OUT")
+        {
+            break output;
+        }
+    };
+    worker
+        .control()
+        .select_playout_device(&output.id)
+        .expect("DM_OUTPUT_SELECT");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "DM_OUTPUT_SELECT_NOT_CONFIRMED");
+        if let Ok(d) = worker
+            .playout_devices
+            .recv_timeout(Duration::from_millis(300))
+            && d.selected == Some(output.id.clone())
+        {
+            break;
+        }
+    }
     mark(dir, &format!("{role}-connected"));
     milestone("W6_MARKER_WRITTEN");
     wait(dir, "start-dm");
@@ -131,6 +157,31 @@ fn production_dm_worker() {
         let active = status(&worker, |s| s.state == State::Connected && !s.muted, false);
         assert!(!active.direct);
         mark(dir, "a-reactivated");
+    }
+    wait(dir, "dm-reactivation-verified");
+    if role == "a" {
+        worker
+            .send(Command::Deafen(true))
+            .expect("DM_DEAFEN_COMMAND");
+        let muted = status(&worker, |s| s.state == State::Connected && s.muted, false);
+        assert!(!muted.direct);
+        mark(dir, "a-deafened");
+    }
+    wait(dir, "dm-deafen-verified");
+    if role == "a" {
+        worker
+            .send(Command::Deafen(false))
+            .expect("DM_UNDEAFEN_COMMAND");
+        mark(dir, "a-undeafen-requested");
+    }
+    wait(dir, "dm-undeafen-verified");
+    if role == "a" {
+        worker
+            .send(Command::Mute(false))
+            .expect("DM_UNMUTE_AFTER_DEAFEN_COMMAND");
+        let active = status(&worker, |s| s.state == State::Connected && !s.muted, false);
+        assert!(!active.direct);
+        mark(dir, "a-active-after-deafen");
     }
     wait(dir, "dm-revoked");
     let terminal = status(
