@@ -155,7 +155,7 @@ cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 
 Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
 
-Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
+Read [AGENTS.md](AGENTS.md), [native design system](DESIGN.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
 
 ## Actual compressed SFU transport test
 

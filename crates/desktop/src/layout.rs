@@ -2,10 +2,20 @@
 
 pub fn sidebar_width(viewport_width: f32, open: bool) -> f32 {
     if open {
-        (viewport_width * 0.28).clamp(224.0, 280.0)
+        (viewport_width * 0.23).clamp(208.0, 248.0)
     } else {
         0.0
     }
+}
+
+pub fn content_gutter(width: f32) -> i8 {
+    if width < 880.0 { 12 } else { 20 }
+}
+pub fn inline_composer(width: f32) -> bool {
+    width >= 420.0
+}
+pub fn message_measure(width: f32) -> f32 {
+    width.clamp(1.0, 720.0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,9 +42,9 @@ mod tests {
 
     #[test]
     fn compact_navigation_leaves_room_for_conversation() {
-        assert_eq!(sidebar_width(760.0, true), 224.0);
-        assert_eq!(sidebar_width(1180.0, true), 280.0);
-        assert_eq!(sidebar_width(1920.0, true), 280.0);
+        assert_eq!(sidebar_width(760.0, true), 208.0);
+        assert_eq!(sidebar_width(1180.0, true), 248.0);
+        assert_eq!(sidebar_width(1920.0, true), 248.0);
     }
 
     #[test]

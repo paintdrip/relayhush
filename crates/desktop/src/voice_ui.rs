@@ -780,7 +780,7 @@ impl VoiceUi {
         }
         if s.connected {
             ui.colored_label(
-                Palette::get(ui).accent,
+                Palette::get(ui).olive,
                 tr("● SFU voice", "● Голосовая связь SFU"),
             );
             if self.feed.is_some() {

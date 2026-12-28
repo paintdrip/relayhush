@@ -82,8 +82,15 @@ pub fn decorate(ui: &egui::Ui, response: &egui::Response) {
     };
     ui.painter().rect_stroke(
         response.rect.shrink(1.0),
-        CornerRadius::same(7),
-        Stroke::new(1.0 + 0.4 * p, alpha(color, emphasis)),
+        CornerRadius::same(4),
+        Stroke::new(
+            if response.has_focus() {
+                2.0
+            } else {
+                1.0 + 0.4 * p
+            },
+            alpha(color, emphasis),
+        ),
         StrokeKind::Inside,
     );
 }
