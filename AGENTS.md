@@ -101,3 +101,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Release-gate local control feedback through the dedicated isolated Linux Pulse sink; require four distinct reference matches and silence when disabled. This is separate from network voice and the still-unverified physical Windows output. [Evidence, backend invariants and test commands](docs/LOCAL-CALL-CUES.md).
 
 - A settings dismissal uses the normal capture-cleanup flow. Esc must not steal a keyboard rebinding cancel. The [native-GUI call lab](docs/NATIVE-GUI-CENTRAL-CALL-LAB.md) drives two actual windows, checks server leases and measures private endpoints separately. Do not equate clicking Join or a muted label with duplex sound.
+
+Keep the [text relay/CredMan notice audit](docs/WINDOWS-TEXT-TURN-NOTICE-REVIEW.md) exact: pin all eight nested ring/getrandom license snapshots, do not infer native renderer/SDK eligibility from the text closure. The independent final archive guard binds each original source notice.

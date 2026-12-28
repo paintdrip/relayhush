@@ -93,6 +93,25 @@ class ArchiveTests(unittest.TestCase):
         self.payload[path]=b'forged notice and matching index hash'
         self.index['packages'][-1]['notice_files'][0]['sha256']=sha(self.payload[path])
         with self.assertRaises(ValueError):self.text(portable=True)
+    def test_turn_new_original_registry_notices_are_independently_pinned(self):
+        from pathlib import Path
+        from collect_notices import read_registry_snapshot_lock
+        scripts=Path(__file__).parent
+        snapshots=read_registry_snapshot_lock(scripts)
+        self.audit['registry_snapshot_packages']=[]
+        for key in (('ring','0.17.14'),('getrandom','0.2.17')):
+            entry=snapshots[key]; meta={k:entry[k] for k in ('name','version','checksum','license')}
+            self.audit['packages'].append(meta);self.audit['registry_snapshot_packages'].append(meta)
+            proof={'crate_download_url':entry['crate_download_url'],'crate_revision':entry['crate_revision'],'path_in_vcs':entry['path_in_vcs'],'original_archive_sha256':entry['checksum'],'crate_vcs_dirty':entry['crate_vcs_dirty'],'snapshot_files':[{'path':f['crate_path'],'sha256':f['sha256']} for f in entry['files']]}
+            self.index['packages'].append({'name':entry['name'],'version':entry['version'],'crate_checksum':entry['checksum'],'license_expression':entry['license'],'notice_files':proof['snapshot_files'].copy(),'registry_snapshot':proof})
+            for f in entry['files']:self.payload[f"third-party/rust/{entry['name']}-{entry['version']}/{f['crate_path']}"]=(scripts/f['local_path']).read_bytes()
+        self.text()
+        ring=next(x for x in self.index['packages'] if x['name']=='ring');notice=ring['notice_files'][0];path='third-party/rust/ring-0.17.14/'+notice['path'];original=self.payload[path];original_sha=notice['sha256']
+        self.payload[path]=b'forged notice with internally matching index';notice['sha256']=sha(self.payload[path])
+        with self.assertRaisesRegex(ValueError,'independent pinned bytes'):self.text()
+        self.payload[path]=original;notice['sha256']=original_sha
+        ring['registry_snapshot']['crate_vcs_dirty']=False
+        with self.assertRaisesRegex(ValueError,'provenance differs'):self.text()
     def test_text_swapped_pe(self):
         self.payload[guard.EXES[0]]=pe(b'replaced')
         with self.assertRaises(ValueError):self.text()

@@ -247,6 +247,25 @@ def exe_evidence(raw, name):
     return {'sha256':hashlib.sha256(raw).hexdigest(),'size':len(raw)}
 
 
+def verify_pinned_snapshot_rows(packages, audit):
+    """Independent original registry legal texts from this checkout, not Windows index declarations."""
+    expected={(x['name'],x['version']):x for x in audit.get('registry_snapshot_packages',[])}
+    if not expected:return # synthetic/earlier scopes have no snapshot roster
+    snapshots=collect_notices.read_registry_snapshot_lock(Path(__file__).resolve().parent)
+    indexed={(x['name'],x['version']):x for x in packages}
+    for key,row in expected.items():
+        require(key in snapshots and key in indexed,'missing pinned registry snapshot package: '+str(key))
+        snap=snapshots[key];actual=indexed[key]
+        require(all(snap[k]==row[k] for k in ('name','version','checksum','license')),'reviewed registry snapshot graph metadata differs: '+str(key))
+        pinned={f['crate_path']:f['sha256'] for f in snap['files']}
+        notices={f['path']:f['sha256'] for f in actual['notice_files']}
+        require(all(notices.get(name)==digest for name,digest in pinned.items()),'original registry snapshot notice does not match independent pinned bytes: '+str(key))
+        proof=actual.get('registry_snapshot',{})
+        wanted={'crate_download_url':snap['crate_download_url'],'crate_revision':snap['crate_revision'],'path_in_vcs':snap['path_in_vcs'],'original_archive_sha256':snap['checksum'],'snapshot_files':[{'path':f['crate_path'],'sha256':f['sha256']} for f in snap['files']]}
+        if 'crate_vcs_dirty' in snap:wanted['crate_vcs_dirty']=snap['crate_vcs_dirty']
+        require(proof==wanted,'original registry snapshot provenance differs: '+str(key))
+
+
 def verify_text(archive, evidence, audit, *, portable_provenance=False):
     files = zip_inventory(archive)
     require(set(evidence)=={'schema','executables'} and evidence['schema']==1
@@ -266,6 +285,7 @@ def verify_text(archive, evidence, audit, *, portable_provenance=False):
                    'license':p['license_expression']} for p in packages]
     require(len({(p['name'],p['version']) for p in packages}) == len(packages), 'duplicate notice package')
     collect_notices.verify_audit_graph(audit_rows,audit,host=TARGET)
+    verify_pinned_snapshot_rows(packages,audit)
     hashes = {}
     def add_hash(name,digest):
         require(name not in expected and SHA256.fullmatch(digest), f'duplicate or invalid notice hash: {name}')

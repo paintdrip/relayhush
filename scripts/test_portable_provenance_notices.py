@@ -13,7 +13,7 @@ class ScopeTests(unittest.TestCase):
         keys={(x['name'],x['version']) for x in audit['packages']}
         self.assertIn(p.SNAP,keys)
         self.assertEqual(len(keys),len(audit['packages']))
-        self.assertEqual(len(keys),226)
+        self.assertEqual(len(keys),228)
 
     def test_production_and_adoption_share_exact_derived_gate(self):
         root=Path(__file__).resolve().parents[1]
