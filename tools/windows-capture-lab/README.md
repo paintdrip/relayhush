@@ -26,15 +26,22 @@ Run only on this lab branch, in an interactive Windows terminal:
 cargo test -p relayhush-platform --locked
 $env:RELAYHUSH_WGC_OWN_WINDOW = '1'
 try {
-    cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1
+    cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_ -- --ignored --nocapture --test-threads=1
 } finally {
     Remove-Item Env:RELAYHUSH_WGC_OWN_WINDOW
 }
 ```
-This opens two temporary fixture windows sequentially and automatically closes
+This opens two temporary fixture windows sequentially per case and automatically closes
 them. No personal content is needed. The test only approves its own uniquely
 named Window (not Monitor). Keep the fixture visible until the test exits.
 The normal platform suite runs only the pure verifier self-tests, not WGC.
+
+## Historical diagnostic
+
+- [52243190820](https://github.com/paintdrip/relayhush/actions/runs/52243190820): actual hosted Windows 26100, interactive session 2. First phase 512×320 and all four color patches passed, immediate second GDI repaint had zero further frames in 10 s. This is a genuine failed fast-case regression, not a graphics-unavailable result.
+- [52243465761](https://github.com/paintdrip/relayhush/actions/runs/52243465761): control test waited 250 ms before the one second-phase repaint. Both actual frame patterns passed; closure Ended in 29 ms, no further frames for 1 s with replacement window. This supports the diagnosis that the production per-arrival FPS throttle discards a lone final static update.
+- Proposed, NOT implemented in this isolated lab: preserve latest incoming WGC frame in the bounded slot and pace consuming reads instead of discarding arrivals. Early reads would retain the pending frame, closure would clear it atomically, and no source permissions would change. This needs separate production review and CPU measurements.
+- Native regression runs both immediate transition at P480_15 and 250 ms control at P720_30, then closure and same-title replacement in both cases. Each phase has one repaint, no repeated rescue redraw.
 
 ## Evidence required
 

@@ -5,15 +5,16 @@ use relayhush_platform::Frame;
 const WIDTH: u32 = 512;
 const HEIGHT: u32 = 320;
 const PHASE_A: [[u8; 3]; 4] = [[240, 16, 16], [16, 240, 16], [16, 16, 240], [240, 240, 16]];
-const PHASE_B: [[u8; 3]; 4] = [[16, 240, 240], [240, 16, 240], [240, 240, 16], [16, 16, 240]];
+const PHASE_B: [[u8; 3]; 4] = [
+    [16, 240, 240],
+    [240, 16, 240],
+    [240, 240, 16],
+    [16, 16, 240],
+];
 
 // RGB expectations are evaluated against actual BGRA bytes. Interior patches
 // avoid the cursor, border and quadrant edges; every quadrant must agree.
-fn matches_pattern(
-    frame: &Frame,
-    expected_size: (u32, u32),
-    pattern: [[u8; 3]; 4],
-) -> bool {
+fn matches_pattern(frame: &Frame, expected_size: (u32, u32), pattern: [[u8; 3]; 4]) -> bool {
     if frame.width.abs_diff(expected_size.0) > 4
         || frame.height.abs_diff(expected_size.1) > 4
         || frame.width < 32
@@ -101,12 +102,7 @@ mod native {
         s.encode_utf16().chain([0]).collect()
     }
 
-    unsafe extern "system" fn window_proc(
-        hwnd: HWND,
-        msg: u32,
-        wp: WPARAM,
-        lp: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         // SAFETY: this callback runs on the fixture's owner thread and uses
         // live HWND and valid GDI handles scoped to one WM_PAINT.
         unsafe {
@@ -169,7 +165,11 @@ mod native {
                     GetModuleHandleW(null()),
                     null(),
                 );
-                assert!(!hwnd.is_null(), "fixture create: {}", std::io::Error::last_os_error());
+                assert!(
+                    !hwnd.is_null(),
+                    "fixture create: {}",
+                    std::io::Error::last_os_error()
+                );
                 ShowWindow(hwnd, SW_SHOWNORMAL);
                 UpdateWindow(hwnd);
                 Self(hwnd)
@@ -219,11 +219,17 @@ mod native {
                 .into_iter()
                 .filter(|t| t.name == title && matches!(t.target, CaptureTarget::Window(_)))
                 .collect();
-            assert!(matches.len() <= 1, "ambiguous fixture selection; refusing capture");
+            assert!(
+                matches.len() <= 1,
+                "ambiguous fixture selection; refusing capture"
+            );
             if let Some(t) = matches.first() {
                 return t.target;
             }
-            assert!(Instant::now() < until, "fixture absent from production target list; interactive compositor/session may be unavailable");
+            assert!(
+                Instant::now() < until,
+                "fixture absent from production target list; interactive compositor/session may be unavailable"
+            );
         }
     }
 
@@ -247,26 +253,49 @@ mod native {
                 count += 1;
                 dimensions = Some((frame.width, frame.height));
                 if matches_pattern(&frame, size, pattern) {
-                    println!("WGC_PHASE_{phase}_PASS dimensions={}x{} observed_frames={count} quadrant_patches=4", frame.width, frame.height);
+                    println!(
+                        "WGC_PHASE_{phase}_PASS dimensions={}x{} observed_frames={count} quadrant_patches=4",
+                        frame.width, frame.height
+                    );
                     return;
                 }
             }
         }
-        panic!("no actual matching WGC frame for phase {phase}; observed={count}, last geometry={dimensions:?}, expected={size:?}");
+        panic!(
+            "no actual matching WGC frame for phase {phase}; observed={count}, last geometry={dimensions:?}, expected={size:?}"
+        );
     }
 
     #[test]
     #[ignore = "explicitly opt in to capture the test-owned window on an interactive Windows desktop"]
-    fn native_wgc_selected_window_pixels_and_closed() {
+    fn native_wgc_fast_selected_window_pixels_and_closed() {
+        run_lifecycle(Duration::ZERO, CaptureQuality::P480_15, "FAST");
+    }
+
+    #[test]
+    #[ignore = "explicitly opt in to capture the test-owned window on an interactive Windows desktop"]
+    fn native_wgc_slow_selected_window_pixels_and_closed() {
+        run_lifecycle(Duration::from_millis(250), CaptureQuality::P720_30, "SLOW");
+    }
+
+    fn run_lifecycle(delay: Duration, quality: CaptureQuality, cadence: &str) {
         assert_eq!(
             std::env::var("RELAYHUSH_WGC_OWN_WINDOW").as_deref(),
             Ok("1"),
             "requires explicit fixture-only capture consent"
         );
+        SECOND_PHASE.store(false, Ordering::Release);
+        println!(
+            "WGC_CASE_{cadence} requested_delay_ms={}",
+            delay.as_millis()
+        );
         let suffix = format!(
             "{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         );
         let title = format!("Relayhush WGC LAB {suffix}");
         let class = wide(&format!("RelayhushFixture{suffix}"));
@@ -284,27 +313,35 @@ mod native {
         }
         let fixture = Fixture::open(&class, &title);
         let size = fixture.size();
-        assert_eq!(size, (WIDTH, HEIGHT), "use a standard 100% SDR desktop for this lab");
+        assert_eq!(
+            size,
+            (WIDTH, HEIGHT),
+            "use a standard 100% SDR desktop for this lab"
+        );
         println!("WGC_OWN_WINDOW_CREATED dimensions={}x{}", size.0, size.1);
         let target = selected(&title);
         assert!(matches!(
-            CaptureSession::start(target, false, CaptureQuality::P720_30),
+            CaptureSession::start(target, false, quality),
             Err(relayhush_platform::PlatformError::NotApproved)
         ));
-        let mut session = CaptureSession::start(target, true, CaptureQuality::P720_30)
+        let mut session = CaptureSession::start(target, true, quality)
             .unwrap_or_else(|e| panic!("production WGC startup failed: {e}"));
         println!("WGC_PRODUCTION_SESSION_STARTED");
         wait_for_pattern(&session, size, PHASE_A, "A");
-        // The production adapter caps arrivals at 30 fps. A single GDI change
-        // must not be made inside that first-frame throttle interval; static
-        // windows may not produce further frames after the one changed frame.
-        let next_phase_at = Instant::now() + Duration::from_millis(250);
+        // The fast case intentionally repaints once immediately; the slow
+        // control waits beyond either delivery interval. Do not repaint again
+        // to rescue a single lost update: a static final window must converge.
+        let phase_a_read = Instant::now();
+        let next_phase_at = phase_a_read + delay;
         while Instant::now() < next_phase_at {
             pump();
         }
         SECOND_PHASE.store(true, Ordering::Release);
         fixture.repaint();
-        println!("WGC_PHASE_B_FIXTURE_REPAINTED");
+        println!(
+            "WGC_PHASE_B_FIXTURE_REPAINTED ms_since_a={}",
+            phase_a_read.elapsed().as_millis()
+        );
         wait_for_pattern(&session, size, PHASE_B, "B");
         // Recreate the same title after destroying the original. The old
         // session must terminate, rather than re-resolve by name or handle.
@@ -315,13 +352,20 @@ mod native {
         while session.status() == CaptureStatus::Running && Instant::now() < until {
             pump();
         }
-        assert_eq!(session.status(), CaptureStatus::Ended, "source closure must be Ended");
+        assert_eq!(
+            session.status(),
+            CaptureStatus::Ended,
+            "source closure must be Ended"
+        );
         println!("WGC_SOURCE_ENDED ms={}", closed_at.elapsed().as_millis());
         let quiet_until = Instant::now() + Duration::from_secs(1);
         while Instant::now() < quiet_until {
             pump();
             assert_eq!(session.status(), CaptureStatus::Ended);
-            assert!(session.latest_frame().is_none(), "stale or replacement pixels leaked");
+            assert!(
+                session.latest_frame().is_none(),
+                "stale or replacement pixels leaked"
+            );
         }
         session.stop();
         assert!(session.latest_frame().is_none());

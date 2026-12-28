@@ -34,4 +34,4 @@ jobs:
         shell: pwsh
         env:
           RELAYHUSH_WGC_OWN_WINDOW: '1'
-        run: cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1
+        run: cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_ -- --ignored --nocapture --test-threads=1
