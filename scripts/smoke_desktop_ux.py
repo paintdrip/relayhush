@@ -37,7 +37,8 @@ def main():
         env = {k:v for k,v in os.environ.items() if not k.startswith('RELAYHUSH_')}
         env.update(XDG_DATA_HOME=str(profile/'data'), XDG_CONFIG_HOME=str(profile/'config'),
                    RELAYHUSH_BIND='127.0.0.1:8080', RELAYHUSH_DB=str(profile/'test.sqlite'),
-                   LIBGL_ALWAYS_SOFTWARE='1', WINIT_X11_SCALE_FACTOR='1')
+                   LIBGL_ALWAYS_SOFTWARE='1', WINIT_X11_SCALE_FACTOR='1', XDG_RUNTIME_DIR=str(profile/'runtime'))
+        (profile/'runtime').mkdir(mode=0o700)
         env.pop('WAYLAND_DISPLAY', None)
         server_process = subprocess.Popen([server], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         gui = None
@@ -80,14 +81,15 @@ def main():
                     except subprocess.CalledProcessError:
                         pass
                     if gui.poll() is not None:
-                        raise RuntimeError('Native desktop process exited')
+                        raise RuntimeError('Native desktop process exited before sign-in: '+(profile/'gui-stderr.log').read_text(errors='replace')[-3500:])
                     time.sleep(.25)
                 raise RuntimeError('Native X11 window not found')
 
             def start_gui(scale='1'):
                 nonlocal gui, window
                 env['WINIT_X11_SCALE_FACTOR']=scale
-                gui=subprocess.Popen([desktop], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                with (profile/'gui-stderr.log').open('wb') as stderr:
+                    gui=subprocess.Popen([desktop], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=stderr)
                 window=locate_window()
                 command('xdotool','windowmove',window,'0','0')
                 command('xdotool','windowfocus',window)
