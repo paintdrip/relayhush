@@ -71,6 +71,23 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.1', 'native', fail_upgrade=True)
 
+    def test_derived_marker_and_manifest_are_flavor_exact(self):
+        for flavor in ('msi','portable'):
+            dest = self.root / flavor
+            names = package.derive_payload(self.payload, sorted(self.files), self.manifest, dest, 'fixture', flavor)
+            self.assertEqual((dest/'relayhush-installation.txt').read_bytes(), ('relayhush-windows-x64-'+flavor+'-v1\n').encode('ascii'))
+            manifest = package.read_json(dest/'PACKAGE-MANIFEST.json')
+            self.assertEqual(set(manifest['files']), set(names)-{'PACKAGE-MANIFEST.json'})
+            self.assertEqual(manifest['files']['relayhush-lifecycle.exe'], self.manifest['relayhush-lifecycle.exe'])
+            if flavor == 'portable':
+                archive = self.root / 'fixture.zip'
+                package.write_portable(dest,names,archive)
+                with package.zipfile.ZipFile(archive) as handle:
+                    self.assertEqual(sorted(handle.namelist()), names)
+                    self.assertEqual(handle.read('relayhush-installation.txt'), b'relayhush-windows-x64-portable-v1\n')
+        with self.assertRaises(ValueError):
+            package.derive_payload(self.payload, sorted(self.files), self.manifest, self.root/'msi', 'fixture', 'msi')
+
     def test_native_fails_closed_without_checked_in_approval(self):
         with self.assertRaisesRegex(ValueError, 'independent review'):
             package.native_paths(self.payload, self.root / 'candidate-inventory.json')

@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import re
 import stat
+import shutil
+import zipfile
 import subprocess
 import sys
 import uuid
@@ -137,6 +139,49 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=no_duplicates)
 
 
+def derive_payload(root, names, records, dest, mode, flavor):
+    """Re-stage only independently accepted client files plus deterministic markers.
+
+    Never mutate the verified candidate or fake a new native approval. Preserve
+    its full original manifest under an explicit metadata-only name.
+    """
+    require(mode in IDENTITIES and flavor in ('msi', 'portable'), 'unknown package flavor')
+    require(not dest.exists() and not dest.resolve().is_relative_to(root.resolve()), 'derived payload must be a fresh separate directory')
+    dest.mkdir()
+    derived = {}
+    for original in names:
+        name = 'CANDIDATE-PACKAGE-MANIFEST.json' if mode == 'native' and original == 'PACKAGE-MANIFEST.json' else original
+        require(name not in ('relayhush-installation.txt','PACKAGE-MANIFEST.json') and name not in derived, 'approved input collides with derived client manifest')
+        src = root / original
+        target = dest / safe_path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, target)
+        derived[name] = inspect_file(target)
+        require(derived[name] == records[original], 'approved client file changed during staging: ' + original)
+    marker = 'relayhush-installation.txt'
+    (dest/marker).write_bytes(('relayhush-windows-x64-'+flavor+'-v1\n').encode('ascii'))
+    derived[marker] = inspect_file(dest/marker)
+    manifest = 'PACKAGE-MANIFEST.json'
+    (dest/manifest).write_bytes((json.dumps({'schema':1,'files':derived}, sort_keys=True, indent=2)+'\n').encode('utf-8'))
+    derived[manifest] = inspect_file(dest/manifest)
+    return validate_payload(dest, derived)
+
+
+def write_portable(root, names, output):
+    require(not output.exists() and output.suffix.lower() == '.zip' and not output.resolve().is_relative_to(root.resolve()), 'output must be a fresh separate .zip')
+    originals = {name:inspect_file(root/name) for name in names}
+    with zipfile.ZipFile(output, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            archive.write(root/name, name)
+    with zipfile.ZipFile(output) as archive:
+        require(sorted(archive.namelist()) == names and len(archive.infolist()) == len(names), 'portable ZIP file inventory drift')
+        for name in names:
+            require(archive.getinfo(name).file_size == originals[name]['size'], 'portable ZIP size mismatch')
+            with archive.open(name) as entry:
+                require(hashlib.file_digest(entry,'sha256').hexdigest() == originals[name]['sha256'], 'portable ZIP actual member hash mismatch')
+    print('PORTABLE ZIP EXACT SHA256', sha(output))
+
+
 def ident(prefix, key):
     return prefix + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
 
@@ -220,6 +265,7 @@ def render_wix(payload, names, version, mode, fail_upgrade=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=IDENTITIES, required=True)
+    parser.add_argument('--format', choices=('msi','portable'), default='msi')
     parser.add_argument('--payload', type=Path, required=True)
     parser.add_argument('--inventory', type=Path, required=True)
     parser.add_argument('--version', required=True)
@@ -229,14 +275,24 @@ def main():
     parser.add_argument('--review-support', type=Path)
     parser.add_argument('--fixture-fail-upgrade', action='store_true')
     args = parser.parse_args()
+    require(not args.fixture_fail_upgrade or args.mode == 'fixture' and args.format == 'msi', 'rollback failure only allowed in private MSI fixture')
     if args.mode == 'native':
         names = native_paths(args.payload, args.inventory, args.review, args.expected_graph, args.review_support, args.version)
+        records = read_json(args.review)['package_files']
     else:
-        names = fixture_paths(validate_payload(args.payload, read_json(args.inventory)))
-    require(not args.output.exists(), 'refusing to overwrite installer source')
+        records = read_json(args.inventory)
+        names = fixture_paths(validate_payload(args.payload, records))
+    require(not args.output.exists(), 'refusing to overwrite client package output')
+    # Validate product version before creating any derived files in either flavor.
     source = render_wix(args.payload, names, args.version, args.mode, fail_upgrade=args.fixture_fail_upgrade)
-    args.output.write_text(source, encoding='utf-8')
-    print(f'{args.mode}: exact {len(names)} files validated; WiX source generated, not a release.')
+    dest = args.output.with_suffix('.'+args.format+'.payload')
+    names = derive_payload(args.payload,names,records,dest,args.mode,args.format)
+    if args.format == 'portable':
+        write_portable(dest,names,args.output)
+    else:
+        source = render_wix(dest, names, args.version, args.mode, fail_upgrade=args.fixture_fail_upgrade)
+        args.output.write_text(source, encoding='utf-8')
+    print(f'{args.mode}: exact {len(names)} client payload files validated; {args.format} generated locally, not a release.')
 
 
 if __name__ == '__main__':

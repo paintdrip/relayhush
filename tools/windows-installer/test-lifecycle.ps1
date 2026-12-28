@@ -53,9 +53,21 @@ if ($AsFixtureUser) {
     $hashSettings = (Get-FileHash -LiteralPath $settings).Hash
     $hashDb = (Get-FileHash -LiteralPath $db).Hash
     function Assert-Data { Assert ((Get-FileHash -LiteralPath $settings).Hash -eq $hashSettings) 'settings changed'; Assert ((Get-FileHash -LiteralPath $db).Hash -eq $hashDb) 'database sentinel changed'; Assert ((Get-Content -LiteralPath $unmanaged -Raw) -eq 'unmanaged database') 'unmanaged database changed' }
+    function Assert-ExactFlavor([string]$Root, [string]$Flavor) {
+        $marker = Join-Path $Root 'relayhush-installation.txt'
+        Assert ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($marker)) -ceq "relayhush-windows-x64-$Flavor-v1`n") 'incorrect installed/decoded flavor marker'
+        $manifest = Get-Content -LiteralPath (Join-Path $Root 'PACKAGE-MANIFEST.json') -Raw | ConvertFrom-Json
+        Assert ($manifest.schema -eq 1) 'incorrect client payload manifest'
+        foreach ($file in $manifest.files.PSObject.Properties) {
+            $path = Join-Path $Root $file.Name
+            Assert ((Get-Item -LiteralPath $path).Length -eq $file.Value.size -and (Get-FileHash -LiteralPath $path).Hash -ieq $file.Value.sha256) 'installed/decoded manifest payload mismatch'
+        }
+        Assert (@($manifest.files.PSObject.Properties).Count -eq 3) 'unexpected fixture manifest size'
+    }
     function Assert-Install([int]$Version) {
         Assert (Test-Path -LiteralPath $exe -PathType Leaf) 'installed EXE missing'
         Assert ((Get-FileHash -LiteralPath $exe).Hash -eq (Get-Content -LiteralPath (Join-Path $FixtureRoot "hash$Version.txt") -Raw).Trim()) 'installed bytes differ'
+        Assert-ExactFlavor $install 'msi'
         Assert (Test-Path -LiteralPath $lnk -PathType Leaf) 'Start Menu shortcut missing'
         $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
         Write-Host "Shortcut target=[$($shortcut.TargetPath)] working=[$($shortcut.WorkingDirectory)] expected=[$exe] [$install]"
@@ -112,7 +124,8 @@ public static class FixtureMsi {
             Expand-Archive -LiteralPath $zip -DestinationPath $portable
             $portableExe = Join-Path $portable 'relayhush-lifecycle.exe'
             Assert ((Get-FileHash -LiteralPath $portableExe).Hash -eq (Get-Content -LiteralPath (Join-Path $FixtureRoot "hash$version.txt") -Raw).Trim()) 'portable EXE differs from exact fixture bytes'
-            Assert (@(Get-ChildItem -LiteralPath $portable -Force).Count -eq 2) 'unexpected decoded portable file count'
+            Assert (@(Get-ChildItem -LiteralPath $portable -Force).Count -eq 4) 'unexpected decoded portable file count'
+            Assert-ExactFlavor $portable 'portable'
             foreach ($restart in 1,2) {
                 Remove-Item -LiteralPath $signal -ErrorAction SilentlyContinue
                 $process = Start-Process -FilePath $portableExe -WorkingDirectory $portable -Wait -PassThru
@@ -199,7 +212,8 @@ public static class Program {
         Assert ($product -match '^[a-fA-F0-9-]{36}$') 'missing authored fixture ProductCode'
         Set-Content -LiteralPath (Join-Path $FixtureRoot "product$number.txt") -Value ('{'+$product.ToUpperInvariant()+'}') -NoNewline
         & (Join-Path $PSScriptRoot 'build-msi.ps1') -Source $wxs -Output (Join-Path $FixtureRoot "Lifecycle fixture $number.msi")
-        Compress-Archive -Path (Join-Path $payload '*') -DestinationPath (Join-Path $FixtureRoot "Lifecycle portable fixture $number.zip")
+        python (Join-Path $PSScriptRoot 'package.py') --mode fixture --format portable --payload $payload --inventory $inventory --version "0.2.$($number-1)" --output (Join-Path $FixtureRoot "Lifecycle portable fixture $number.zip")
+        Assert ($LASTEXITCODE -eq 0) 'fixture portable exact package generation failed'
         if ($number -eq 2) {
             $rollbackWxs = Join-Path $FixtureRoot 'fixture rollback.wxs'
             python (Join-Path $PSScriptRoot 'package.py') --mode fixture --payload $payload --inventory $inventory --version '0.2.1' --output $rollbackWxs --fixture-fail-upgrade
