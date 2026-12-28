@@ -1628,6 +1628,13 @@ fn main() -> eframe::Result<()> {
             cfg!(feature = "voice"),
             std::env::consts::OS
         );
+        #[cfg(all(
+            feature = "portable-provenance",
+            not(feature = "voice"),
+            target_os = "windows",
+            target_arch = "x86_64"
+        ))]
+        println!("Portable publisher verification compiled: true (explicit opt-in only)");
         #[cfg(feature = "voice")]
         if relayhush_media::VP8_ONLY_SCREEN {
             println!(

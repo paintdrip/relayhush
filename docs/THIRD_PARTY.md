@@ -29,6 +29,8 @@ See [ALPHA2-UPDATER-NOTICE-AUDIT.md](ALPHA2-UPDATER-NOTICE-AUDIT.md). The actual
 The earlier, separately scoped one-shot no-FFmpeg build-only Windows experiment stopped before GN at `gclient sync` exit 1 despite available disk/toolchain. No archive, PE, generated notice or runtime evidence, and no retry/distribution. [Factual failure report on the isolated result branch](https://github.com/paintdrip/relayhush/blob/native-noffmpeg-result/docs/NO-FFMPEG-BUILD-EXPERIMENT.md). The voice binary compliance gate remains closed.
 
 
+The intended alpha.3 official text package additionally enables `portable-provenance` on desktop only. Its exact separately reviewed notice closure derives from the unchanged baseline plus `snap` 1.1.1 (BSD-3-Clause), with original COPYING bytes and registry provenance checked. The Linux final pre-attestation guard independently derives the exact scope instead of trusting a Windows-generated audit. The optional official helper is not shipped or installed. See [component pins and proof](PORTABLE-PUBLISHER-VERIFIER.md).
+
 ## Alpha.3: why the voice download is source, not a portable EXE
 
 The current release publishes only a source ZIP and its separately verified **text-only** Windows program. The native source-build helper verifies the official SDK and links on the user's own machine; it does not redistribute the resulting application or the SDK. Neither a source release nor a positive Opus/VP8 test releases a binary redistribution gate.

@@ -16,6 +16,7 @@ import zipfile
 import zlib
 
 import collect_notices
+import collect_portable_provenance_notices as portable_notices
 import verify_pe_imports
 
 TARGET = 'x86_64-pc-windows-msvc'
@@ -242,7 +243,7 @@ def exe_evidence(raw, name):
     return {'sha256':hashlib.sha256(raw).hexdigest(),'size':len(raw)}
 
 
-def verify_text(archive, evidence, audit):
+def verify_text(archive, evidence, audit, *, portable_provenance=False):
     files = zip_inventory(archive)
     require(set(evidence)=={'schema','executables'} and evidence['schema']==1
             and set(evidence['executables'])==set(EXES), 'missing exact two-EXE build evidence')
@@ -254,6 +255,9 @@ def verify_text(archive, evidence, audit):
     require(index['scope'].startswith('reviewed Windows text-only') and index['target']==TARGET
             and index['host']==TARGET, 'not reviewed actual Windows text notice scope')
     packages = index['packages']
+    if portable_provenance:
+        snap_rows = [p for p in packages if (p['name'], p['version']) == portable_notices.SNAP]
+        require(len(snap_rows) == 1 and snap_rows[0]['notice_files'] == [{'path': 'COPYING', 'sha256': portable_notices.NOTICE_SHA}], 'missing exact reviewed original snap notice')
     audit_rows = [{'name':p['name'],'version':p['version'],'checksum':p['crate_checksum'],
                    'license':p['license_expression']} for p in packages]
     require(len({(p['name'],p['version']) for p in packages}) == len(packages), 'duplicate notice package')
@@ -298,7 +302,9 @@ def main():
     sub = parser.add_subparsers(dest='command',required=True)
     source=sub.add_parser('source');source.add_argument('archive',type=Path);source.add_argument('--prefix',required=True)
     text=sub.add_parser('text');text.add_argument('archive',type=Path);text.add_argument('--evidence',required=True,type=Path)
-    text.add_argument('--audit',type=Path,default=Path(__file__).with_name('notice-scope-lock.json'))
+    audit_opts=text.add_mutually_exclusive_group()
+    audit_opts.add_argument('--audit',type=Path,default=Path(__file__).with_name('notice-scope-lock.json'))
+    audit_opts.add_argument('--portable-provenance',action='store_true',help='derive exact reviewed audit from checkout, never from Windows job output')
     build=sub.add_parser('build-evidence');build.add_argument('--desktop',required=True,type=Path);build.add_argument('--server',required=True,type=Path)
     build.add_argument('--out',required=True,type=Path)
     args=parser.parse_args()
@@ -313,8 +319,10 @@ def main():
                 if args.command=='source':
                     verify_source(archive,args.prefix)
                 else:
-                    verify_text(archive,strict_json(args.evidence.read_bytes(),'build evidence'),
-                                strict_json(args.audit.read_bytes(),'notice scope lock'))
+                    audit = (portable_notices.derived_audit(Path(__file__).resolve().parent)
+                             if args.portable_provenance else strict_json(args.audit.read_bytes(),'notice scope lock'))
+                    verify_text(archive,strict_json(args.evidence.read_bytes(),'build evidence'),audit,
+                                portable_provenance=args.portable_provenance)
     except (ValueError,OSError,KeyError,TypeError,RuntimeError,zipfile.BadZipFile) as exc:
         print(f'RELEASE_ARCHIVE_BLOCKED: {exc}',file=sys.stderr)
         return 1

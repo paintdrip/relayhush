@@ -53,6 +53,10 @@ impl OperationGate {
     }
 }
 
+#[cfg(feature = "portable-provenance")]
+#[path = "portable_publisher_ui.rs"]
+mod portable_publisher_ui;
+
 // GUI and I/O orchestration: terminal events occupy one bounded slot;
 // download progress overwrites one snapshot rather than queuing packets.
 use eframe::egui;
@@ -93,8 +97,18 @@ fn supported() -> bool {
 #[derive(Copy, Clone)]
 enum DisplayProgress {
     Checking,
-    Downloading { received: u64, total: u64 },
+    Downloading {
+        received: u64,
+        total: u64,
+    },
     Validating,
+    #[cfg(feature = "portable-provenance")]
+    DownloadingPublisherHelper {
+        received: u64,
+        total: u64,
+    },
+    #[cfg(feature = "portable-provenance")]
+    CheckingPublisher,
     Complete,
 }
 impl From<Progress> for DisplayProgress {
@@ -103,6 +117,12 @@ impl From<Progress> for DisplayProgress {
             Progress::CheckingChecksums => Self::Checking,
             Progress::Downloading { received, total } => Self::Downloading { received, total },
             Progress::ValidatingArchive => Self::Validating,
+            #[cfg(feature = "portable-provenance")]
+            Progress::DownloadingPublisherHelper { received, total } => {
+                Self::DownloadingPublisherHelper { received, total }
+            }
+            #[cfg(feature = "portable-provenance")]
+            Progress::CheckingPublisher => Self::CheckingPublisher,
             Progress::Complete => Self::Complete,
         }
     }
@@ -273,7 +293,7 @@ impl UpdateUi {
         self.launch(Operation::Check, Status::Checking, Box::new(check_job));
     }
 
-    fn download(&mut self) {
+    fn download(&mut self, verify_publisher: bool) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -284,9 +304,20 @@ impl UpdateUi {
             Operation::Download,
             Status::Downloading,
             Box::new(move |cancel, progress| {
-                Completion::Downloaded(
+                #[cfg(feature = "portable-provenance")]
+                let downloaded = if verify_publisher {
+                    relayhush_updater::download_publisher_verified(&offer, cancel, progress)
+                } else {
                     download_verified(&offer, cancel, progress)
-                        .map(|download| PendingDownload(Some(download)))
+                };
+                #[cfg(not(feature = "portable-provenance"))]
+                let downloaded = {
+                    let _ = verify_publisher;
+                    download_verified(&offer, cancel, progress)
+                };
+                Completion::Downloaded(
+                    downloaded
+                        .map(|d| PendingDownload(Some(d)))
                         .map_err(|error| error.to_string()),
                 )
             }),
@@ -471,7 +502,7 @@ impl UpdateUi {
                     )
                     .clicked()
             {
-                self.download();
+                self.download(false);
             }
             if let Some(job) = &self.job
                 && matches!(job.ticket.operation, Operation::Check | Operation::Download)
@@ -485,6 +516,14 @@ impl UpdateUi {
                 self.cancel();
             }
         });
+        #[cfg(feature = "portable-provenance")]
+        if portable_publisher_ui::consent_button(
+            ui,
+            self.offer.as_deref(),
+            !self.gate.busy() && self.verified.is_none(),
+        ) {
+            self.download(true);
+        }
         self.status_ui(ui);
         if let Some(offer) = &self.offer {
             ui.label(format!(
@@ -519,10 +558,13 @@ impl UpdateUi {
                 ));
                 ui.small(verified.archive_path().display().to_string());
                 ui.small(if verified.signature_verified() {
-                    tr("A publisher signature is present and verified; automatic installation is not supported in this build.", "Подпись издателя присутствует и проверена; автоматическая установка в этой сборке не поддерживается.")
+                    tr("GitHub publisher provenance was independently verified for this held archive and its signed checksums. This is not Authenticode. Installation is manual only.", "Происхождение архива GitHub и подписанные контрольные суммы проверены независимо. Это не Authenticode. Установка только вручную.")
                 } else {
                     tr("SHA-256 and archive checks passed. This app has not verified a publisher signature or GitHub provenance. The checksum is not proof of authenticity.", "Проверки SHA-256 и архива пройдены. Приложение не проверяло подпись издателя или происхождение сборки GitHub. Контрольная сумма не подтверждает подлинность.")
                 });
+                if let Some(commit) = verified.publisher_commit() {
+                    ui.monospace(format!("GitHub commit: {commit}"));
+                }
             }
             ui.small(tr(
                 "Manual installation only: close the app and local Relayhush server. Back up the current installation, relayhush.sqlite (or the file set by RELAYHUSH_DB, plus any -wal/-shm files) and %APPDATA%\\Relayhush\\data\\app.ron if present. Extract into a new folder and retain the license/notices. To keep your local chat data, copy the backed-up database into that folder or set RELAYHUSH_DB to a separate restored copy before starting the server. If the upgrade fails, stop both apps, retain the new data separately, restore the backup and start the old version. Run the new version yourself only if you trust the release. Nothing is launched or replaced automatically.",
@@ -630,6 +672,32 @@ impl UpdateUi {
                         ui.label(tr(
                             "Validating downloaded archive…",
                             "Проверка скачанного архива…",
+                        ));
+                    }
+                    #[cfg(feature = "portable-provenance")]
+                    DisplayProgress::DownloadingPublisherHelper { received, total } => {
+                        let fraction = if total > 0 {
+                            (received as f64 / total as f64).clamp(0.0, 1.0) as f32
+                        } else {
+                            0.0
+                        };
+                        ui.label(tr(
+                            "Downloading temporary pinned GitHub verifier…",
+                            "Загрузка временного закреплённого проверяющего GitHub…",
+                        ));
+                        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                        ui.small(format!(
+                            "{} / {} MiB",
+                            received / 1_048_576,
+                            total / 1_048_576
+                        ));
+                    }
+                    #[cfg(feature = "portable-provenance")]
+                    DisplayProgress::CheckingPublisher => {
+                        ui.spinner();
+                        ui.label(tr(
+                            "Authenticating GitHub publisher and signed checksums…",
+                            "Проверка издателя GitHub и подписанных контрольных сумм…",
                         ));
                     }
                     DisplayProgress::Complete => {

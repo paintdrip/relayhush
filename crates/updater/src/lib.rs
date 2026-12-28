@@ -1,7 +1,11 @@
 //! Official-release discovery and verified manual-only ZIP staging. This unsigned
 //! alpha deliberately has no installation, execution, or signature bypass API.
 mod archive;
+#[cfg(feature = "portable-provenance")]
+mod provenance;
 use archive::validate_archive;
+#[cfg(feature = "portable-provenance")]
+pub use provenance::download_publisher_verified;
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -48,6 +52,7 @@ pub enum UpdateError {
     Network,
     TooLarge,
     Integrity,
+    PublisherVerification,
     UnsafeArchive,
     Cancelled,
     Io,
@@ -62,6 +67,9 @@ impl fmt::Display for UpdateError {
             Self::Network => "Could not contact the official GitHub release service",
             Self::TooLarge => "Update exceeds a safe size limit",
             Self::Integrity => "Update SHA-256 or checksum file did not match",
+            Self::PublisherVerification => {
+                "Update GitHub publisher provenance could not be verified"
+            }
             Self::UnsafeArchive => "Update archive failed safety or Windows x64 executable checks",
             Self::Cancelled => "Update cancelled",
             Self::Io => "Could not stage or remove the update file",
@@ -92,6 +100,10 @@ impl Offer {
     pub fn notes(&self) -> &str {
         &self.notes
     }
+    #[cfg(feature = "portable-provenance")]
+    pub fn sha256(&self) -> &str {
+        &self.asset.digest
+    }
     pub fn asset_name(&self) -> &str {
         &self.asset.name
     }
@@ -108,8 +120,18 @@ impl Offer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
     CheckingChecksums,
-    Downloading { received: u64, total: u64 },
+    Downloading {
+        received: u64,
+        total: u64,
+    },
     ValidatingArchive,
+    #[cfg(feature = "portable-provenance")]
+    DownloadingPublisherHelper {
+        received: u64,
+        total: u64,
+    },
+    #[cfg(feature = "portable-provenance")]
+    CheckingPublisher,
     Complete,
 }
 #[derive(Debug)]
@@ -117,6 +139,8 @@ pub struct VerifiedDownload {
     archive: PathBuf,
     directory: PathBuf,
     version: String,
+    #[cfg(feature = "portable-provenance")]
+    publisher: Option<provenance::PublisherVerified>,
 }
 impl VerifiedDownload {
     pub fn archive_path(&self) -> &Path {
@@ -128,13 +152,47 @@ impl VerifiedDownload {
     pub fn version(&self) -> &str {
         &self.version
     }
-    /// This library has no authorized signature/provenance verifier; CI attestation is not a client-side verification.
+    /// True only when this explicitly verified staged ZIP retains its
+    /// independently authenticated GitHub provenance token and held file.
+    /// This is not Authenticode or approval to execute/install the program.
     pub fn signature_verified(&self) -> bool {
-        false
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher
+                .as_ref()
+                .is_some_and(|p| p.version == self.version)
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            false
+        }
+    }
+    pub fn publisher_commit(&self) -> Option<&str> {
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher.as_ref().map(|p| p.commit.as_str())
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            None
+        }
+    }
+    pub fn publisher_digest(&self) -> Option<&str> {
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher.as_ref().map(|p| p.digest.as_str())
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            None
+        }
     }
     /// Remove only this downloaded archive and its owned directory if empty; never recurse
     /// into a user's directory or installation. Manual download otherwise remains available.
     pub fn discard(self) -> Result<(), UpdateError> {
+        #[cfg(feature = "portable-provenance")]
+        drop(self.publisher); // release held no-delete handle before cleanup
+
         if self.archive.parent() != Some(self.directory.as_path()) {
             return Err(UpdateError::Io);
         }
@@ -632,6 +690,8 @@ fn stage_verified(
         archive: path,
         directory,
         version: offer.version.clone(),
+        #[cfg(feature = "portable-provenance")]
+        publisher: None,
     })
 }
 #[cfg(test)]

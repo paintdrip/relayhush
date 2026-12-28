@@ -3,3 +3,6 @@
 scripts/notice-sources/** -text
 # Preserve actual captured screenshot bytes.
 docs/screenshots/*.png -text
+
+# Optional publisher scope derives from exact audited portable JSON bytes; preserve LF on Windows.
+scripts/notice-scope-lock.json -text

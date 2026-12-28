@@ -165,6 +165,10 @@ impl ProgressTrace {
                     && !self.cancellation_requested;
                 self.validating = true;
             }
+            #[cfg(feature = "portable-provenance")]
+            Progress::DownloadingPublisherHelper { .. } | Progress::CheckingPublisher => {
+                self.valid = false; // integrity-only download must never opt in
+            }
             Progress::Complete => {
                 self.valid &= self.validating && !self.complete && !self.cancellation_requested;
                 self.complete = true;
