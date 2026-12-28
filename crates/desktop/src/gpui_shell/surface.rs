@@ -180,8 +180,8 @@ enum Look {
 }
 impl Shell {
     fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let source = self.origin.read(cx).value().trim();
-        let dest = SignInDestination::parse(source);
+        let source = self.origin.read(cx).value().trim().to_owned();
+        let dest = SignInDestination::parse(&source);
         let is_invite = matches!(&dest, Ok(SignInDestination::Invite(_)));
         let eligible = (is_invite || self.advanced && dest.is_ok())
             && !self.name.read(cx).value().trim().is_empty()
@@ -203,8 +203,20 @@ impl Shell {
             ))
             .child(
                 div()
-                    .mt(px(18.))
-                    .child(tr("Invitation link", "Ссылка-приглашение")),
+                    .mt(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(tr("Invitation link", "Ссылка-приглашение"))
+                    .child(btn(
+                        "paste-invite",
+                        tr("Paste invitation", "Вставить приглашение"),
+                        None,
+                        Intent::PasteInvite,
+                        p,
+                        cx,
+                        Look::Plain,
+                    )),
             )
             .child(self.origin.clone());
         // A pasted link must not move the next field between pointer down and up.

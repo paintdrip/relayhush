@@ -22,7 +22,7 @@ class GpuiGui(Gui):
         if self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid):
             raise LabError('FAIL_GPUI_PRIVATE_WINDOW_OWNER')
 
-    def node(self,key, *, part=False, editable=False, selected=False, timeout=16):
+    def node(self,key, *, part=False, editable=False, selected=False, role_type=None, timeout=16):
         limit=time.monotonic()+timeout
         while time.monotonic()<limit:
             if self.proc.poll() is not None:
@@ -33,7 +33,8 @@ class GpuiGui(Gui):
                 n=stack.pop();seen+=1
                 try:
                     role=n.getRoleName()
-                    if (key in n.name if part else key==n.name) and role in (('text','entry','password text') if editable else ('push button','button','radio button','toggle button')):
+                    allowed=(role_type,) if role_type else ('text','entry','password text') if editable else ('push button','button','radio button','toggle button')
+                    if (key in n.name if part else key==n.name) and role in allowed:
                         if not selected or n.getState().contains(pyatspi.STATE_SELECTED) or n.getState().contains(pyatspi.STATE_CHECKED): found.append(n)
                     stack.extend(c for c in n if c is not None)
                 except (RuntimeError,ValueError): continue
@@ -72,8 +73,16 @@ class GpuiGui(Gui):
         self.press('Ссылка-приглашение',editable=True); self.clipboard('http://127.0.0.1:8080')
         self.command('xdotool','key','ctrl+a','ctrl+v')
         print('GPUI_'+self.role.upper()+'_EXPECT_ORIGIN_TEXT',flush=True)
-        current=self.node('Ссылка-приглашение',editable=True).queryText()
-        if current.getText(0,current.characterCount)!='http://127.0.0.1:8080':raise LabError('FAIL_GPUI_RECOVERY_ORIGIN_INPUT')
+        # Check actual copy from the focused field, not the original clipboard or
+        # an AT-SPI Text interface that the pinned AccessKit platform may not expose.
+        self.clipboard('relayhush-independent-copy-check')
+        self.command('xdotool','key','ctrl+a','ctrl+c')
+        end=time.monotonic()+3
+        while time.monotonic()<end:
+            if self.command('xclip','-o','-selection','clipboard',allow_empty=True)=='http://127.0.0.1:8080':break
+            time.sleep(.1)
+        else:raise LabError('FAIL_GPUI_RECOVERY_ORIGIN_INPUT')
+        self.command('xdotool','key','End')
         self.clipboard(account['token']); self.press('Войти с ключом из буфера')
         self.node('NightCrew'); self.clipboard('')
         print('GPUI_'+self.role.upper()+'_AUTHENTICATED_OWN_WINDOW',flush=True)

@@ -179,7 +179,12 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
+            self.replace_text_in_range(
+                None,
+                &text.replace("\r\n", " ").replace(['\r', '\n'], " "),
+                window,
+                cx,
+            );
         }
     }
 
@@ -299,6 +304,10 @@ impl TextInput {
             .unwrap_or(self.content.len())
     }
 
+    pub(super) fn replace_all(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.replace_text_in_range(None, value, window, cx);
+    }
     pub(super) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;

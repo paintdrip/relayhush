@@ -95,16 +95,42 @@ def main():
             cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
             sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
-            # Never log field data. Failure distinguishes paste/focus from network or routing.
-            def matches():
-                n=named(label,'entry')
-                if not n:return False
-                t=n.queryText()
-                return t.getText(0,t.characterCount)==value
-            until(matches,'native field received pasted fixture: '+label,5)
+            # This AccessKit backend need not implement AT-SPI Text, so validate
+            # through the ordinary Copy keyboard action. A fresh sentinel prevents
+            # falsely reading back the value we originally put in the clipboard.
+            sentinel=b'relayhush-independent-copy-check'
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.communicate(sentinel,timeout=4)
+            sp.run(['xdotool','key','ctrl+a','ctrl+c'],check=True)
+            until(lambda:sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3).stdout==value.encode(),
+                  'actual input copied back from named field: '+label,5)
+            sp.run(['xdotool','key','End'],check=True)
             print('GPUI_NATIVE_FIELD_ACCEPTED '+label,flush=True)
         def snap(filename):
-            wid=until(owned_window,'owned window');sp.run(['import','-window',wid,str(output/filename)],check=True)
+            wid=until(owned_window,'owned window')
+            dest=output/filename
+            def many_colors():
+                count=sp.check_output(['identify','-format','%k',str(dest)],text=True).strip()
+                return count.isdigit() and int(count)>=24
+            def capture():
+                sp.run(['import','-window',wid,str(dest)],check=True)
+                if many_colors():return True
+                # Direct GPU windows may not expose XGetImage's own-window backing.
+                # Root crop is only allowed on the explicitly isolated fresh Xvfb
+                # with exactly one visible top-level window belonging to our PID.
+                if env.get('RELAYHUSH_PRIVATE_XVFB_SCREENSHOT')!='1':return False
+                visible=sp.check_output(['xdotool','search','--onlyvisible','--name','.+'],text=True).split()
+                visible_non_root=[v for v in visible if sp.run(['xdotool','getwindowpid',v],capture_output=True).returncode==0]
+                if visible_non_root!=[wid]:return False
+                geometry=sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines()
+                v={k:int(n) for k,n in (ln.split('=',1) for ln in geometry if '=' in ln) if k in ('WIDTH','HEIGHT','X','Y')}
+                if min(v.values())<0 or v['WIDTH']*v['HEIGHT']>2200000:return False
+                sp.run(['import','-window','root','-crop','{WIDTH}x{HEIGHT}+{X}+{Y}'.format(**v),str(dest)],check=True)
+                return many_colors()
+            try:until(capture,'painted multiline-color owned surface',12)
+            except RuntimeError:
+                dest.unlink(missing_ok=True)
+                raise
         wid=until(owned_window,'owned GPUI client');sp.run(['xdotool','windowfocus','--sync',wid],check=True)
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
         paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')

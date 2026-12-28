@@ -705,6 +705,7 @@ def source_binary(path):
 
 
 def open_mixer(gui,name):
+    if getattr(gui,'gpui_mix',False):return gui.open_mix(name)
     x,y=gui.locate(name,'MIX_PARTICIPANT_NOT_VISIBLE',min_y=gui.bottom(),retries=12)
     for i in range(10):
         choices=[(px,py) for px,py in label_boxes(gui.words(invert=i%2==0),'Sound',y-20,y+20) if px>x]
@@ -767,6 +768,7 @@ def mixer_rects(gui):
 
 
 def read_level(gui, label, expected):
+    if getattr(gui,'gpui_mix',False):return gui.level(label,expected)
     if not 0<=expected<=100 or label not in ('Participant volume','Stream volume'):
         raise LabError('FAIL_GUI_MIX_PERCENT_REQUEST')
     index=0 if label=='Participant volume' else 1
@@ -809,6 +811,9 @@ def capture_region(gui, directory, name, rect):
 
 
 def capture_mixer(gui,directory,name):
+    if getattr(gui,'gpui_mix',False):
+        if directory is not None:raise LabError('FAIL_GPUI_MIX_FORBIDS_UNVERIFIED_SCREENSHOT_PATH')
+        return
     if directory is None:
         return
     voice,stream=mixer_rects(gui)
@@ -821,6 +826,7 @@ def capture_mixer(gui,directory,name):
 
 
 def set_level(gui,label,before,after):
+    if getattr(gui,'gpui_mix',False):return gui.set_level(label,before,after)
     x,y=read_level(gui,label,before)
     gui.click_xy(x,y)
     gui.command('xdotool','key','ctrl+a')
@@ -831,6 +837,7 @@ def set_level(gui,label,before,after):
 
 
 def close_mixer(gui):
+    if getattr(gui,'gpui_mix',False):return gui.close_mix()
     gui.command('xdotool','key','Escape');time.sleep(.4)
 
 
@@ -1031,8 +1038,16 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     print('NATIVE_GUI_PARTICIPANT_MIX_PASS (real two receivers, real separately authorized synthetic stream source)',flush=True)
 
 
-def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir):
+def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui'):
     sfu.require_isolation(host_inode,'testnet')
+    if renderer=='gpui':
+        from gpui_fixture_controls import start_private_accessibility
+        from gpui_mix_fixture import NativeMix
+        if capture_dir is not None:raise LabError('FAIL_GPUI_MIX_CAPTURE_NOT_ALLOWED')
+        start_private_accessibility()
+        controls=NativeMix
+    elif renderer=='egui':controls=Gui
+    else:raise LabError('FAIL_MIX_UNKNOWN_RENDERER')
     desktop = exact_binary(desktop_json,'relayhush-desktop')
     control = exact_binary(control_json,'relayhush-server')
     source=source_binary(source_json)
@@ -1048,7 +1063,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 # The build self-check proves voice compiled; no app session/device.
                 check = subprocess.run([str(desktop),'--self-check'],cwd=root,env=sfu.build_env(root),
                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
-                if check.returncode != 0 or b'native voice compiled: true' not in check.stdout:
+                if check.returncode != 0 or b'native voice compiled: true' not in check.stdout or (renderer=='gpui' and (b'GPUI workbench compiled: true' not in check.stdout or b'Subscriber-local voice/stream gain compiled: true' not in check.stdout)):
                     raise LabError('FAIL_GUI_VOICE_BUILD')
                 ports = sfu.allocate_ports('testnet')
                 creds = sfu.mint_credentials()
@@ -1084,8 +1099,8 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 bounded_gui_tone(root,'a',envs['a'],processes,400)
                 bounded_gui_tone(root,'b',envs['b'],processes,700)
-                a = Gui('a',desktop,root,envs['a'],processes)
-                b = Gui('b',desktop,root,envs['b'],processes)
+                a = controls('a',desktop,root,envs['a'],processes)
+                b = controls('b',desktop,root,envs['b'],processes)
                 if a.proc.pid == b.proc.pid:
                     raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
                 clients={'a':a.proc,'b':b.proc}
@@ -1157,9 +1172,10 @@ def main():
     parser.add_argument('--source-json',type=Path,required=True)
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--capture-dir',type=Path)
+    parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir)
+        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer)
     except LabError as err:
         print(str(err),flush=True)
         return 1

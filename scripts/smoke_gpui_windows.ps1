@@ -97,18 +97,26 @@ try {
       ClickOwn $name 'ControlType.Edit'
       Set-Clipboard -Value $value
       KeysOwn '^a';KeysOwn '^v'
-      $until=(Get-Date).AddSeconds(6);$matches=$false
-      do {$n=FindOwn $name 'ControlType.Edit'
-        $pattern=$null
-        if($n.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){$matches=$pattern.Current.Value -ceq $value}
+      Set-Clipboard -Value 'relayhush-independent-copy-check'
+      KeysOwn '^a';KeysOwn '^c'
+      $until=(Get-Date).AddSeconds(5);$matches=$false
+      do {$matches=(Get-Clipboard -Raw) -ceq $value
         if(!$matches){Start-Sleep -Milliseconds 100}
       }while(!$matches -and (Get-Date) -lt $until)
-      if(!$matches){throw ('Fixture paste did not reach the named field: '+$name)}
+      if(!$matches){throw ('Fixture could not copy the actual named field: '+$name)}
+      KeysOwn '{END}'
       Write-Host ('WINDOWS_GPUI_FIELD_CONFIRMED '+$name)
     }
     $null=FindOwn 'Другие способы входа' 'ControlType.Button'
     PasteOwn 'Ссылка-приглашение' $invite;PasteOwn 'Ваше имя' 'Rook'
-    if((FindOwn 'Войти в группу' 'ControlType.Button').Current.HelpText -ne 'Приглашение и имя готовы'){throw 'Join control did not validate the invitation and name'}
+    # AccessKit maps description to UIA_FullDescriptionPropertyId; not legacy HelpText.
+    $fullDescription=[System.Windows.Automation.AutomationProperty]::LookupById(30159)
+    if($null -eq $fullDescription){throw 'UIA FullDescription property unavailable'}
+    $until=(Get-Date).AddSeconds(6)
+    do {$ready=(FindOwn 'Войти в группу' 'ControlType.Button').GetCurrentPropertyValue($fullDescription) -eq 'Приглашение и имя готовы'
+        if(!$ready){Start-Sleep -Milliseconds 100}
+    }while(!$ready -and (Get-Date) -lt $until)
+    if(!$ready){throw 'Join control did not validate the invitation and name'}
     ClickOwn 'Войти в группу' 'ControlType.Button';ClickOwn 'Night shift' 'ControlType.Button'
     PasteOwn 'Написать сообщение' 'On my way.';KeysOwn '{ENTER}'
     $sent=$false;$until=(Get-Date).AddSeconds(12)

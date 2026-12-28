@@ -50,6 +50,7 @@ enum Intent {
     Room(i64),
     OpenDm(i64),
     NewAccount,
+    PasteInvite,
     Recover,
     Remember,
     Recall,
@@ -672,6 +673,25 @@ impl Shell {
             Intent::OpenDm(id) => {
                 self.session.start(Request::OpenDm(id));
                 self.switch(Pane::Conversation, w, cx);
+            }
+            Intent::PasteInvite => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                match text
+                    .as_deref()
+                    .and_then(|t| relayhush_desktop::invite_link::Invitation::parse(t).ok())
+                {
+                    Some(invite) => {
+                        let value = invite.to_link();
+                        self.origin
+                            .update(cx, |field, c| field.replace_all(&value, w, c));
+                        self.session.notice.clear();
+                        let name_handle = gpui::Focusable::focus_handle(self.name.read(cx), cx);
+                        w.focus(&name_handle, cx);
+                    }
+                    None => {
+                        self.session.notice = relayhush_desktop::invite_link::INVALID_LINK.into()
+                    }
+                }
             }
             Intent::NewAccount => {
                 self.session.endpoint_input = self.origin.read(cx).value().trim().into();

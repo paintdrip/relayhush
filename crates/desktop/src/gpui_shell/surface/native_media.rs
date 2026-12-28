@@ -1,4 +1,26 @@
 use super::*;
+fn stream_control(
+    status: crate::participant_mix_ui::StreamAudio,
+) -> Option<(&'static str, Option<bool>)> {
+    use crate::participant_mix_ui::StreamAudio;
+    Some(match status {
+        StreamAudio::Available => (tr("Listen to stream", "Слушать трансляцию"), Some(true)),
+        StreamAudio::Listening | StreamAudio::StopFailed => (
+            tr("Stop listening", "Остановить прослушивание"),
+            Some(false),
+        ),
+        StreamAudio::Starting => (
+            tr("Enabling stream sound…", "Включаем звук трансляции…"),
+            Some(false),
+        ),
+        StreamAudio::Stopping => (
+            tr("Stopping stream sound…", "Останавливаем звук трансляции…"),
+            None,
+        ),
+        _ => return None,
+    })
+}
+
 impl Shell {
     pub(super) fn audio_devices(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         use relayhush_desktop::device_choice::Direction;
@@ -325,10 +347,11 @@ impl Shell {
                 }
                 row = row.child(btn(
                     format!("lane-{}-{stream}", t.id),
-                    if muted {
-                        tr("Unmute", "Включить")
-                    } else {
-                        tr("Mute", "Выключить")
+                    match (stream, muted) {
+                        (false, false) => tr("Mute voice", "Выключить голос"),
+                        (false, true) => tr("Unmute voice", "Включить голос"),
+                        (true, false) => tr("Mute stream", "Приглушить трансляцию"),
+                        (true, true) => tr("Unmute stream", "Вернуть звук трансляции"),
                     },
                     None,
                     Intent::MixSet(t, stream, None),
@@ -337,6 +360,28 @@ impl Shell {
                     Look::Plain,
                 ));
                 panel = panel.child(row);
+            }
+            // Opt-in belongs to an exact published track and a live receiver epoch,
+            // never just to a display name or stored gain. A republish requires new consent.
+            if !t.peer && self.session.voice.shell_session() == Some(t.epoch) {
+                let (_, audio, _) = self.session.voice.shell_tracks();
+                for (i, (track, status)) in
+                    audio.into_iter().enumerate().filter(|(_, (track, _))| {
+                        crate::participant_mix_ui::remote_user(&track.participant) == Some(t.id)
+                    })
+                {
+                    if let Some((caption, Some(on))) = stream_control(status) {
+                        panel = panel.child(btn(
+                            format!("participant-track-{}-{i}", t.id),
+                            caption,
+                            Some("headphones"),
+                            Intent::Listen(track.track_sid, t.epoch, on),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                    }
+                }
             }
         }
         panel.into_any_element()
@@ -461,7 +506,6 @@ impl Shell {
         p: Colors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        use crate::participant_mix_ui::StreamAudio;
         let names = self.session.participant_names();
         let owner = |identity: &str| {
             crate::participant_mix_ui::remote_user(identity)
@@ -520,23 +564,8 @@ impl Shell {
             }
         }
         for (i, (track, status)) in audio.into_iter().enumerate() {
-            let (label, on) = match status {
-                StreamAudio::Available => {
-                    (tr("Listen to stream", "Слушать трансляцию"), Some(true))
-                }
-                StreamAudio::Listening | StreamAudio::StopFailed => (
-                    tr("Stop listening", "Остановить прослушивание"),
-                    Some(false),
-                ),
-                StreamAudio::Starting => (
-                    tr("Enabling stream sound…", "Включаем звук трансляции…"),
-                    Some(false),
-                ),
-                StreamAudio::Stopping => (
-                    tr("Stopping stream sound…", "Останавливаем звук трансляции…"),
-                    None,
-                ),
-                _ => continue,
+            let Some((label, on)) = stream_control(status) else {
+                continue;
             };
             let caption = format!("{label}: {}", owner(&track.participant));
             if let Some(on) = on {
