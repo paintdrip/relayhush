@@ -1,0 +1,126 @@
+#![cfg(all(feature = "sfu", target_os = "linux"))]
+//! Real peer Worker, authenticated application-server lease and relay-only TURN test.
+use relayhush_media::direct_worker::{Command, IceServer, State, Status, Worker};
+use std::{
+    path::Path,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+fn mark(dir: &Path, name: &str) {
+    std::fs::write(dir.join(name), b"ok").expect("dm marker");
+}
+fn wait(dir: &Path, name: &str) {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while !dir.join(name).is_file() {
+        assert!(Instant::now() < deadline, "dm phase deadline");
+        sleep(Duration::from_millis(50));
+    }
+}
+fn status(worker: &Worker, predicate: impl Fn(Status) -> bool, allow_terminal: bool) -> Status {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        assert!(Instant::now() < deadline, "DM_WORKER_STATUS_TIMEOUT");
+        if let Ok(s) = worker.statuses.recv_timeout(Duration::from_millis(300)) {
+            if predicate(s) {
+                return s;
+            }
+            assert!(
+                allow_terminal
+                    || !matches!(s.state, State::Failed | State::Stopped | State::SfuRequired),
+                "DM_WORKER_TERMINAL_EARLY"
+            );
+        }
+    }
+}
+#[test]
+#[ignore = "requires disposable isolated TURN and authenticated Relayhush server"]
+fn production_dm_worker() {
+    let role = std::env::var("RH_LAB_ROLE").expect("role");
+    assert!(matches!(role.as_str(), "a" | "b"));
+    let marker_dir = std::env::var("RH_LAB_MARKERS").expect("marker path");
+    let dir = Path::new(&marker_dir);
+    let origin = std::env::var("RH_LAB_URL").expect("local relayhush URL");
+    let token = std::env::var("RH_LAB_TOKEN").expect("own token");
+    let user = std::env::var("RH_LAB_USER")
+        .expect("own user")
+        .parse::<i64>()
+        .expect("user ID");
+    let peer = std::env::var("RH_LAB_OTHER")
+        .expect("peer")
+        .parse::<i64>()
+        .expect("peer ID");
+    let space = std::env::var("RH_LAB_SPACE")
+        .expect("private DM")
+        .parse::<i64>()
+        .expect("space ID");
+    let ice = IceServer {
+        urls: vec![std::env::var("RH_TURN_URL").expect("isolated TURN URL")],
+        username: std::env::var("RH_TURN_USER").expect("TURN user"),
+        password: std::env::var("RH_TURN_PASSWORD").expect("TURN password"),
+    };
+    let worker = Worker::spawn(&origin, token, user, space, vec![ice]).expect("DM_WORKER_SPAWN");
+    let current = status(&worker, |s| s.state == State::Connected, false);
+    assert!(!current.direct && current.muted && current.peer_id == Some(peer));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mic = loop {
+        assert!(Instant::now() < deadline, "DM_VIRTUAL_INPUT_UNAVAILABLE");
+        if let Ok(d) = worker
+            .recording_devices
+            .recv_timeout(Duration::from_millis(300))
+            && let Some(mic) = d.devices.into_iter().find(|dev| dev.name == "RH_LAB_MIC")
+        {
+            break mic;
+        }
+    };
+    worker
+        .control()
+        .select_recording_device(&mic.id)
+        .expect("DM_MIC_SELECT");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "DM_MIC_SELECT_NOT_CONFIRMED");
+        if let Ok(d) = worker
+            .recording_devices
+            .recv_timeout(Duration::from_millis(300))
+            && d.selected == Some(mic.id.clone())
+        {
+            break;
+        }
+    }
+    mark(dir, &format!("{role}-connected"));
+    wait(dir, "start-dm");
+    worker
+        .send(Command::Mute(false))
+        .expect("DM_UNMUTE_COMMAND");
+    let active = status(&worker, |s| s.state == State::Connected && !s.muted, false);
+    assert!(!active.direct && active.peer_id == Some(peer));
+    mark(dir, &format!("{role}-active"));
+    wait(dir, "dm-voice-verified");
+    if role == "a" {
+        worker.send(Command::Mute(true)).expect("DM_MUTE_COMMAND");
+        let muted = status(&worker, |s| s.state == State::Connected && s.muted, false);
+        assert!(!muted.direct);
+        mark(dir, "a-muted");
+    }
+    wait(dir, "dm-mute-verified");
+    if role == "a" {
+        worker
+            .send(Command::Mute(false))
+            .expect("DM_REACTIVATE_COMMAND");
+        let active = status(&worker, |s| s.state == State::Connected && !s.muted, false);
+        assert!(!active.direct);
+        mark(dir, "a-reactivated");
+    }
+    wait(dir, "dm-revoked");
+    let terminal = status(
+        &worker,
+        |s| matches!(s.state, State::Failed | State::Stopped),
+        true,
+    );
+    assert!(terminal.muted && terminal.peer_id.is_none() && !terminal.direct);
+    mark(dir, &format!("{role}-revoked"));
+    // The test process remains alive while the harness samples the real output silence;
+    // the Worker must have dropped its media session, not merely the test process exited.
+    wait(dir, "dm-silence-verified");
+}
