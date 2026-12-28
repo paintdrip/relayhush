@@ -155,7 +155,6 @@ def render_wix(payload, names, version, mode):
     add(prod, 'MajorUpgrade', Schedule='afterInstallInitialize', DowngradeErrorMessage='A newer version is installed. Remove it only if you really need to downgrade.')
     add(prod, 'Condition', 'Installed OR (VersionNT64 AND NOT ALLUSERS)',
         Message='This Relayhush installer requires 64-bit Windows and must be run for the current user only.')
-    add(prod, 'Property', Id='ARPNOMODIFY', Value='1')
     # No public INSTALLDIR property: ordinary users always get a current-user directory.
     target = add(prod, 'Directory', Id='TARGETDIR', Name='SourceDir')
     local = add(target, 'Directory', Id='LocalAppDataFolder')

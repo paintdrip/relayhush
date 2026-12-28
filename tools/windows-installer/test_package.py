@@ -49,6 +49,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(shortcut.attrib['Target'], '[#clientexe]')
         self.assertEqual(prod.find('w:CustomAction', NS).attrib['FileKey'], 'clientexe')
         self.assertFalse(prod.findall('.//w:ServiceInstall', NS))
+        self.assertNotIn('ARPNOMODIFY', [p.attrib['Id'] for p in prod.findall('w:Property', NS)]) # supplied by pinned WixUI_Minimal
         self.assertFalse(prod.findall('.//w:RemoveFile', NS))
         self.assertEqual(prod.find('w:MajorUpgrade', NS).attrib['Schedule'], 'afterInstallInitialize')
 
