@@ -109,6 +109,16 @@ class EvidenceTests(unittest.TestCase):
                 with self.assertRaises(ReviewError):check_map(bad,reviewed=proof,bundle_alias=alias,local_reviewed=True)
             with self.assertRaises(ReviewError):check_map(good_map,reviewed=proof,bundle_alias=alias,local_reviewed=False)
             with self.assertRaises(ReviewError):check_map(good_map,reviewed=proof,bundle_alias=alias+'wrong',local_reviewed=True)
+    def test_exact_staged_webrtc_package_id_requires_actual_metadata_manifest_source(self):
+        import json,tempfile
+        with tempfile.TemporaryDirectory() as name:
+            project=Path(name).resolve();manifest=project/'patched-upstream/webrtc-sys-0.4.2/Cargo.toml';manifest.parent.mkdir(parents=True);manifest.write_text('[package]\nname="webrtc-sys"\nversion="0.4.2"')
+            package={'name':'webrtc-sys','version':'0.4.2','source':None,'manifest_path':str(manifest),'id':'path+'+manifest.parent.as_uri()+'#webrtc-sys@0.4.2'}
+            data={'packages':[package]}
+            self.assertEqual(staged_webrtc_package_id(json.dumps(data),project),package['id'])
+            for change in ({'source':'registry+https://github.com/rust-lang/crates.io-index'},{'manifest_path':str(project/'wrong/Cargo.toml')},{'id':'path+'+project.as_uri()+'#webrtc-sys@0.4.2'},{'version':'0.4.3'}):
+                with self.assertRaises(ReviewError):staged_webrtc_package_id(json.dumps({'packages':[dict(package,**change)]}),project)
+            with self.assertRaises(ReviewError):staged_webrtc_package_id(json.dumps({'packages':[package,package]}),project)
     def test_codec_list_provenance_refuses_unreviewed_source_file(self):
         import tempfile
         with tempfile.TemporaryDirectory() as name:

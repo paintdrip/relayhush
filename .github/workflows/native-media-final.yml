@@ -1,0 +1,75 @@
+name: Private exact native media final candidate
+on:
+  push:
+    branches: [media-native-final-20261228]
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+concurrency:
+  group: bounded-exact-final-native-media
+  cancel-in-progress: false
+jobs:
+  exact-final-private:
+    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+      EXPECTED_PROJECT_SHA: ${{ github.event.after }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate source and exact private build contract
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_*noffmpeg*.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_prepare_checkout.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_native_candidate.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
+      - name: Build exact frozen native application and private independent diagnostic
+        id: build
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate the single factual metadata file before export
+        if: steps.build.outputs.public_evidence_ready == 'true'
+        shell: pwsh
+        run: |
+          $reviewPath = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID/public-review/review-evidence.json"
+          python -B scripts/final_native_review_rendezvous.py validate-public --path "$reviewPath"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Export only one immutable short-retention public factual JSON
+        if: steps.build.outputs.public_evidence_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-final-review-evidence-json
+          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/public-review/review-evidence.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Bounded keyless source-only review rendezvous
+        if: steps.build.outputs.public_evidence_ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --await-review
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # This job only builds and verifies the exact authorized candidate on its
+      # ephemeral hosted runner. No SDK, DLL, EXE, installer, ZIP, caches,
+      # screenshot, private proof or native archive is uploaded or published.
+      # The single typed factual JSON is the only pre-approval export.
+      # Missing independent rights/runtime evidence must remain blocked.
