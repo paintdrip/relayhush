@@ -592,29 +592,42 @@ class Gui:
             time.sleep(.15)
         raise LabError('FAIL_GUI_'+self.role.upper()+'_NAMED_MIC_CAPTURE_POSTCONDITION')
 
-    def confirm_changed_button(self, label, old):
-        width,height=self.dimensions()
-        x=max(0,old[0]-75);y=max(0,old[1]-22)
-        box=(x,y,min(160,width-x),min(44,height-y))
-        for mode,psm in ((True,11),(False,6),(True,7),(False,11)):
-            points=self.crop_read(box,label,mode,psm)
-            if len(points)==1: return
-        self.locate(label,'DOCK_CONTROL_NOT_CONFIRMED_'+norm(label).upper(),min_y=self.bottom())
-
+    def mic_face(self, known):
+        # Pixel signature of only the already identified button face, pointed
+        # outside the button so hover cannot be the changed-state signal.
+        self.command('xdotool','mousemove','--window',self.window,'12','12')
+        time.sleep(.25)
+        x,y=known
+        shot=self.root/'private-mic-face.png'
+        try:
+            self.command('import','-window',self.window,'-crop',f'64x24+{max(0,x-43)}+{max(0,y-12)}',str(shot))
+            value=self.command('identify','-format','%#',str(shot)).strip()
+            if not re.fullmatch('[a-fA-F0-9]{64}',value): raise LabError('FAIL_GUI_MIC_FACE_DIGEST')
+            return value
+        finally: shot.unlink(missing_ok=True)
 
     def unmute(self):
         old=self.locate('Unmute','UNMUTE_CONTROL_NOT_VISIBLE',min_y=self.bottom())
+        self.mic_control_point=old; self.mic_control_geometry=self.dimensions()
+        self.muted_face=self.mic_face(old)
         self.click_xy(*old)
         self.verify_named_capture(True)
-        self.confirm_changed_button('Mute',old)
-        print('GUI_' + self.role.upper() + '_EXPLICIT_UNMUTE_VISIBLE',flush=True)
+        self.open_face=self.mic_face(old)
+        if self.open_face==self.muted_face: raise LabError('FAIL_GUI_MIC_UNMUTE_FACE_UNCHANGED')
+        print('GUI_'+self.role.upper()+'_EXPLICIT_UNMUTE_CHANGED_CONTROL_AND_OPENED_SELECTED_MIC',flush=True)
 
     def mute(self):
-        old=self.locate('Mute','MUTE_CONTROL_NOT_VISIBLE',min_y=self.bottom())
-        self.click_xy(*old)
+        # Same actual toggle previously found by its exact label, inside the
+        # unchanged owned window, same measured face, with active capture.
+        # A rename/relayout/other button cannot silently pass: require its
+        # source to close and this peer's remote tone to stop independently.
+        if self.dimensions()!=self.mic_control_geometry or self.mic_face(self.mic_control_point)!=self.open_face:
+            raise LabError('FAIL_GUI_KNOWN_MIC_TOGGLE_MOVED_OR_CHANGED')
+        self.verify_named_capture(True)
+        self.click_xy(*self.mic_control_point)
         self.verify_named_capture(False)
-        self.confirm_changed_button('Unmute',old)
-        print('GUI_' + self.role.upper() + '_MUTE_VISIBLE',flush=True)
+        if self.mic_face(self.mic_control_point)==self.open_face: raise LabError('FAIL_GUI_MIC_MUTE_FACE_UNCHANGED')
+        print('GUI_'+self.role.upper()+'_EXPLICIT_MUTE_CHANGED_CONTROL_AND_CLOSED_SELECTED_MIC',flush=True)
 
     def leave(self):
         self.click_label('Leave call','LEAVE_CALL_CONTROL_NOT_VISIBLE',min_y=self.bottom())
