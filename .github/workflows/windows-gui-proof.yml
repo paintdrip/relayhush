@@ -1,0 +1,58 @@
+name: Windows Mesa GUI proof (isolated)
+on:
+  push:
+    branches: [media-windows-gui-proof-20261228]
+permissions:
+  contents: read
+jobs:
+  real-native-signin:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      RELAYHUSH_GUI_LAB: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm exact UX source and create disposable lab directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git diff --exit-code 0a294e39d90c126abc4727a7e376f7d80bcdc9e9 HEAD -- crates Cargo.toml Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'production source or lockfile changed' }
+          $lab = Join-Path $env:RUNNER_TEMP ('relayhush-gui-proof-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $lab | Out-Null
+          "RELAYHUSH_GUI_LAB_ROOT=$lab" | Add-Content $env:GITHUB_ENV
+      - name: Verify pinned MSYS2 packages and official signatures (download only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bash = 'C:\msys64\usr\bin\bash.exe'
+          if (!(Test-Path -LiteralPath $bash)) { throw 'official runner MSYS2 missing' }
+          & $bash --noprofile --norc -c 'exec /usr/bin/bash "$(/usr/bin/cygpath -u "$GITHUB_WORKSPACE")/tools/windows-gui-proof/verify_mesa.sh"'
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa package/provenance validation failed; do not execute' }
+      - name: Build exact locked text-only desktop with official Rust
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' }
+          cargo +1.101.0 build -p relayhush-desktop --locked
+          if ($LASTEXITCODE -ne 0) { throw 'desktop build failed' }
+          Copy-Item -LiteralPath target/debug/relayhush-desktop.exe -Destination (Join-Path $env:RELAYHUSH_GUI_LAB_ROOT 'app/relayhush-desktop.exe')
+      - name: Actual owned-window smoke, no desktop/screen capture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/windows-gui-proof/smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'owned-window proof not established' }
+      - name: Upload optional verified own window PNG only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-actual-owned-signin
+          path: ${{ env.RELAYHUSH_GUI_LAB_ROOT }}/capture/windows-signin.png
+          if-no-files-found: warn
+          retention-days: 7
