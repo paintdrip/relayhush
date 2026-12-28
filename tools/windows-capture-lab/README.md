@@ -75,3 +75,7 @@ or physical user devices. Normal unit tests cannot satisfy these gates.
 - [Win32 geometry](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowrect).
 - [Pinned windows-capture 2.0.1](https://docs.rs/windows-capture/2.0.1/windows_capture/).
 - [Production platform adapter](../../crates/platform/README.md).
+
+## Candidate production fix: retain the newest change
+
+The producer no longer drops the last WGC event merely because it arrived within the requested frame interval. It replaces the sole bounded frame slot; a consumer that polls early does not consume that slot. Stop/closure still atomically clears it. Where available, [Windows Graphics Capture MinUpdateInterval](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.minupdateinterval) is requested **before texture readback**; it is [an acquisition throttle, not a periodic-image guarantee](https://docs.rs/windows-capture/2.0.1/windows_capture/settings/enum.MinimumUpdateIntervalSettings.html). On older hosts the compositor may drive readbacks faster than delivery; no old-hardware performance claim. No automatic source selection, capture permission changes or display widening. Run the existing independent fast/slow fixture on the new revision.

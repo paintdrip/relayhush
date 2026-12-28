@@ -1,16 +1,18 @@
 name: Windows own-window WGC acceptance
 on:
   push:
-    branches: [windows-window-capture-20261228]
+    branches: [windows-window-capture-20261228, media-fix-selected-window-20261228, media-release-integration-20261228]
     paths:
       - 'crates/platform/tests/own_window_wgc.rs'
+      - 'crates/platform/src/lib.rs'
+      - 'crates/platform/src/native.rs'
       - '.github/workflows/windows-own-window-wgc.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   own-window-wgc:
-    if: github.ref == 'refs/heads/windows-window-capture-20261228'
+    if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/windows-window-capture-20261228' || github.ref == 'refs/heads/media-fix-selected-window-20261228' || github.ref == 'refs/heads/media-release-integration-20261228')
     runs-on: windows-2025
     timeout-minutes: 18
     env:

@@ -70,7 +70,7 @@ fn pixel_oracle_rejects_stale_blank_swapped_and_wrong_geometry() {
     assert!(!matches_pattern(&frame, (WIDTH, HEIGHT), PHASE_B));
     assert!(!matches_pattern(&frame, (WIDTH + 16, HEIGHT), PHASE_A));
     let mut swapped = frame;
-    for pixel in swapped.bgra.chunks_exact_mut(4) {
+    for pixel in swapped.bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     assert!(!matches_pattern(&swapped, (WIDTH, HEIGHT), PHASE_A));
