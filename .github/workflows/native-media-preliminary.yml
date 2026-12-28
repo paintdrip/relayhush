@@ -1,29 +1,29 @@
 name: Preliminary Windows no-G.722 SDK source evidence only
 on:
   push:
-    branches: [media-native-preliminary-20261228]
+    branches: [media-native-preliminary-20261228-r2]
 permissions:
   contents: read
 concurrency:
   group: bounded-preliminary-native-sdk
   cancel-in-progress: false
+env:
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.longpaths
+  GIT_CONFIG_VALUE_1: 'true'
+  EXPECTED_PROJECT_SHA: ${{ github.event.after }}
 jobs:
-  preliminary-sdk:
+  source-windows-guards:
     if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.created == true && github.run_attempt == 1
     runs-on: windows-2022
-    timeout-minutes: 130
-    env:
-      GIT_CONFIG_COUNT: '2'
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: 'false'
-      GIT_CONFIG_KEY_1: core.longpaths
-      GIT_CONFIG_VALUE_1: 'true'
-      EXPECTED_PROJECT_SHA: ${{ github.event.after }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Validate source and preliminary scope guards
+      - name: Validate exact Windows source and negative guard fixtures without compiling native SDK
         shell: pwsh
         run: |
           python -B -m unittest discover -s scripts -p 'test_*noffmpeg*.py'
@@ -32,7 +32,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_preliminary_native_sdk.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
+          python -B -m unittest discover -s scripts -p 'test_final_native_candidate.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+  preliminary-sdk:
+    needs: source-windows-guards
+    if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.created == true && github.run_attempt == 1 && needs.source-windows-guards.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Check fresh hosted build capacity read-only
+        shell: pwsh
+        run: ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
       - name: Compile exact private no-G.722 SDK archive and collect factual source inventory only
         id: sdk
         shell: pwsh

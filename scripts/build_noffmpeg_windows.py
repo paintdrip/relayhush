@@ -20,7 +20,7 @@ AUDIT_SHA='3446e4fe0f0c2202c38475dd146b11f84e83769b'
 SDK_URL='https://github.com/livekit/rust-sdks.git'
 DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
 FINAL_REF='refs/heads/media-native-final-20261228'
-PRELIMINARY_REF='refs/heads/media-native-preliminary-20261228'
+PRELIMINARY_REF='refs/heads/media-native-preliminary-20261228-r2'
 FINAL_FEATURE_ARGS='stable-client,voice-vp8-only'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
 PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
