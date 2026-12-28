@@ -22,6 +22,13 @@ jobs:
       - name: Build private voice EXE through the exact user source helper
         shell: pwsh
         run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork -WindowsNativeRenderer
+      - name: Build exact HWND WGC witness (no native SDK linked into witness)
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted'
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo build --locked --target x86_64-pc-windows-msvc --release -p relayhush-platform --example owned_gui_wgc
+          if ($LASTEXITCODE -ne 0) { throw 'WGC witness build failed' }
       - name: Stage and hash exact private voice EXE, ordinary native GUI acceptance
         shell: pwsh
         run: |
@@ -31,7 +38,8 @@ jobs:
           Copy-Item -LiteralPath (Join-Path $build 'relayhush-desktop.exe'),(Join-Path $build 'relayhush-server.exe') -Destination $stage
           $desktop = Join-Path $stage 'relayhush-desktop.exe'; $server = Join-Path $stage 'relayhush-server.exe'
           $sha=(Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash
-          ./scripts/smoke_windows_voice_entry.ps1 -DesktopExe $desktop -ServerExe $server -ExpectedDesktopSha256 $sha
+          $wgc = Join-Path $build 'examples/owned_gui_wgc.exe'
+          ./scripts/smoke_windows_voice_entry.ps1 -DesktopExe $desktop -ServerExe $server -ExpectedDesktopSha256 $sha -WgcExe $wgc
       - name: DX12 renderer policy unit test (after immutable voice acceptance)
         if: always()
         shell: pwsh

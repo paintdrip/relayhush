@@ -34,10 +34,10 @@ class FinalContractTests(unittest.TestCase):
         exact = 'EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS'
         close = 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
         def output(adapter,feature=exact,finish=close):
-            return '\r\n'.join([feature,'OWN_LANGUAGE_BODY_CHANGED pixels=360','OWN_SETTINGS_BODY_CHANGED pixels=1234',adapter,finish,''])
+            return '\r\n'.join([feature,*['OWN_WGC_GPU_BGRA_PASS dimensions=1002x705 colors=408']*4,'OWN_WGC_LANGUAGE_BODY_CHANGED pixels=360','OWN_WGC_SETTINGS_BODY_CHANGED pixels=1234','OWN_ENGLISH_PREFERENCE_AFTER_CLOSE_PASS','OWN_WGC_ENGLISH_RESTART_BODY_PASS diff_english=0 diff_russian=7111',adapter,finish,''])
         for name in ('Cpu','DiscreteGpu','IntegratedGpu','VirtualGpu','Other'):
             self.assertTrue(normal_gui_markers(output('RELAYHUSH_RENDERER_DX12 '+name)))
-        for text in [output(r'RELAYHUSH_RENDERER_DX12 Cpu\s'),output('RELAYHUSH_RENDERER_DX12 Unknown'),
+        for text in [output('RELAYHUSH_RENDERER_DX12 Cpu').replace('OWN_WGC_', 'OWN_GDI_'),output(r'RELAYHUSH_RENDERER_DX12 Cpu\s'),output('RELAYHUSH_RENDERER_DX12 Unknown'),
                      output('prefix RELAYHUSH_RENDERER_DX12 Cpu'),output('RELAYHUSH_RENDERER_DX12 Cpu and something'),
                      output('RELAYHUSH_RENDERER_DX12 Cpu',feature='expected '+exact),
                      output('RELAYHUSH_RENDERER_DX12 Cpu',finish='did not get '+close),

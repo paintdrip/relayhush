@@ -189,3 +189,22 @@ def run_exact_contained_media(project,root,desktop,server,pins,end):
         if created and private is not None and private.is_dir():
             try:cleanup_owned_container(env)
             finally:shutil.rmtree(private)
+
+def validate_owned_lab_file(root, evidence, desktop, server, sfu):
+    """Read only the four explicit fixture files within the disposable runner."""
+    root=Path(root).resolve()
+    files=[regular(Path(p).resolve()) for p in (evidence,desktop,server,sfu)]
+    require(root.is_dir() and all(p.is_relative_to(root) for p in files),'EXACT_MEDIA_LAB_PATH_SCOPE')
+    require(files[0].name=='rh-actual-held-pe-role-evidence.json' and
+            files[1].name=='relayhush-desktop.exe' and files[2].name=='relayhush-server.exe' and
+            files[3].suffix.lower()=='.exe' and len(set(files))==4,'EXACT_MEDIA_LAB_INPUT_ROLES')
+    require(files[0].stat().st_size<=16384,'EXACT_MEDIA_EVIDENCE_SIZE')
+    return validate_evidence(json.loads(files[0].read_text(encoding='utf-8-sig')),*(sha(p) for p in files[1:]))
+
+if __name__=='__main__':
+    if len(sys.argv)!=6 or sys.argv[1]!='--verify-private-proof' or not (
+            os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_OS')=='Windows'
+            and os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'):
+        raise SystemExit('EXACT_MEDIA_LAB_CLI_SCOPE_REFUSED')
+    validate_owned_lab_file(os.environ['RUNNER_TEMP'],*sys.argv[2:])
+    print('HELD_WINDOWS_STABLE_FEATURES_OPUS_VP8_SCHEMA_REVALIDATED')

@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 # Actual Rust voice desktop; hosted Windows only. All HWND/GDI access is to our own child or probe.
-param([switch]$ProbeOnly,[string]$DesktopExe,[string]$ServerExe,[string]$ExpectedDesktopSha256,[string]$CaptureDir)
+param([switch]$ProbeOnly,[string]$DesktopExe,[string]$ServerExe,[string]$ExpectedDesktopSha256,[string]$CaptureDir,[string]$WgcExe)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted isolated Windows fixture only' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -91,6 +91,20 @@ public static class OwnWindow {
     System.Threading.Thread.Sleep(120);
     if(!PostMessage(h,0x0202,IntPtr.Zero,lp))throw new Exception("own mouse up failed");
   }
+
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code,uint type);
+  public static void Key(IntPtr h,int pid,uint vk) {
+    if(!Owned(h,pid)||GetForegroundWindow()!=h)throw new Exception("own keyboard foreground unavailable");
+    var scan=MapVirtualKeyW(vk,0);
+    if(scan==0)throw new Exception("key scancode unavailable");
+    var down=new IntPtr((int)(1|(scan<<16)));
+    var up=new IntPtr(unchecked((int)(0xC0000001|(scan<<16))));
+    if(!PostMessage(h,0x0100,new IntPtr(vk),down))throw new Exception("own key down failed");
+    System.Threading.Thread.Sleep(120);
+    if(!Owned(h,pid)||GetForegroundWindow()!=h)throw new Exception("own keyboard foreground changed");
+    if(!PostMessage(h,0x0101,new IntPtr(vk),up))throw new Exception("own key up failed");
+    System.Threading.Thread.Sleep(300);
+  }
   public static int Capture(IntPtr h,int pid,string path) {
     if(!Owned(h,pid)||!IsWindowVisible(h))throw new Exception("refused non-owned capture"); RECT r; if(!GetClientRect(h,out r)||r.R<500||r.B<300)throw new Exception("client dimensions too small");
     if(GetForegroundWindow()!=h)throw new Exception("refused occluded/nonforeground capture");
@@ -140,9 +154,33 @@ function Changed-ClientBody([string]$before,[string]$after){
     }finally{$a.Dispose();$b.Dispose()}
 }
 function Capture-Png([IntPtr]$h,[int]$ownerPid,[string]$path){
-    $bmp=$path+'.bmp';$colors=[OwnWindow]::Capture($h,$ownerPid,$bmp)
-    if($colors -ge 24){try{$img=[System.Drawing.Bitmap]::new($bmp);try{$img.Save($path,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$img.Dispose()}}finally{Remove-Item -LiteralPath $bmp -Force}}
-    return $colors
+    if(![OwnWindow]::Owned($h,$ownerPid)){throw 'Refused foreign WGC capture'}
+    if(!$WgcExe -or !(Test-Path -LiteralPath $WgcExe -PathType Leaf)){throw 'Exact WGC witness missing'}
+    $bmp=Join-Path $env:RUNNER_TEMP ('rh-owned-wgc-'+[Guid]::NewGuid().ToString()+'.bmp')
+    $p=[Diagnostics.ProcessStartInfo]::new($WgcExe)
+    $p.UseShellExecute=$false;$p.RedirectStandardOutput=$true;$p.RedirectStandardError=$true
+    $p.Environment['RELAYHUSH_WGC_OWN_WINDOW']='1'
+    $p.ArgumentList.Add($h.ToInt64().ToString());$p.ArgumentList.Add($ownerPid.ToString());$p.ArgumentList.Add($bmp)
+    $w=[Diagnostics.Process]::Start($p);$wo=$w.StandardOutput.ReadToEndAsync();$we=$w.StandardError.ReadToEndAsync()
+    try {
+        if(!$w.WaitForExit(20000)){throw 'Exact WGC witness timed out'}
+        if($w.ExitCode -ne 0){
+            Write-Host ('OWN_WGC_FAILED exit='+$w.ExitCode)
+            # Fixed diagnostics only, no screenshot content or external data.
+            Write-Host ($we.GetAwaiter().GetResult() -replace '[\r\n]+',' ')
+            throw 'Exact WGC witness failed'
+        }
+        $log=$wo.GetAwaiter().GetResult().Trim()
+        if($log -notmatch '^OWN_WGC_GPU_BGRA_PASS dimensions=\d+x\d+ colors=(\d+)$'){throw 'Expected actual WGC GPU readback marker'}
+        $colors=[int]$Matches[1];Write-Host $log
+        $img=[System.Drawing.Bitmap]::new($bmp)
+        try{$img.Save($path,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$img.Dispose()}
+        return $colors
+    }finally{
+        if(!$w.HasExited){$w.Kill();$w.WaitForExit(5000)|Out-Null}
+        $w.Dispose()
+        if(Test-Path -LiteralPath $bmp){Remove-Item -LiteralPath $bmp -Force}
+    }
 }
 
 $dir = Join-Path $env:RUNNER_TEMP ('rh-native-entry-' + [Guid]::NewGuid().ToString())
@@ -157,6 +195,13 @@ $ancestor=Split-Path -Parent $out
 while(!(Test-Path -LiteralPath $ancestor)){$ancestor=Split-Path -Parent $ancestor}
 if((Get-Item -LiteralPath $ancestor).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Capture ancestor is a reparse point'}
 New-Item -ItemType Directory -Path $out | Out-Null
+# eframe 0.31.1 resolves FOLDERID_RoamingAppData via SHGetKnownFolderPath, not APPDATA env.
+# The standard hosted runner is disposable. Refuse any pre-existing app state;
+# inspect only the exact file newly produced by our signed-out child.
+$knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+$fixtureStorage=Join-Path $knownRoaming 'Relayhush'
+$fixturePreferences=Join-Path $fixtureStorage 'data/app.ron'
+if(Test-Path -LiteralPath $fixtureStorage){throw 'Refusing pre-existing native app preferences on hosted runner'}
 $proc = $null
 try {
     $psi = [Diagnostics.ProcessStartInfo]::new($exe); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; $psi.RedirectStandardError=$true; $psi.RedirectStandardOutput=$true
@@ -191,23 +236,46 @@ try {
     if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
     $changed=Changed-ClientBody $first $second
     if($changed -lt 20){
-        [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-68),27); Start-Sleep -Milliseconds 1000
-        if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Alternate language interaction did not paint'}
-        $changed=Changed-ClientBody $first $second
+        $prefsFile=@(Get-Item -LiteralPath $fixturePreferences -ErrorAction SilentlyContinue)
+        if($prefsFile.Count -eq 1){
+            $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
+            if($prefText -match 'relayhush-preferences-v1' -and $prefText -match 'language\s*:\s*English'){
+                Write-Output 'OWN_ENGLISH_PERSISTED_BUT_WGC_BODY_UNCHANGED'
+            }
+        }
+        throw 'No genuine WGC central visual language transition'
     }
     if($changed -lt 20){throw 'No visible central UI language change from owned native interaction'}
-    Write-Output "OWN_LANGUAGE_BODY_CHANGED pixels=$changed"
+    Write-Output "OWN_WGC_LANGUAGE_BODY_CHANGED pixels=$changed"
     $settings=Join-Path $out 'windows-voice-update-settings.png'
     [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-130),27); Start-Sleep -Milliseconds 1200
     if((Capture-Png $hwnd $proc.Id $settings) -lt 24){throw 'Settings interaction did not paint'}
     $changed=Changed-ClientBody $second $settings
     if($changed -lt 100){throw 'No visible central settings modal change from owned native interaction'}
-    Write-Output "OWN_SETTINGS_BODY_CHANGED pixels=$changed"
+    Write-Output "OWN_WGC_SETTINGS_BODY_CHANGED pixels=$changed"
     if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign close'}; [void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Native app failed ordinary close'}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256){throw 'Native executable changed during test'}
     $renderer = $stderr.GetAwaiter().GetResult() -split "`n" | Where-Object {$_ -match '^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\s*$'} | Select-Object -First 1
     if(!$renderer){throw 'DX12 backend and real adapter type not proven by ordinary Main'}
     Write-Output $renderer.Trim()
+    $prefsFile=@(Get-Item -LiteralPath $fixturePreferences -ErrorAction SilentlyContinue)
+    if($prefsFile.Count -ne 1){throw 'Expected one fresh fixture preference file after ordinary close'}
+    $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
+    if($prefText -notmatch 'relayhush-preferences-v1' -or $prefText -notmatch 'language\s*:\s*English'){throw 'Ordinary close did not persist actual English preference'}
+    Write-Output 'OWN_ENGLISH_PREFERENCE_AFTER_CLOSE_PASS'
+    $proc=[Diagnostics.Process]::Start($psi);$stderr2=$proc.StandardError.ReadToEndAsync();$stdout2=$proc.StandardOutput.ReadToEndAsync()
+    $deadline=[DateTime]::UtcNow.AddSeconds(35);$hwnd=[IntPtr]::Zero
+    do {$proc.Refresh();if($proc.HasExited){break};if([OwnWindow]::Owned($proc.MainWindowHandle,$proc.Id) -and $proc.MainWindowTitle -eq 'Relayhush' -and [OwnWindow]::IsWindowVisible($proc.MainWindowHandle)){$hwnd=$proc.MainWindowHandle;break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)
+    if($hwnd -eq [IntPtr]::Zero){throw 'Normal restart did not reach owned GUI'}
+    [OwnWindow]::Fit($hwnd,$proc.Id);Start-Sleep -Seconds 2
+    $restart=Join-Path $out 'windows-voice-restart.png'
+    if((Capture-Png $hwnd $proc.Id $restart) -lt 24){throw 'Restart GUI paint missing'}
+    $againstEnglish=Changed-ClientBody $second $restart
+    $againstRussian=Changed-ClientBody $first $restart
+    if($againstRussian -lt 20 -or $againstEnglish -ge $againstRussian){throw 'Restart central UI did not retain English compared to original Russian'}
+    if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign restart close'};[void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+    if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Restart failed ordinary close'}
+    Write-Output "OWN_WGC_ENGLISH_RESTART_BODY_PASS diff_english=$againstEnglish diff_russian=$againstRussian"
     Write-Output 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
 } finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force }

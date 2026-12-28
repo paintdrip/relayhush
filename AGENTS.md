@@ -146,3 +146,5 @@ Installer: the first-party Windows Installer text dialogs use only the OS contro
 Participant volume: retain the visible keyboard-editable bounded numeric field alongside the slider, with distinct voice and stream labels; do not confuse input editing with a native mixer acknowledgement. See [runtime verification](docs/RECEIVER-STREAM-STOP.md).
 
 Treat global SFU deafen separately from selected-track cancellation: suppress all of this session’s audio (and only its microphone) from a priority lane before network acknowledgements. A stale queued resume must not clear a newer stop or reopen the microphone. Reference [receiver control invariants](docs/RECEIVER-STREAM-STOP.md).
+
+- Device selection in a voice room: per-call UI acknowledgement lives in `crates/desktop/src/device_choice.rs`. Stale commands cannot change a different session. No device ID is transmitted, saved to the server or used to reopen a microphone. See [pinned LiveKit platform audio](https://docs.rs/livekit/0.15.0/livekit/platform_audio/struct.PlatformAudio.html).

@@ -3,6 +3,14 @@ from pathlib import Path
 import staged_bridge as bridge
 
 class StageProofTests(unittest.TestCase):
+    def test_diagnostic_manifest_pin_exact_expansion(self):
+        gain=bridge.patch_files(bridge.REVIEWED_PATCH_SHA)
+        diagnostic=bridge.patch_files(bridge.DIAGNOSTIC_PATCH_SHA)
+        self.assertEqual(len(gain['webrtc-sys']),3)
+        self.assertEqual(len(gain['libwebrtc']),2)
+        self.assertEqual(diagnostic['webrtc-sys']-gain['webrtc-sys'],{'include/livekit/peer_connection_factory.h','src/peer_connection_factory.cpp','src/peer_connection_factory.rs'})
+        self.assertEqual(diagnostic['libwebrtc']-gain['libwebrtc'],{'src/peer_connection_factory.rs'})
+        with self.assertRaises(ValueError):bridge.patch_files('0'*64)
     def test_internal_stage_path_rules(self):
         for name in ('../outside','a\\b','a//b','C:/x','a/CON.txt','a/x.','a/x ','a/..','/outside','a\x00b'):
             with self.subTest(name=name),self.assertRaises(ValueError):bridge.relative(name)

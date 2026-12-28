@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, ProxyHandler, Request
 
 import build_noffmpeg_windows as builder
+import final_windows_owned_gui as own_gui
 import final_native_review_rendezvous as rendezvous
 from final_windows_media_evidence import run_exact_contained_media
 
@@ -151,34 +152,31 @@ def remaining(end,seconds):
     return available
 
 def normal_gui_markers(text):
-    # The PowerShell helper emits three dedicated lines after its own actual
-    # input, renderer, clean close and unchanged executable hash assertions.
-    # Never accept a command echo, a partial marker, or ambiguous adapter.
-    lines=text.splitlines()
-    feature='EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS'
-    finish='NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
-    adapters=[line for line in lines if line.startswith('RELAYHUSH_RENDERER_DX12 ')]
-    return (lines.count(feature)==1 and lines.count(finish)==1 and len(adapters)==1
-            and re.fullmatch(r'RELAYHUSH_RENDERER_DX12 (?:DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)',adapters[0]) is not None)
+    # The old GDI-only markers are insufficient for a DX12-rendered client.
+    return own_gui.markers(text)
 
-def run_private_gui(project,root,desktop,server,pins,end):
+def run_private_gui(project,staged,root,desktop,server,pins,end):
     # Exact agent-owned entrypoint, no fallback to old target paths or a mock.
     script=project/'scripts/smoke_windows_voice_entry.ps1'
     if not script.is_file():return {'status':'blocked','evidence':'exact Windows normal-UI candidate runner not integrated'}
     source=script.read_text(encoding='utf-8-sig')
-    if not all(token in source for token in ('ExpectedDesktopSha256','DesktopExe','ServerExe','CaptureDir','EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS','NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS')):return {'status':'blocked','evidence':'exact Windows UI contract not integrated'}
+    if not all(token in source for token in ('ExpectedDesktopSha256','DesktopExe','ServerExe','CaptureDir','WgcExe','OWN_WGC_LANGUAGE_BODY_CHANGED','OWN_WGC_SETTINGS_BODY_CHANGED','OWN_WGC_ENGLISH_RESTART_BODY_PASS','EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS','NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS')):return {'status':'blocked','evidence':'exact Windows UI contract not integrated'}
     try:
         require_same_bytes(pins,desktop,server)
         r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
-        argv=['pwsh','-NoLogo','-NoProfile','-File',script,'-DesktopExe',desktop,'-ServerExe',server,'-ExpectedDesktopSha256',pins[desktop.name]['sha256']]
+        witness,held=own_gui.build_witness(r,staged,root,builder.RUST,builder.TARGET,seconds=remaining(end,8*60))
+        own_gui.validate_witness(witness,held)
+        require_same_bytes(pins,desktop,server)
+        argv=['pwsh','-NoLogo','-NoProfile','-File',script,'-DesktopExe',desktop,'-ServerExe',server,'-ExpectedDesktopSha256',pins[desktop.name]['sha256'],'-WgcExe',witness]
         capture=Path(os.environ['RUNNER_TEMP']).resolve()/('rh-final-'+os.environ['GITHUB_RUN_ID']+'-gui-captures')
         require(not capture.exists(),'FINAL_GUI_CAPTURE_PATH_EXISTED')
         argv+=['-CaptureDir',capture]
         log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,4*60))
         text=log.read_text(encoding='utf-8-sig')
         require(normal_gui_markers(text),'FINAL_NORMAL_GUI_SUCCESS_MARKERS_MISSING')
+        own_gui.validate_witness(witness,held)
         require_same_bytes(pins,desktop,server)
-        return {'status':'passed','evidence':'actual normal desktop Main, owned HWND/pixels, DX12 adapter, independent settings interaction/close and exact before/after hashes; log SHA-256 '+sha(log)}
+        return {'status':'passed','evidence':'actual normal desktop Main, owned HWND/pixels, DX12 adapter, WGC center pixels changed after language/settings clicks, English retained after full restart, exact before/after PE hashes; witness SHA-256 '+held+'; log SHA-256 '+sha(log)}
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
         return {'status':'failed','evidence':'same-byte normal Windows GUI runner failed; private log retained where available'}
 
@@ -371,7 +369,7 @@ def main():
         end=time.monotonic()+169*60
         # Reserve a bounded same-host acceptance/inventory and review window.
         staged,stage_provenance=stage_participant_source(project,root,source,end)
-        code=builder.main(final_mode=True,absolute_deadline=end-35*60,staged_project=staged)
+        code=builder.main(final_mode=True,absolute_deadline=end-50*60,staged_project=staged)
         verify_staged_source(project,stage_provenance.parent,source)
         evidence=root/'evidence'
         if evidence.is_dir():
@@ -398,7 +396,7 @@ def main():
             else:
                 for key in ('actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation'):
                     checks[key]={'status':'blocked','evidence':'native compiler/identity gate failed; did not run candidate executables'}
-            checks['windows-normal-gui-flow']=run_private_gui(project,root,desktop,server,pins,end) if code==0 and exact_features else {'status':'blocked','evidence':'native build/verification failed'}
+            checks['windows-normal-gui-flow']=run_private_gui(project,staged,root,desktop,server,pins,end) if code==0 and exact_features else {'status':'blocked','evidence':'native build/verification failed'}
             require_same_bytes(pins,desktop,server)
             write_json(evidence/'package_runtime_acceptance.json',runtime_acceptance(pins,checks))
             print('FINAL_PRIVATE_RUNTIME_STATUS '+json.dumps({key:value['status'] for key,value in checks.items()},sort_keys=True),flush=True)

@@ -1,3 +1,4 @@
+import json
 import copy
 import hashlib
 from pathlib import Path
@@ -20,6 +21,25 @@ def specimen():
 class EvidenceTests(unittest.TestCase):
     def checked(self,row):
         return m.validate_evidence(row,'a'*64,'b'*64,'c'*64)
+    def test_windows_serializer_uses_actual_boolean_literals_not_bare_words(self):
+        script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text()
+        row=next(l for l in script.splitlines() if '$summary=[ordered]@{' in l)
+        for key in ('no_uplink','unprivileged','exact_loader_pass'):
+            self.assertIn(key+'=$true;',row)
+
+    def test_private_export_revalidates_held_three_file_hashes_and_rejects_stale_results(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            pe=[root/n for n in ('relayhush-desktop.exe','relayhush-server.exe','livekit-server.exe')]
+            row=specimen()
+            for file,key in zip(pe,('desktop_sha256','server_sha256','livekit_sha256')):
+                file.write_bytes(file.name.encode());row[key]=m.sha(file)
+            out=root/'rh-actual-held-pe-role-evidence.json'
+            out.write_text(json.dumps(row))
+            self.assertEqual(len(m.validate_owned_lab_file(root,out,*pe)),2)
+            pe[0].write_bytes(b'changed')
+            with self.assertRaises(m.MediaEvidenceError):m.validate_owned_lab_file(root,out,*pe)
+
     def test_strict_schema_accepts_expected_shape(self):
         self.assertEqual(len(self.checked(specimen())),2)
     def test_missing_false_or_unexpected_results_are_rejected(self):

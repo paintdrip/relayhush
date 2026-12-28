@@ -1,14 +1,15 @@
 name: Exact Windows contained device-free transport evidence
 on:
   push:
-    branches: [windows-contained-transport-20261228]
+    branches: [windows-contained-transport-20261228, media-release-integration-20261228]
+    paths: ['crates/desktop/Cargo.toml','crates/desktop/src/isolated_media_evidence.rs','crates/media/src/diagnostic*.rs','crates/media/src/sfu.rs','tools/participant-gain/patch-manifest.json','scripts/run_windows_contained_transport.ps1','scripts/final_windows_media_evidence.py','.github/workflows/windows-contained-transport-lab.yml']
 permissions:
   contents: read
 jobs:
   exact-windows-compartment:
     if: github.repository == 'paintdrip/relayhush'
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       RUSTFLAGS: '-C target-feature=+crt-static'
     steps:
@@ -50,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location "$env:RUNNER_TEMP/rh-stage/source"
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --features isolated-media-evidence -p relayhush-server
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --features stable-client -p relayhush-server
           if($LASTEXITCODE){throw 'Exact native consumer compile failed'}
       - name: PE import diagnosis and pinned full Windows contained transport
         timeout-minutes: 18
@@ -67,5 +68,9 @@ jobs:
             if($LASTEXITCODE){throw 'PE import inspection failed'}
             $imports | Where-Object {$_ -match '^\s*[A-Za-z0-9_.-]+\.dll\s*$'} | Sort-Object -Unique | ForEach-Object {Write-Output ("EXACT_DESKTOP_IMPORT $mode "+$_.Trim())}
           }
-          & scripts/run_windows_contained_transport.ps1 -DesktopExe $desktop -ServerExe $server -LiveKitExe "$env:RH_SFU_EXE" -ExpectedDesktopSha256 (Get-FileHash $desktop -Algorithm SHA256).Hash -ExpectedServerSha256 (Get-FileHash $server -Algorithm SHA256).Hash -ExpectedLiveKitSha256 "$env:RH_SFU_SHA" -ImageFamily server-full
+          $evidence=Join-Path $env:RUNNER_TEMP 'rh-actual-held-pe-role-evidence.json'
+          & scripts/run_windows_contained_transport.ps1 -DesktopExe $desktop -ServerExe $server -LiveKitExe "$env:RH_SFU_EXE" -ExpectedDesktopSha256 (Get-FileHash $desktop -Algorithm SHA256).Hash -ExpectedServerSha256 (Get-FileHash $server -Algorithm SHA256).Hash -ExpectedLiveKitSha256 "$env:RH_SFU_SHA" -ImageFamily server-full -EvidencePath $evidence
+          if(!(Test-Path -LiteralPath $evidence -PathType Leaf)){throw 'Exact role JSON not produced'}
+          python -B scripts/final_windows_media_evidence.py --verify-private-proof $evidence $desktop $server "$env:RH_SFU_EXE"
+          if($LASTEXITCODE){throw 'Independent role evidence validation failed'}
       # No binary, raw media, token, or evidence artifact upload.

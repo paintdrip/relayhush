@@ -545,7 +545,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
             require(file_record(regular(sdk,sdk_name))==file_record(regular(src,source_name)),'SDK copy differs from exact freshly built source output: '+sdk_name)
         gn_choices=['buildtools/win/gn/gn.exe','buildtools/win/gn.exe'];gn=next((regular(src,x) for x in gn_choices if (src/x).is_file()),None)
         require(gn is not None and sha_file(gn)=='154197d2da4217a7b1f607b5ec81981dc7e7a2b2257a7d6eba75fe1fb8075b07','unreviewed actual GN executable')
-        gn_actual=command_bytes([gn,'desc','--all','--format=json',src/'out-rh-nf','//:default'],cwd=src)
+        gn_actual=command_bytes([gn,'desc','--format=json',src/'out-rh-nf','*'],cwd=src)
         require(json.loads(gn_actual,object_pairs_hook=no_duplicates)==read_json(gn_json),'supplied GN JSON does not match independently repeated actual GN query')
         actual['actual_graphs']={}
         for name,expected in reference['observed_graphs'].items():

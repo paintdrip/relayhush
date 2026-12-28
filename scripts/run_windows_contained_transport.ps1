@@ -196,7 +196,7 @@ try {
     if($roles[0].role -cne 'a' -or $roles[1].role -cne 'b' -or $roles[0].vp8_sent_packets -le 0 -or $roles[1].vp8_received_packets -le 0 -or !$roles[1].decoded_changing_screen -or !$roles[1].remote_revoke_silent){throw 'Actual remote VP8/revoke evidence failed'}
     if((Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash -ine $ExpectedServerSha256 -or (Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash -ine $ExpectedLiveKitSha256){throw 'Held EXE modified before proof output'}
     if($EvidencePath){
-        $summary=[ordered]@{schema=1;desktop_sha256=$hashes.desktop.ToLowerInvariant();server_sha256=$hashes.server.ToLowerInvariant();livekit_sha256=$hashes.livekit.ToLowerInvariant();image_manifest_sha256=$digest;image_config_sha256=$image.Id;image_family=$ImageFamily;no_uplink=true;unprivileged=true;exact_loader_pass=true;roles=$roles}
+        $summary=[ordered]@{schema=1;desktop_sha256=$hashes.desktop.ToLowerInvariant();server_sha256=$hashes.server.ToLowerInvariant();livekit_sha256=$hashes.livekit.ToLowerInvariant();image_manifest_sha256=$digest;image_config_sha256=$image.Id;image_family=$ImageFamily;no_uplink=$true;unprivileged=$true;exact_loader_pass=$true;roles=$roles}
         $data=[Text.Encoding]::UTF8.GetBytes(($summary|ConvertTo-Json -Compress -Depth 4))
         $stream=[IO.File]::Open($EvidencePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try{$stream.Write($data,0,$data.Length)}finally{$stream.Dispose()}

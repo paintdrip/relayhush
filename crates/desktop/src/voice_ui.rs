@@ -10,6 +10,7 @@ use crate::safety_control::{
 use crate::theme::{self, Palette};
 use eframe::egui;
 use relayhush_appaudio::{AppAudioSession, AppAudioStatus};
+use relayhush_desktop::device_choice::{DeviceChoice, Direction};
 use relayhush_desktop::{
     CaptureEpoch, HotkeyPoller, localized_error, localized_notice, tr, tr_format,
 };
@@ -91,8 +92,7 @@ enum Command {
     UserMute(CallState, u64),
     UserUnmute(UnmutePermit, CallState, u64),
     UserDeafen(bool, CallState, u64, relayhush_media::OutputIntent),
-    Input(String),
-    Output(String),
+    Device(Direction, String, u64),
     Share(ScreenFeed, ScreenProfile, bool, ScreenPermit),
     AppAudio(AppAudioSession, AppAudioPermit),
     StopAppAudio,
@@ -113,6 +113,7 @@ struct State {
     error: Option<String>,
     inputs: Vec<AudioDevice>,
     outputs: Vec<AudioDevice>,
+    device_choice: DeviceChoice,
     guard: Option<MuteHandle>,
     session_epoch: Option<u64>,
     sharing: bool,
@@ -546,6 +547,7 @@ impl VoiceUi {
                                     let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
                                     q.guard = Some(s.mute_handle());
                                     q.session_epoch = Some(id);
+                                    q.device_choice.begin(id);
                                     q.inputs = s.recording_devices();
                                     q.outputs = s.playout_devices();q.hardware_video=s.hardware_video_available();q.processing=Some(s.audio_processing_capabilities());
                                     drop(q);
@@ -612,8 +614,22 @@ impl VoiceUi {
                                         }
                                         r
                                     },
-                                    Command::Input(id) => s.select_recording_device(&id).await,
-                                    Command::Output(id) => s.select_playout_device(&id),
+                                    Command::Device(direction, device_id, requested) => {
+                                        if requested != *id || !s.is_connected() {
+                                            Err(relayhush_media::MediaError::NotConnected)
+                                        } else {
+                                            let result = match direction {
+                                                Direction::Input => s.select_recording_device(&device_id).await,
+                                                Direction::Output => s.select_playout_device(&device_id),
+                                            };
+                                            if epochs.current(requested) && s.is_connected() {
+                                                shared.lock().unwrap_or_else(|e| e.into_inner()).device_choice.ack(
+                                                    requested, direction, &device_id, result.is_ok()
+                                                );
+                                            }
+                                            result
+                                        }
+                                    },
                                     Command::Share(feed,profile,require_hardware,permit)=>{if let Some(old)=share.take(){old.feed.stop();}let hw=s.hardware_video_available();if require_hardware{feed.stop();Err(relayhush_media::MediaError::ScreenUnavailable)}else{share=Some(ActiveShare{feed,permit,controller:ScreenQualityController::new(profile,hw),started:false,require_hardware,frames:LatestScreenFrame::default()});Ok(())}},
                                     Command::StopShare=>{if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.stop_app_audio().await;s.stop_screen_share().await},
                                     Command::AppAudio(process,permit)=>{if !share.as_ref().is_some_and(|a|a.started&&a.feed.active()){drop(process);Err(relayhush_media::MediaError::AppAudioUnavailable)}else{app_audio=Some((process,permit,false));Ok(())}},
@@ -683,6 +699,7 @@ impl VoiceUi {
                         q.deafened = false;
                         q.guard = None;
                         q.session_epoch = None;
+                        q.device_choice.clear();
                         q.inputs.clear();
                         q.outputs.clear();
                         q.screens.clear();
@@ -768,6 +785,7 @@ impl VoiceUi {
             s.muted = true;
             s.pending = false;
             s.deafened = false;
+            s.device_choice.clear();
             s.inputs.clear();
             s.outputs.clear();
             s.mix_acks.clear();
@@ -1504,98 +1522,147 @@ impl VoiceUi {
             self.remote_texture = None;
         }
     }
+    fn processing_settings(
+        &mut self,
+        ui: &mut egui::Ui,
+        processing: Option<AudioProcessingCapabilities>,
+        noise: &str,
+    ) {
+        ui.label(tr_format!(
+            "Noise processing: {}",
+            "Шумоподавление: {}",
+            localized_notice(noise)
+        ));
+        if let Some(c) = processing {
+            ui.label(tr("Hardware processing preferences (software defaults may still apply)", "Предпочтения аппаратной обработки (могут использоваться программные настройки по умолчанию)"));
+            ui.add_enabled(
+                c.hardware_aec,
+                egui::Checkbox::new(
+                    &mut self.hardware_aec,
+                    tr(
+                        "Prefer hardware echo cancellation",
+                        "Предпочитать аппаратное эхоподавление",
+                    ),
+                ),
+            );
+            ui.add_enabled(
+                c.hardware_ns,
+                egui::Checkbox::new(
+                    &mut self.hardware_ns,
+                    tr(
+                        "Prefer hardware noise suppression",
+                        "Предпочитать аппаратное шумоподавление",
+                    ),
+                ),
+            );
+            ui.add_enabled(
+                c.hardware_agc,
+                egui::Checkbox::new(
+                    &mut self.hardware_agc,
+                    tr(
+                        "Prefer hardware automatic gain",
+                        "Предпочитать аппаратную автоматическую регулировку усиления",
+                    ),
+                ),
+            );
+            if ui
+                .add_enabled(
+                    c.hardware_aec || c.hardware_ns || c.hardware_agc,
+                    egui::Button::new(tr(
+                        "Apply hardware preferences",
+                        "Применить предпочтения аппаратной обработки",
+                    )),
+                )
+                .clicked()
+            {
+                self.mute();
+                self.send(Command::AudioProcessing(
+                    self.hardware_aec && c.hardware_aec,
+                    self.hardware_ns && c.hardware_ns,
+                    self.hardware_agc && c.hardware_agc,
+                ));
+            }
+        }
+    }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if VP8_ONLY_SCREEN {
-            ui.label(tr(
-                "This build requests software VP8, up to 720p at 30 fps. This does not certify its SDK as FFmpeg-free.",
-                "Эта сборка запрашивает программный VP8, до 720p при 30 кадрах/с. Это не подтверждает отсутствие FFmpeg в SDK.",
-            ));
-        }
-        if s.connected {
-            ui.label(tr_format!(
-                "Noise processing: {}",
-                "Шумоподавление: {}",
-                localized_notice(&s.noise)
-            ));
-            if let Some(c) = s.processing {
-                ui.label(tr("Hardware processing preferences (software defaults may still apply)", "Предпочтения аппаратной обработки (могут использоваться программные настройки по умолчанию)"));
-                ui.add_enabled(
-                    c.hardware_aec,
-                    egui::Checkbox::new(
-                        &mut self.hardware_aec,
+        if s.connected
+            && let Some(epoch) = s.session_epoch
+        {
+            for (direction, heading, devices) in [
+                (
+                    Direction::Input,
+                    tr("Input device", "Устройство ввода"),
+                    &s.inputs,
+                ),
+                (
+                    Direction::Output,
+                    tr("Output device", "Устройство вывода"),
+                    &s.outputs,
+                ),
+            ] {
+                ui.label(egui::RichText::new(heading).strong());
+                let confirmed = s.device_choice.selected(direction);
+                if confirmed.is_none() {
+                    theme::muted(
+                        ui,
                         tr(
-                            "Prefer hardware echo cancellation",
-                            "Предпочитать аппаратное эхоподавление",
+                            "Using the system default",
+                            "Сейчас используется системное устройство",
                         ),
-                    ),
-                );
-                ui.add_enabled(
-                    c.hardware_ns,
-                    egui::Checkbox::new(
-                        &mut self.hardware_ns,
-                        tr(
-                            "Prefer hardware noise suppression",
-                            "Предпочитать аппаратное шумоподавление",
-                        ),
-                    ),
-                );
-                ui.add_enabled(
-                    c.hardware_agc,
-                    egui::Checkbox::new(
-                        &mut self.hardware_agc,
-                        tr(
-                            "Prefer hardware automatic gain",
-                            "Предпочитать аппаратную автоматическую регулировку усиления",
-                        ),
-                    ),
-                );
-                if ui
-                    .add_enabled(
-                        c.hardware_aec || c.hardware_ns || c.hardware_agc,
-                        egui::Button::new(tr(
-                            "Apply hardware preferences",
-                            "Применить предпочтения аппаратной обработки",
-                        )),
-                    )
-                    .clicked()
-                {
-                    self.mute();
-                    self.send(Command::AudioProcessing(
-                        self.hardware_aec && c.hardware_aec,
-                        self.hardware_ns && c.hardware_ns,
-                        self.hardware_agc && c.hardware_agc,
-                    ));
+                    );
                 }
+                if devices.is_empty() {
+                    theme::muted(ui, tr("No devices found", "Устройств не найдено"));
+                }
+                for device in devices {
+                    let is_selected = confirmed == Some(device.id.as_str());
+                    let fallback = tr("Unnamed device", "Устройство без названия");
+                    let name = if device.name.trim().is_empty() {
+                        fallback
+                    } else {
+                        &device.name
+                    };
+                    if ui.radio(is_selected, name).clicked() && !is_selected {
+                        if direction == Direction::Input
+                            && let Some(guard) = s.guard.clone()
+                        {
+                            // Stop the snapshotted session immediately, not a later room;
+                            // the scoped device command performs the native cleanup as well.
+                            self.safety.request(guard, AUDIO);
+                        }
+                        if !self.send(Command::Device(direction, device.id.clone(), epoch))
+                            && let Ok(mut state) = self.state.lock()
+                            && state.session_epoch == Some(epoch)
+                        {
+                            state.error = Some("Voice worker busy".into());
+                        }
+                    }
+                }
+                ui.add_space(8.0);
             }
-
             theme::muted(
                 ui,
                 tr(
-                    "Use Sound next to individual participants in the call bar.",
-                    "Откройте «Звук» рядом с участником на панели звонка.",
+                    "Changing the input mutes your microphone.",
+                    "При смене входа микрофон выключается.",
                 ),
             );
-            ui.label(tr(
-                "Input device (changing forces mute)",
-                "Устройство ввода (смена отключает микрофон)",
-            ));
-            for d in s.inputs {
-                if ui.button(&d.name).clicked() {
-                    self.mute();
-                    self.send(Command::Input(d.id));
-                }
-            }
-            ui.label(tr("Output device", "Устройство вывода"));
-            for d in s.outputs {
-                if ui.button(&d.name).clicked() {
-                    self.send(Command::Output(d.id));
-                }
-            }
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(tr("Audio processing", "Обработка звука")).show(ui, |ui| {
+                self.processing_settings(ui, s.processing, &s.noise)
+            });
+            theme::muted(
+                ui,
+                tr(
+                    "Adjust each person in the call bar under Sound.",
+                    "Громкость отдельных участников можно изменить через «Звук» на панели звонка.",
+                ),
+            );
         } else {
             ui.weak(tr(
-                "Join a configured SFU room to enumerate native devices.",
-                "Подключитесь к настроенной комнате SFU, чтобы получить список нативных устройств.",
+                "Join a voice room to choose devices. Until then, your system defaults are used.",
+                "Чтобы выбрать устройства, войдите в голосовую комнату. До этого используются системные настройки.",
             ));
         }
     }

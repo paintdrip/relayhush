@@ -1,7 +1,7 @@
 {
   "baseline_file": "windows-host-modeled-candidate.json",
   "baseline_sha256": "a09c04a7754eabdcdaaf6f19c62ed8ebe5407b5f5ee31e1d6542334c7f2f8180",
-  "canonical_sha256": "642925db9703f9d521626afe70ad13c9c6312c0437987e4d0be5c1c4627cc66f",
+  "canonical_sha256": "05c8f24c3096e6711d45ba2323d1e1dfe9e0cdfa97a962da4b2299b79eb5d8e1",
   "model_fields": {
     "blockers": [
       {
@@ -27,12 +27,17 @@
             "after_sha256": "aeac20690f3e4dedd187853e422fd253496618e022c957e1b7256417885242eb",
             "before_sha256": "8634a3def97f82ce902b7720cd81006f75769b5ffb2a6a34e5830b2d219efa2e",
             "path": "src/audio_track.rs"
+          },
+          {
+            "after_sha256": "e2dae49ba2521f853644bc2860a5bc6c2ca6aa084fba8c7b0e6add4d1cd3d427",
+            "before_sha256": "ca35361670635ac49e6d5a6ebb045d6db13f21f0f57a6434825adea7ee750e1f",
+            "path": "src/peer_connection_factory.rs"
           }
         ],
         "checksum": "d5b5ed20500bf16a6b0574153de34bc487f5c50a54a0d8ac84d44c7e8a8f4cea",
         "embedded_notices": {
-          "embedded/participant-gain-patch-manifest.json": "cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c",
-          "embedded/participant-gain-patch-provenance.json": "14b0ff6d4d7081c944f22188ba0f09984b60ad478b9f049f9a879c735aae5853",
+          "embedded/participant-gain-patch-manifest.json": "59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2",
+          "embedded/participant-gain-patch-provenance.json": "0c4bfa4732d52e1ed4d825232e852289b684876f4679e236679d1435d088b4e3",
           "embedded/upstream-cargo-vcs.json": "ffcbf76da2034f01aca549834561d110598479809c2ce809049f42cba66a26fc",
           "embedded/upstream-manifest-original.toml": "7a0d36ad0197f0faa9c6445da405afa9596e86bac3c4c2ebfb1f6318c425b867",
           "embedded/upstream-manifest.toml": "0b4a68c514148895819050324ee0e7bfa31b4a38fe1cbd4efa7a0bc735a6d625"
@@ -60,8 +65,8 @@
         "name": "libwebrtc",
         "original_files_sha256": "6d0a339f66fcc52a837440be0261cb6cfa633f38404717969b0085bdce98a00d",
         "original_source": "registry+https://github.com/rust-lang/crates.io-index",
-        "patch_manifest_sha256": "cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c",
-        "patched_files_sha256": "9fb75d73d8e0dbdb38f1a98f50301f8408067874c59899247151f248e6d2f4fe",
+        "patch_manifest_sha256": "59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2",
+        "patched_files_sha256": "02fc56023756d083b5568a1f92b9dde703522b4fa68229e3f97854aa9eb5d771",
         "path": "patched-upstream/libwebrtc-0.5.2",
         "repository": "https://github.com/livekit/rust-sdks",
         "source": "patched-registry-source",
@@ -93,12 +98,27 @@
             "after_sha256": "49b61fa597666d94d1d90b57752fa06485dd28ac98600a27ce1d1edc6f344612",
             "before_sha256": "6488af5aa1a87b31d6bcb28b6369cf407148fcb1a5d7f96527e860e42269e13f",
             "path": "src/audio_track.rs"
+          },
+          {
+            "after_sha256": "79014b6524e9558a5629645e85f2c5ca1a8709d74d354001dc3ffc6e0a9173c1",
+            "before_sha256": "6e9187ac239132dea9c479df6233fe0b0d966ae93cdd39c3a214c91dd3e389eb",
+            "path": "include/livekit/peer_connection_factory.h"
+          },
+          {
+            "after_sha256": "ef659a8af01f208e96d288df42c0848d0eb852440d825ce461c9ad3a15b7d045",
+            "before_sha256": "70d3a9cec1a11b9b41ef8da73415d0656fa0201940069ba113a7962c7db45a23",
+            "path": "src/peer_connection_factory.rs"
+          },
+          {
+            "after_sha256": "53a1ad05d02ca78d4d79a4029d9d5a629745a71495bf210f71780874764d48cd",
+            "before_sha256": "b85af7cbf7c0baf4e463e661a4dc455d8f5435d2d7f76d53d1dbb432a100a110",
+            "path": "src/peer_connection_factory.cpp"
           }
         ],
         "checksum": "1b84005da1a0089470a5f3ff18b99ac1166f8feee5bd5d6e802059697befba09",
         "embedded_notices": {
-          "embedded/participant-gain-patch-manifest.json": "cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c",
-          "embedded/participant-gain-patch-provenance.json": "90d714b70ae07bd8ed72cd869b9d6d38582feb0f51a5033eee5af700e853f82c",
+          "embedded/participant-gain-patch-manifest.json": "59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2",
+          "embedded/participant-gain-patch-provenance.json": "1987d544d940889168c09d1bd500a9a66746cfee00f2a61b394185d0162f2bb8",
           "embedded/upstream-cargo-vcs.json": "6191ed7ecd8b288ae55a8156e77c44a0651c487a16df231261fe9cffe1e89a89",
           "embedded/upstream-manifest-original.toml": "f4d8cab6cacf3afd25f9869d87ae33ae3031ab6e67d3d4ef6119dee62c62ee9b",
           "embedded/upstream-manifest.toml": "af8ab7c672938d74057dc667f50b5d767c09089a234fcc0d5fb35885e50b7ea4"
@@ -126,8 +146,8 @@
         "name": "webrtc-sys",
         "original_files_sha256": "8142b7b101f7a32484f838257024c3f48f1505eec288f42db1714529518d7543",
         "original_source": "registry+https://github.com/rust-lang/crates.io-index",
-        "patch_manifest_sha256": "cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c",
-        "patched_files_sha256": "c7dd459ad035bed408df7ba5174e0b635a241cd79ed603339c3433358f6122da",
+        "patch_manifest_sha256": "59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2",
+        "patched_files_sha256": "c56be8357503f2050f02f05a934f398168dd68393b5d070609238a55561047cc",
         "path": "patched-upstream/webrtc-sys-0.4.2",
         "repository": "https://github.com/livekit/rust-sdks",
         "source": "patched-registry-source",
@@ -141,7 +161,7 @@
       }
     ],
     "rust_commit": "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25",
-    "scope": "exact independent model from committed source c3927984217d240ae5909d1a5758d52e585d71c8; not actual Windows or binary clearance",
+    "scope": "exact independent model from committed source 82e7a9535b6c721d96b47a00944932a0f00011ab; not actual Windows or binary clearance",
     "target": "x86_64-pc-windows-msvc",
     "workspace": [
       {
@@ -168,14 +188,14 @@
       },
       {
         "features": [
-          "portable-provenance,stable-client,voice,voice-vp8-only,windows-native-renderer"
+          "isolated-media-evidence,portable-provenance,stable-client,voice,voice-vp8-only,windows-native-renderer"
         ],
         "name": "relayhush-desktop",
         "version": "0.2.0"
       },
       {
         "features": [
-          "sfu,vp8-only-screen"
+          "isolated-media-evidence,sfu,vp8-only-screen"
         ],
         "name": "relayhush-media",
         "version": "0.2.0"
@@ -1452,8 +1472,10 @@
   ],
   "registry_count": 340,
   "rustflags": "-C target-feature=+crt-static",
-  "source_model_commit": "c3927984217d240ae5909d1a5758d52e585d71c8",
-  "source_patch_manifest_sha256": "cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c",
+  "source_model_commit": "82e7a9535b6c721d96b47a00944932a0f00011ab",
+  "source_patch_manifest_sha256": "59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2",
+  "source_remote_commit": "be5a9ac35d3f933ef8791e72c7bc466d6d73e303",
+  "source_verified_git_tree": "5b200a0df4bf0994c1fd5c6b75eb40ca660b9355",
   "staged_manifest_hashes": {
     "Cargo.lock": "90ed7e7c07236702008fb6fa71a73fe16cb84bdfc7657b57cb4024790a150e31",
     "Cargo.toml": "46a7dacdb88cda0f201c00724b44375d7ce53299680518c835b0ff2074d065d8"

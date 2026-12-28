@@ -146,7 +146,7 @@ def stock_patched_notice_row(package,proof,source_project,notice_dir,features):
     embedded={}
     for filename,outname in [('Cargo.toml','upstream-manifest.toml'),('Cargo.toml.orig','upstream-manifest-original.toml'),('.cargo_vcs_info.json','upstream-cargo-vcs.json')]:embedded['embedded/'+outname]=staged_bridge.path(root,filename).read_bytes()
     patch=staged_bridge.path(source_project,staged_bridge.PATCH).read_bytes();require(sha(patch)==row['patch_manifest_sha256'],'canonical reviewed patch manifest changed');embedded['embedded/participant-gain-patch-manifest.json']=patch
-    record={k:row[k] for k in ('name','version','source','original_source','checksum','license','repository','vcs','path','original_files_sha256','patched_files_sha256','changed_files','patch_manifest_sha256')};record['original_archive_url']=f'https://static.crates.io/crates/{name}/{name}-{row["version"]}.crate';record['modification_notice']='Relayhush modified only the listed receiver-local playout gain bridge source files; exact Apache-2.0 original license and notice retained. Original upstream crate archive SHA is not the modified source tree SHA.'
+    record={k:row[k] for k in ('name','version','source','original_source','checksum','license','repository','vcs','path','original_files_sha256','patched_files_sha256','changed_files','patch_manifest_sha256')};record['original_archive_url']=f'https://static.crates.io/crates/{name}/{name}-{row["version"]}.crate';record['modification_notice']='Relayhush modified only the listed receiver-local playout gain bridge source files'+(' and explicit isolated diagnostic factory opt-in bridge files' if row['patch_manifest_sha256']==staged_bridge.DIAGNOSTIC_PATCH_SHA else '')+'; exact Apache-2.0 original license and notice retained. Original upstream crate archive SHA is not the modified source tree SHA.'
     embedded['embedded/participant-gain-patch-provenance.json']=(json.dumps(record,indent=2,sort_keys=True)+'\n').encode();row['embedded_notices']={n:sha(b) for n,b in sorted(embedded.items())};inherited=[]
     for legal,digest in staged_bridge.LEGAL.items():
         raw=staged_bridge.path(proof['stage'],'inherited-legal/'+legal).read_bytes();require(sha(raw)==digest,'original inherited Apache package legal bytes changed');relative='upstream/'+staged_bridge.REV+'/'+legal;files[relative]=raw;inherited.append({'url':f'https://raw.githubusercontent.com/livekit/rust-sdks/{staged_bridge.REV}/{legal}','revision':staged_bridge.REV,'sha256':digest,'repository':'https://github.com/livekit/rust-sdks','upstream_path':legal})
@@ -254,6 +254,11 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
         rows.append(row)
     require({p['name'] for p in workspace}==WORKSPACE|({FIRST_PARTY_MACRO} if local_macro else set()), 'native workspace closure changed')
     if stage_proof:require({p['name'] for p in patched}==set(stage_proof['packages']),'actual Cargo did not use both exact patched upstream packages')
+    if feature in ('stable-client','stable-client,voice-vp8-only'):
+        import staged_bridge
+        local={p['name']:{f for instance in p['features'] for f in instance.split(',') if f} for p in workspace}
+        require(stage_proof and stage_proof['patch_manifest_sha256']==staged_bridge.DIAGNOSTIC_PATCH_SHA,'stable client requires exact isolated evidence bridge source proof')
+        require(all('isolated-media-evidence' in local.get(name,set()) for name in ('relayhush-desktop','relayhush-media')),'stable client omitted isolated evidence feature')
     if __import__('os').environ.get('RUSTC'):blocked.append({'reason':'explicit RUSTC override; query-only host modeling or custom compiler is not actual release evidence'})
     if host!=TARGET:blocked.append({'reason':'cross-host inventory; actual Windows host required'})
     if feature=='voice':blocked.append({'reason':'baseline stock voice feature; never a redistribution candidate'})

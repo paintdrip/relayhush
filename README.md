@@ -210,3 +210,5 @@ The candidate installer source now authors its own standard Windows Installer di
 [Native graphical participant mixer acceptance](docs/NATIVE-GUI-MIXER-QA.md) checks visible, named controls together with independent output measurements; it does not open real equipment or publish raw calls.
 
 **Windows transport evidence (not a release):** [two distinct native Windows clients, real Opus duplex, changing decoded VP8 and lease revocation](docs/WINDOWS-CONTAINED-TRANSPORT.md), with generated media in a contained, no-uplink fixture. This does not substitute for the ordinary GUI, physical Windows headsets, or acceptance of the final installer. [Текущий отчёт и ограничения](docs/V020-USER-REPORT-RU.md).
+
+**Voice-room device picker:** system defaults need no action. The mixer marks an explicitly chosen input or output only after the current native call confirms the switch. Changing microphone mutes it; neither successful nor failed selection opens it.
