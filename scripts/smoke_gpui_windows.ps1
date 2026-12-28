@@ -1,7 +1,25 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain)
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path $Executable).Path
-if (((& $exe --self-check) | Out-String) -notlike '*GPUI workbench compiled: true*') { throw 'Wrong renderer' }
+$flavor=(& $exe --self-check) | Out-String
+if($flavor -notlike '*GPUI workbench compiled: true*' -or $flavor -notlike '*Windows GPUI D3D11 renderer selected: true*'){throw 'Wrong renderer'}
+if($RequireVoice -and $flavor -notlike '*native voice compiled: true*'){throw 'Expected real native voice feature'}
+if($RequireGain -and $flavor -notlike '*Subscriber-local voice/stream gain compiled: true*'){throw 'Expected actual reviewed local receiver gain'}
+function Measure-OwnedFootprint([Diagnostics.Process]$process,[string]$phase) {
+  $samples=@();$committed=@();$sw=[Diagnostics.Stopwatch]::StartNew();$process.Refresh()
+  $start=$process.TotalProcessorTime.TotalSeconds
+  for($i=0;$i -lt 8;$i++){
+    Start-Sleep -Milliseconds 500;$process.Refresh()
+    if($process.HasExited){throw 'Owned process exited during measurement'}
+    $samples+=([long]$process.WorkingSet64);$committed+=([long]$process.PrivateMemorySize64)
+  }
+  $seconds=$sw.Elapsed.TotalSeconds
+  if($seconds -lt 3.8){throw 'Invalid measurement duration'}
+  $cpu=100.0*($process.TotalProcessorTime.TotalSeconds-$start)/$seconds
+  $ws=($samples|Sort-Object)[7];$priv=($committed|Sort-Object)[7]
+  $inv=[Globalization.CultureInfo]::InvariantCulture
+  Write-Host ('WINDOWS_GPUI_DIAGNOSTIC phase='+$phase+' exe_bytes='+(Get-Item $exe).Length+' working_set_p95_bytes='+$ws+' private_committed_p95_bytes='+$priv+' cpu_percent_one_core='+$cpu.ToString('F2',$inv)+' elapsed_s='+$seconds.ToString('F2',$inv)+' samples=8 debug_without_symbols; private_commit_is_not_resident_RAM')
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -74,6 +92,7 @@ try {
   Add-Type -AssemblyName UIAutomationClient
   $element=[System.Windows.Automation.AutomationElement]::FromHandle($h)
   if($element.Current.ProcessId -ne $p.Id -or $element.Current.Name -ne 'Relayhush'){throw 'UIA and HWND ownership disagree'}
+  Measure-OwnedFootprint $p 'fresh-window-idle'
   if($ServerExecutable){
     Add-Type -AssemblyName System.Windows.Forms,UIAutomationTypes
     function FindOwn([string]$label,[string]$controlType){
@@ -124,6 +143,7 @@ try {
     ClickOwn 'Настройки' 'ControlType.Button';ClickOwn 'Тема: Тёмная' 'ControlType.Button';ClickOwn 'Язык: Русский' 'ControlType.Button'
     $null=FindOwn 'Theme: Light' 'ControlType.Button'
     'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
+    Measure-OwnedFootprint $p 'signed-in-settings-idle'
     Set-Clipboard -Value ''
   }
   if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Ordinary WM_CLOSE did not produce a clean shutdown'}

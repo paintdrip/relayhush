@@ -1,6 +1,7 @@
 # Changelog
 
 ## In development: GPUI member workbench (not released)
+- Fixed a native accessibility-tree collision when navigation and the conversation header both read “Разговоры”. An owner capability now separates group visibility from invitation/channel administration. [Evidence, including the actual first-run pixels](docs/GPUI-VERIFICATION.md).
 - Source only: full member/space contact controls, reduced-motion native feedback and a 126-source GPUI inventory, not a final Windows license or hardware clearance.
 
 - GPUI source: guarded local/remote screen frames, per-user voice and stream volume/mute, and explicit process-track sharing/listening. No stable release or physical-media proof is implied.

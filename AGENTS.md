@@ -13,6 +13,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 - For GPUI changes, check [Windows source audit and exact reproduction](docs/GPUI-WINDOWS-SOURCE-AUDIT.md), `scripts/test_gpui_source_notices.py` and both the ordinary Windows/X11 GUI fixture and the isolated two-client audio fixture. Source evidence, virtual media and physical acceptance are distinct.
 
+- Carry forward the [GPUI evidence ledger](docs/GPUI-VERIFICATION.md). Real HWND/open/close, painted pixels, authenticated chat, received PCM/video, approved executable licensing, and independent physical review are separate requirements.
+
 ## Continuing the 2026-12 native media work
 
 - One-link member onboarding: `crates/desktop/src/invite_link.rs` (origin-bound, fragment only) and `crates/server/src/invite.html` (no scripts/assets); [flow and tests](docs/INVITATIONS.md). Never forward a recovery bearer to an invite-provided host or start mic/screen on joining.
