@@ -5,6 +5,7 @@ use crate::direct_policy::{
 use crate::{MediaError, VoiceGate};
 use livekit::webrtc::{
     MediaType,
+    audio_source::{AudioSourceOptions, native::NativeAudioSource},
     audio_track::RtcAudioTrack,
     ice_candidate::IceCandidate,
     media_stream_track::MediaStreamTrack,
@@ -113,7 +114,7 @@ pub struct PeerSession {
     snapshot: Snapshot,
     pc: PeerConnection,
     adm: Adm,
-    sender: RtpSender,
+    sender: Option<RtpSender>,
     gate: VoiceGate,
     mic: Option<RtcAudioTrack>,
     phase: Phase,
@@ -159,20 +160,24 @@ impl PeerSession {
             .0
             .create_peer_connection(cfg)
             .map_err(|_| MediaError::ConnectionFailed)?;
-        let t = match pc.add_transceiver_for_media(
-            MediaType::Audio,
-            RtpTransceiverInit {
-                direction: RtpTransceiverDirection::SendRecv,
-                stream_ids: vec!["relayhush-peer".into()],
-                send_encodings: vec![],
-            },
-        ) {
-            Ok(t) => t,
-            Err(_) => {
-                pc.close();
-                return Err(MediaError::ConnectionFailed);
-            }
-        };
+        // Only the offerer creates a transceiver before SDP negotiation. Creating
+        // one independently on the answerer can leave its sender unassociated
+        // with the single negotiated audio m-line in Unified Plan.
+        if snapshot.initiator()
+            && pc
+                .add_transceiver_for_media(
+                    MediaType::Audio,
+                    RtpTransceiverInit {
+                        direction: RtpTransceiverDirection::SendRecv,
+                        stream_ids: vec!["relayhush-peer".into()],
+                        send_encodings: vec![],
+                    },
+                )
+                .is_err()
+        {
+            pc.close();
+            return Err(MediaError::ConnectionFailed);
+        }
         let (tx, candidates) = mpsc::channel(128);
         let callback_failed = Arc::new(AtomicBool::new(false));
         let failure = callback_failed.clone();
@@ -195,7 +200,7 @@ impl PeerSession {
             snapshot,
             pc,
             adm,
-            sender: t.sender(),
+            sender: None,
             gate: crate::direct_policy::fresh_voice_gate(deafened),
             mic: None,
             phase: Phase::Waiting,
@@ -250,6 +255,11 @@ impl PeerSession {
             && !self.gate.is_deafened()
         {
             self.gate.connected();
+            // Raw peer mode does not have the Room track-subscription lifecycle.
+            // Native desktop playout must be running once an authorized RTC connection exists.
+            if cfg!(any(target_os = "windows", target_os = "linux")) {
+                self.start_playout()?;
+            }
         }
         Ok(())
     }
@@ -337,6 +347,39 @@ impl PeerSession {
             .await
             .map_err(|_| MediaError::ConnectionFailed)?;
         let answer = if ty == SdpType::Offer {
+            // libwebrtc 0.5.2 does not expose transceiver.set_direction(). Use
+            // the standard addTrack sender-reuse procedure on the one remote-
+            // created audio transceiver. This placeholder is disabled and fed no
+            // PCM; it is NOT a platform/device track and cannot open a microphone.
+            let initial = self.pc.transceivers();
+            if initial.len() != 1
+                || initial[0].mid().as_deref() != Some("0")
+                || initial[0].sender().track().is_some()
+            {
+                return Err(MediaError::ConnectionFailed);
+            }
+            let placeholder = self.adm.0.create_audio_track(
+                "relayhush-peer-muted-placeholder",
+                NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20),
+            );
+            if !placeholder.set_enabled(false) {
+                return Err(MediaError::MicrophoneBlocked);
+            }
+            let expected_id = placeholder.id();
+            self.pc
+                .add_track(MediaStreamTrack::Audio(placeholder), &["relayhush-peer"])
+                .map_err(|_| MediaError::ConnectionFailed)?;
+            let negotiated = self.pc.transceivers();
+            if negotiated.len() != 1
+                || negotiated[0].mid().as_deref() != Some("0")
+                || negotiated[0].direction() != RtpTransceiverDirection::SendRecv
+                || !negotiated[0]
+                    .sender()
+                    .track()
+                    .is_some_and(|track| track.id() == expected_id && !track.enabled())
+            {
+                return Err(MediaError::ConnectionFailed);
+            }
             let desc = self
                 .pc
                 .create_answer(AnswerOptions::default())
@@ -355,6 +398,17 @@ impl PeerSession {
         } else {
             None
         };
+        // Acquire the actual negotiated sender on both sides, never a speculative
+        // transceiver. A receive-only or extra m-line is not a duplex DM session.
+        let negotiated = self.pc.transceivers();
+        if negotiated.len() != 1
+            || negotiated[0].mid().as_deref() != Some("0")
+            || negotiated[0].current_direction() != Some(RtpTransceiverDirection::SendRecv)
+        {
+            self.close();
+            return Err(MediaError::ConnectionFailed);
+        }
+        self.sender = Some(negotiated[0].sender());
         self.phase = Phase::Established;
         for data in std::mem::take(&mut self.pending) {
             self.add_candidate(&data).await?;
@@ -392,6 +446,10 @@ impl PeerSession {
             self.gate.mute();
             return Err(MediaError::DeviceUnavailable);
         }
+        let Some(sender) = self.sender.clone() else {
+            self.gate.mute();
+            return Err(MediaError::ConnectionFailed);
+        };
         let track = self.adm.0.create_device_audio_track("relayhush-mic");
         track.set_enabled(false);
         if !self.intent.register(epoch, track.clone()) {
@@ -400,8 +458,7 @@ impl PeerSession {
         }
         self.adm.0.set_adm_recording_enabled(true);
         self.mic = Some(track.clone());
-        if self
-            .sender
+        if sender
             .set_track(Some(MediaStreamTrack::Audio(track.clone())))
             .is_err()
             || !self.adm.0.recording_is_initialized() && !self.adm.0.init_recording()
@@ -462,18 +519,73 @@ impl PeerSession {
         }
         Ok(())
     }
+    pub fn playout_devices(&self) -> Vec<crate::AudioDevice> {
+        let count = self.adm.0.playout_devices().max(0) as u16;
+        (0..count)
+            .filter_map(|i| {
+                let id = self.adm.0.playout_device_guid(i);
+                (!id.is_empty()).then(|| crate::AudioDevice {
+                    id,
+                    name: self.adm.0.playout_device_name(i),
+                })
+            })
+            .collect()
+    }
+    fn stop_playout(&self) -> Result<(), MediaError> {
+        let stopped = self.adm.0.stop_playout();
+        self.adm.0.set_adm_playout_enabled(false);
+        stopped.then_some(()).ok_or(MediaError::DeviceOperation)
+    }
+    fn start_playout(&self) -> Result<(), MediaError> {
+        self.adm.0.set_adm_playout_enabled(true);
+        if (!self.adm.0.playout_is_initialized() && !self.adm.0.init_playout())
+            || !self.adm.0.start_playout()
+        {
+            let _ = self.stop_playout();
+            return Err(MediaError::DeviceOperation);
+        }
+        Ok(())
+    }
+    /// Hot-switch only the explicitly selected output. Never change microphone intent;
+    /// while deafened, leave all playout stopped after selection.
+    pub fn select_playout_device(&self, id: &str) -> Result<(), MediaError> {
+        if !self.playout_devices().iter().any(|d| d.id == id) {
+            return Err(MediaError::DeviceUnavailable);
+        }
+        let was_initialized = self.adm.0.playout_is_initialized();
+        self.stop_playout()?;
+        if !self.adm.0.set_playout_device_by_guid(id) {
+            return Err(MediaError::DeviceOperation);
+        }
+        if !self.gate.is_deafened() {
+            if was_initialized
+                || (cfg!(any(target_os = "windows", target_os = "linux"))
+                    && self.connection_state() == PeerConnectionState::Connected)
+            {
+                self.start_playout()?;
+            } else {
+                self.adm.0.set_adm_playout_enabled(true);
+            }
+        }
+        Ok(())
+    }
     pub fn is_muted(&self) -> bool {
         !self.gate.can_transmit() || self.mic.as_ref().is_none_or(|t| !t.enabled())
     }
     pub fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
         self.tick()?;
         self.gate.set_deafened(deafened);
-        self.adm.0.set_adm_playout_enabled(!deafened);
         if deafened {
-            self.mute()?;
-            if self.adm.0.playout_is_initialized() && !self.adm.0.stop_playout() {
-                return Err(MediaError::DeviceOperation);
-            }
+            // Both safeguards execute even if one fails. Deafen never grants mic intent.
+            let silence = self.mute();
+            let playout = self.stop_playout();
+            silence.and(playout)?;
+        } else if cfg!(any(target_os = "windows", target_os = "linux"))
+            && self.connection_state() == PeerConnectionState::Connected
+        {
+            self.start_playout()?;
+        } else {
+            self.adm.0.set_adm_playout_enabled(true);
         }
         for receiver in self.pc.receivers() {
             if let Some(track) = receiver.track() {

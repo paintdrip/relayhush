@@ -43,6 +43,7 @@ pub struct Status {
 pub struct PeerControl {
     commands: SyncSender<(Command, u64)>,
     device_commands: SyncSender<String>,
+    playout_commands: SyncSender<String>,
     intent: Arc<MicIntent>,
 }
 impl PeerControl {
@@ -56,6 +57,15 @@ impl PeerControl {
             self.intent.stop();
             "microphone selection unavailable"
         })
+    }
+    /// Output selection is bounded and does not invalidate or grant microphone intent.
+    pub fn select_playout_device(&self, id: &str) -> Result<(), &'static str> {
+        if self.intent.stopped() || id.is_empty() || id.len() > 512 {
+            return Err("invalid playout selection");
+        }
+        self.playout_commands
+            .try_send(id.into())
+            .map_err(|_| "playout selection unavailable")
     }
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
         if matches!(command, Command::Stop | Command::Consent(false, _)) {
@@ -79,10 +89,16 @@ pub struct RecordingDevices {
     pub devices: Vec<crate::AudioDevice>,
     pub selected: Option<String>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayoutDevices {
+    pub devices: Vec<crate::AudioDevice>,
+    pub selected: Option<String>,
+}
 pub struct Worker {
     control: PeerControl,
     pub statuses: Receiver<Status>,
     pub recording_devices: Receiver<RecordingDevices>,
+    pub playout_devices: Receiver<PlayoutDevices>,
 }
 impl Worker {
     /// `ice` must be explicitly configured by the operator. No public TURN/STUN defaults.
@@ -101,6 +117,8 @@ impl Worker {
         let (send, recv) = mpsc::sync_channel(16);
         let (device_send, device_recv) = mpsc::sync_channel(4);
         let (devices_status, devices_rx) = mpsc::sync_channel(8);
+        let (playout_send, playout_recv) = mpsc::sync_channel(4);
+        let (playout_status, playout_rx) = mpsc::sync_channel(8);
         let (status_send, status_recv) = mpsc::sync_channel(16);
         let intent = Arc::new(MicIntent::default());
         let worker_intent = intent.clone();
@@ -126,6 +144,7 @@ impl Worker {
                     &status_send,
                     device_recv,
                     &devices_status,
+                    (playout_recv, &playout_status),
                 ) {
                     Ok(s) => s,
                     Err(_) => State::Failed,
@@ -148,10 +167,12 @@ impl Worker {
             control: PeerControl {
                 commands: send,
                 device_commands: device_send,
+                playout_commands: playout_send,
                 intent,
             },
             statuses: status_recv,
             recording_devices: devices_rx,
+            playout_devices: playout_rx,
         })
     }
     pub fn control(&self) -> PeerControl {
@@ -275,8 +296,10 @@ fn run(
     status: &SyncSender<Status>,
     device_commands: Receiver<String>,
     devices_status: &SyncSender<RecordingDevices>,
+    playout: (Receiver<String>, &SyncSender<PlayoutDevices>),
 ) -> Result<State, ()> {
     let (origin, token, user, space, ice) = config;
+    let (playout_commands, playout_status) = playout;
     let agent = ureq::Agent::new_with_config(
         ureq::config::Config::builder()
             .timeout_global(Some(Duration::from_secs(2)))
@@ -308,6 +331,7 @@ fn run(
         let mut consent = false;
         let mut deafened = false;
         let mut selected_recording: Option<String> = None;
+        let mut selected_playout: Option<String> = None;
         let mut cursor = 0;
         let mut last_status = None;
         let mut deadline = Instant::now();
@@ -322,6 +346,16 @@ fn run(
                     let _ = devices_status.try_send(RecordingDevices {
                         devices: s.recording_devices(),
                         selected: selected_recording.clone(),
+                    });
+                }
+            }
+            while let Ok(id) = playout_commands.try_recv() {
+                if let Some(s) = &session {
+                    s.select_playout_device(&id).map_err(|_| ())?;
+                    selected_playout = Some(id);
+                    let _ = playout_status.try_send(PlayoutDevices {
+                        devices: s.playout_devices(),
+                        selected: selected_playout.clone(),
                     });
                 }
             }
@@ -411,6 +445,10 @@ fn run(
                         devices: vec![],
                         selected: selected_recording.clone(),
                     });
+                    let _ = playout_status.try_send(PlayoutDevices {
+                        devices: vec![],
+                        selected: selected_playout.clone(),
+                    });
                 } else {
                     s.tick().map_err(|_| ())?;
                 }
@@ -427,9 +465,16 @@ fn run(
                 if let Some(id) = selected_recording.as_ref() {
                     s.select_recording_device(id).map_err(|_| ())?;
                 }
+                if let Some(id) = selected_playout.as_ref() {
+                    s.select_playout_device(id).map_err(|_| ())?;
+                }
                 let _ = devices_status.try_send(RecordingDevices {
                     devices: s.recording_devices(),
                     selected: selected_recording.clone(),
+                });
+                let _ = playout_status.try_send(PlayoutDevices {
+                    devices: s.playout_devices(),
+                    selected: selected_playout.clone(),
                 });
                 if let Some(start) = runtime
                     .block_on(async {
@@ -525,9 +570,11 @@ mod control_tests {
         let (commands, rx) = mpsc::sync_channel(2);
         let intent = Arc::new(MicIntent::default());
         let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         let hotkey = c.clone();
@@ -544,9 +591,11 @@ mod control_tests {
         let (commands, _rx) = mpsc::sync_channel(1);
         let intent = Arc::new(MicIntent::default());
         let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         c.send(Command::Mute(false)).unwrap();
@@ -559,9 +608,11 @@ mod control_tests {
         let (commands, rx) = mpsc::sync_channel(2);
         let (device_commands, device_rx) = mpsc::sync_channel(1);
         let intent = Arc::new(MicIntent::default());
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         c.send(Command::Mute(false)).unwrap();
@@ -570,5 +621,29 @@ mod control_tests {
         c.select_recording_device("verified-guid").unwrap();
         assert!(!intent.current(permit));
         assert_eq!(device_rx.try_recv().unwrap(), "verified-guid");
+    }
+    #[test]
+    fn output_selection_is_bounded_and_does_not_change_microphone_intent() {
+        let (commands, rx) = mpsc::sync_channel(2);
+        let intent = Arc::new(MicIntent::default());
+        let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, playout_rx) = mpsc::sync_channel(1);
+        let c = PeerControl {
+            commands,
+            device_commands,
+            playout_commands,
+            intent: intent.clone(),
+        };
+        c.send(Command::Mute(false)).unwrap();
+        let (_, permit) = rx.try_recv().unwrap();
+        c.select_playout_device("verified-output").unwrap();
+        assert!(intent.current(permit));
+        assert_eq!(playout_rx.try_recv().unwrap(), "verified-output");
+        assert!(c.select_playout_device("").is_err());
+        c.select_playout_device("one").unwrap();
+        assert!(c.select_playout_device("full").is_err());
+        assert!(intent.current(permit));
+        c.send(Command::Stop).unwrap();
+        assert!(c.select_playout_device("stopped").is_err());
     }
 }

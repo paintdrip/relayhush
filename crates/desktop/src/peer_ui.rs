@@ -4,7 +4,7 @@ use crate::theme::Palette;
 use eframe::egui;
 use relayhush_desktop::{HotkeyPoller, localized_error, tr, tr_format};
 use relayhush_media::direct_worker::{
-    Command, IceServer, PeerControl, RecordingDevices, State, Status, Worker,
+    Command, IceServer, PeerControl, PlayoutDevices, RecordingDevices, State, Status, Worker,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +18,45 @@ fn peer_state_label(state: State) -> &'static str {
         State::Failed => tr("Failed", "Ошибка"),
     }
 }
+/// The native worker is the source of truth. Do not mark a device selected
+/// merely because its switch was queued, or silently pick a new device by name.
+fn device_choice(
+    ui: &mut egui::Ui,
+    key: &'static str,
+    label: &'static str,
+    devices: &[relayhush_media::AudioDevice],
+    confirmed: Option<&str>,
+) -> Option<String> {
+    let title = devices
+        .iter()
+        .find(|d| Some(d.id.as_str()) == confirmed)
+        .map_or_else(
+            || tr("Choose a device", "Выбрать устройство"),
+            |d| d.name.as_str(),
+        );
+    let mut requested = None;
+    ui.label(label);
+    if devices.is_empty() {
+        ui.weak(tr(
+            "No devices reported for this call",
+            "Устройства для этого звонка не найдены",
+        ));
+    } else {
+        egui::ComboBox::from_id_salt(key)
+            .selected_text(title)
+            .width(ui.available_width().clamp(120.0, 340.0))
+            .show_ui(ui, |ui| {
+                for device in devices {
+                    let active = Some(device.id.as_str()) == confirmed;
+                    if ui.selectable_label(active, &device.name).clicked() && !active {
+                        requested = Some(device.id.clone());
+                    }
+                }
+            });
+    }
+    requested
+}
+
 pub struct PeerUi {
     worker: Option<Worker>,
     pub status: Option<Status>,
@@ -33,6 +72,7 @@ pub struct PeerUi {
     key_state: Arc<Mutex<Option<(PeerControl, Status, bool)>>>,
     running: Arc<std::sync::atomic::AtomicBool>,
     recording: Option<RecordingDevices>,
+    playout: Option<PlayoutDevices>,
 }
 impl PeerUi {
     pub fn new(prefs: SharedPreferences, ctx: egui::Context) -> Self {
@@ -111,6 +151,7 @@ impl PeerUi {
             key_state,
             running,
             recording: None,
+            playout: None,
         }
     }
 
@@ -132,42 +173,57 @@ impl PeerUi {
         self.worker.is_some()
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.label(tr(
-            "Peer-call TURN settings (operator supplied, kept in memory)",
-            "Настройки TURN для прямых звонков (предоставляются оператором, хранятся в памяти)",
-        ));
-        ui.add(
-            egui::TextEdit::singleline(&mut self.turn).hint_text("turns:your-server.example:5349"),
-        );
-        ui.add(egui::TextEdit::singleline(&mut self.username).hint_text(tr(
-            "Temporary TURN username",
-            "Временное имя пользователя TURN",
-        )));
-        ui.add(
-            egui::TextEdit::singleline(&mut self.password)
-                .password(true)
-                .hint_text(tr("Temporary TURN credential", "Временный пароль TURN")),
-        );
-        ui.small(
-            tr("No public fallback servers. Configure short-lived credentials for your TURN instance.", "Общедоступные резервные серверы не используются. Настройте краткосрочные учётные данные своего TURN-сервера."),
-        );
-        if let Some(recording) = &self.recording {
-            ui.label(tr(
-                "Peer microphone (switching forces mute)",
-                "Микрофон прямого звонка (смена отключает микрофон)",
+        ui.separator();
+        ui.heading(tr("Personal calls", "Личные звонки"));
+        if let (Some(recording), Some(w)) = (&self.recording, &self.worker)
+            && let Some(id) = device_choice(
+                ui,
+                "peer-input",
+                tr("Microphone", "Микрофон"),
+                &recording.devices,
+                recording.selected.as_deref(),
+            )
+            && let Err(e) = w.control().select_recording_device(&id)
+        {
+            self.error = Some(e.into());
+        }
+        if let (Some(playout), Some(w)) = (&self.playout, &self.worker)
+            && let Some(id) = device_choice(
+                ui,
+                "peer-output",
+                tr("Headphones or speakers", "Наушники или колонки"),
+                &playout.devices,
+                playout.selected.as_deref(),
+            )
+            && w.control().select_playout_device(&id).is_err()
+        {
+            self.error = Some(
+                "Could not switch peer output; reopen Voice settings and select it again".into(),
+            );
+        }
+        if self.worker.is_some() {
+            ui.small(tr(
+                "Switching microphones mutes you. Choosing speakers never opens your microphone.",
+                "При смене микрофона вы выключаете его. Выбор колонок микрофон не включает.",
             ));
-            for device in &recording.devices {
-                if ui
-                    .selectable_label(
-                        recording.selected.as_deref() == Some(&device.id),
-                        &device.name,
-                    )
-                    .clicked()
-                    && let Some(w) = &self.worker
-                {
-                    let _ = w.control().select_recording_device(&device.id);
-                }
-            }
+        } else {
+            ui.weak(tr(
+                "Join a personal call to choose its microphone and headphones.",
+                "Начните личный звонок, чтобы выбрать его микрофон и наушники.",
+            ));
+        }
+        ui.collapsing(tr("Connection settings (TURN)", "Настройки подключения (TURN)"), |ui| {
+            ui.small(tr("Use the temporary credentials from the operator of your private TURN server. Stored only for this session; no public fallback.",
+                        "Введите временные данные своего TURN-сервера. Они хранятся только в этой сессии. Публичный сервер не подставляется."));
+            ui.label(tr("Server address", "Адрес сервера"));
+            ui.add(egui::TextEdit::singleline(&mut self.turn).hint_text("turns:your-server.example:5349"));
+            ui.label(tr("Temporary username", "Временное имя пользователя"));
+            ui.text_edit_singleline(&mut self.username);
+            ui.label(tr("Temporary password", "Временный пароль"));
+            ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+        });
+        if let Some(e) = &self.error {
+            ui.colored_label(Palette::get(ui).danger, localized_error(e));
         }
     }
     pub fn start(&mut self, origin: &str, token: String, user: i64, room: i64) {
@@ -225,6 +281,7 @@ impl PeerUi {
             *slot = None;
         }
         self.recording = None;
+        self.playout = None;
         self.room = None;
         self.direct = false;
         self.deafened = false;
@@ -239,6 +296,9 @@ impl PeerUi {
         if let Some(w) = &self.worker {
             while let Ok(devices) = w.recording_devices.try_recv() {
                 self.recording = Some(devices);
+            }
+            while let Ok(devices) = w.playout_devices.try_recv() {
+                self.playout = Some(devices);
             }
             if let Ok(slot) = self.key_state.lock()
                 && let Some((_, _, deafened)) = slot.as_ref()

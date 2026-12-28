@@ -126,6 +126,9 @@ fn russian_notice(source: &str) -> Option<String> {
         }
         "invalid microphone selection" => "Некорректный выбор микрофона",
         "microphone selection unavailable" => "Выбор микрофона недоступен",
+        "Could not switch peer output; reopen Voice settings and select it again" => {
+            "Не удалось переключить звук. Откройте настройки голоса и выберите наушники или колонки снова."
+        }
         "peer call stopped" => "Прямой звонок остановлен",
         "peer command unavailable" => "Команда прямого звонка недоступна",
         "invalid peer credentials" => "Недействительные учётные данные прямого звонка",
@@ -194,5 +197,19 @@ pub fn hotkey_label(key: &str) -> &str {
         "Mouse X2" => tr(key, "Мышь X2"),
         "Unknown" => tr(key, "Неизвестно"),
         _ => key,
+    }
+}
+
+#[cfg(test)]
+mod device_errors {
+    use super::*;
+
+    #[test]
+    fn personal_output_failure_offers_an_action_in_russian() {
+        let message = russian_notice(
+            "Could not switch peer output; reopen Voice settings and select it again",
+        )
+        .expect("known peer output error needs a Russian message");
+        assert!(message.contains("наушники") && message.contains("снова"));
     }
 }

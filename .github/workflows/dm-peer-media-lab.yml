@@ -63,6 +63,7 @@ jobs:
           cargo build -p relayhush-server --locked
           cargo test -p relayhush-media --features sfu --locked --test dm_peer_media --no-run --message-format=json \
             > "$RUNNER_TEMP/relayhush-sfu-build.jsonl"
+          cargo test -p relayhush-media --features sfu --locked --lib
       - name: Format and strict Clippy for the production peer test
         run: |
           cargo fmt --all -- --check

@@ -17,13 +17,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
+      - name: Export and validate the user's source ZIP (no git checkout in the build directory)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'rh-local-source.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'rh-local-source'
+          if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $destination)) { throw 'Refusing to overwrite an existing export' }
+          git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/ "--output=$archive" $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to export exact release source' }
+          python scripts/release_archive_guard.py source $archive --prefix relayhush-0.1.0-alpha.3
+          if ($LASTEXITCODE -ne 0) { throw 'Source ZIP failed pre-extraction checks' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $source = Join-Path $destination 'relayhush-0.1.0-alpha.3'
+          if (!(Test-Path -LiteralPath (Join-Path $source 'Cargo.lock') -PathType Leaf) -or
+              (Test-Path -LiteralPath (Join-Path $source '.git'))) { throw 'Expected an extracted release source tree without .git' }
+          "RH_SOURCE_DIR=$source" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Public command rejection tests
         shell: pwsh
+        working-directory: ${{ env.RH_SOURCE_DIR }}
         run: ./tools/voice-setup/test-setup.ps1
       - name: Real direct pinned SDK and native source build
         shell: pwsh
+        working-directory: ${{ env.RH_SOURCE_DIR }}
         run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork
       - name: Actual compiled feature and local authenticated token smoke
         shell: pwsh
+        working-directory: ${{ env.RH_SOURCE_DIR }}
         run: ./tools/voice-setup/voice-setup.ps1 -Action Verify
       # Neither upstream SDK nor locally linked media executable is uploaded.

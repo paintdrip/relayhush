@@ -20,3 +20,11 @@ class AuthenticatedCallPublication(unittest.TestCase):
                 flow = (WF / path).read_text(encoding='utf-8')
                 self.assertRegex(flow, r'(?m)^  workflow_call:$')
                 self.assertNotIn('actions/upload-artifact', flow)
+
+    def test_windows_helper_runs_the_release_source_export_not_the_checkout(self):
+        flow = (WF / 'media-assisted-build.yml').read_text(encoding='utf-8')
+        self.assertIn('git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/', flow)
+        self.assertIn('scripts/release_archive_guard.py source', flow)
+        self.assertIn('Expand-Archive -LiteralPath', flow)
+        self.assertIn("Test-Path -LiteralPath (Join-Path $source '.git')", flow)
+        self.assertEqual(flow.count('working-directory: ${{ env.RH_SOURCE_DIR }}'), 3)

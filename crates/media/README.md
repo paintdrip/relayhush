@@ -85,3 +85,21 @@ The test creates two real SDK clients, publishes generated isolated 400Hz/700Hz 
 ## Hosted same-host SFU result
 
 The earlier restricted local attempt above remains historical evidence. [GitHub-hosted isolated TEST-NET SFU run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) subsequently passed: actual pinned LiveKit 1.14.1 server and two distinct native SDK clients, generated PCM encoded as Opus, remote decoded 400/700Hz spectra in opposite directions and correlated inbound/outbound RTP codec/packet/byte reports. Separate `/rtc/validate` accepted two generated tokens and rejected wrong signature. The private network namespace has no external route. [Reproducible lab](../../docs/SFU-LOOPBACK-LAB.md). Physical mic/speaker/window/GPU/game and separate-network WAN/TURN/P2P remain unverified.
+
+## Personal-call compatibility with the pinned SDK
+
+A two-way call must use exactly the negotiated audio sender on **both** endpoints.
+Both having an ICE connection does not establish that the answerer can send audio.
+The offerer creates a single SendRecv audio transceiver; the answerer uses
+[standard addTrack semantics](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-addtrack)
+to reuse the offered receiver transceiver before answering. The initial local
+placeholder is disabled and has no access to the platform microphone. A real device
+track is attached only after the user unmutes and the current authorization is
+confirmed. The [pinned C++ RTP sender](https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/webrtc-sys/src/rtp_sender.cpp)
+cannot safely detach a null sender track: mute disables the actual track **and**
+stops the device. Output selection/deafen use the selected platform playout route;
+reopening the output must not reopen the mic. The `dm-peer-media-lab` workflow
+runs two real Workers under different isolated network namespaces through a
+private authenticated relay; it samples the remote output in both directions
+and again after mute and relationship revocation. No real private mic, audio,
+screen or call credentials are ever collected from users.
