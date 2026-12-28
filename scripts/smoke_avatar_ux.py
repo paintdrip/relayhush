@@ -116,15 +116,17 @@ def main():
                 def capture(self,path):
                     self.owned()
                     subprocess.run(['import','-window',self.wid,str(path)],check=True,timeout=10,env=env)
-                def words(self):
+                def words(self,psm='11'):
                     self.capture(self.scratch)
                     cmd('convert',str(self.scratch),'-resize','200%','-colorspace','gray','-negate',str(self.large))
-                    data=cmd('tesseract',str(self.large),'stdout','-l','eng','--psm','11','tsv')
+                    data=cmd('tesseract',str(self.large),'stdout','-l','eng','--psm',psm,'tsv')
                     return list(csv.DictReader(io.StringIO(data),delimiter='\t'))
                 def find(self,word):
-                    for row in self.words():
-                        if row['text'].casefold().strip('#+:,.')==word.casefold():
-                            return ((int(row['left'])+int(row['width'])//2)//2,(int(row['top'])+int(row['height'])//2)//2)
+                    for mode in ('11','6'):
+                        for row in self.words(mode):
+                            seen=row['text'].casefold().strip('#+:,.')
+                            if seen==word.casefold() or (word in ('Remove','Upload') and seen.startswith(word.casefold())):
+                                return ((int(row['left'])+int(row['width'])//2)//2,(int(row['top'])+int(row['height'])//2)//2)
                     return None
                 def wait_word(self,word):
                     try:return eventual(lambda:self.find(word),12)
@@ -196,7 +198,21 @@ def main():
             changed=eventual(lambda:(data if (data:=api(avatar,token=token,raw=True))!=first else None))
             assert changed!=first
             eventual(lambda:peer.pixels('#08C9F5',output/'avatar-peer-changed.png')>100,35)
-            author.focus();author.click_word('Remove')
+            author.focus()
+            # Return to the ordinary avatar controls, not the expanded path.
+            if author.path_open:
+                author.click_word('file')
+                author.path_open=False
+            author.capture(output/'avatar-author-before-remove.png')
+            remove=author.find('Remove')
+            if remove:
+                author.click(*remove)
+            else:
+                x,y=author.wait_word('Upload')
+                # Actual rendered adjacent buttons: 112pt Upload, 8pt gap,
+                # 114pt Remove; click inside the neighboring action.
+                author.click(x+120,y)
+
             def missing():
                 try:api(avatar,token=friend,raw=True)
                 except HTTPError as e:return e.code==404
