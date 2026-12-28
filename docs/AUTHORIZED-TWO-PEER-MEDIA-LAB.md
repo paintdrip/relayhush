@@ -80,3 +80,22 @@ or production service approval.
 - [LiveKit JWT grants](https://docs.livekit.io/frontends/reference/tokens-grants/)
 - [Pinned official SFU release](https://github.com/livekit/livekit/releases/tag/v1.14.1)
 - [Network namespace constraints](SFU-LOOPBACK-LAB.md)
+
+## Actual result — 2026-12-28 UTC
+
+**PASS**: [hosted isolated run 52249462866](https://github.com/paintdrip/relayhush/actions/runs/52249462866), job 161577092698, tested commit `a493c453403002bf0b455ebf04eb3766a2563e8f`. All 10 setup/build/test steps succeeded; pinned SFU/SDK/Clang, 15+3+6 pure fixture tests, strict Clippy and formatting passed. The private network namespace ran the real control server and both production peer processes, with the following fixed safe log markers:
+
+```text
+AUTHORIZED_CONTROL_REGISTER_INVITE_VOICE_LEASE_AND_OUTSIDER_DENIAL_VERIFIED
+AUTHORIZED_CONTROL_TOKEN_SCOPE_AND_LIVEKIT_SIGNATURE_VERIFIED
+TWO_PEER_DUPLEX_VIRTUAL_VOICE_VERIFIED
+TWO_PEER_MUTE_VERIFIED
+TWO_PEER_SELECTOR_REACTIVATION_VERIFIED
+TWO_PEER_FINAL_SINGLE_REPAINT_DECODED_NO_NEW_CAPTURE_CALLBACK
+TWO_PEER_CHANGING_ENCODED_SCREEN_AND_STOP_VERIFIED
+AUTHORIZED_CONTROL_LEAVE_AND_STALE_LEASE_DENIAL_VERIFIED
+TWO_PEER_CLEAN_REJOIN_VERIFIED
+AUTHORIZED_TWO_PEER_MEDIA_PASS (real control leases/tokens, isolated host, virtual audio/synthetic screen, teardown complete)
+```
+
+The media sequence completed in approximately 27.5 seconds after SFU readiness. This closes the missing same-host **real control-server-authenticated SFU token-to-media** evidence for two authorized participants. It does not expand proof to three control-authorized peers or to device/WAN verification. No forced eviction of active participants is asserted.
