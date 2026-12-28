@@ -76,3 +76,53 @@ Official platform references:
   [GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes).
 - [LiveKit native Rust SDK](https://github.com/livekit/rust-sdks),
   [LiveKit local signaling and port scope](https://docs.livekit.io/transport/self-hosting/local/).
+
+## Actual hosted evidence — 2026-12-28 UTC
+
+**Partial PASS / overall RED.** [Run 52277034244](https://github.com/paintdrip/relayhush/actions/runs/52277034244)
+(job 161667714079, commit `0931cf4ef3eefd200990a5befdb2e466b593e1e6`) verified
+the exact external lock subset, pure color oracle and real native build.
+Two actual WGC quadrants at 512×320 reached the raw bounded native track
+sink (A raw/sink 89/89ms, B 84/84ms, one real WGC frame and one native push
+per phase), with 34 sampled own-process TCP/UDP endpoint counts zero. Automatic
+source closure did not pass.
+
+The follow-up [52278117009](https://github.com/paintdrip/relayhush/actions/runs/52278117009)
+(job 161671347751, commit `16c8c49420cc9d56894bf3a04e6b87ed83b69781`)
+independently reproduced the actual two-pattern raw native integration:
+
+```text
+WGC_NATIVE_LOCAL_PHASE_A_PASS dimensions=512x320 raw_match_ms=107 sink_match_ms=107 wgc_frames=1 native_pushes=1 sink_frames=2 quadrant_patches=4
+WGC_NATIVE_LOCAL_PHASE_B_PASS dimensions=512x320 raw_match_ms=82 sink_match_ms=82 wgc_frames=1 native_pushes=1 sink_frames=1 quadrant_patches=4
+WGC_NATIVE_LOCAL_FIXTURE_GONE_AND_EXITED
+WGC_NATIVE_LOCAL_SOURCE_CLOSURE_OBSERVED status=Running ms=5024
+WGC_NATIVE_LOCAL_EXPLICIT_STOP status=Stopped
+WGC_NATIVE_SINK_OWN_PROCESS_ENDPOINT_SAMPLES count=28 zero_endpoints_observed=true
+```
+
+The child fixture process exited successfully and its exact owned HWND was
+verified absent. Production WGC nevertheless stayed Running for 5024 ms.
+Explicit stop successfully cleared the frame slot and local sink and returned
+Stopped, but the test **deliberately fails** automatic closure acceptance.
+This is a distinct cross-process automatic-lifecycle regression from earlier
+successful same-process WGC fixture closure. Its underlying cause is not
+established; do not infer automatic safety or fix by broadening/rebinding
+capture. No replacement source was selected or captured; the full automatic
+replacement-window gate remains unverified for this path.
+
+Own harness samples only, cumulative CPU in 100 ns units (not physical
+device/app performance):
+
+| Phase | Private commit B | Working set B | Kernel+user CPU 100 ns |
+| --- | ---: | ---: | ---: |
+| Before fixture | 4,427,776 | 9,986,048 | 312,500 |
+| Pattern A | 8,101,888 | 28,979,200 | 625,000 |
+| Pattern B | 9,662,464 | 30,310,400 | 781,250 |
+| After explicit stop | 7,520,256 | 27,271,168 | 2,656,250 |
+
+Two preparatory runs failed offline resolution: the standalone manifest needed
+the production local `from_variants` compatibility patch (52275576918), and
+cross-platform metadata required all pinned lock sources before offline
+resolution (52276255706). Both fixed only the test workspace/build setup;
+external crate versions and checksums remain an exact subset of production.
+No source/pixel/raw logs/native artifacts were uploaded.
