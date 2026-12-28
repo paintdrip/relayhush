@@ -91,7 +91,25 @@ jobs:
             $proc.Refresh()
             Write-Host "WGC_NATIVE_SINK_OWN_PROCESS_ENDPOINT_SAMPLES count=$samples zero_endpoints_observed=true"
             $lines = @(Get-Content $out)
-            $lines | Where-Object { $_ -match '^(OWN_HARNESS_SAMPLE|WGC_NATIVE_LOCAL_|running 1 test|test result:)' } | Write-Host
+            $lines | ForEach-Object {
+              if ($_ -match '(OWN_HARNESS_SAMPLE .*)
+            if ($proc.ExitCode -ne 0) {
+              # Only fixed diagnostic labels, no native/raw output.
+              $data = ((Get-Content $out,$err -Raw -ErrorAction SilentlyContinue) -join " ")
+              foreach ($hint in @('fixture','WGC ended early','geometry','local sink pattern','source closure','target list','own source exited','native WGC session','native source delivery','capture target enumeration')) {
+                if ($data -match [regex]::Escape($hint)) { Write-Host "WGC_NATIVE_SINK_FAILURE_PHASE $hint" }
+              }
+              throw "Native local sink test exited $($proc.ExitCode)"
+            }
+            if ($samples -lt 1 -or -not ($lines -match '^WGC_NATIVE_LOCAL_SINK_PASS')) { throw 'Actual native sink evidence missing' }
+          } finally {
+            if (!$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
+            Remove-Item $out,$err -Force -ErrorAction SilentlyContinue
+          }
+      # Deliberately no native binaries, logs or captured pixels uploaded.
+) { Write-Host $Matches[1] }
+              elseif ($_ -match '^(WGC_NATIVE_LOCAL_|running 1 test|test result:)') { Write-Host $_ }
+            }
             if ($proc.ExitCode -ne 0) {
               # Only fixed diagnostic labels, no native/raw output.
               $data = ((Get-Content $out,$err -Raw -ErrorAction SilentlyContinue) -join " ")

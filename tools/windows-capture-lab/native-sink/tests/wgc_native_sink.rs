@@ -76,6 +76,21 @@ impl Fixture {
             std::thread::sleep(Duration::from_millis(12));
         }
     }
+    fn wait_gone(title: &str) {
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            // SAFETY: NUL terminated title, read-only exact HWND lookup.
+            if unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }.is_null() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "closed fixture HWND still present"
+            );
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    }
     fn command(&mut self, command: &str) {
         writeln!(self.input, "{command}").expect("fixture command");
         self.input.flush().expect("fixture pipe flush");
@@ -351,19 +366,23 @@ async fn wgc_real_window_through_native_local_sink() {
     // Stop input via actual source close, not replacement pixels or fake Frame.
     let closed = Instant::now();
     fixture.close();
+    Fixture::wait_gone(&title);
+    println!("WGC_NATIVE_LOCAL_FIXTURE_GONE_AND_EXITED");
     let deadline = Instant::now() + Duration::from_secs(5);
     while capture.status() == CaptureStatus::Running && Instant::now() < deadline {
         sleep(Duration::from_millis(8)).await;
     }
-    assert_eq!(
-        capture.status(),
-        CaptureStatus::Ended,
-        "actual WGC source closure"
-    );
+    let observed = capture.status();
     println!(
-        "WGC_NATIVE_LOCAL_SOURCE_ENDED ms={}",
+        "WGC_NATIVE_LOCAL_SOURCE_CLOSURE_OBSERVED status={observed:?} ms={}",
         closed.elapsed().as_millis()
     );
+    if observed == CaptureStatus::Ended {
+        println!(
+            "WGC_NATIVE_LOCAL_SOURCE_ENDED ms={}",
+            closed.elapsed().as_millis()
+        );
+    }
     slot.clear();
     sink.close();
     assert!(!slot.has_pending());
@@ -374,6 +393,17 @@ async fn wgc_real_window_through_native_local_sink() {
             .is_none(),
         "closed local sink clears queue"
     );
+    if observed != CaptureStatus::Ended {
+        capture.stop();
+        println!(
+            "WGC_NATIVE_LOCAL_EXPLICIT_STOP status={:?}",
+            capture.status()
+        );
+        assert!(capture.latest_frame().is_none());
+        assert!(!slot.has_pending());
+        own_sample("after_explicit_stop");
+        panic!("automatic WGC source closure failed after actual HWND disappeared: {observed:?}");
+    }
     let mut replacement = Fixture::start(&title);
     replacement.wait_own_window(&title);
     let quiet = Instant::now() + Duration::from_millis(700);
