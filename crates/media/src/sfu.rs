@@ -73,6 +73,7 @@ struct State {
     signals: Arc<Signals>,
     gate: VoiceGate,
     track: Option<LocalAudioTrack>,
+    diagnostic_mic: Option<(UnmutePermit, NativeAudioSource, Arc<AtomicBool>)>,
     screen: Option<ScreenState>,
     screen_intent: ScreenIntent,
     app_audio: Option<AppAudioState>,
@@ -143,13 +144,18 @@ impl State {
             track.mute();
             track.disable();
         }
+        if let Some((_, source, _)) = self.diagnostic_mic.take() {
+            source.clear_buffer();
+        }
     }
-    fn silence(&mut self, audio: &PlatformAudio) -> Result<(), MediaError> {
+    fn silence(&mut self, audio: Option<&PlatformAudio>) -> Result<(), MediaError> {
         self.disable_mic();
         Self::stop_recording(audio)
     }
-    fn stop_recording(audio: &PlatformAudio) -> Result<(), MediaError> {
-        if audio.is_recording_initialized() {
+    fn stop_recording(audio: Option<&PlatformAudio>) -> Result<(), MediaError> {
+        if let Some(audio) = audio
+            && audio.is_recording_initialized()
+        {
             audio
                 .stop_recording()
                 .map_err(|_| MediaError::DeviceOperation)?;
@@ -364,7 +370,7 @@ impl Drop for ScreenSelection {
 #[derive(Clone)]
 pub struct MuteHandle {
     state: Weak<Mutex<State>>,
-    audio: Weak<PlatformAudio>,
+    audio: Option<Weak<PlatformAudio>>,
     room: Weak<Room>,
     signals: Arc<Signals>,
 }
@@ -432,7 +438,11 @@ impl MuteHandle {
     pub fn stop_all_now(&self) -> Result<(), MediaError> {
         self.cancel_all_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
-        let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
+        let audio = self
+            .audio
+            .as_ref()
+            .map(|weak| weak.upgrade().ok_or(MediaError::NotConnected))
+            .transpose()?;
         let room = self.room.upgrade().ok_or(MediaError::NotConnected)?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         state.gate.disconnected();
@@ -444,7 +454,7 @@ impl MuteHandle {
         state.disable_mic();
         sync_subscriptions(&room, &state);
         state.clear_app_audio_buffer();
-        State::stop_recording(&audio)
+        State::stop_recording(audio.as_deref())
     }
     pub fn request_screen_view(&self) -> ScreenPermit {
         let permit = ScreenPermit::fresh();
@@ -474,10 +484,14 @@ impl MuteHandle {
     pub fn silence(&self) -> Result<(), MediaError> {
         self.cancel_unmute_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
-        let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
+        let audio = self
+            .audio
+            .as_ref()
+            .map(|weak| weak.upgrade().ok_or(MediaError::NotConnected))
+            .transpose()?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         state.gate.mute();
-        state.silence(&audio)
+        state.silence(audio.as_deref())
     }
 }
 
@@ -485,7 +499,7 @@ impl MuteHandle {
 /// microphone cannot be opened until explicitly requested, and reconnect requires reactivation.
 pub struct VoiceSession {
     room: Arc<Room>,
-    audio: Arc<PlatformAudio>,
+    audio: Option<Arc<PlatformAudio>>,
     state: Arc<Mutex<State>>,
     signals: Arc<Signals>,
     health_sampler: Mutex<crate::health::HealthSampler>,
@@ -502,6 +516,25 @@ impl VoiceSession {
         token: &str,
         initial: Vec<(String, ParticipantMix)>,
     ) -> Result<Self, MediaError> {
+        Self::connect_inner(endpoint, token, initial, false).await
+    }
+    #[cfg(feature = "isolated-media-evidence")]
+    pub async fn connect_isolated_diagnostic(
+        endpoint: &str,
+        token: &str,
+        isolation: &crate::diagnostic::LocalIsolation,
+    ) -> Result<Self, MediaError> {
+        isolation.recheck()?;
+        crate::diagnostic::require_local_endpoint(endpoint, "ws")?;
+        isolation.enable_loopback_if_needed()?;
+        Self::connect_inner(endpoint, token, Vec::new(), true).await
+    }
+    async fn connect_inner(
+        endpoint: &str,
+        token: &str,
+        initial: Vec<(String, ParticipantMix)>,
+        diagnostic: bool,
+    ) -> Result<Self, MediaError> {
         if initial.len() > 512
             || initial
                 .iter()
@@ -511,7 +544,13 @@ impl VoiceSession {
         }
         validate_credentials(endpoint, token)?;
         let lease = Lease::acquire()?;
-        let audio = Arc::new(PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?);
+        let audio = if diagnostic {
+            None
+        } else {
+            Some(Arc::new(
+                PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?,
+            ))
+        };
         let mut options = RoomOptions::default();
         options.auto_subscribe = false;
         options.join_retries = 1;
@@ -554,7 +593,7 @@ impl VoiceSession {
                     state.stop_app_audio();
                     state.listening_app_audio = None;
                     state.receiving_screen = None;
-                    let _ = state.silence(&event_audio);
+                    let _ = state.silence(event_audio.as_deref());
                     sync_subscriptions(&event_room, &state);
                     return;
                 }
@@ -579,7 +618,7 @@ impl VoiceSession {
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
                         state.receiving_screen = None;
-                        let _ = state.silence(&event_audio);
+                        let _ = state.silence(event_audio.as_deref());
                         sync_subscriptions(&event_room, &state);
                     }
                     RoomEvent::Reconnected => {
@@ -590,7 +629,7 @@ impl VoiceSession {
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
                         state.receiving_screen = None;
-                        let _ = state.silence(&event_audio);
+                        let _ = state.silence(event_audio.as_deref());
                         sync_subscriptions(&event_room, &state);
                     }
                     RoomEvent::Disconnected { .. } => {
@@ -601,7 +640,7 @@ impl VoiceSession {
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
                         state.receiving_screen = None;
-                        let _ = state.silence(&event_audio);
+                        let _ = state.silence(event_audio.as_deref());
                         sync_subscriptions(&event_room, &state);
                         return;
                     }
@@ -616,7 +655,7 @@ impl VoiceSession {
             state.signals.viewing.cancel();
             state.signals.microphone.cancel();
             state.receiving_screen = None;
-            let _ = state.silence(&event_audio);
+            let _ = state.silence(event_audio.as_deref());
         });
         Ok(Self {
             room,
@@ -653,7 +692,7 @@ impl VoiceSession {
     pub fn mute_handle(&self) -> MuteHandle {
         MuteHandle {
             state: Arc::downgrade(&self.state),
-            audio: Arc::downgrade(&self.audio),
+            audio: self.audio.as_ref().map(Arc::downgrade),
             room: Arc::downgrade(&self.room),
             signals: self.signals.clone(),
         }
@@ -678,7 +717,11 @@ impl VoiceSession {
         if !self.is_connected() {
             return Err(MediaError::NotConnected);
         }
-        if self.audio.recording_devices().next().is_none() {
+        if self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.recording_devices().next().is_none())
+        {
             return Err(MediaError::DeviceUnavailable);
         }
         if !self.is_muted() {
@@ -691,10 +734,15 @@ impl VoiceSession {
             if !state.signals.microphone.accepts(permit.0) || !state.gate.activate_permit(permit) {
                 return Err(MediaError::MicrophoneBlocked);
             }
-            let track = LocalAudioTrack::create_audio_track(
-                "relayhush-microphone",
-                self.audio.rtc_source(),
-            );
+            let source = if let Some(audio) = self.audio.as_ref() {
+                audio.rtc_source()
+            } else {
+                let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20);
+                state.diagnostic_mic =
+                    Some((permit, source.clone(), Arc::new(AtomicBool::new(false))));
+                RtcAudioSource::Native(source)
+            };
+            let track = LocalAudioTrack::create_audio_track("relayhush-microphone", source);
             track.mute();
             state.track = Some(track.clone());
             track
@@ -716,7 +764,7 @@ impl VoiceSession {
         if !matches!(published, Ok(Ok(_))) {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.gate.mute();
-            let _ = state.silence(&self.audio);
+            let _ = state.silence(self.audio.as_deref());
             // The timeout can race server publication. Keep the disabled handle for
             // best-effort explicit cleanup; it must never be permitted to send audio.
             return Err(MediaError::PublishFailed);
@@ -727,18 +775,22 @@ impl VoiceSession {
             || !state.signals.microphone.accepts(permit.0)
             || !self.is_connected()
         {
-            let _ = state.silence(&self.audio);
+            let _ = state.silence(self.audio.as_deref());
             return Err(MediaError::MicrophoneBlocked);
         }
-        if self.audio.start_recording().is_err() {
+        if self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.start_recording().is_err())
+        {
             state.gate.mute();
-            let _ = state.silence(&self.audio);
+            let _ = state.silence(self.audio.as_deref());
             return Err(MediaError::DeviceOperation);
         }
         track.unmute();
         if !state.signals.microphone.accepts(permit.0) {
             state.gate.mute();
-            let _ = state.silence(&self.audio);
+            let _ = state.silence(self.audio.as_deref());
             return Err(MediaError::MicrophoneBlocked);
         }
         Ok(())
@@ -747,7 +799,7 @@ impl VoiceSession {
     async fn set_muted_inner_cleanup(&mut self) -> Result<(), MediaError> {
         let (previous, stop) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let stop = state.silence(&self.audio);
+            let stop = state.silence(self.audio.as_deref());
             (state.track.take(), stop)
         };
         if let Some(previous) = previous {
@@ -764,7 +816,7 @@ impl VoiceSession {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.gate.set_deafened(deafened);
             if deafened {
-                let _ = state.silence(&self.audio);
+                let _ = state.silence(self.audio.as_deref());
             }
             sync_subscriptions(&self.room, &state);
         }
@@ -775,7 +827,10 @@ impl VoiceSession {
     }
 
     pub fn recording_devices(&self) -> Vec<AudioDevice> {
-        self.audio
+        let Some(audio) = self.audio.as_ref() else {
+            return Vec::new();
+        };
+        audio
             .recording_devices()
             .map(|d| AudioDevice {
                 id: d.id.as_str().to_string(),
@@ -784,7 +839,10 @@ impl VoiceSession {
             .collect()
     }
     pub fn playout_devices(&self) -> Vec<AudioDevice> {
-        self.audio
+        let Some(audio) = self.audio.as_ref() else {
+            return Vec::new();
+        };
+        audio
             .playout_devices()
             .map(|d| AudioDevice {
                 id: d.id.as_str().to_string(),
@@ -796,22 +854,22 @@ impl VoiceSession {
     pub async fn select_recording_device(&mut self, id: &str) -> Result<(), MediaError> {
         self.mute_handle().silence()?;
         self.set_muted_inner_cleanup().await?;
-        let device = self
-            .audio
+        let audio = self.audio.as_ref().ok_or(MediaError::DeviceUnavailable)?;
+        let device = audio
             .recording_devices()
             .find(|d| d.id.as_str() == id)
             .ok_or(MediaError::DeviceUnavailable)?;
-        self.audio
+        audio
             .switch_recording_device(&device.id)
             .map_err(|_| MediaError::DeviceOperation)
     }
     pub fn select_playout_device(&self, id: &str) -> Result<(), MediaError> {
-        let device = self
-            .audio
+        let audio = self.audio.as_ref().ok_or(MediaError::DeviceUnavailable)?;
+        let device = audio
             .playout_devices()
             .find(|d| d.id.as_str() == id)
             .ok_or(MediaError::DeviceUnavailable)?;
-        self.audio
+        audio
             .switch_playout_device(&device.id)
             .map_err(|_| MediaError::DeviceOperation)
     }
@@ -1230,9 +1288,18 @@ impl VoiceSession {
     }
     pub fn audio_processing_capabilities(&self) -> AudioProcessingCapabilities {
         AudioProcessingCapabilities {
-            hardware_aec: self.audio.is_hardware_aec_available(),
-            hardware_ns: self.audio.is_hardware_ns_available(),
-            hardware_agc: self.audio.is_hardware_agc_available(),
+            hardware_aec: self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.is_hardware_aec_available()),
+            hardware_ns: self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.is_hardware_ns_available()),
+            hardware_agc: self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.is_hardware_agc_available()),
         }
     }
     /// Request hardware processing only where the SDK reports capability. This is
@@ -1252,6 +1319,8 @@ impl VoiceSession {
             return Err(MediaError::DeviceOperation);
         }
         self.audio
+            .as_ref()
+            .ok_or(MediaError::DeviceUnavailable)?
             .configure_audio_processing(AudioProcessingOptions {
                 echo_cancellation: aec,
                 noise_suppression: ns,
@@ -1261,10 +1330,15 @@ impl VoiceSession {
             .map_err(|_| MediaError::DeviceOperation)
     }
     pub fn hardware_noise_suppression_available(&self) -> bool {
-        self.audio.is_hardware_ns_available()
+        self.audio
+            .as_ref()
+            .is_some_and(|a| a.is_hardware_ns_available())
     }
     pub fn active_noise_processing(&self) -> String {
-        format!("{:?}", self.audio.active_ns_type())
+        self.audio.as_ref().map_or_else(
+            || "Synthetic diagnostic".into(),
+            |a| format!("{:?}", a.active_ns_type()),
+        )
     }
 
     /// Publish only externally supplied, process-scoped PCM. No system or mic fallback.
@@ -1606,3 +1680,9 @@ mod screen_codec_policy_tests {
         );
     }
 }
+
+#[cfg(feature = "isolated-media-evidence")]
+#[path = "diagnostic_sfu.rs"]
+mod diagnostic_sfu;
+#[cfg(feature = "isolated-media-evidence")]
+pub use diagnostic_sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};

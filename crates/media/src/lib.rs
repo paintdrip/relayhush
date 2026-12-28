@@ -1,4 +1,6 @@
 //! Fail-closed voice intent policy and optional native LiveKit transport.
+#[cfg(feature = "isolated-media-evidence")]
+pub mod diagnostic;
 mod participant_mix;
 mod screen_delivery;
 pub use participant_mix::{ParticipantMix, participant_gain_supported};
@@ -255,6 +257,8 @@ pub use sfu::{
     AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MuteHandle, RemoteAppAudio,
     RemoteScreen, ScreenReceiver, VoiceSession,
 };
+#[cfg(feature = "isolated-media-evidence")]
+pub use sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
 
 #[cfg(test)]
 mod intent_tests {
