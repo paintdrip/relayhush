@@ -58,7 +58,13 @@ if ($AsFixtureUser) {
         Assert ((Get-FileHash -LiteralPath $exe).Hash -eq (Get-Content -LiteralPath (Join-Path $FixtureRoot "hash$Version.txt") -Raw).Trim()) 'installed bytes differ'
         Assert (Test-Path -LiteralPath $lnk -PathType Leaf) 'Start Menu shortcut missing'
         $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-        Assert ($shortcut.TargetPath -eq $exe -and $shortcut.WorkingDirectory -eq $install) 'incorrect or relative shortcut target/working directory'
+        Write-Host "Shortcut target=[$($shortcut.TargetPath)] working=[$($shortcut.WorkingDirectory)] expected=[$exe] [$install]"
+        # MSI directory properties commonly include a trailing separator; check
+        # resolved absolute target/path identities rather than string formatting.
+        Assert ([IO.Path]::IsPathRooted($shortcut.TargetPath) -and [IO.Path]::IsPathRooted($shortcut.WorkingDirectory)) 'shortcut references a relative path'
+        $target = [IO.Path]::GetFullPath($shortcut.TargetPath)
+        $working = [IO.Path]::GetFullPath($shortcut.WorkingDirectory).TrimEnd('\')
+        Assert ($target -eq [IO.Path]::GetFullPath($exe) -and $working -eq [IO.Path]::GetFullPath($install).TrimEnd('\')) 'incorrect shortcut target/working directory'
         Remove-Item -LiteralPath $signal -ErrorAction SilentlyContinue
         Start-Process -FilePath $lnk
         $deadline = (Get-Date).AddSeconds(15)
