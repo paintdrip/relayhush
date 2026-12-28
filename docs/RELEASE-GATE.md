@@ -30,3 +30,7 @@ Status: development alpha. Do not mark the project finished or stable solely on 
 - [ ] Physical Windows startup, language switching, notification, download and manual installation/rollback on a clean normal-user machine; not inferred from hosted CI. Signed automatic updater absent until trustworthy key/provenance and production transaction are implemented.
 
 - [x] Actual isolated hosted Windows updater runtime lab: [run 51834952536](https://github.com/paintdrip/relayhush/actions/runs/51834952536) verified official check, real cancellation/download/ZIP+digest, exact rehash, discard and preserved dummy old install. This is **not** a physical install or one-click apply gate. [Evidence](UPDATER-LIVE-LAB.md).
+
+
+## Alpha.3: source media preview, plus separately scoped text-only portable ZIP
+The final publish job re-runs the application-mediated duplex TURN/DM and joined SFU audio/video paths, three-party and selected Windows capture evidence, global Windows hotkeys, real native appearance changes across restarts, the extracted source-package Windows build, native/default builds and the narrow text-only distribution audit. The release runs the same provenance verifier before publishing, on its draft downloads and once more on the public downloads. The result is a prerelease, never an assertion of physical/game/WAN or unsigned self-update acceptance. [Current results and practical first-call steps](ALPHA-3-REPORT-RU.md).

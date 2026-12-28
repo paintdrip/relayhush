@@ -176,9 +176,12 @@ jobs:
   verify-global-hotkeys:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/native-hotkeys-lab.yml
+  verify-native-appearance:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/desktop-ux-lab.yml
   publish-alpha:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
-    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys]
+    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

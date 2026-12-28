@@ -22,6 +22,16 @@ class AuthenticatedCallPublication(unittest.TestCase):
                 self.assertRegex(flow, r'(?m)^  workflow_call:$')
                 self.assertNotIn('actions/upload-artifact', flow)
 
+    def test_release_verifies_actual_appearance_restart_without_shipping_ui_evidence_as_an_executable(self):
+        main=(WF/'ci.yml').read_text(encoding='utf-8')
+        release=main.split('  publish-alpha:',1)[1]
+        self.assertIn('verify-native-appearance', re.search(r'^    needs: \[([^\]]+)\]', release, re.M).group(1).split(', '))
+        self.assertIn('uses: ./.github/workflows/desktop-ux-lab.yml', main)
+        lab=(WF/'desktop-ux-lab.yml').read_text(encoding='utf-8')
+        self.assertRegex(lab,r'(?m)^  workflow_call:$')
+        self.assertIn('path: ux-captures/*.png',lab)
+        self.assertNotIn('path: target/',lab)
+
     def test_windows_helper_runs_the_release_source_export_not_the_checkout(self):
         flow = (WF / 'media-assisted-build.yml').read_text(encoding='utf-8')
         self.assertIn('git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/', flow)

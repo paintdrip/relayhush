@@ -1,5 +1,6 @@
 name: Desktop UX lab
 on:
+  workflow_call:
   push:
     branches: [desktop-ux-media-20261228, media-release-integration-20261228]
     paths: [crates/desktop/src/main.rs, crates/desktop/src/i18n.rs, crates/desktop/src/theme.rs, scripts/smoke_desktop_ux.py, .github/workflows/desktop-ux-lab.yml]

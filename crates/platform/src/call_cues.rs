@@ -317,6 +317,42 @@ mod native {
         assert_eq!(local_pulse_endpoint(None, None), None);
     }
 
+    #[cfg(all(target_os = "linux", test))]
+    #[test]
+    fn short_original_transient_is_not_the_first_or_last_sample_of_a_new_linux_stream() {
+        let cue = Cue::Mute;
+        let transport = linux_playback_pcm(cue);
+        let source = cue.wave();
+        let body = &source[44..];
+        let first = transport
+            .windows(body.len())
+            .position(|w| w == body)
+            .expect("unchanged original PCM");
+        assert!(first >= 24 * 2 * 35);
+        assert!(transport.len() - first - body.len() >= 24 * 2 * 15);
+        assert!(
+            transport[..first]
+                .iter()
+                .chain(&transport[first + body.len()..])
+                .all(|&b| b == 0)
+        );
+    }
+
+    // A brand-new system stream can fade its first/last fragment. Prime the stream with
+    // silence for a little longer than its requested 35 ms latency, and allow time for
+    // the final fragment to drain. The transient itself stays byte-identical.
+    #[cfg(target_os = "linux")]
+    fn linux_playback_pcm(cue: Cue) -> Vec<u8> {
+        const BYTES_PER_MS: usize = 24 * 2;
+        let wave = cue.wave();
+        let body = &wave[44..];
+        let mut transport = Vec::with_capacity((55 + 30) * BYTES_PER_MS + body.len());
+        transport.resize(55 * BYTES_PER_MS, 0);
+        transport.extend_from_slice(body);
+        transport.resize(transport.len() + 30 * BYTES_PER_MS, 0);
+        transport
+    }
+
     // Optional, system-provided PulseAudio/pipewire-pulse client. No shell, PATH lookup, capture
     // switch, output-file argument, bundled library, or change to the user's mixer. Only an
     // explicitly requested cue on the one shared low-rate worker starts an output stream.
@@ -370,8 +406,8 @@ mod native {
         else {
             return false;
         };
-        let wav = cue.wave();
-        let sent = input.write_all(&wav[44..]).is_ok();
+        let pcm = linux_playback_pcm(cue);
+        let sent = input.write_all(&pcm).is_ok();
         drop(input);
         let deadline = Instant::now() + Duration::from_secs(3);
         while sent && Instant::now() < deadline {
