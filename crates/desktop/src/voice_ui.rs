@@ -938,21 +938,18 @@ impl VoiceUi {
                                         .on_hover_text(&name);
                                 },
                             );
-                            let stream = if state.app_tracks.iter().any(|t| {
-                                t.participant.as_str() == identity.as_str()
-                                    && state.app_listening.as_deref() == Some(&t.track_sid)
-                            }) {
-                                StreamAudio::Listening
-                            } else if state
+                            let track = state
                                 .app_tracks
                                 .iter()
-                                .any(|t| t.participant.as_str() == identity.as_str())
-                            {
-                                StreamAudio::Available
-                            } else {
-                                StreamAudio::Absent
+                                .find(|t| t.participant.as_str() == identity.as_str());
+                            let stream = match track {
+                                Some(t) if state.app_listening.as_deref() == Some(&t.track_sid) => {
+                                    StreamAudio::Listening
+                                }
+                                Some(_) => StreamAudio::Available,
+                                None => StreamAudio::Absent,
                             };
-                            if let Some(mix) = participant_mix_ui::controls(
+                            if let Some(intent) = participant_mix_ui::controls(
                                 ui,
                                 MixerView {
                                     name: &name,
@@ -966,16 +963,25 @@ impl VoiceUi {
                                     above: true,
                                 },
                             ) {
-                                if self.pending_mix.len() < 64
-                                    && self.send(Command::ParticipantMix(
-                                        identity.clone(),
-                                        mix,
-                                        epoch,
-                                    ))
-                                {
-                                    self.pending_mix.insert(identity.clone(), mix);
-                                } else {
-                                    self.mix_error = true;
+                                if let Some(mix) = intent.mix {
+                                    if self.pending_mix.len() < 64
+                                        && self.send(Command::ParticipantMix(
+                                            identity.clone(),
+                                            mix,
+                                            epoch,
+                                        ))
+                                    {
+                                        self.pending_mix.insert(identity.clone(), mix);
+                                    } else {
+                                        self.mix_error = true;
+                                    }
+                                }
+                                if let (Some(listen), Some(track)) = (intent.listen, track) {
+                                    if !self
+                                        .send(Command::AppListen(track.track_sid.clone(), listen))
+                                    {
+                                        self.mix_error = true;
+                                    }
                                 }
                             }
                         });
