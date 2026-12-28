@@ -1,6 +1,8 @@
 # Changelog
 
 ## In development: GPUI member workbench (not released)
+- Source only: full member/space contact controls, reduced-motion native feedback and a 126-source GPUI inventory, not a final Windows license or hardware clearance.
+
 - GPUI source: guarded local/remote screen frames, per-user voice and stream volume/mute, and explicit process-track sharing/listening. No stable release or physical-media proof is implied.
 
 - GPUI: permission-scoped profile pictures, independent global shortcut editor, feedback toggle, responsive navigation and preserved chat drafts.

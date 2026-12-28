@@ -153,3 +153,5 @@ real chat delivery, theme switch and settings-category navigation were
 verified. See [v2 screenshots and provenance](docs/screenshots/GRUVBOX-POLISH-V2.md).
 
 Local sound belongs to a participant, not the whole channel: click/right-click a participant, with independent voice/stream levels and mute, keyboard-operable sliders and a global deafen override. Native audio settings disclose only current devices and supported processing options. Capture preview, sharing, watching, sharing a process tree and hearing that track are different affirmative actions.
+
+GPUI interactions use short input-triggered opacity transitions (95 ms), native focus outlines and no idle pulse. Space-admin actions stay in the channel pane; destructive contact actions require a second, explicit confirmation. Asynchronous room loading must not dislodge a person reading older messages. The join form reserves the validation line so pasting an invitation does not move the name field under the pointer.

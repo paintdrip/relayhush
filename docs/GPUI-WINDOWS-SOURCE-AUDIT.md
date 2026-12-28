@@ -1,0 +1,28 @@
+# GPUI desktop: Windows source inventory (not a distribution clearance)
+
+Auditing the old egui executable does not clear a new GPUI binary. [GPUI 0.3.0](https://docs.rs/gpui/0.3.0/gpui/) uses a [different Windows renderer](https://gpui.rs/docs/platforms/windows/). No executable, DLL, object, PDB, or SDK archive accompanies this inventory.
+
+**Observed:** with the committed lockfile, Linux build host and Windows x64 MSVC target, the new normal/build package graph has 428 unique name/version pairs versus 337 with the previous Windows frontend. The difference is 126 additions and 35 removals. All 126 newly selected registry archive hashes matched Cargo.lock. They contain 202 files with notice-like names. A file matching a pattern is an audit input, not a decision about obligations, enabled features, or linked code.
+
+Nine archives have no named license/notice text. Original texts for eight of these were recovered from their immutable, crate-recorded upstream commits: AccessKit, Lyon, profiling, svg_fmt and Taffy. [Author-provided texts and provenance](../tools/native-notices/gpui-referenced-notices/reference.json) include archive VCS commits and SHA-256; identical bytes are stored once. The original [svg_fmt repository license](https://github.com/nical/rust_debug/blob/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE) is the author’s MIT text. Only [seahash 4.1.0](https://crates.io/crates/seahash/4.1.0) still lacks verified original supporting notice text here; the release metadata explicitly declares MIT. Do not fill the gap with a guessed copyright owner or modern text for an older version.
+
+## Reproduce the modeled input
+
+Use separate disposable checkouts of commit `b7d3e129898178b3914795eabdb41de7c44aa972` (legacy `stable-client` selected DX12/egui) and the GPUI PR checkout (new `stable-client`). On the same Linux host, with Cargo 1.101.0:
+
+```sh
+cargo tree --locked -p relayhush-desktop --features stable-client --target x86_64-pc-windows-msvc \
+  --edges normal,build --prefix none --format '{p}|{l}' > graph.txt
+# Run in each checkout. Save these files separately as old.txt / gpui.txt.
+cargo fetch --locked --target x86_64-pc-windows-msvc
+python3 tools/native-notices/gpui_source_delta.py --old old.txt --graph gpui.txt \
+  --lock Cargo.lock --cache /path/to/cargo/registry/cache/index.crates.io-1949cf8c6b5b557f \
+  --output source-check.json
+python3 -m unittest discover -s scripts -p 'test_gpui_source_notices.py'
+```
+
+[Complete source ledger](../tools/native-notices/gpui-source-delta.json). Local checkout paths in Cargo output are discarded. The script does not unpack or modify archives. Compare calculated data before any review, and investigate differences rather than replacing an expected ledger automatically.
+
+## Gates still separate
+
+The actual Windows host includes host build tools; the release build additionally uses patched, pinned no-FFmpeg/no-G722 SDK and reviewed gain shim sources. Validate final features, lld/link map and DLL imports; verify each linked component, native font, shader, icon, asset, generated code and required notice against the **same final EXE/MSI/ZIP bytes**. Observe consent/defaults in the actual GUI and test Windows install/update/rollback; obtain independent privacy review and physical two-computer headset/WAN evidence via [acceptance](ACCEPTANCE.md). An archive check does not authorize producing public diagnostic binaries, artifacts or a release.
