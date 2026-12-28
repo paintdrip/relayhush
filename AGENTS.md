@@ -115,3 +115,5 @@ Current workspace member version 0.2.0 is a **candidate version**, not itself pr
 Windows client deliverables are derived only from an independently approved complete stage. The MSI and portable package have distinct member update markers and contain no control server. Never use fixture success to certify the real native program. See [installer gate](docs/WINDOWS-USER-INSTALLER.md).
 
 - Per-participant sound: `participant_mix_ui.rs` owns bounded local account+origin scoped native preferences and popup; `voice_ui.rs` and `peer_ui.rs` apply only current authorized remote receiver controls and persist acknowledged changes. [UI behavior and verification](docs/PARTICIPANT-MIX-UI.md). No server persistence, sender state, subscription expansion or silent fallback to unity gain.
+
+- Receive-only stream audio stop: `AppAudioListenPermit`/`AppAudioListenStop` and `MuteHandle` in media, independent `SafetyControl` receipt worker, unified native member and screen-panel action. Stop does not touch sender capture, mic, video or other participants; stale enable/cleanup cannot revive or mute a newer selection. [Safety and regression](docs/RECEIVER-STREAM-STOP.md).

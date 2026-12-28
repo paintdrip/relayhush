@@ -4,7 +4,9 @@ use crate::icons::{self, Icon};
 use crate::key_settings::SharedPreferences;
 use crate::participant_mix_ui::{self, Mix, MixScope, MixerView, ParticipantMixer, StreamAudio};
 use crate::platform_ui::{PlatformUi, ScreenFeed};
-use crate::safety_control::{ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, VIEW};
+use crate::safety_control::{
+    ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, StreamStopReceipt, StreamStopStatus, VIEW,
+};
 use crate::theme::{self, Palette};
 use eframe::egui;
 use relayhush_appaudio::{AppAudioSession, AppAudioStatus};
@@ -12,10 +14,10 @@ use relayhush_desktop::{
     CaptureEpoch, HotkeyPoller, localized_error, localized_notice, tr, tr_format,
 };
 use relayhush_media::{
-    AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame,
-    LatestScreenFrame, MediaHealth, MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen,
-    ScreenPermit, ScreenPlan, ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit,
-    VP8_ONLY_SCREEN, VoiceSession,
+    AppAudioListenPermit, AppAudioPermit, AudioDevice, AudioProcessingCapabilities,
+    DecodedScreenFrame, LatestScreenFrame, MediaHealth, MuteHandle, QualityLevel, RemoteAppAudio,
+    RemoteScreen, ScreenPermit, ScreenPlan, ScreenProfile, ScreenQualityController, ScreenReceiver,
+    UnmutePermit, VP8_ONLY_SCREEN, VoiceSession,
 };
 use relayhush_platform::call_cues::{CallCues, CallState, Confirmation};
 use std::{
@@ -51,7 +53,7 @@ enum Command {
     Share(ScreenFeed, ScreenProfile, bool, ScreenPermit),
     AppAudio(AppAudioSession, AppAudioPermit),
     StopAppAudio,
-    AppListen(String, bool),
+    AppListen(String, AppAudioListenPermit, u64),
     AudioProcessing(bool, bool, bool),
     StopShare,
     Watch(String, ScreenPermit, u64),
@@ -81,6 +83,7 @@ struct State {
     health: MediaHealth,
     app_tracks: Vec<RemoteAppAudio>,
     app_listening: Option<String>,
+    app_listen_ack: Option<(AppAudioListenPermit, bool, u64)>,
     app_sharing: bool,
     app_source: Option<relayhush_appaudio::PcmSource>,
     screen_feed: Option<ScreenFeed>,
@@ -98,6 +101,18 @@ impl ActiveShare {
     fn plan(&self) -> ScreenPlan {
         self.controller.current()
     }
+}
+enum PendingStreamAction {
+    Starting {
+        sid: String,
+        permit: AppAudioListenPermit,
+        epoch: u64,
+    },
+    Stopping {
+        sid: String,
+        receipt: StreamStopReceipt,
+        epoch: u64,
+    },
 }
 pub struct VoiceUi {
     tx: mpsc::Sender<Command>,
@@ -120,6 +135,7 @@ pub struct VoiceUi {
     hardware_agc: bool,
     pending_mix: HashMap<String, Mix>,
     mix_error: bool,
+    stream_action: Option<PendingStreamAction>,
 }
 impl VoiceUi {
     pub fn new(ctx: egui::Context, prefs: SharedPreferences) -> Self {
@@ -435,9 +451,9 @@ impl VoiceUi {
                                     q.deafened = s.is_deafened();
                                     q.sharing =
                                         share.as_ref().is_some_and(|active|active.started);
-                                    q.watching = receiver.is_some();q.plan=share.as_ref().map(ActiveShare::plan);q.app_sharing=app_audio.as_ref().is_some_and(|(_,_,started)|*started);q.app_source=app_audio.as_ref().map(|(process,_,_)|process.source());if let Some(active)=&share{q.screen_feed=Some(active.feed.clone());}else if q.screen_feed.as_ref().is_some_and(|feed|!feed.active()){q.screen_feed=None;}q.app_tracks=s.available_app_audio();
+                                    q.watching = receiver.is_some();q.plan=share.as_ref().map(ActiveShare::plan);q.app_sharing=app_audio.as_ref().is_some_and(|(_,_,started)|*started);q.app_source=app_audio.as_ref().map(|(process,_,_)|process.source());if let Some(active)=&share{q.screen_feed=Some(active.feed.clone());}else if q.screen_feed.as_ref().is_some_and(|feed|!feed.active()){q.screen_feed=None;}let app_tracks=s.available_app_audio();let stream_changed=q.app_tracks!=app_tracks||q.app_listening!=s.listening_app_audio();q.app_tracks=app_tracks;q.app_listening=s.listening_app_audio();
                                     let screens = s.available_screens();
-                                    let changed = q.screens != screens;
+                                    let changed = q.screens != screens || stream_changed;
                                     q.screens = screens;
                                     let participants = s.participants();
                                     let changed = changed || q.participants != participants;
@@ -554,7 +570,11 @@ impl VoiceUi {
                                     Command::StopShare=>{if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.stop_app_audio().await;s.stop_screen_share().await},
                                     Command::AppAudio(process,permit)=>{if !share.as_ref().is_some_and(|a|a.started&&a.feed.active()){drop(process);Err(relayhush_media::MediaError::AppAudioUnavailable)}else{app_audio=Some((process,permit,false));Ok(())}},
                                     Command::StopAppAudio=>{app_audio.take();s.stop_app_audio().await},
-                                    Command::AppListen(track,enabled)=>{let r=s.set_app_audio_listening(&track,enabled);if r.is_ok()&&let Ok(mut q)=shared.lock(){q.app_listening=enabled.then_some(track);}r},
+                                    Command::AppListen(track,permit,requested)=>{
+                                        let applied=requested==*id && s.is_connected() && s.set_app_audio_listening_with_permit(&track,permit).is_ok();
+                                        if let Ok(mut q)=shared.lock(){q.app_listening=s.listening_app_audio();q.app_listen_ack=Some((permit,applied,requested));}
+                                        Ok(())
+                                    },
                                     Command::AudioProcessing(aec,ns,agc)=>s.request_hardware_audio_processing(aec,ns,agc),
                                     Command::Watch(id, permit, generation) => {
                                         receiver.take();
@@ -620,7 +640,7 @@ impl VoiceUi {
                         q.screens.clear();
                         q.participants.clear();
                         q.mix_acks.clear();
-                        q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
+                        q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.app_listen_ack=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
                     }
                     drop(q);
                     ctx.request_repaint();
@@ -651,6 +671,7 @@ impl VoiceUi {
             hardware_agc: false,
             pending_mix: HashMap::new(),
             mix_error: false,
+            stream_action: None,
         }
     }
     fn send(&self, c: Command) -> bool {
@@ -684,6 +705,7 @@ impl VoiceUi {
     pub fn stop(&mut self) {
         self.pending_mix.clear();
         self.mix_error = false;
+        self.stream_action = None;
         self.stop_screen();
         self.stop_view();
         self.epoch.cancel();
@@ -700,6 +722,8 @@ impl VoiceUi {
             s.inputs.clear();
             s.outputs.clear();
             s.mix_acks.clear();
+            s.app_listening = None;
+            s.app_listen_ack = None;
         }
         self.send(Command::Stop);
     }
@@ -783,6 +807,7 @@ impl VoiceUi {
         (s.connected, s.pending, s.error.clone())
     }
     pub fn bar(&mut self, ui: &mut egui::Ui) {
+        self.sync_stream_action(ui.ctx());
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
         }
@@ -856,6 +881,150 @@ impl VoiceUi {
             ui.colored_label(Palette::get(ui).danger, localized_error(&e));
         }
     }
+    fn sync_stream_action(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.stream_action.take() else {
+            return;
+        };
+        let (current, ack, guard) = if let Ok(mut state) = self.state.lock() {
+            (
+                state.session_epoch,
+                state.app_listen_ack.take(),
+                state.guard.clone(),
+            )
+        } else {
+            self.stream_action = Some(action);
+            return;
+        };
+        match action {
+            PendingStreamAction::Starting { sid, permit, epoch } => {
+                if current != Some(epoch) || !self.epoch.current(epoch) {
+                    return;
+                }
+                if let Some((finished, applied, requested)) = ack
+                    && finished == permit
+                    && requested == epoch
+                {
+                    if applied {
+                        self.mix_error = false;
+                    } else if let Some(guard) = guard {
+                        self.mix_error = true;
+                        let receipt = self.safety.stop_receiving_app_audio(guard, ctx.clone());
+                        self.stream_action = Some(PendingStreamAction::Stopping {
+                            sid,
+                            receipt,
+                            epoch,
+                        });
+                    }
+                } else {
+                    self.stream_action = Some(PendingStreamAction::Starting { sid, permit, epoch });
+                }
+            }
+            PendingStreamAction::Stopping {
+                sid,
+                receipt,
+                epoch,
+            } => {
+                if current != Some(epoch) || !self.epoch.current(epoch) {
+                    return;
+                }
+                if receipt.status() == StreamStopStatus::Stopped {
+                    if let Ok(mut state) = self.state.lock()
+                        && state.session_epoch == Some(epoch)
+                    {
+                        state.app_listening = None;
+                        state.app_listen_ack = None;
+                    }
+                } else {
+                    self.stream_action = Some(PendingStreamAction::Stopping {
+                        sid,
+                        receipt,
+                        epoch,
+                    });
+                }
+            }
+        }
+    }
+    fn stream_audio_status(&self, state: &State, track: &str) -> StreamAudio {
+        match &self.stream_action {
+            Some(PendingStreamAction::Starting { sid, .. }) => {
+                if sid == track {
+                    StreamAudio::Starting
+                } else {
+                    StreamAudio::Busy
+                }
+            }
+            Some(PendingStreamAction::Stopping { sid, receipt, .. }) => {
+                if sid == track {
+                    if receipt.status() == StreamStopStatus::Failed {
+                        StreamAudio::StopFailed
+                    } else {
+                        StreamAudio::Stopping
+                    }
+                } else {
+                    StreamAudio::Busy
+                }
+            }
+            None => {
+                if state.app_listening.as_deref() == Some(track) {
+                    StreamAudio::Listening
+                } else {
+                    StreamAudio::Available
+                }
+            }
+        }
+    }
+    fn request_stream_audio_action(&mut self, ctx: &egui::Context, track: String, listen: bool) {
+        self.sync_stream_action(ctx);
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (Some(guard), Some(epoch)) = (state.guard.clone(), state.session_epoch) else {
+            return;
+        };
+        if !state.connected || !self.epoch.current(epoch) {
+            return;
+        }
+        let status = self.stream_audio_status(&state, &track);
+        if listen {
+            if status != StreamAudio::Available {
+                return;
+            }
+            // Switching selection is explicit. Promptly stop the old receiver
+            // on its independent safety lane before dispatching the new permit.
+            if state.app_listening.is_some() {
+                let _ = self
+                    .safety
+                    .stop_receiving_app_audio(guard.clone(), ctx.clone());
+            }
+            match guard.request_app_audio_listening() {
+                Ok(permit) if self.send(Command::AppListen(track.clone(), permit, epoch)) => {
+                    self.stream_action = Some(PendingStreamAction::Starting {
+                        sid: track,
+                        permit,
+                        epoch,
+                    });
+                }
+                _ => {
+                    self.mix_error = true;
+                    let receipt = self.safety.stop_receiving_app_audio(guard, ctx.clone());
+                    self.stream_action = Some(PendingStreamAction::Stopping {
+                        sid: track,
+                        receipt,
+                        epoch,
+                    });
+                }
+            }
+        } else if matches!(
+            status,
+            StreamAudio::Listening | StreamAudio::Starting | StreamAudio::StopFailed
+        ) {
+            // No async RTC command queue here, and absolutely no sender/mic/video cancellation.
+            let receipt = self.safety.stop_receiving_app_audio(guard, ctx.clone());
+            self.stream_action = Some(PendingStreamAction::Stopping {
+                sid: track,
+                receipt,
+                epoch,
+            });
+        }
+    }
     pub fn sync_participant_mixes(
         &mut self,
         mixer: &mut ParticipantMixer,
@@ -893,6 +1062,7 @@ impl VoiceUi {
         scope: Option<&MixScope>,
         names: &BTreeMap<i64, String>,
     ) {
+        self.sync_stream_action(ui.ctx());
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (Some(epoch), Some(scope)) = (state.session_epoch, scope) else {
             return;
@@ -942,13 +1112,9 @@ impl VoiceUi {
                                 .app_tracks
                                 .iter()
                                 .find(|t| t.participant.as_str() == identity.as_str());
-                            let stream = match track {
-                                Some(t) if state.app_listening.as_deref() == Some(&t.track_sid) => {
-                                    StreamAudio::Listening
-                                }
-                                Some(_) => StreamAudio::Available,
-                                None => StreamAudio::Absent,
-                            };
+                            let stream = track.map_or(StreamAudio::Absent, |t| {
+                                self.stream_audio_status(&state, &t.track_sid)
+                            });
                             if let Some(intent) = participant_mix_ui::controls(
                                 ui,
                                 MixerView {
@@ -976,11 +1142,12 @@ impl VoiceUi {
                                         self.mix_error = true;
                                     }
                                 }
-                                if let (Some(listen), Some(track)) = (intent.listen, track)
-                                    && !self
-                                        .send(Command::AppListen(track.track_sid.clone(), listen))
-                                {
-                                    self.mix_error = true;
+                                if let (Some(listen), Some(track)) = (intent.listen, track) {
+                                    self.request_stream_audio_action(
+                                        ui.ctx(),
+                                        track.track_sid.clone(),
+                                        listen,
+                                    );
                                 }
                             }
                         });
@@ -1047,6 +1214,7 @@ impl VoiceUi {
         }
     }
     pub fn share_controls(&mut self, ui: &mut egui::Ui, platform: &PlatformUi) {
+        self.sync_stream_action(ui.ctx());
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
@@ -1203,26 +1371,19 @@ impl VoiceUi {
             );
         }
         for track in &s.app_tracks {
-            let listening = s.app_listening.as_deref() == Some(&track.track_sid);
-            if ui
-                .button(if listening {
-                    tr_format!(
-                        "Stop listening to application sound from {}",
-                        "Перестать слушать звук приложения от {}",
-                        track.participant
-                    )
-                } else {
-                    tr_format!(
-                        "Listen to application sound from {}",
-                        "Слушать звук приложения от {}",
-                        track.participant
-                    )
-                })
-                .clicked()
-                && !self.send(Command::AppListen(track.track_sid.clone(), !listening))
-            {
-                self.stop();
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr_format!(
+                    "Application sound from {}",
+                    "Звук приложения от {}",
+                    track.participant
+                ));
+                if let Some(listen) = participant_mix_ui::stream_action_button(
+                    ui,
+                    self.stream_audio_status(&s, &track.track_sid),
+                ) {
+                    self.request_stream_audio_action(ui.ctx(), track.track_sid.clone(), listen);
+                }
+            });
         }
 
         if self.watch_active.is_none() {
