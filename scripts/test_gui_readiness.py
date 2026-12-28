@@ -1,8 +1,14 @@
 """Private X-server readiness is retried, never redirected to another display."""
 import subprocess, unittest
 from unittest.mock import Mock
+from pathlib import Path
 import run_native_gui_voice_lab as gui
 class Display(unittest.TestCase):
+    def test_release_requires_duplex_real_control_gui_and_private_windows_user_paths(self):
+        workflows=Path(__file__).resolve().parents[1]/'.github'/'workflows'
+        s=(workflows/'ci.yml').read_text(); deps=s.split('  publish-alpha:',1)[1].split('needs: [',1)[1].split(']',1)[0].split(', ')
+        for gate,wf in [('verify-native-call-ui','native-gui-voice-lab.yml'),('verify-opt-in-credential','remembered-credential-lab.yml'),('verify-avatar-picker','avatar-picker-select-lab.yml')]:
+            self.assertIn(gate,deps);self.assertIn('workflow_call:',(workflows/wf).read_text());self.assertIn('uses: ./.github/workflows/'+wf,s.split('  '+gate+':',1)[1].split('  verify-',1)[0]);
     def test_private_ocr_truncated_tsv_rows_have_no_label_and_do_not_hide_valid_control(self):
         rows=[{'text':None},{'text':'Mute','left':'10','top':'20','width':'40','height':'20','block_num':'1','par_num':'1','line_num':'1'}]
         self.assertEqual(gui.label_boxes(rows,'Mute'),[(15,15)])

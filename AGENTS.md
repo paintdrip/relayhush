@@ -26,6 +26,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 - Managed DM relay: `crates/server/src/relay.rs`, `RELAYHUSH_TURN_URL` + server-only secret, `crates/media/src/direct_worker.rs` lease-bound grant. [Operator setup](deploy/README.md#managed-personal-call-relay-administrator-only). The normal-client DM lab must run without member TURN settings or shared secret in peer environments.
 
+- Optional remembered Windows sign-in: `crates/platform/src/credentials.rs` and `crates/desktop/src/session_store.rs`; only the last consented canonical origin goes to eframe preferences. Never auto-send on paste/startup, and never send a recovery token to a link-supplied new origin. [Behavior and evidence](docs/REMEMBERED-CREDENTIAL.md).
+
 ## Commands
 `cargo fmt --all -- --check`; `cargo test --workspace --locked`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo build --workspace --release --locked` (as crates become members). See README for the actual implemented commands and feature flags. Commit lockfile; no hardcoded production secrets.
 
@@ -56,7 +58,7 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - `crates/appaudio`: explicit Windows WASAPI process-tree loopback, bounded fresh 48k stereo PCM. Process choice never inferred from window or fallback. Revoke source and app-audio permit before stop; no protected/full-desktop capture.
 - `crates/platform/src/encoder_probe.rs`: hardware-only MF capability/type negotiation, not encoded frame producer. No hardware success claims. `examples/hardware_probe.rs`, `crates/appaudio/examples/local_audio_smoke.rs` are device lab commands, not physical proofs.
 - `crates/media/src/quality.rs` / `health.rs`: optional real SDK RTC stats and profile recommendations. Only republish same active user-authorized feed; revoke feed independent of command queue on stop, no auto widen. Account/channel/friend relation ACL in server. DMs peer-only until SFU eviction.
-- `crates/desktop`: non-secret persisted preferences via eframe; independent hotkey polling only configured keys. Any PTT mode toggle forces mute. Never persist bearer/TURN creds or raw media. Hidden preview continues only while explicit remote feed valid. Active voice-room/destination label independent of current chat channel.
+- `crates/desktop`: non-secret persisted preferences via eframe; independent hotkey polling only configured keys. Any PTT mode toggle forces mute. Never persist bearer/TURN credentials or raw media in preferences/files. A Windows user may explicitly opt into user-scoped OS Credential Manager for the login bearer only. Hidden preview continues only while explicit remote feed valid. Active voice-room/destination label independent of current chat channel.
 - Official platform process audio: https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/ ; MFT: https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenumex ; https://learn.microsoft.com/en-us/windows/win32/medfound/asynchronous-mfts ; SDK backend preference: https://docs.rs/libwebrtc/0.5.2/libwebrtc/rtp_sender/enum.VideoEncoderBackend.html .
 
 ## GitHub and binary distribution

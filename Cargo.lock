@@ -3518,9 +3518,12 @@ dependencies = [
 name = "relayhush-platform"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "sha2",
+ "url",
  "windows 0.62.2",
  "windows-capture",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

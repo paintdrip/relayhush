@@ -16,6 +16,7 @@ mod motion;
 use icons::Icon;
 mod key_settings;
 mod layout;
+mod session_store;
 use layout::SettingsPage;
 mod avatar_ui;
 mod platform_ui;
@@ -64,6 +65,9 @@ struct App {
     control: Controller,
     endpoint_input: String,
     pending_invite: Option<Invitation>,
+    vault: session_store::Store,
+    remembered_origin: Option<String>,
+    remember_after_login: bool,
     endpoint: Option<Endpoint>,
     name: String,
     token_input: String,
@@ -125,6 +129,13 @@ impl App {
         set_language(current.language);
         motion::set_reduced(&cc.egui_ctx, current.reduce_motion);
         theme::install(&cc.egui_ctx, current.dark_theme);
+        let remembered_origin = if relayhush_platform::credentials::supported() {
+            cc.storage
+                .and_then(|s| s.get_string(session_store::KEY))
+                .and_then(|s| session_store::saved_origin(&s))
+        } else {
+            None
+        };
         Self {
             worker,
             avatars: avatar_ui::AvatarUi::new(cc.egui_ctx.clone()),
@@ -138,7 +149,10 @@ impl App {
             appearance_dirty: false,
             dialog: None,
             control: Controller::default(),
-            endpoint_input: String::new(),
+            endpoint_input: remembered_origin.clone().unwrap_or_default(),
+            vault: session_store::Store::spawn(cc.egui_ctx.clone()),
+            remembered_origin,
+            remember_after_login: false,
             pending_invite: None,
             endpoint: None,
             name: String::new(),
@@ -210,7 +224,7 @@ impl App {
         }
     }
     fn login(&mut self, register: bool) {
-        if self.control.busy() {
+        if self.control.busy() || self.vault.busy() {
             return;
         }
         self.pending_invite = None;
@@ -311,7 +325,67 @@ impl App {
             self.start(Request::Messages(id));
         }
     }
+    fn save_current_login(&mut self) {
+        if let (Some(e), Some(token)) = (&self.endpoint, &self.token) {
+            if self
+                .remembered_origin
+                .as_deref()
+                .is_some_and(|o| o != e.origin())
+            {
+                self.notice = "Forget the previously saved server before saving another".into();
+                return;
+            }
+            if !self.vault.save(e.clone(), token) {
+                self.notice = "Windows could not save this login".into();
+            }
+        }
+    }
+    fn stored_result(&mut self) {
+        let Some(result) = self.vault.poll() else {
+            return;
+        };
+        let origin = result.origin.origin().to_owned();
+        match result.kind {
+            session_store::ResultKind::Saved => {
+                self.remembered_origin = Some(origin);
+                self.appearance_dirty = true;
+                self.notice = "Login saved on this Windows account".into();
+            }
+            session_store::ResultKind::Forgotten | session_store::ResultKind::Missing => {
+                if self.remembered_origin.as_deref() == Some(&origin) {
+                    self.remembered_origin = None;
+                    self.appearance_dirty = true;
+                }
+                self.notice = "No login is saved for this server".into();
+            }
+            session_store::ResultKind::Token(token) => {
+                if self.account.is_none()
+                    && !self.control.busy()
+                    && self.remembered_origin.as_deref() == Some(&origin)
+                    && session_store::matches_origin(self.connection_input(), &origin)
+                {
+                    self.endpoint = Some(result.origin);
+                    self.token = Some(token.expose().to_owned());
+                    self.pending_invite = None;
+                    self.remember_after_login = false;
+                    self.start(Request::Me);
+                }
+            }
+            session_store::ResultKind::Error => {
+                self.notice =
+                    "Windows credential storage is unavailable. Use manual sign-in or try again"
+                        .into()
+            }
+        }
+    }
     fn reset(&mut self) {
+        // The visible Sign out button is disabled while a store operation is in flight.
+        if let (Some(e), Some(saved)) = (&self.endpoint, &self.remembered_origin)
+            && e.origin() == saved
+        {
+            self.vault.forget(e.clone());
+        }
+        self.remember_after_login = false;
         #[cfg(feature = "voice")]
         {
             self.end_call();
@@ -397,6 +471,10 @@ impl App {
                         self.avatars.open(endpoint, token, a.user_id);
                     }
                     self.account = Some(a);
+                    if self.remember_after_login {
+                        self.remember_after_login = false;
+                        self.save_current_login();
+                    }
                     self.updates_open = false;
                     let invite = self.pending_invite.take();
                     if let (Some(i), Some(e), Some(Request::Register(_))) =
@@ -739,18 +817,26 @@ impl App {
                                 let label=theme::caption(ui,tr("SESSION TOKEN","ТОКЕН СЕССИИ"));
                                 ui.add(theme::field(&mut self.token_input,tr("Paste your private token","Вставьте личный токен")).password(true)).labelled_by(label.id)
                             };
-                            let busy=self.control.busy();
+                            let busy=self.control.busy() || self.vault.busy();
                             let valid = !busy && destination.is_ok() && if self.register_mode {!self.name.trim().is_empty()} else {!self.token_input.trim().is_empty()};
                             let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
                             let label=if self.register_mode && matches!(&destination,Ok(SignInDestination::Invite(_))) {tr("Create account and join", "Создать аккаунт и войти")} else if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
                             let width=ui.available_width();
                             let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,icons::primary(ui,Icon::Join,label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
                             if clicked || (valid&&enter) { self.login(self.register_mode); }
+                            if self.vault.available(){
+                                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.remember_after_login,tr("Remember me on this Windows account","Запомнить вход на этом компьютере")));
+                                if let Some(saved)=self.remembered_origin.clone() {
+                                    let matches=session_store::matches_origin(self.connection_input(),&saved);
+                                    if ui.add_enabled(!busy && matches,egui::Button::new(format!("{} {saved}",tr("Continue on","Продолжить на")))).clicked() && let Ok(e)=Endpoint::parse(&saved){self.vault.recall(e);}
+                                    if ui.add_enabled(!busy,egui::Button::new(tr("Forget saved login","Забыть сохранённый вход"))).clicked() && let Ok(e)=Endpoint::parse(&saved){self.vault.forget(e);}
+                                }
+                            }
                             if busy { motion::indicator(ui,tr("Connecting…","Подключение…")); }
                             if !self.notice.is_empty() {ui.colored_label(p.danger,localized_notice(&self.notice));}
                             ui.add_space(10.0);
                             ui.separator();
-                            theme::muted(ui,tr("Your session token grants access to your account. Never share it in chat. It is kept in memory only; copy it privately before closing.","Токен сессии даёт доступ к аккаунту. Не отправляйте его в чат. Он хранится только в памяти; скопируйте его перед выходом."));
+                            theme::muted(ui,tr("Keep your session token private. Unless you choose to remember your login on Windows, copy it before closing.","Не отправляйте личный токен в чат. Если вход не сохранён в Windows, скопируйте токен перед выходом."));
                         });
                     });
                     ui.add_space(14.0);
@@ -1206,7 +1292,8 @@ impl App {
                                 }
                             }
                             ui.separator();
-                            if ui.add(egui::Button::new(RichText::new(tr("Sign out", "Выйти из аккаунта")).color(p.danger))).clicked(){self.reset();}
+                            if self.vault.available() && let Some(e)=&self.endpoint {if self.remembered_origin.as_deref()==Some(e.origin()) {if ui.add_enabled(!self.vault.busy(),egui::Button::new(tr("Forget saved login","Забыть сохранённый вход"))).clicked(){self.vault.forget(e.clone());}} else if ui.add_enabled(!self.vault.busy(),egui::Button::new(tr("Remember me on this computer","Запомнить вход на этом компьютере"))).clicked(){ self.save_current_login(); }}
+                            if ui.add_enabled(!self.vault.busy(),egui::Button::new(RichText::new(tr("Sign out", "Выйти из аккаунта")).color(p.danger))).clicked(){self.reset();}
                         }
                         SettingsPage::Voice => {
                             ui.heading(tr("Voice & devices", "Голос и устройства"));
@@ -1260,11 +1347,16 @@ impl App {
 }
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(
+            session_store::KEY,
+            self.remembered_origin.clone().unwrap_or_default(),
+        );
         if let Ok(p) = self.prefs.lock() {
             eframe::set_value(storage, "relayhush-preferences-v1", &*p);
         }
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.stored_result();
         if self.appearance_dirty {
             if let Some(storage) = frame.storage_mut() {
                 self.save(storage);

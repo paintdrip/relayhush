@@ -1,5 +1,6 @@
 name: Windows native avatar picker selection retest
 on:
+  workflow_call:
   push:
     branches: [desktop-avatar-picker-select-retest-20261228]
 permissions:

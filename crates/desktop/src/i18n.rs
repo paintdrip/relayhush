@@ -61,6 +61,15 @@ fn russian_notice(source: &str) -> Option<String> {
         "Complete all manual relay fields or clear them to use the server's relay" => {
             "Для настройки вручную заполните все поля или очистите их и используйте ретранслятор сервера"
         }
+        "Windows could not save this login" => "Windows не удалось сохранить этот вход",
+        "Forget the previously saved server before saving another" => {
+            "Чтобы сохранить вход на новый сервер, сначала забудьте предыдущий"
+        }
+        "Login saved on this Windows account" => "Вход сохранён для этого пользователя Windows",
+        "No login is saved for this server" => "Сохранённого входа на этот сервер нет",
+        "Windows credential storage is unavailable. Use manual sign-in or try again" => {
+            "Хранилище учётных данных Windows недоступно. Войдите вручную или повторите попытку"
+        }
         "Invalid server URL" => "Некорректный адрес сервера",
         "Use a server origin without credentials, path or query" => {
             "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"

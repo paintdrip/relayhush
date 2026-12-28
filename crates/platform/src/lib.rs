@@ -451,3 +451,5 @@ pub mod call_cues;
 
 #[cfg(windows)]
 pub mod avatar_picker;
+
+pub mod credentials;

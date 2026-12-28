@@ -182,6 +182,15 @@ jobs:
   verify-local-control-audio:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/local-cues-pulse.yml
+  verify-native-call-ui:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/native-gui-voice-lab.yml
+  verify-opt-in-credential:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/remembered-credential-lab.yml
+  verify-avatar-picker:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/avatar-picker-select-lab.yml
   verify-private-avatars:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/private-avatars-lab.yml
@@ -211,7 +220,7 @@ jobs:
       # No release, tag, attestation, or publisher permissions on this branch.
   publish-alpha:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
-    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars, verify-portable-publisher]
+    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars, verify-native-call-ui, verify-opt-in-credential, verify-avatar-picker, verify-portable-publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
