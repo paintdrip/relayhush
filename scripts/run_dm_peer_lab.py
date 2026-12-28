@@ -190,15 +190,37 @@ def run(server, cargo_json, host_inode, uid, gid):
                     penv=envs[r]|{'RH_LAB_ROLE':r,'RH_LAB_URL':f'http://127.0.0.1:{API_PORT}', 'RH_LAB_TOKEN':own['token'],
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
                                   'RH_LAB_MARKERS':str(markers),'RH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp',
-                                  'RH_TURN_USER':turn_user,'RH_TURN_PASSWORD':turn_pass}
+                                  'RH_TURN_USER':turn_user,'RH_TURN_PASSWORD':turn_pass,'RELAYHUSH_PRIVATE_DM_LAB_DIAGNOSTICS':'1'}
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
-                        child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1'],
+                        child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
                                             penv,cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
                     child.rh_private_log=logpath
                     children.append(child)
                 active=[sp,proxy,tp,*proxies,*children]
-                lab.wait_markers(markers,['a-connected','b-connected'],active,'DM_CONNECT')
+                try:
+                    lab.wait_markers(markers,['a-connected','b-connected'],active,'DM_CONNECT')
+                except LabError:
+                    # No raw SDK/HTTP/credential logs are printed. Only known literal labels.
+                    labels=('HTTP_JOIN','HTTP_ROUTE','PEER_NEW_DEVICE_UNAVAILABLE','PEER_NEW_CREDENTIALS','PEER_NEW_OTHER',
+                            'PEER_TICK','HTTP_OFFER','HTTP_EVENTS','HTTP_REPLY','PEER_DRAIN','HTTP_CANDIDATE',
+                            'PEER_START_TIMEOUT','PEER_START','PEER_RECEIVE_TIMEOUT','PEER_RECEIVE','ADM_ACQUIRE',
+                            'ADM_PLAYOUT_ENUM','PC_CREATE','TRANSCEIVER_CREATE','ICE_BAD_MID','ICE_CANDIDATE_SANITIZE',
+                            'CREATE_OFFER','OFFER_SANITIZE','OFFER_LOCAL_DESCRIPTION','REMOTE_SDP_SANITIZE',
+                            'REMOTE_SDP_PARSE','REMOTE_DESCRIPTION','ANSWER_SANITIZE','CREATE_ANSWER','ANSWER_LOCAL_DESCRIPTION',
+                            'REMOTE_CANDIDATE_PARSE','ADD_REMOTE_CANDIDATE','REMOTE_CANDIDATE_SANITIZE','CALLBACK_FAILED',
+                            'INTENT_STOPPED','PC_TERMINAL','AUTH_SNAPSHOT_MISMATCH','PEER_AUTHORIZATION','PEER_CONNECTION_TIMEOUT')
+                    for child in children:
+                        with child.rh_private_log.open('rb') as log:
+                            data=log.read(262144)
+                        for label in labels:
+                            if ('DM_LAB_STAGE_'+label+'\n').encode() in data:
+                                print('DM_DIAGNOSTIC_'+label,flush=True)
+                        for label in ('DM_WORKER_TERMINAL_EARLY','DM_WORKER_STATUS_TIMEOUT','DM_WORKER_SPAWN',
+                                      'DM_VIRTUAL_INPUT_UNAVAILABLE','DM_MIC_SELECT_NOT_CONFIRMED','DM_MIC_SELECT'):
+                            if label.encode() in data:
+                                print('DM_TEST_DIAGNOSTIC_'+label,flush=True)
+                    raise
                 ra=request(call+'/route',at); rb=request(call+'/route',bt)
                 if (ra['route']!='relay' or rb['route']!='relay' or ra['route_epoch']!=rb['route_epoch']
                         or not ra['lease'] or not rb['lease'] or ra['lease']==rb['lease'] or len(ra['members'])!=2
