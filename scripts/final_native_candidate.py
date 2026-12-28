@@ -58,6 +58,7 @@ def require_same_bytes(pins,desktop,server):
 def check_compiled_artifact(trace,exe,role,features):
     matched=0;finished=0
     for line in trace.splitlines():
+        if not line.strip():continue
         try:item=json.loads(line)
         except (ValueError,TypeError):raise FinalError('FINAL_NON_JSON_COMPILER_ARTIFACT')
         require(isinstance(item,dict),'FINAL_INVALID_COMPILER_ARTIFACT')
@@ -101,7 +102,7 @@ def auth_text_smoke(desktop,server,root,expected_pins):
     require_same_bytes(expected_pins,desktop,server)
     env={k:v for k,v in builder.clean_env(os.environ).items() if not k.upper().startswith('RELAYHUSH_')}
     proc=subprocess.run([desktop,'--self-check'],cwd=root,env=env,capture_output=True,check=True,timeout=30)
-    require(('Relayhush '+FINAL_VERSION+' | native voice compiled: true | OS: windows | no devices accessed').encode() in proc.stdout,'FINAL_NATIVE_SELF_CHECK_NOT_OBSERVED')
+    builder.check_final_self_check(proc.stdout.decode('utf-8-sig',errors='strict'))
     # Fresh process and DB, private ephemeral loopback only; no external service,
     # credentials, production account, microphone or screen permission.
     with socket.socket() as sock:
@@ -207,16 +208,21 @@ def verify_staged_source(project,stage,expected_source):
     require(regular(actual/'crates/media/.relayhush-participant-gain').read_bytes()==b'reviewed-pinned-remote-gain-v1\n','FINAL_PARTICIPANT_REVIEW_MARKER_MISSING')
     return actual,prov
 
-def independent_diagnostic(project,staged,stage_provenance,root,end):
+def independent_diagnostic(project,staged,stage_provenance,root,end,*,reference=None,prior_inventory=None):
     tool=regular(project/'tools/native-notices/native_package_evidence.py')
     evidence=root/'evidence'
     # Existing collector requires a fresh external directory; the no-upload
     # diagnostic remains private sibling of build root, never the tracked repo.
-    inventory=root.parent/(root.name+'-private-review')
+    inventory=root.parent/(root.name+('-private-review-reference' if reference else '-private-review'))
     require(not inventory.exists(),'FINAL_PRIVATE_REVIEW_PATH_EXISTED')
     r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
     r.env.update(RUSTUP_TOOLCHAIN=builder.RUST,LK_CUSTOM_WEBRTC=str((root/'custom-sdk').resolve()),CARGO_TARGET_DIR=str(root/'cargo-target'),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
-    log=r.run('final_independent_collect',[sys.executable,tool,'collect','--source-project',project,'--project',staged,'--stage-provenance',stage_provenance,'--build-root',root,'--output',inventory,'--gn-json',evidence/'gn-default.json','--features',builder.FINAL_FEATURE_ARGS,'--emit-public-source-summary'],cwd=project,seconds=remaining(end,20*60),ok=(0,1))
+    argv=[sys.executable,tool,'collect','--source-project',project,'--project',staged,'--stage-provenance',stage_provenance,'--build-root',root,'--output',inventory,'--gn-json',evidence/'gn-default.json','--features',builder.FINAL_FEATURE_ARGS,'--emit-public-source-summary']
+    if reference:
+        require(prior_inventory is not None,'FINAL_NATIVE_REFERENCE_INITIAL_INVENTORY_REQUIRED')
+        delta=regular(reference['delta']);argv+=['--native-reference-review',delta,'--native-reference-review-sha256',sha(delta),'--native-reference-review-record-commit',reference['commit'],'--prior-inventory',regular(prior_inventory)]
+    label='final_independent_collect_reference' if reference else 'final_independent_collect'
+    log=r.run(label,argv,cwd=project,seconds=remaining(end,20*60),ok=(0,1))
     # Only independently emitted, bounded upstream metadata. No program output,
     # credentials, executable, DLL, SDK archive or private decision proof body.
     lines=log.read_text(encoding='utf-8-sig').splitlines()
@@ -225,9 +231,9 @@ def independent_diagnostic(project,staged,stage_provenance,root,end):
     require(any(line.startswith('NATIVE_DISTRIBUTION_DIAGNOSTIC ') for line in lines),'FINAL_INDEPENDENT_DIAGNOSTIC_NOT_OBSERVED')
     return regular(inventory/'candidate-inventory.json')
 
-def verify_private_handoff(project,root,expected_source,stage,review,expected_graph,review_support,review_expected_sha):
-    # Separate explicit, same-host phase, never auto-invoked by the candidate
-    # workflow. The external reviewer supplies the exact independent lock hash.
+def verify_private_handoff(project,root,expected_source,stage,inventory,review,expected_graph,review_support,review_expected_sha):
+    # Called only directly by this process after cryptographic rendezvous.
+    # No public/manual CLI accepts an editable local receipt as authority.
     # No release network call or public artifact is part of this phase.
     evidence=root/'evidence'
     keyless=json.loads(regular(evidence/'final_keyless_review.json').read_text(encoding='utf-8-sig'))
@@ -236,7 +242,7 @@ def verify_private_handoff(project,root,expected_source,stage,review,expected_gr
     desktop=root/'cargo-target'/builder.TARGET/'release/relayhush-desktop.exe';server=root/'server-cargo-target'/builder.TARGET/'release/relayhush-server.exe'
     runtime=json.loads(regular(evidence/'package_runtime_acceptance.json').read_text(encoding='utf-8-sig'))
     require(runtime.get('executables')==executable_records(desktop,server) and runtime.get('status')=='actual-exact-candidate-passed','FINAL_HANDOFF_EXACT_RUNTIME_INCOMPLETE')
-    inventory=regular(root.parent/(root.name+'-private-review')/'candidate-inventory.json')
+    inventory=regular(inventory);require(keyless.get('inventory_sha256')==sha(inventory),'FINAL_HANDOFF_KEYLESS_INVENTORY_MISMATCH')
     actual=json.loads(inventory.read_text(encoding='utf-8-sig'))
     require(not actual.get('hard_blockers') and actual.get('executables')==runtime['executables'] and actual.get('checkout')==expected_source['commit'],'FINAL_HANDOFF_INDEPENDENT_INVENTORY_BLOCKED')
     require(regular(review) and re.fullmatch(r'[0-9a-f]{64}',review_expected_sha) and sha(review)==review_expected_sha,'FINAL_HANDOFF_EXTERNAL_REVIEW_HASH_MISMATCH')
@@ -251,16 +257,19 @@ def verify_private_handoff(project,root,expected_source,stage,review,expected_gr
     require_same_bytes(runtime['executables'],desktop,server)
     # Private receipt consumed only by separate authorized release builder.
     # Stage manifest/evidence bytes lock; no ZIP, upload or publication.
-    receipt={'status':'independently-verified-local-package-only','installer_and_physical_gate':'separate actual exact-byte proof required before restricted draft or release','source':expected_source,'runtime':runtime['executables'],'inventory_sha256':sha(inventory),'review_sha256':sha(review),'expected_graph_sha256':sha(expected_graph),'stage_manifest_sha256':sha(regular(stage/'PACKAGE-MANIFEST.json')),'approved_zip':file_record(approved_zip)}
+    receipt={'status':'independently-verified-local-package-only','installer_and_physical_gate':'separate actual exact-byte proof required before restricted draft or release','source':expected_source,'runtime':runtime['executables'],'inventory_sha256':sha(inventory),'review_sha256':sha(review),'installer_review_documents':{name:sha(regular(review_support/name)) for name in ('proofs/installer-toolchain-review.json','proofs/approved-native-installer.json')},'expected_graph_sha256':sha(expected_graph),'stage_manifest_sha256':sha(regular(stage/'PACKAGE-MANIFEST.json')),'approved_zip':file_record(approved_zip)}
     write_json(evidence/'private_release_handoff.json',receipt)
     print('FINAL_LOCAL_PACKAGE_VERIFIED: local reviewed package bytes only; no installer/physical/transfer/publication authorization',flush=True)
+    require(bool(os.environ.get('GITHUB_OUTPUT')),'FINAL_LOCAL_PACKAGE_STEP_OUTPUT_MISSING')
+    with Path(os.environ['GITHUB_OUTPUT']).open('a',encoding='utf-8',newline='\n') as output:output.write('local_reviewed_package_ready=true\n')
     return 0
 
-def prepare_private_stage(project,staged,stage_provenance,root,inventory,end):
+def prepare_private_stage(project,staged,stage_provenance,root,inventory,end,*,dispositions=None):
     actual=json.loads(inventory.read_text(encoding='utf-8-sig'))
     if actual.get('hard_blockers') or actual.get('runtime_acceptance',{}).get('status')!='actual-exact-candidate-passed':return None
-    dispositions=project/'tools/native-notices/final-component-dispositions.json'
-    if not dispositions.is_file():return None
+    # A proposed/checked-in source-only map is not the actual component review.
+    # The exact data must arrive in the separately attested factual reference lane.
+    if dispositions is None or not dispositions.is_file():return None
     stage=root/'private-package-stage';require(not stage.exists(),'FINAL_STAGE_EXISTED')
     r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
     r.run('final_prepare_private_stage',[sys.executable,regular(project/'tools/native-notices/native_package_evidence.py'),'prepare-private-stage','--source-project',project,'--project',staged,'--stage-provenance',stage_provenance,'--build-root',root,'--inventory',inventory,'--component-dispositions',regular(dispositions),'--stage',stage,'--emit-package-manifest'],cwd=project,seconds=remaining(end,10*60))
@@ -270,7 +279,7 @@ def prepare_private_stage(project,staged,stage_provenance,root,inventory,end):
 def public_review_output(project,root,source,inventory,stage):
     export_dir=root/'public-review';require(not export_dir.exists(),'FINAL_PUBLIC_REVIEW_DIR_EXISTED');export_dir.mkdir()
     path=export_dir/'review-evidence.json'
-    value=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage)
+    value=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage,source_project=project)
     digest=rendezvous.write_json(path,value);require(rendezvous.validate_public_json(path)==value,'FINAL_PUBLIC_REVIEW_VALIDATION_MISMATCH')
     require(list(export_dir.iterdir())==[path],'FINAL_PUBLIC_REVIEW_EXTRA_FILE')
     write_json(root/'evidence/public_review_export.json',{'size':path.stat().st_size,'sha256':digest})
@@ -283,28 +292,58 @@ def await_review(project,root,source):
     evidence=root/'evidence';public=root/'public-review/review-evidence.json';export=json.loads(regular(evidence/'public_review_export.json').read_text(encoding='utf-8-sig'))
     require(file_record(public)==export,'FINAL_PUBLIC_REVIEW_EVIDENCE_CHANGED')
     value=rendezvous.validate_public_json(public)
-    verify_staged_source(project,root.parent/(root.name+'-source-stage'),source)
+    staged,stage_provenance=verify_staged_source(project,root.parent/(root.name+'-source-stage'),source)
     require(value['candidate']['commit']==source['commit'] and value['candidate']['tree']==source['tree'] and value['candidate']['run_id']==os.environ['GITHUB_RUN_ID'],'FINAL_REVIEW_EXACT_CANDIDATE_MISMATCH')
-    if value['hard_blocker_count'] or value['runtime'].get('status')!='actual-exact-candidate-passed' or not value['private_stage_manifest']:
-        print('FINAL_PRIVATE_NOT_APPROVED: actual runtime/technical/legal precursor evidence blocked; no wait, no native transfer',flush=True);return 1
+    if set(value['candidate_executables'])!={'relayhush-desktop.exe','relayhush-server.exe'} or 'sdk/lib/webrtc.lib' not in value['raw_evidence_records']:
+        print('FINAL_PRIVATE_NOT_APPROVED: actual exact PE/SDK pair unavailable; factual metadata only, no review/transfer',flush=True);return 1
     end=json.loads(regular(evidence/'final_runner_deadline.json').read_text(encoding='utf-8-sig'))['monotonic_deadline'];require(isinstance(end,(float,int)),'FINAL_DEADLINE_SCHEMA')
-    # Preserve time for final same-byte verifier; no long-lived upload/cache.
+    desktop=root/'cargo-target'/builder.TARGET/'release/relayhush-desktop.exe';server=root/'server-cargo-target'/builder.TARGET/'release/relayhush-server.exe'
+    require_same_bytes(value['candidate_executables'],desktop,server)
+    inventory=regular(root.parent/(root.name+'-private-review')/'candidate-inventory.json')
+    require(sha(inventory)==value['inventory_sha256'],'FINAL_INITIAL_INVENTORY_CHANGED')
+    dispositions=None
+    updated=None
+    if value['hard_blocker_count']:
+        # A first factual reference delta may only update the independently
+        # reviewed old noG722 reference against actual same-runner artifacts.
+        # It cannot override any unrelated runtime, source, CRT or rights gate.
+        require(bool(value['native_reference']),'FINAL_NATIVE_REFERENCE_FACTS_INCOMPLETE')
+        deadline=min(end-16*60,time.monotonic()+12*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
+        reference=rendezvous.wait_for_reference_review(project,public,root/'independent-native-reference-source',deadline)
+        require_same_bytes(value['candidate_executables'],desktop,server)
+        inventory=independent_diagnostic(project,staged,stage_provenance,root,end-12*60,reference=reference,prior_inventory=inventory)
+        require_same_bytes(value['candidate_executables'],desktop,server)
+        if reference.get('dispositions') is not None:dispositions=reference['dispositions']
+        actual=json.loads(regular(inventory).read_text(encoding='utf-8-sig'))
+        require(actual.get('native_reference_review'),'FINAL_INDEPENDENT_REFERENCE_RESULT_MISSING')
+        stage=prepare_private_stage(project,staged,stage_provenance,root,inventory,end-10*60,dispositions=dispositions)
+        updated=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage,source_project=project)
+        require(updated['candidate_executables']==value['candidate_executables'] and updated['candidate']==value['candidate'],'FINAL_REFERENCE_REVIEW_CHANGED_CANDIDATE')
+        summary=evidence/'post_reference_review_summary.json'
+        digest=rendezvous.write_json(summary,updated);rendezvous.validate_public_json(summary)
+        # Second DERIVATIVE metadata stays local. Only bounded typed source-only
+        # rows/digests appear in stdout to aid the independent reviewer; never
+        # another artifact or raw map, PE, SDK, private proof or error body.
+        print('FINAL_NATIVE_REFERENCE_FACTS '+json.dumps({'initial_inventory_sha256':value['inventory_sha256'],'new_inventory_sha256':updated['inventory_sha256'],'reference_record_commit':reference['commit'],'delta_sha256':sha(reference['delta']),'post_reference_summary_sha256':digest,'candidate_executables':updated['candidate_executables'],'hard_blocker_count':updated['hard_blocker_count'],'hard_blocker_rows':updated['hard_blocker_rows']},sort_keys=True),flush=True)
+        for name,row in sorted(updated['private_stage_manifest'].items()):
+            print('FINAL_REFERENCE_PRIVATE_STAGE_FILE '+json.dumps({'path':name,**row},sort_keys=True),flush=True)
+        if updated['hard_blocker_count'] or updated['runtime'].get('status')!='actual-exact-candidate-passed' or not updated['private_stage_manifest']:
+            print('FINAL_PRIVATE_NOT_APPROVED: reference review verified only factual pins; actual independent runtime/source/rights/stage blockers remain',flush=True);return 1
+    elif value['runtime'].get('status')!='actual-exact-candidate-passed' or not value['private_stage_manifest']:
+        print('FINAL_PRIVATE_NOT_APPROVED: independently authored exact stage disposition/material absent',flush=True);return 1
+    require(dispositions is not None and dispositions.is_file(),'FINAL_STAGE_INDEPENDENT_DISPOSITIONS_MISSING')
     deadline=min(end-6*60,time.monotonic()+25*60);require(deadline>time.monotonic(),'FINAL_REVIEW_WINDOW_UNAVAILABLE')
-    private=root/'independent-reviewed-source';reviewed=rendezvous.wait_for_review(project,public,private,deadline)
-    require(sha(regular(private/'component-dispositions.json'))==sha(regular(project/'tools/native-notices/final-component-dispositions.json')),'FINAL_STAGE_DISPOSITION_CHANGED')
+    private=root/'independent-reviewed-source';reviewed=rendezvous.wait_for_review(project,public,private,deadline,updated_public=updated)
+    require(sha(regular(private/'component-dispositions.json'))==sha(regular(dispositions)),'FINAL_STAGE_DISPOSITION_CHANGED')
     write_json(evidence/'final_keyless_review.json',{'record_sha256':sha(regular(private/rendezvous.RECORD)),'inventory_sha256':reviewed['inventory_sha256'],'candidate':reviewed['candidate'],'review_sha256':sha(regular(private/'review.json'))})
     # Explicit same-host stage/lock verification creates only a local approved ZIP
     # and digest receipt. No artifact/draft/public Release upload is in this job.
-    return verify_private_handoff(project,root,source,root/'private-package-stage',private/'review.json',private/'expected-graph.json',private,sha(private/'review.json'))
+    return verify_private_handoff(project,root,source,root/'private-package-stage',inventory,private/'review.json',private/'expected-graph.json',private,sha(private/'review.json'))
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expected-project-sha',required=True)
-    parser.add_argument('--verify-handoff',action='store_true',help='separate explicit same-host review phase; not a publish command')
     parser.add_argument('--await-review',action='store_true',help='bounded same-host read-only authenticated review-record wait; no publication')
-    parser.add_argument('--reviewed-stage',type=Path);parser.add_argument('--independent-review',type=Path)
-    parser.add_argument('--expected-graph',type=Path);parser.add_argument('--review-support',type=Path)
-    parser.add_argument('--review-expected-sha')
     args=parser.parse_args()
     root=None
     try:
@@ -313,13 +352,6 @@ def main():
         project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
         source=exact_checkout(project,args.expected_project_sha)
         root=project.parent/('rh-nf-'+os.environ['GITHUB_RUN_ID'])
-        supplied=[args.reviewed_stage,args.independent_review,args.expected_graph,args.review_support,args.review_expected_sha]
-        if args.verify_handoff:
-            require(not args.await_review and all(supplied),'FINAL_HANDOFF_EXPLICIT_REVIEW_REQUIRED')
-            # This manual path still cannot bypass the actual keyless rendezvous.
-            require((root/'evidence/final_keyless_review.json').is_file(),'FINAL_HANDOFF_KEYLESS_REVIEW_REQUIRED')
-            return verify_private_handoff(project,root,source,args.reviewed_stage.resolve(),args.independent_review.resolve(),args.expected_graph.resolve(),args.review_support.resolve(),args.review_expected_sha)
-        require(not any(supplied),'FINAL_HANDOFF_ARGS_ONLY_WITH_EXPLICIT_PHASE')
         if args.await_review:
             return await_review(project,root,source)
         require(not root.exists(),'FINAL_PRIVATE_BUILD_ROOT_EXISTED')
@@ -344,7 +376,7 @@ def main():
                 print('FINAL_ACTUAL_COMPILER_ARTIFACT_IDENTITY_BLOCKED',flush=True)
             if code==0 and exact_features:
                 try:checks['private-server-auth-text']=auth_text_smoke(desktop,server,root,pins)
-                except (FinalError,OSError,TimeoutError,subprocess.SubprocessError,KeyError,ValueError):checks['private-server-auth-text']={'status':'failed','evidence':'exact candidate private auth/text smoke failed'}
+                except (FinalError,builder.BuildError,OSError,TimeoutError,subprocess.SubprocessError,KeyError,ValueError):checks['private-server-auth-text']={'status':'failed','evidence':'exact candidate private auth/text smoke failed'}
             else:checks['private-server-auth-text']={'status':'blocked','evidence':'native build/verification failed; did not run candidate executables'}
             checks['actual-opus-audio-duplex']={'status':'candidate-sdk-only' if code==0 and exact_features else 'blocked','evidence':'separate device-free raw native candidate RTP test, not exact desktop-binary media proof'}
             checks['actual-vp8-screen-evidence']={'status':'blocked','evidence':'exact candidate Windows decoded screen media proof unavailable'}

@@ -27,6 +27,10 @@ REVIEW_BRANCH=REVIEW_REF.rsplit('/',1)[1]
 REVIEW_DIR='tools/native-notices/review-rendezvous'
 REVIEW_WORKFLOW='.github/workflows/native-media-review.yml'
 REVIEW_SCRIPT='scripts/check_native_review_record.py'
+REFERENCE_REF='refs/heads/media-native-reference-review-20261228'
+REFERENCE_WORKFLOW='.github/workflows/native-media-reference-review.yml'
+REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
+REFERENCE_RECORD='reference-review-record.json'
 RECORD='review-record.json'
 MAX_JSON=16*1024*1024;MAX_RECORD=2*1024*1024;MAX_PROOF=1024*1024;MAX_PROOFS=120
 HEX64=re.compile(r'[a-f0-9]{64}');HEX40=re.compile(r'[a-f0-9]{40}')
@@ -34,7 +38,7 @@ ID=re.compile(r'[A-Za-z0-9_.+@-]{1,180}')
 REL=re.compile(r'[A-Za-z0-9_.+@/-]{1,320}')
 GN=re.compile(r'//[A-Za-z0-9_.+@/:()=-]{1,350}')
 SYMBOL=re.compile(r'[A-Za-z0-9_?$@.<>:+~,-]{1,400}')
-CORE_REVIEW_FILES={'review.json','expected-graph.json','component-dispositions.json'}
+CORE_REVIEW_FILES={'review.json','expected-graph.json','component-dispositions.json','proofs/installer-toolchain-review.json','proofs/approved-native-installer.json'}
 STAGE_ARTIFACT_NAME='native-final-review-evidence-json'
 
 class RendezvousError(Exception):pass
@@ -129,7 +133,7 @@ def blocker_rows(values):
         if isinstance(value,dict):
             reason=value.get('reason','');package=value.get('package')
         else:reason=value;package=None
-        require(isinstance(reason,str) and len(reason)<=10000,'INVALID_BLOCKER')
+        require(isinstance(reason,str) and len(reason)<=1024*1024,'INVALID_BLOCKER')
         categories={'license/notice':r'(?i)license|notice|copyright|patent','actual-runtime':r'(?i)runtime|opus|screen|revocation|acceptance','toolchain/CRT':r'(?i)runtime objects|toolchain|msvc|clang|ucrt|library','cargo/graph':r'(?i)cargo|graph|feature|target|registry','windows/PE':r'(?i)windows|PE |map|import|dll|archive','missing-proof':r'(?i)missing|absent|required|not observed'}
         tags=[name for name,pattern in categories.items() if re.search(pattern,reason)]
         row={'categories':tags or ['other-review'], 'private_reason_sha256':sha_bytes(reason.encode())}
@@ -193,18 +197,27 @@ def actual_map_runtime(path):
     for line in regular(path).read_text(encoding='utf-8-sig').splitlines():
         # No raw map lines/address/path or unrelated private symbols leave host.
         for value in line.split():
-            if re.fullmatch(r'(?i)(?:libcmt|libcmtd|libvcruntime|libvcruntimed|libucrt|libucrtd|msvcrt|msvcrtd|msvcprt|vcruntime|ucrt|clang_rt[A-Za-z0-9_.-]*)(?:\.lib)?:[A-Za-z0-9_.+-]+\.obj',value):
+            if re.fullmatch(r'(?i)(?:libcmt|libcmtd|libcpmt|libcpmtd|libvcruntime|libvcruntimed|libucrt|libucrtd|msvcrt|msvcrtd|msvcprt|vcruntime|ucrt|clang_rt[A-Za-z0-9_.-]*)(?:\.lib)?:[A-Za-z0-9_.+-]+\.obj',value):
                 rows.append({'library_object':value,'line_sha256':sha_bytes(line.encode('utf-8'))})
     require(len(rows)<=20000,'RUNTIME_MAP_ROWS_LIMIT');return rows
 
 def native_members(root):
     path=root/'evidence/archive_members.stdout'
     if not path.is_file():return {'rows':[]}
-    names=regular(path).read_text(encoding='utf-8-sig').splitlines();require(len(names)<=15000,'ARCHIVE_MEMBER_LIMIT')
-    names=[token(name,re.compile(r'[A-Za-z0-9_.+~-]{1,180}\.(?:obj|o)')) for name in names]
+    lines=regular(path).read_text(encoding='utf-8-sig').splitlines();require(len(lines)<=15000,'ARCHIVE_MEMBER_LIMIT')
+    pattern=re.compile(r'[A-Za-z0-9_.+~-]{1,180}\.(?:obj|o)');rows=[]
+    for raw in lines:
+        if pattern.fullmatch(raw):rows.append({'member':raw})
+        else:
+            # Never include an unreviewed archive member path. Its raw line
+            # digest remains bound; ambiguity explicitly prevents assuming
+            # this is a reviewed basename. No raw bytes or path leaves host.
+            name=re.split(r'[\\/:]',raw)[-1]
+            rows.append({'member':name if pattern.fullmatch(name) else '<redacted>','raw_name_sha256':sha_bytes(raw.encode()),'redacted':True})
     src=root/'sdk/webrtc-sys/libwebrtc/src';out=src/'out-rh-nf'
-    origins=screen.source_origin_candidates(out,src,set(names))
-    return {'raw':file_record(path),'rows':[{'member':name,'origins':[relative(x) for x in origins.get(name,[])]} for name in names]}
+    origins=screen.source_origin_candidates(out,src,{row['member'] for row in rows if row['member']!='<redacted>'})
+    for row in rows:row['origins']=[relative(x) for x in origins.get(row['member'],[])]
+    return {'raw':file_record(path),'rows':rows,'redacted_count':sum(row.get('redacted',False) for row in rows)}
 
 def staged_source_metadata(root):
     path=root.parent/(root.name+'-source-stage')/'stage-prov.json'
@@ -225,7 +238,7 @@ def staged_source_metadata(root):
         rows.append(item)
     out['path_packages']=rows;return out
 
-def make_public_review(root,inventory_path,source,run_id,attempt,stage=None):
+def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,source_project=None):
     actual=read_json(inventory_path);evidence=root/'evidence';review_root=inventory_path.parent
     require(actual.get('checkout')==source['commit'],'REVIEW_CANDIDATE_COMMIT_MISMATCH')
     identity={'repository':REPO,'ref':builder.FINAL_REF,'commit':hex40(source['commit']),'tree':hex40(source['tree']),'run_id':token(str(run_id),re.compile(r'\d{1,20}')),'attempt':token(str(attempt),re.compile(r'1')),'cargo_lock_sha256':hex64(source['cargo_lock_sha256']),'product_version':token(source['product_version']),'feature_args':feature(source['feature_args'])}
@@ -255,7 +268,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None):
         for line in regular(evidence/'final_evidence_screen.stdout').read_text(encoding='utf-8-sig').splitlines():
             match=re.fullmatch(r'NOFFMPEG_MAP_BUNDLE_PROVEN alias=(libwebrtc_sys-[0-9a-f]{16}) unique_codec_vendor_sha256=([0-9a-f]{64})',line)
             if match:
-                require(not bundle,'DUPLICATE_BUNDLE_PROOF');bundle={'alias':match[1],'codec_vendor_object_sha256':match[2],'raw_signatures':list(screen.CODEC_LIST_DEMANGLED),'map_local_signature':screen.LOCAL_CODEC_MAP_SYMBOL}
+                require(not bundle,'DUPLICATE_BUNDLE_PROOF');bundle={'alias':match[1],'codec_vendor_object_sha256':match[2],'raw_signatures':list(screen.CODEC_LIST_DEMANGLED),'demangled_signatures':screen.CODEC_LIST_DEMANGLED,'map_local_signature':screen.LOCAL_CODEC_MAP_SYMBOL,'map_local_demangled':screen.LOCAL_CODEC_MAP_DEMANGLED}
     require(set(actual.get('dlls',{}))<={'desktop','server'},'INVALID_DLL_ROLE')
     dlls={}
     for role,dep,imp in [('desktop','pe_dependents.stdout','pe_imports.stdout'),('server','server_dependents.stdout','server_imports.stdout')]:
@@ -264,10 +277,15 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None):
             names=sorted({x.lower() for x in re.findall(r'(?i)\b[A-Za-z0-9_.-]+\.dll\b',text)})
             if role in actual.get('dlls',{}):require(names==actual['dlls'][role],'ACTUAL_PE_IMPORT_INVENTORY_MISMATCH')
             dlls[role]=names
+    reference={}
+    if source_project is not None:
+        base=source_project/'tools/native-notices/native-source-notice-reference.json'
+        if base.is_file():
+            reference={'base_reference_sha256':sha(regular(base)),'native_notices_canonical_sha256':sha_bytes(json.dumps(actual.get('native_notices',[]),sort_keys=True,separators=(',',':')).encode()),'gn_target_source_inventory_sha256':hex64(actual['gn_target_source_inventory_sha256']) if actual.get('gn_target_source_inventory_sha256') else None,'generated_license_sha256':records.get('sdk/LICENSE.md',{}).get('sha256')}
     return {'schema':1,'status':'public-factual-evidence-not-approval','candidate':identity,
       'inventory_sha256':sha(inventory_path),'candidate_executables':exes,'raw_evidence_records':records,
       'hard_blocker_count':len(actual.get('hard_blockers',[])),'hard_blocker_rows':blocker_rows(actual.get('hard_blockers',[])),'review_decisions':[token(v,re.compile(r'[A-Za-z0-9_.:+/-]{1,320}')) for v in bounded(actual.get('review_decisions',[]),10000)],
-      'graphs':graphs,'gn':graph_info,'native_notice_headings':[token(x) for x in bounded(actual.get('generated_notice_headings',[]),1000)],'native_notices':native_notices(actual.get('native_notices',[])),
+      'graphs':graphs,'native_reference':reference,'gn':graph_info,'native_notice_headings':[token(x) for x in bounded(actual.get('generated_notice_headings',[]),1000)],'native_notices':native_notices(actual.get('native_notices',[])),
       'staged_source_proof':staged_source_metadata(root),'source_pins':{'sdk':builder.SDK_SHA,'webrtc':builder.WEBRTC_SHA,'depot_tools':builder.DEPOT_SHA,'gn':builder.GN_REV,'g722_patch_sha256':builder.G722_PATCH_SHA,'deps':{relative(k):hex40(v) for k,v in builder.PINNED_DEPS.items()}},
       'rust':package_rows(actual.get('rust_inventory',{})),'cargo_artifacts':{role:cargo_artifacts(actual.get(role+'_artifacts',{})) for role in ('desktop','server')},
       'archive':native_members(root),'scoped_symbols':{name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))},
@@ -276,7 +294,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None):
 
 def validate_public_json(path):
     raw=regular(path).read_bytes();require(0<len(raw)<=MAX_JSON and raw==json_bytes(json.loads(raw.decode('ascii'),object_pairs_hook=duplicate_free)),'PUBLIC_EVIDENCE_NOT_CANONICAL_JSON')
-    value=json.loads(raw);require(set(value)=={'schema','status','candidate','inventory_sha256','candidate_executables','raw_evidence_records','hard_blocker_count','hard_blocker_rows','review_decisions','graphs','gn','native_notice_headings','native_notices','staged_source_proof','source_pins','rust','cargo_artifacts','archive','scoped_symbols','codec_list_source_sha256','codec_bundle_proof','toolchain','map_runtime','dlls','runtime','private_stage_manifest'},'PUBLIC_EVIDENCE_SCHEMA')
+    value=json.loads(raw);require(set(value)=={'schema','status','candidate','inventory_sha256','candidate_executables','raw_evidence_records','hard_blocker_count','hard_blocker_rows','review_decisions','graphs','native_reference','gn','native_notice_headings','native_notices','staged_source_proof','source_pins','rust','cargo_artifacts','archive','scoped_symbols','codec_list_source_sha256','codec_bundle_proof','toolchain','map_runtime','dlls','runtime','private_stage_manifest'},'PUBLIC_EVIDENCE_SCHEMA')
     require(value['schema']==1 and value['status']=='public-factual-evidence-not-approval','PUBLIC_EVIDENCE_STATUS')
     # Last defense: canonical ASCII JSON cannot contain binary signature/body
     # or secret-bearing absolute Windows paths. Every row was typed above.
@@ -303,14 +321,16 @@ def github_json(path,*,absent=False,maximum=8*1024*1024):
         if absent and exc.code==404:return None
         raise RendezvousError('GITHUB_API_REFUSED_'+str(exc.code))
 
-def ref_commit():
-    data=github_json('/repos/'+REPO+'/git/ref/heads/'+REVIEW_BRANCH,absent=True)
+def ref_commit(ref=REVIEW_REF):
+    require(ref in (REVIEW_REF,REFERENCE_REF),'UNREVIEWED_REVIEW_LANE')
+    branch=ref.rsplit('/',1)[1]
+    data=github_json('/repos/'+REPO+'/git/ref/heads/'+branch,absent=True)
     if data is None:return None
-    require(data.get('ref')==REVIEW_REF and data.get('object',{}).get('type')=='commit','REVIEW_REF_OBJECT_MISMATCH')
+    require(data.get('ref')==ref and data.get('object',{}).get('type')=='commit','REVIEW_REF_OBJECT_MISMATCH')
     commit=hex40(data['object']['sha'])
     env=builder.clean_env(os.environ)
-    result=subprocess.run(['git','ls-remote','--refs','https://github.com/'+REPO+'.git',REVIEW_REF],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
-    require(result.returncode==0 and result.stdout.decode().strip()==commit+'\t'+REVIEW_REF,'REVIEW_REF_GIT_API_CORROBORATION_FAILED')
+    result=subprocess.run(['git','ls-remote','--refs','https://github.com/'+REPO+'.git',ref],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
+    require(result.returncode==0 and result.stdout.decode().strip()==commit+'\t'+ref,'REVIEW_REF_GIT_API_CORROBORATION_FAILED')
     return commit
 
 def github_file(commit,path,maximum):
@@ -361,13 +381,14 @@ def review_files_local(directory,value):
         path=regular(directory/Path(proof_path(name)));raw=proof_text(path.read_bytes(),name)
         require(record(expected)=={'size':len(raw),'sha256':sha_bytes(raw)},'REVIEW_PROOF_HASH_MISMATCH')
 
-def verify_attestation(project,record_path,commit,run_id):
+def verify_attestation(project,record_path,commit,run_id,*,ref=REVIEW_REF,workflow=REVIEW_WORKFLOW):
+    require((ref,workflow) in ((REVIEW_REF,REVIEW_WORKFLOW),(REFERENCE_REF,REFERENCE_WORKFLOW)),'UNREVIEWED_ATTESTATION_LANE')
     # Owner-maintained Git data API generates unsigned commits, so a GitHub
     # Verified-commit badge cannot be a legitimate dependency here. Require
     # exact public GitHub Actions keyless Sigstore provenance for this record.
     env=builder.clean_env(os.environ)
     if os.environ.get('GH_TOKEN'):env['GH_TOKEN']=os.environ['GH_TOKEN']
-    command=['gh','attestation','verify',str(record_path),'--repo',REPO,'--cert-identity','https://github.com/'+REPO+'/'+REVIEW_WORKFLOW+'@'+REVIEW_REF,'--source-ref',REVIEW_REF,'--source-digest',commit,'--signer-digest',commit,'--cert-oidc-issuer','https://token.actions.githubusercontent.com','--predicate-type','https://slsa.dev/provenance/v1','--deny-self-hosted-runners','--format','json']
+    command=['gh','attestation','verify',str(record_path),'--repo',REPO,'--cert-identity','https://github.com/'+REPO+'/'+workflow+'@'+ref,'--source-ref',ref,'--source-digest',commit,'--signer-digest',commit,'--cert-oidc-issuer','https://token.actions.githubusercontent.com','--predicate-type','https://slsa.dev/provenance/v1','--deny-self-hosted-runners','--format','json']
     proc=subprocess.run(command,cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90)
     require(proc.returncode==0 and len(proc.stdout)<=2*1024*1024,'REVIEW_KEYLESS_ATTESTATION_VERIFICATION_FAILED')
     values=json.loads(proc.stdout.decode(),object_pairs_hook=duplicate_free)
@@ -387,23 +408,27 @@ def verify_attestation(project,record_path,commit,run_id):
             return True
     raise RendezvousError('REVIEW_ATTESTED_IDENTITY_FIELDS_MISMATCH')
 
-def review_run(commit):
+def review_run(commit,*,ref=REVIEW_REF,workflow=REVIEW_WORKFLOW):
+    require((ref,workflow) in ((REVIEW_REF,REVIEW_WORKFLOW),(REFERENCE_REF,REFERENCE_WORKFLOW)),'UNREVIEWED_RUN_LANE')
+    branch=ref.rsplit('/',1)[1]
     # Read-only GitHub Actions run data corroborates owner-selected first push,
     # exact source SHA and exact workflow. No review predicate self-assertion.
-    data=github_json('/repos/'+REPO+'/actions/workflows/native-media-review.yml/runs?head_sha='+commit+'&event=push',absent=True)
+    data=github_json('/repos/'+REPO+'/actions/workflows/'+PurePosixPath(workflow).name+'/runs?head_sha='+commit+'&event=push',absent=True)
     if data is None:return None
     runs=data.get('workflow_runs',[])
     if not runs:return None
     require(len(runs)==1,'REVIEW_MULTIPLE_RUNS_REFUSED')
     run=runs[0]
-    require(run.get('head_sha')==commit and run.get('head_branch')==REVIEW_BRANCH and run.get('event')=='push' and run.get('run_attempt')==1 and run.get('actor',{}).get('login')==OWNER and str(run.get('head_repository',{}).get('id'))==REPO_ID,'REVIEW_RUN_ACTOR_OR_SCOPE_MISMATCH')
+    require(run.get('head_sha')==commit and run.get('head_branch')==branch and run.get('event')=='push' and run.get('run_attempt')==1 and run.get('actor',{}).get('login')==OWNER and str(run.get('head_repository',{}).get('id'))==REPO_ID,'REVIEW_RUN_ACTOR_OR_SCOPE_MISMATCH')
     if run.get('status')!='completed':return None
     require(run.get('conclusion')=='success','REVIEW_WORKFLOW_DID_NOT_PASS')
     return count(run['id'])
 
-def wait_for_review(project,public_path,private_root,deadline):
-    public=validate_public_json(public_path);digest=sha(public_path)
-    require(not public['hard_blocker_count'] and public['runtime'].get('status')=='actual-exact-candidate-passed' and bool(public['private_stage_manifest']),'REVIEW_ACTUAL_BLOCKERS_OR_STAGE_NOT_READY')
+def wait_for_review(project,public_path,private_root,deadline,*,updated_public=None):
+    initial=validate_public_json(public_path);digest=sha(public_path)
+    public=updated_public if updated_public is not None else initial
+    require(public['candidate']==initial['candidate'] and public['candidate_executables']==initial['candidate_executables'],'POST_REFERENCE_CANDIDATE_CHANGED')
+    require(not public['hard_blocker_count'] and public['runtime'].get('status')=='actual-exact-candidate-passed' and bool(public['private_stage_manifest']) and not public['archive'].get('redacted_count',0),'REVIEW_ACTUAL_BLOCKERS_OR_STAGE_NOT_READY')
     require(not private_root.exists(),'REVIEW_PRIVATE_DIR_EXISTS');private_root.mkdir()
     observed=None
     while time.monotonic()<deadline:
@@ -450,13 +475,80 @@ def signer_validate(project,expected):
     review_files_local(directory,value)
     print('REVIEW_SOURCE_RECORD_SCHEMA_PASSED sha256='+sha(directory/RECORD)+'; attestation authenticates source-only record, not automatic legal approval',flush=True)
 
+def validate_reference_record(value,public,public_digest):
+    required={'schema','status','candidate','public_evidence_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'}
+    require(isinstance(value,dict) and set(value)==required and value['schema']==1 and value['status']=='independent-native-reference-delta-submitted','REFERENCE_DELTA_RECORD_SCHEMA')
+    require(value['candidate']==public['candidate'] and value['public_evidence_sha256']==public_digest and value['initial_inventory_sha256']==public['inventory_sha256'] and value['candidate_executables']==public['candidate_executables'] and value['sdk_archive']==public['raw_evidence_records'].get('sdk/lib/webrtc.lib'),'REFERENCE_DELTA_CANDIDATE_MISMATCH')
+    require(set(value['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'},'REFERENCE_DELTA_EXACT_PE_SET')
+    for row in value['candidate_executables'].values():record(row)
+    record(value['sdk_archive']);hex64(value['initial_inventory_sha256']);hex64(value['public_evidence_sha256'])
+    require(set(value['files'])=={'native-reference-review.json','component-dispositions.json'},'REFERENCE_DELTA_FILE_SET')
+    for row in value['files'].values():record(row);require(row['size']<=MAX_PROOF,'REFERENCE_DELTA_FILE_SIZE')
+    return value
+
+def validate_reference_delta(delta,public):
+    keys={'schema','status','reviewer','review_record','source_commit','run_id','run_attempt','initial_inventory_sha256','base_reference_sha256','removed_components','no_g722_patch_sha256','graphs','generated_notice_headings','generated_license_sha256','gn_target_source_inventory_sha256','native_notices_canonical_sha256','sdk_archive','executables'}
+    require(isinstance(delta,dict) and set(delta)==keys and delta['schema']==1 and delta['status']=='independently-reviewed-native-reference-delta','NATIVE_REFERENCE_DELTA_SCHEMA')
+    candidate=public['candidate'];ref=public['native_reference']
+    require(delta['source_commit']==candidate['commit'] and delta['run_id']==candidate['run_id'] and delta['run_attempt']==candidate['attempt'] and delta['initial_inventory_sha256']==public['inventory_sha256'] and delta['removed_components']==['g722'] and delta['no_g722_patch_sha256']==builder.G722_PATCH_SHA,'NATIVE_REFERENCE_DELTA_SCOPE_MISMATCH')
+    require(delta['base_reference_sha256']==ref['base_reference_sha256'] and delta['generated_license_sha256']==ref['generated_license_sha256'] and delta['gn_target_source_inventory_sha256']==ref['gn_target_source_inventory_sha256'] and delta['native_notices_canonical_sha256']==ref['native_notices_canonical_sha256'],'NATIVE_REFERENCE_DELTA_NOTICE_MISMATCH')
+    require(delta['graphs']==public['graphs'] and delta['generated_notice_headings']==public['native_notice_headings'] and delta['sdk_archive']==public['raw_evidence_records']['sdk/lib/webrtc.lib'] and delta['executables']==public['candidate_executables'],'NATIVE_REFERENCE_DELTA_ACTUAL_EVIDENCE_MISMATCH')
+    require('g722' not in [x.lower() for x in delta['generated_notice_headings']] and bool(delta['reviewer']) and bool(delta['review_record']),'NATIVE_REFERENCE_DELTA_REVIEW_MISSING')
+    return delta
+
+def wait_for_reference_review(project,public_path,private_root,deadline):
+    public=validate_public_json(public_path);digest=sha(public_path)
+    require(not private_root.exists() and public['native_reference'] and set(public['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'} and 'sdk/lib/webrtc.lib' in public['raw_evidence_records'],'REFERENCE_DELTA_RUN_PREREQUISITES')
+    private_root.mkdir();observed=None
+    while time.monotonic()<deadline:
+        try:
+            commit=ref_commit(REFERENCE_REF)
+            if commit is not None:
+                require(observed in (None,commit),'REFERENCE_DELTA_REF_MUTATED')
+                observed=commit
+                run_id=review_run(commit,ref=REFERENCE_REF,workflow=REFERENCE_WORKFLOW)
+                if run_id is not None:
+                    for name in (REFERENCE_WORKFLOW,REVIEW_SCRIPT):
+                        require(github_file(commit,name,MAX_RECORD)==regular(project/Path(name)).read_bytes(),'REFERENCE_SIGNER_SOURCE_CHANGED')
+                    raw=proof_text(github_file(commit,REFERENCE_DIR+'/'+REFERENCE_RECORD,MAX_RECORD),REFERENCE_RECORD)
+                    value=validate_reference_record(json.loads(raw.decode(),object_pairs_hook=duplicate_free),public,digest)
+                    record_path=private_root/REFERENCE_RECORD;record_path.write_bytes(raw)
+                    verify_attestation(project,record_path,commit,run_id,ref=REFERENCE_REF,workflow=REFERENCE_WORKFLOW)
+                    require(ref_commit(REFERENCE_REF)==commit,'REFERENCE_DELTA_REF_MUTATED_AFTER_ATTESTATION')
+                    for name,expected in value['files'].items():
+                        raw=proof_text(github_file(commit,REFERENCE_DIR+'/'+name,MAX_PROOF),name)
+                        require({'size':len(raw),'sha256':sha_bytes(raw)}==expected,'REFERENCE_DELTA_PROOF_HASH_MISMATCH')
+                        (private_root/name).write_bytes(raw)
+                    delta_path=private_root/'native-reference-review.json'
+                    validate_reference_delta(read_json(delta_path,MAX_PROOF),public)
+                    require(ref_commit(REFERENCE_REF)==commit,'REFERENCE_DELTA_REF_MUTATED_DURING_DOWNLOAD')
+                    print('FINAL_NATIVE_REFERENCE_RECORD_KEYLESS_VERIFIED commit='+commit+' run_id='+str(run_id)+' delta_sha256='+sha(delta_path)+'; factual pin replacement only, not package approval',flush=True)
+                    return {'commit':commit,'run_id':run_id,'delta':delta_path,'dispositions':regular(private_root/'component-dispositions.json')}
+        except (URLError,TimeoutError,ConnectionError):pass
+        time.sleep(max(0,min(20,deadline-time.monotonic())))
+    raise RendezvousError('REFERENCE_DELTA_TIMEOUT_NO_REVIEW')
+
+def validate_public_file_from_private(path):
+    # Reconstruct the entire exact typed object from private source evidence
+    # immediately before the single-file artifact action, not merely a
+    # top-level schema or an editable local boolean.
+    require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REPOSITORY')==REPO and os.environ.get('GITHUB_REF')==builder.FINAL_REF and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','PUBLIC_EXPORT_HOST_SCOPE')
+    project=Path(os.environ['GITHUB_WORKSPACE']).resolve();run_id=token(os.environ['GITHUB_RUN_ID'],re.compile(r'\d{1,20}'))
+    root=project.parent/('rh-nf-'+run_id);expected=root/'public-review/review-evidence.json'
+    require(path==expected and regular(path) and list(path.parent.iterdir())==[path],'PUBLIC_EXPORT_EXACT_SINGLE_FILE')
+    source=read_json(root/'evidence/final_project_identity.json');inventory=regular(root.parent/(root.name+'-private-review')/'candidate-inventory.json')
+    stage=root/'private-package-stage';stage=stage if stage.is_dir() else None
+    rebuilt=make_public_review(root,inventory,source,run_id,'1',stage,source_project=project)
+    require(path.read_bytes()==json_bytes(rebuilt) and file_record(path)==read_json(root/'evidence/public_review_export.json'),'PUBLIC_EXPORT_RECONSTRUCTION_MISMATCH')
+    return validate_public_json(path)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('mode',choices=('validate-signer','validate-public'));parser.add_argument('--path',type=Path,required=True);parser.add_argument('--expected-sha')
     args=parser.parse_args()
     try:
         if args.mode=='validate-signer':signer_validate(args.path.resolve(),args.expected_sha)
         else:
-            path=args.path.resolve();require(path.name=='review-evidence.json' and path.parent.name=='public-review' and list(path.parent.iterdir())==[path],'PUBLIC_EVIDENCE_EXACT_SINGLE_FILE_REQUIRED');validate_public_json(path)
+            validate_public_file_from_private(args.path.resolve())
         return 0
     except (RendezvousError,OSError,ValueError,KeyError,subprocess.SubprocessError):
         print('REVIEW_SOURCE_OR_EVIDENCE_VALIDATION_BLOCKED',flush=True);return 1

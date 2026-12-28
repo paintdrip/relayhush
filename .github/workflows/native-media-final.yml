@@ -61,6 +61,7 @@ jobs:
           overwrite: false
           include-hidden-files: false
       - name: Bounded keyless source-only review rendezvous
+        id: review
         if: steps.build.outputs.public_evidence_ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,6 +69,21 @@ jobs:
         run: |
           python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --await-review
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify and build exact held member MSI and portable package on same Windows host
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCAL_REVIEWED_PACKAGE_READY: ${{ steps.review.outputs.local_reviewed_package_ready }}
+        shell: pwsh
+        run: |
+          if ($env:LOCAL_REVIEWED_PACKAGE_READY -ne 'true') { throw 'Independent same-host package admission absent' }
+          $root = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID"
+          $memberResult = & python -B scripts/build_verified_member_packages.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --build-root "$root"
+          $memberExit = $LASTEXITCODE
+          $memberResult | Write-Output
+          if ($memberExit -ne 0) { exit $memberExit }
+          if (!($memberResult -match '^MEMBER_WINDOWS_MSI_AND_PORTABLE_EXACT_LOCAL_PASS(?:\s|$)')) { throw 'Exact member package success evidence missing' }
+          if (!(Test-Path -LiteralPath (Join-Path $root 'evidence/member-release-receipt.json') -PathType Leaf)) { throw 'Exact member package proof missing' }
       # This job only builds and verifies the exact authorized candidate on its
       # ephemeral hosted runner. No SDK, DLL, EXE, installer, ZIP, caches,
       # screenshot, private proof or native archive is uploaded or published.

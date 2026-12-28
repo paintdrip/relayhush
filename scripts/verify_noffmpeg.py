@@ -206,6 +206,7 @@ def relayhush_rlib(trace,cargo_target,*,package_id=WRTC_PACKAGE):
     require(target.is_dir() and target.resolve()==target,'fresh release deps root absent or redirected')
     paths=[];finished=0
     for line in trace.splitlines():
+        if not line.strip():continue
         try:item=json.loads(line)
         except (ValueError,TypeError):raise ReviewError('malformed Cargo JSON build trace')
         require(isinstance(item,dict),'malformed Cargo JSON build record')

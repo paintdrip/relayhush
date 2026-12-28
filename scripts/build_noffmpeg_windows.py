@@ -101,6 +101,17 @@ class Runner:
                 except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
         self.disk();print(f'NOFFMPEG_PHASE_OK {label} elapsed_s={int(time.monotonic()-start)} free_gib={gib(self.root)}',flush=True);return stdout
 
+def check_final_self_check(text):
+    expected=(
+        'Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed',
+        'Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.',
+        'Subscriber-local voice/stream gain compiled: true',
+        'Windows native DX12 renderer compiled: true',
+    )
+    lines=[line.strip() for line in text.splitlines()]
+    require(all(lines.count(marker)==1 for marker in expected),'FINAL_EXACT_BUILD_CAPABILITY_MARKER_MISSING')
+    require(sum(line.startswith('Relayhush ') for line in lines)==1 and sum(line.startswith('Subscriber-local voice/stream gain compiled:') for line in lines)==1 and sum(line.startswith('Windows native DX12 renderer compiled:') for line in lines)==1 and sum(line.startswith('Screen policy:') for line in lines)==1,'FINAL_BUILD_CAPABILITY_MARKER_AMBIGUOUS')
+
 def locate(path):require(path.is_file(),'REQUIRED_FILE_MISSING_'+path.name);return path
 
 # Pinned WebRTC DEPS: gn/gn/windows-amd64. The depot gn.bat wrapper needs a
@@ -552,6 +563,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
+        if final_mode:check_final_self_check(review.read(sc))
         if final_mode:
             build_separate_server(r,root,project,cargo,opts,dumpbin)
             observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
