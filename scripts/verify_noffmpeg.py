@@ -17,6 +17,24 @@ EXPECTED = {'is_debug':'false', 'is_clang':'true','target_os':'"win"','target_cp
  'rtc_include_opus':'true','rtc_build_opus':'true','rtc_build_libvpx':'true',
  'rtc_libvpx_build_vp9':'true','enable_libaom':'true','symbol_level':'0','enable_iterator_debugging':'false'}
 
+# Exactly the six raw COFF names from sealed run 52256404059. The actual
+# Microsoft demangler decodes ?AVCodecList@2@ as a class return type within
+# webrtc, not FFmpeg AVCodec. No raw prefix, wildcard or generic skip exists.
+CODEC_LIST_DEMANGLED = {
+ "?GetAudioCodecsForAnswer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@0@Z": "private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetAudioCodecsForAnswer(enum webrtc::RtpTransceiverDirection const &, enum webrtc::RtpTransceiverDirection const &) const",
+ "?GetAudioCodecsForOffer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@@Z": "private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetAudioCodecsForOffer(enum webrtc::RtpTransceiverDirection const &) const",
+ "?GetVideoCodecsForAnswer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@0@Z": "private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetVideoCodecsForAnswer(enum webrtc::RtpTransceiverDirection const &, enum webrtc::RtpTransceiverDirection const &) const",
+ "?GetVideoCodecsForOffer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@@Z": "private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetVideoCodecsForOffer(enum webrtc::RtpTransceiverDirection const &) const",
+ "?audio_sendrecv_codecs@CodecVendor@webrtc@@QEBA?AVCodecList@2@XZ": "public: class webrtc::CodecList __cdecl webrtc::CodecVendor::audio_sendrecv_codecs(void) const",
+ "?video_sendrecv_codecs@CodecVendor@webrtc@@QEBA?AVCodecList@2@XZ": "public: class webrtc::CodecList __cdecl webrtc::CodecVendor::video_sendrecv_codecs(void) const"
+}
+CODEC_LIST_SOURCES = {
+ 'pc/codec_vendor.cc':'194626db1f51f1333276cb27140fd9a171dc97d18ff48e2b57ec1370c090d621',
+ 'pc/codec_vendor.h':'b2ac8df98e9faecc18227d0ec7d20d69b28ca4896a9333d1276ef21d3b9c9dea',
+ 'media/base/codec_list.h':'eee749c177715123c22d9198c21e325f3e1083f61b25a933e39349bfae415f7b',
+ 'media/base/codec_list.cc':'a6ba9b18215288d049487bad5357fefcd82413126940ebe2ab1d094a6ab42262',
+}
+
 class ReviewError(Exception): pass
 
 def require(condition, label):
@@ -74,13 +92,125 @@ def forbidden_symbol_findings(text):
                      'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
     return total,rows
 
-def check_symbols(text):
-    clean(text,'defined external archive symbols')
+def source_origin_candidates(out,src,members):
+    # Diagnostic mapping only: duplicate basenames are explicitly ambiguous,
+    # and only real source files below the pinned source tree are reported.
+    root=src.resolve();wanted={m.lower():m for m in members if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',m)}
+    origins={m:set() for m in wanted.values()}
+    for path in out.rglob('*.ninja'):
+        for line in read(path).splitlines():
+            if not line.startswith('build ') or '.obj:' not in line:continue
+            match=re.match(r'^build\s+(\S+\.obj):\s+\S+\s+(\S+)',line,re.I)
+            if not match:continue
+            member=re.split(r'[\\/]',match.group(1))[-1].lower()
+            if member not in wanted:continue
+            source=(out/match.group(2).replace('$:',':')).resolve()
+            if not source.is_file() or not source.is_relative_to(root):continue
+            relative=source.relative_to(root).as_posix()
+            if source.suffix.lower() not in {'.c','.cc','.cpp','.cxx','.s','.asm','.mm'} or not re.fullmatch(r'[A-Za-z0-9_./+-]{1,300}',relative):continue
+            origins[wanted[member]].add(relative)
+    return {member:sorted(paths) for member,paths in origins.items()}
+
+def verify_codec_list_provenance(source_root,gn_out):
+    root=source_root.resolve();out=gn_out.resolve()
+    require(source_root.is_dir() and out.is_dir() and out.is_relative_to(root),'codec-list source tree or GN output invalid')
+    for rel,expected in CODEC_LIST_SOURCES.items():
+        path=root/rel
+        require(path.is_file() and path.resolve()==path,'codec-list source missing or redirected: '+rel)
+        # Git checkout may represent the pinned LF source as CRLF; do not
+        # reconstruct or allow any content change beyond that newline form.
+        digest=hashlib.sha256(path.read_bytes().replace(b'\r\n',b'\n')).hexdigest()
+        require(digest==expected,'codec-list source SHA-256 mismatch: '+rel)
+    origins=source_origin_candidates(out,root,{'codec_vendor.obj'})
+    require(origins=={'codec_vendor.obj':['pc/codec_vendor.cc']},'codec-list source origin absent or ambiguous')
+
+def nm_member(line,current):
+    stripped=line.strip()
+    wrapped=re.fullmatch(r'.+\(([^()]+\.obj)\):',stripped,re.I)
+    header=re.fullmatch(r'(.+?\.obj)\s*:',stripped,re.I)
+    if wrapped or header:
+        name=re.split(r'[\\/:]',(wrapped or header).group(1))[-1]
+        return name if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',name) else '<redacted>'
+    return current
+
+def nm_symbol(line):
+    return re.fullmatch(r'\s*(?:[0-9A-Fa-f]+\s+)?([A-Za-z?])\s+(.+?)\s*',line)
+
+def verify_codec_list_demangle(raw,demangled):
+    raw_counts={key:0 for key in CODEC_LIST_DEMANGLED};human_counts={name:0 for name in CODEC_LIST_DEMANGLED.values()}
+    for text,counts in ((raw,raw_counts),(demangled,human_counts)):
+        member='<unknown>'
+        for line in text.splitlines():
+            member=nm_member(line,member)
+            parsed=nm_symbol(line)
+            if member=='codec_vendor.obj' and parsed and parsed.group(1) in ('T','W'):
+                name=' '.join(parsed.group(2).split())
+                if name in counts:counts[name]+=1
+        require(all(count==1 for count in counts.values()),'codec-list demangle or exact defined member mismatch')
+    return frozenset(CODEC_LIST_DEMANGLED)
+
+def validate_reviewed_set(reviewed):
+    if reviewed:require(frozenset(reviewed)==frozenset(CODEC_LIST_DEMANGLED),'partial or unrecognized codec-list classification')
+
+def reviewed_symbol_token(symbol):
+    # Replace ONLY the known MSVC return-type encoding inside one reviewed
+    # whole symbol. Other characters, names, member headers and lines continue
+    # through the original FORBIDDEN expression unchanged.
+    require(symbol in CODEC_LIST_DEMANGLED,'unrecognized reviewed symbol')
+    return symbol.replace('?AVCodecList@2@','?A_V_CodecList@2@',1)
+
+def normalize_nm_evidence(text,reviewed,*,undefined=False):
+    validate_reviewed_set(reviewed)
+    if not reviewed:return text
+    member='<unknown>';normalized=[]
+    for line in text.splitlines(keepends=True):
+        member=nm_member(line,member);parsed=nm_symbol(line.rstrip('\r\n'))
+        if parsed and parsed.group(2) in reviewed and ((undefined and parsed.group(1)=='U') or (not undefined and member=='codec_vendor.obj' and parsed.group(1) in ('T','W'))):
+            symbol=parsed.group(2)
+            line=line.replace(symbol,reviewed_symbol_token(symbol),1)
+        normalized.append(line)
+    return ''.join(normalized)
+
+def forbidden_map_findings(text):
+    total=0;rows=[]
+    for line in text.splitlines():
+        matches=list(FORBIDDEN.finditer(line))
+        if not matches:continue
+        total+=1
+        if len(rows)>=24:continue
+        tokens=line.split()
+        candidates=[token for token in tokens if FORBIDDEN.search(token) and re.fullmatch(r'[A-Za-z0-9_?$@.<>:+~,-]{1,400}',token)]
+        objects=[token for token in tokens if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}:[A-Za-z0-9_.-]{1,160}\.obj',token,re.I)]
+        rows.append({'identifier':candidates[0] if len(candidates)==1 else '<redacted>',
+                     'object':objects[0] if len(objects)==1 else '<unknown>',
+                     'line_sha256':hashlib.sha256(line.encode('utf-8')).hexdigest(),
+                     'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
+    return total,rows
+
+def normalize_map_evidence(text,reviewed):
+    validate_reviewed_set(reviewed)
+    if not reviewed:return text
+    result=[]
+    for line in text.splitlines(keepends=True):
+        # MSVC /MAP's library:object identity must still name this precise
+        # library and object. An identically named symbol from a different
+        # object or library is not reviewed.
+        if re.search(r'(?i)(?:^|\s)webrtc(?:\.lib)?:codec_vendor\.obj(?:\s|$)',line):
+            for token in line.split():
+                if token in reviewed:line=line.replace(token,reviewed_symbol_token(token),1)
+        result.append(line)
+    return ''.join(result)
+
+def check_undefined_symbols(text,*,reviewed=()):
+    clean(normalize_nm_evidence(text,reviewed,undefined=True),'undefined external archive symbols')
+
+def check_symbols(text,*,reviewed=()):
+    clean(normalize_nm_evidence(text,reviewed),'defined external archive symbols')
     low=text.lower()
     require('opus_encode' in low and ('vp8' in low and 'vpx_codec' in low),'archive symbols lack Opus/VP8 evidence')
 
-def check_map(text):
-    clean(text,'application link map')
+def check_map(text,*,reviewed=()):
+    clean(normalize_map_evidence(text,reviewed),'application link map')
     low=text.lower()
     require('webrtc.lib' in low,'linked WebRTC archive not identified in final map')
     require('opus' in low and ('vp8' in low or 'vpx_codec' in low),'map lacks linked Opus/VP8 object evidence')
@@ -108,6 +238,8 @@ def main():
     p.add_argument('--gn-deps',type=Path,required=True,help='fresh gn desc out //:webrtc deps --all')
     p.add_argument('--gn-default-deps',type=Path,required=True,help='fresh gn desc out //:default deps --all')
     p.add_argument('--llvm-ar',type=Path,required=True);p.add_argument('--llvm-nm',type=Path,required=True)
+    p.add_argument('--source-root',type=Path,required=True,help='exact verified and patched WebRTC source checkout')
+    p.add_argument('--gn-out',type=Path,required=True,help='actual GN output tree, for unique codec_vendor object/source origin')
     p.add_argument('--map',type=Path,required=True,help='actual MSVC final app release linker map')
     p.add_argument('--imports',type=Path,required=True,help='actual dumpbin /IMPORTS and /DEPENDENTS output')
     a=p.parse_args()
@@ -118,8 +250,16 @@ def main():
         require((sdk/'desktop_capture.ninja').is_file(),'ABI desktop ninja missing')
         check_args(read(sdk/'args.gn'));check_graph(read(a.gn_deps));check_graph(read(a.gn_default_deps));check_ninja(read(sdk/'webrtc.ninja'))
         desktop_ninja=read(sdk/'desktop_capture.ninja');clean(desktop_ninja,'desktop_capture.ninja');require(not MACROS.search(desktop_ninja),'H264/H265 macro in desktop capture manifest')
-        check_objects(run_tool(a.llvm_ar.resolve(),'t',lib));check_symbols(run_tool(a.llvm_nm.resolve(),'--defined-only','--extern-only',lib))
-        check_map(read(a.map));check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
+        check_objects(run_tool(a.llvm_ar.resolve(),'t',lib))
+        verify_codec_list_provenance(a.source_root,a.gn_out)
+        nm=a.llvm_nm.resolve()
+        raw=run_tool(nm,'--defined-only','--extern-only',lib)
+        human=run_tool(nm,'--defined-only','--extern-only','--demangle',lib)
+        reviewed=verify_codec_list_demangle(raw,human)
+        check_symbols(raw,reviewed=reviewed)
+        check_undefined_symbols(run_tool(nm,'--undefined-only','--extern-only',lib),reviewed=reviewed)
+        check_map(read(a.map),reviewed=reviewed);check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
+        print('Reviewed exactly six verified class webrtc::CodecList signatures; all other defined/undefined/map symbols retain original forbidden guard.')
         with lib.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
         print('SCREENING PASSED: no identified FFmpeg/OpenH264 references; native license/SBOM/provenance, runtime and independent review still required.')
         print('custom_archive_sha256='+digest)

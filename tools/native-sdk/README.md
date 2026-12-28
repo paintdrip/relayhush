@@ -124,3 +124,59 @@ forbidden-symbol guard still blocks the candidate before Rust linking.
 No raw logs, source contents, arbitrary absolute paths, account secrets
 or binaries are published. Local guard/diagnostic tests: 22 passed, 1
 optional original-stock-artifact check skipped.
+
+ 
+## Sealed archive review: six MSVC return-type names, not an AVCodec library
+
+[Hosted run 52256404059](https://github.com/paintdrip/relayhush/actions/runs/52256404059)
+again completed the full native build and actual source timestamp checks:
+80,596,666 bytes, 2,973 COFF members, 151,433 defined external symbol lines,
+archive SHA-256 `f7d6fbc5dfe30be50d43b467fe7a1d46278802b98b5c00e2b4dd9a405c1b3975`.
+Generated LICENSE.md SHA-256
+`b20f90fa07f82ffc6287fc1869bbe2d3e3c4ac4aa869465c7505de8e571e28d6`.
+The original member-name and generated notice guards passed. Notice headings:
+webrtc, abseil-cpp, boringssl, compiler-rt, dav1d, fft, fiat, g711, g722,
+libaom, libjpeg_turbo, libsrtp, libvpx, libyuv, nasm, ooura, opus, perfetto,
+pffft, protobuf, rnnoise, spl_sqrt_floor, zlib. The original symbol guard
+rejected exactly six lines, all in `codec_vendor.obj`, with one actual
+generated Ninja source origin: `pc/codec_vendor.cc`.
+
+Official exact pinned [codec_vendor implementation](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/pc/codec_vendor.cc#L1331-L1435)
+and [header](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/pc/codec_vendor.h#L98-L116)
+define the six methods returning `webrtc::CodecList`; the
+[actual class definition](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/media/base/codec_list.h#L20-L90)
+contains WebRTC's vector of Codec. Independently fetched exact source SHA-256:
+
+- pc/codec_vendor.cc: `194626db1f51f1333276cb27140fd9a171dc97d18ff48e2b57ec1370c090d621`
+- pc/codec_vendor.h: `b2ac8df98e9faecc18227d0ec7d20d69b28ca4896a9333d1276ef21d3b9c9dea`
+- media/base/codec_list.h: `eee749c177715123c22d9198c21e325f3e1083f61b25a933e39349bfae415f7b`
+- media/base/codec_list.cc: `a6ba9b18215288d049487bad5357fefcd82413126940ebe2ab1d094a6ab42262`
+
+The installed independent LLVM 19 Microsoft demangler decoded each exact raw
+identifier to `class webrtc::CodecList __cdecl webrtc::CodecVendor::...`:
+GetAudioCodecsForAnswer, GetAudioCodecsForOffer, GetVideoCodecsForAnswer,
+GetVideoCodecsForOffer, audio_sendrecv_codecs, video_sendrecv_codecs. This
+matches the exact pinned implementation and [Microsoft's documented decorated
+C++ names](https://learn.microsoft.com/en-us/cpp/build/reference/decorated-names)
+including return types. LLVM 20.1.8
+[`llvm-nm --demangle` uses its real Microsoft demangler](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Demangle/Demangle.cpp);
+the new hosted gate requires every actual raw and corresponding exact
+demangled signature once in the known object, four exact independently pinned
+source hashes (only checkout LF/CRLF normalization), and a unique generated
+Ninja object/source origin. No wildcard AVCodec, FFmpeg or OpenH264 exemption.
+
+Only the exact observed return-type encoding inside those six fully matched
+symbols is classified as WebRTC's C++ class. An extra raw name, different
+member, invalid demangle or source change still fails. Defined symbol and
+new independent undefined-external scans remain mandatory; the exact known
+undefined references can be classified only after their actual definitions
+have passed review. The final PE map must match the exact same symbol token
+and webrtc:codec_vendor.obj library/object identity. Original graph, manifest,
+member, real forbidden symbol, PE import and generated notice expression remain
+unchanged. The final verifier now requires actual `--source-root` and
+`--gn-out` alongside archive/graph/map/import evidence so it redoes the
+classification itself. Actual legal approval still separately requires
+complete final dependency/SBOM/notices/patents/provenance and runtime review.
+Local tests: 25 passed, one optional stock fixture skipped, plus actual LLVM
+19 demangle of all six exact names. Hosted LLVM20, Rust link, final PE,
+local native runtime tests and codec capability gate are not yet passed.

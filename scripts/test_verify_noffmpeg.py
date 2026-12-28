@@ -45,6 +45,51 @@ class EvidenceTests(unittest.TestCase):
         total,rows=forbidden_symbol_findings('candidate.obj:\n00000000 T ../private-avcodec/path')
         self.assertEqual(total,1);self.assertEqual(rows[0]['identifier'],'<redacted>')
         self.assertNotIn('private-',str(rows))
+    def test_exact_six_msvc_codec_list_symbols_require_actual_member_and_demangle(self):
+        # These are the six exact hosted raw strings; independent LLVM demangle
+        # and exact official source verification establish only these meanings.
+        raw_names = ["?GetAudioCodecsForAnswer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@0@Z","?GetAudioCodecsForOffer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@@Z","?GetVideoCodecsForAnswer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@0@Z","?GetVideoCodecsForOffer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@@Z","?audio_sendrecv_codecs@CodecVendor@webrtc@@QEBA?AVCodecList@2@XZ","?video_sendrecv_codecs@CodecVendor@webrtc@@QEBA?AVCodecList@2@XZ"]
+        human_names = ["private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetAudioCodecsForAnswer(enum webrtc::RtpTransceiverDirection const &, enum webrtc::RtpTransceiverDirection const &) const","private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetAudioCodecsForOffer(enum webrtc::RtpTransceiverDirection const &) const","private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetVideoCodecsForAnswer(enum webrtc::RtpTransceiverDirection const &, enum webrtc::RtpTransceiverDirection const &) const","private: class webrtc::CodecList __cdecl webrtc::CodecVendor::GetVideoCodecsForOffer(enum webrtc::RtpTransceiverDirection const &) const","public: class webrtc::CodecList __cdecl webrtc::CodecVendor::audio_sendrecv_codecs(void) const","public: class webrtc::CodecList __cdecl webrtc::CodecVendor::video_sendrecv_codecs(void) const"]
+        raw='codec_vendor.obj:\n'+'\n'.join('00000000 T '+name for name in raw_names)+'\nopus.obj:\n00000000 T opus_encode\nvp8.obj:\n00000000 T vpx_codec_vp8\n'
+        human='codec_vendor.obj:\n'+'\n'.join('00000000 T '+name for name in human_names)
+        proof=verify_codec_list_demangle(raw,human)
+        self.assertEqual(proof,frozenset(raw_names))
+        check_symbols(raw,reviewed=proof)
+        with self.assertRaises(ReviewError):check_symbols(raw)
+        with self.assertRaises(ReviewError):verify_codec_list_demangle(raw.replace('codec_vendor.obj','unrelated.obj'),human)
+        with self.assertRaises(ReviewError):verify_codec_list_demangle(raw,human.replace('webrtc::CodecList','FFmpeg::AVCodecList',1))
+        with self.assertRaises(ReviewError):verify_codec_list_demangle(raw,human.replace(human_names[0],human_names[1],1))
+        for bad in ['avcodec_send_packet','avutil_version','av_malloc','WelsCreateSVCEncoder','av_frame_alloc','AVCodecList','?Fake@CodecVendor@webrtc@@AEBA?AVCodecList@2@XZ',raw_names[0]+'Suffix']:
+            with self.assertRaises(ReviewError):check_symbols(raw+'\ncodec_vendor.obj:\n00000000 T '+bad,reviewed=proof)
+        with self.assertRaises(ReviewError):check_symbols(raw+'\nother.obj:\n00000000 T '+raw_names[0],reviewed=proof)
+        # Exact namespace/class return type on an already reviewed undefined
+        # reference is safe; actual undefined FFmpeg C APIs still reject.
+        undefined='consumer.obj:\n                 U '+raw_names[0]+'\n                 U malloc\n'
+        check_undefined_symbols(undefined,reviewed=proof)
+        for bad in ['avcodec_open2','av_free','AVCodecList','WelsCreateSVCEncoder',raw_names[0]+'Extra']:
+            with self.assertRaises(ReviewError):check_undefined_symbols(undefined+'                 U '+bad,reviewed=proof)
+        good_map='webrtc.lib:opus_encode\nwebrtc.lib:vp8_encoder\n 0001:00000000 '+raw_names[0]+' 0000000000000000 f webrtc:codec_vendor.obj\n'
+        check_map(good_map,reviewed=proof)
+        with self.assertRaises(ReviewError):check_map(good_map.replace('webrtc:codec_vendor.obj','otherlib:codec_vendor.obj'),reviewed=proof)
+        with self.assertRaises(ReviewError):check_map(good_map.replace('webrtc:codec_vendor.obj','webrtc:wrong.obj'),reviewed=proof)
+        with self.assertRaises(ReviewError):check_map(good_map+'libavcodec.lib',reviewed=proof)
+        with self.assertRaises(ReviewError):check_imports('avcodec-61.dll')
+        with self.assertRaises(ReviewError):check_license('# webrtc\n# opus\n# libvpx\n# ffmpeg')
+    def test_codec_list_provenance_refuses_unreviewed_source_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);src=root/'src';out=src/'out';out.mkdir(parents=True)
+            (src/'pc').mkdir();(src/'pc/codec_vendor.cc').write_text('unreviewed')
+            with self.assertRaisesRegex(ReviewError,'codec-list source'):verify_codec_list_provenance(src,out)
+    def test_map_diagnostics_disclose_only_matching_exact_public_token_and_object(self):
+        token='?GetAudioCodecsForOffer@CodecVendor@webrtc@@AEBA?AVCodecList@2@AEBW4RtpTransceiverDirection@2@@Z'
+        text=' 0001:00000000 '+token+' 0000000000000000 f webrtc:codec_vendor.obj\n C:\\private\\avcodec\\secret.txt\n 0001:00000001 WelsCreateSVCEncoder 0000000000000001 f actual:foreign.obj\n'
+        total,rows=forbidden_map_findings(text)
+        self.assertEqual(total,3)
+        self.assertEqual(rows[0]['identifier'],token);self.assertEqual(rows[0]['object'],'webrtc:codec_vendor.obj')
+        self.assertEqual(rows[1]['identifier'],'<redacted>')
+        self.assertNotIn('secret.txt',str(rows));self.assertNotIn('private',str(rows))
+        self.assertEqual(rows[2]['identifier'],'WelsCreateSVCEncoder')
     def test_ninja_and_stubs(self):
         check_ninja('defines = -DWEBRTC_WIN\nbuild obj/webrtc.lib: alink opus.obj h264_decoder_impl.obj')
         with self.assertRaises(ReviewError):check_ninja('defines = -DWEBRTC_USE_H264\nbuild obj/webrtc.lib: alink opus.obj')

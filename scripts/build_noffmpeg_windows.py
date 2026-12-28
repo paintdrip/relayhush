@@ -295,33 +295,16 @@ def checkout(r,path,url,commit,label):
     r.run(label+'_checkout',['git','-C',path,'checkout','--detach','FETCH_HEAD'],seconds=60)
     check_head(r,path,commit,label+'_head')
 
-def source_origin_candidates(out,src,members):
-    # Diagnostic mapping only: duplicate basenames are explicitly ambiguous,
-    # and only real source files below the pinned source tree are reported.
-    root=src.resolve();wanted={m.lower():m for m in members if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',m)}
-    origins={m:set() for m in wanted.values()}
-    for path in out.rglob('*.ninja'):
-        for line in review.read(path).splitlines():
-            if not line.startswith('build ') or '.obj:' not in line:continue
-            match=re.match(r'^build\s+(\S+\.obj):\s+\S+\s+(\S+)',line,re.I)
-            if not match:continue
-            member=re.split(r'[\\/]',match.group(1))[-1].lower()
-            if member not in wanted:continue
-            source=(out/match.group(2).replace('$:',':')).resolve()
-            if not source.is_file() or not source.is_relative_to(root):continue
-            relative=source.relative_to(root).as_posix()
-            if source.suffix.lower() not in {'.c','.cc','.cpp','.cxx','.s','.asm','.mm'} or not re.fullmatch(r'[A-Za-z0-9_./+-]{1,300}',relative):continue
-            origins[wanted[member]].add(relative)
-    return {member:sorted(paths) for member,paths in origins.items()}
+source_origin_candidates=review.source_origin_candidates
 
-def report_symbol_blockers(out,src,symbol_text):
+def report_symbol_blockers(out,src,symbol_text,scope_name='defined'):
     total,rows=review.forbidden_symbol_findings(symbol_text)
     if not total:return
-    print(f'NOFFMPEG_SYMBOL_BLOCKER_LINES count={total} reported={len(rows)}; exact original guard remains mandatory',flush=True)
+    print(f'NOFFMPEG_SYMBOL_BLOCKER_LINES count={total} reported={len(rows)} scope={scope_name}; exact original guard remains mandatory',flush=True)
     origins=source_origin_candidates(out,src,{row['member'] for row in rows})
     for row in rows:
         possible=origins.get(row['member'],[])
-        row['source_candidate_count']=len(possible);row['source_candidates']=possible[:6]
+        row['source_candidate_count']=len(possible);row['source_candidates']=possible[:6];row['scope']=scope_name
         print('NOFFMPEG_SYMBOL_BLOCKER '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
 
 def manifests(out,graph,default):
@@ -385,6 +368,8 @@ def main():
         locate(artifact/'include/api/peer_connection_interface.h');lib=artifact/'lib/webrtc.lib';require(lib.stat().st_size>1_000_000,'ARCHIVE_MISSING')
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         members=inspection_run(r,'archive_members',[ar,'t',lib],seconds=240);symbols=inspection_run(r,'archive_symbols',[nm,'--defined-only','--extern-only',lib],seconds=240)
+        demangled=inspection_run(r,'archive_demangled_symbols',[nm,'--defined-only','--extern-only','--demangle',lib],seconds=240)
+        undefined=inspection_run(r,'archive_undefined_symbols',[nm,'--undefined-only','--extern-only',lib],seconds=240)
         member_text=review.read(members);symbol_text=review.read(symbols);notice_text=review.read(artifact/'LICENSE.md')
         archive_digest=sha(lib);notice_digest=sha(artifact/'LICENSE.md')
         print('NOFFMPEG_ARCHIVE_OBSERVED unscreened sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
@@ -392,7 +377,15 @@ def main():
         review.check_objects(member_text);print('NOFFMPEG_ARCHIVE_MEMBERS_SCREENED',flush=True)
         headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',notice_text,re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
         review.check_license(notice_text);print('NOFFMPEG_GENERATED_NOTICES_SCREENED',flush=True)
-        review.check_symbols(symbol_text)
+        review.verify_codec_list_provenance(src,out)
+        reviewed=review.verify_codec_list_demangle(symbol_text,review.read(demangled))
+        for symbol in sorted(reviewed):print('NOFFMPEG_CODEC_LIST_REVIEW '+json.dumps({'raw':symbol,'demangled':review.CODEC_LIST_DEMANGLED[symbol],'member':'codec_vendor.obj','origin':'pc/codec_vendor.cc'},sort_keys=True),flush=True)
+        print('NOFFMPEG_CODEC_LIST_SOURCE_PINS '+json.dumps(review.CODEC_LIST_SOURCES,sort_keys=True),flush=True)
+        review.check_symbols(symbol_text,reviewed=reviewed)
+        undefined_text=review.read(undefined)
+        report_symbol_blockers(out,src,undefined_text,'undefined')
+        review.check_undefined_symbols(undefined_text,reviewed=reviewed)
+        print(f'NOFFMPEG_UNDEFINED_EXTERNALS_SCREENED lines={len(undefined_text.splitlines())} sha256={sha(undefined)}',flush=True)
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
@@ -405,9 +398,16 @@ def main():
         deps=r.run('pe_dependents',[dumpbin,'/DEPENDENTS',exe],seconds=120);imports=r.run('pe_imports',[dumpbin,'/IMPORTS',exe],seconds=120)
         combined=root/'evidence/pe-imports-and-dependents.txt';combined.write_bytes(deps.read_bytes()+b'\n'+imports.read_bytes())
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
-        r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
+        dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES')
+        print('NOFFMPEG_PE_OBSERVED unscreened exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
+        print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
+        map_count,map_rows=review.forbidden_map_findings(review.read(map_path))
+        if map_count:
+            print(f'NOFFMPEG_MAP_RAW_MATCHES count={map_count} reported={len(map_rows)}',flush=True)
+            for row in map_rows:print('NOFFMPEG_MAP_RAW_MATCH '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
+        r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
-        dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES');print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True);print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
+        print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features','voice-vp8-only','-e','normal,build','--prefix','none'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
         mt=r.run('native_media_tests',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts,cwd=project,seconds=15*60)
