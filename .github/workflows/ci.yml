@@ -308,7 +308,7 @@ jobs:
           esac
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           cd publish
-          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.3 • development preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip SHA256SUMS.txt
+          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.3: voice source + Windows text preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip SHA256SUMS.txt
           gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and .isDraft and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip"]|sort)'
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           mkdir verified-download
