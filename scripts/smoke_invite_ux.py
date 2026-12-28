@@ -104,21 +104,19 @@ def main():
                 cmd('xdotool','windowsize',wid,'1180','760');cmd('xdotool','windowmove',wid,'0','0');cmd('xdotool','windowfocus',wid);time.sleep(.8)
                 # Explicit user language switch. Measured on 1180x760 owned sign-in header.
                 click(1137 if lang=='eng' else 1090,27)
-                label='INVITATION' if lang=='eng' else 'ПРИГЛАШЕНИЕ'
-                invitation_y=field(label);secret_type(invite)
-                # Invitation input switches to masked as soon as the fragment is present;
-                # only capture/store signed-in synthetic data, never this input or token.
-                # egui name field follows the measured invitation label by the same
-                # one-line origin + 40pt field rhythm in both languages. OCR may
-                # merge DISPLAY NAME, so use the known visible form geometry.
-                name=word('DISPLAY' if lang=='eng' else 'ИМЯ')
-                name_y=name[1] if name else invitation_y+91
-                click(500,name_y+30);secret_type(person)
-                # Verify the form now reports invite mode before submitting through its native button.
-                join_label='join' if lang=='eng' else 'войти'
-                submit=until(lambda:word(join_label,min_y=name_y+35),'invite-mode primary action')
-                click(*submit)
-                seen(person);seen('Moon');click(*seen('Moon'))
+                # Exact new clean 1180x760 current capture from 52271664858:
+                # RU invitation box y323..363, profile y414..454, CTA y459..503.
+                # English wraps at most one fewer subtitle line (17pt). These
+                # click points are inside both locales' field/button overlap.
+                # Do not OCR the instruction paragraph for the field label.
+                click(500,334);cmd('xdotool','key','ctrl+a');secret_type(invite)
+                click(500,425);secret_type(person)
+                # Click the visible primary action, not an API shortcut. Its
+                # conditional mode is verified by actual joined group and message.
+                click(590,471)
+                seen(person);seen('Moon')
+                capture(output/f'invite-member-home-{lang}.png')
+                click(*seen('Moon'))
                 click(*seen('welcome'));seen('Moonbase')
                 # At this point the actual signed-in conversation—not any secret input—is visible.
                 capture(output/f'invite-joined-{lang}.png')
