@@ -221,3 +221,26 @@ fn hide_output_is_immediate_but_resume_checks_a_fresh_current_membership() {
         Ok(true)
     );
 }
+
+#[test]
+fn priority_deafen_is_latched_before_worker_and_old_restore_cannot_reopen() {
+    let epochs = IntentEpoch::default();
+    let safety = PriorityDeafen::default();
+    let microphone = epochs.advance();
+    assert!(!safety.blocked(&epochs));
+    let blocked = safety.request(&epochs);
+    assert!(safety.blocked(&epochs));
+    assert!(!epochs.current(microphone));
+    assert!(epochs.current(blocked));
+    let stale_restore = epochs.advance();
+    safety.request(&epochs);
+    assert!(!safety.restore_current(&epochs, stale_restore));
+    assert!(safety.blocked(&epochs));
+    let fresh_restore = epochs.advance();
+    assert!(safety.restore_current(&epochs, fresh_restore));
+    assert!(!safety.blocked(&epochs));
+    assert!(!epochs.current(microphone));
+    epochs.stop();
+    assert!(safety.blocked(&epochs));
+    assert!(!safety.restore_current(&epochs, fresh_restore));
+}

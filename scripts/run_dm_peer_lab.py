@@ -112,7 +112,7 @@ def request(path, token=None, body=None, expected=200):
         c.close()
 
 
-def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
+def run(server, cargo_json, host_inode, uid, gid, participant_mix=False, priority_deafen=False):
     group.validate_topology(host_inode)
     if uid <= 0 or gid <= 0 or not server.is_file() or not os.access(server, os.X_OK):
         raise LabError('FAIL_DM_NONROOT_OR_SERVER_BINARY')
@@ -210,7 +210,10 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                     cwd=root/r
                     peer_proxy_log=cwd/'signal-proxy-private.log'
                     with peer_proxy_log.open('wb') as log:
-                        p=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'],envs[r],cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
+                        cmd=(['/usr/bin/python3',str(Path(__file__).with_name('dm_route_delay_proxy.py').resolve()),'--markers',str(markers)]
+                             if priority_deafen and r=='a' else
+                             ['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'])
+                        p=unpriv_spawn(processes,cmd,envs[r],cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
                     p.rh_private_log=peer_proxy_log
                     p.rh_role='PEER_PROXY_'+r.upper()
                     proxies.append(p)
@@ -221,6 +224,7 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
                                   'RH_LAB_MARKERS':str(markers)}
                     if participant_mix:penv['RH_LAB_PARTICIPANT_MIX']='1'
+                    if priority_deafen:penv['RH_LAB_PRIORITY_DEAFEN']='1'
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
@@ -326,14 +330,39 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_MUTE_AND_REACTIVATION_VERIFIED',flush=True)
-                lab.mark(markers,'dm-reactivation-verified')
+                if priority_deafen:
+                    # Hold an actual authenticated route response; the media
+                    # worker is demonstrably blocked in its HTTP path while the
+                    # separate safety handle must stop the real devices.
+                    lab.mark(markers,'hold-a-route')
+                    lab.wait_markers(markers,['a-route-paused'],active,'DM_ROUTE_PAUSED')
+                    started=time.monotonic()
+                    lab.mark(markers,'dm-reactivation-verified')
+                    lab.wait_markers(markers,['a-deafen-queued'],active,'DM_PRIORITY_DEAFEN_QUEUED')
+                    time.sleep(.25)
+                    try:
+                        require_mic_capture_state(root,envs,{'b'})
+                        pcm=lab.capture(root,envs,processes,seconds=1)
+                        if ((markers/'a-route-released').is_file() or (markers/'a-deafened').is_file()
+                                or (markers/'a-deafen-feedback').is_file() or time.monotonic()-started>=1.8):
+                            raise LabError('FAIL_DM_HTTP_PAUSE_EXPIRED_BEFORE_PROOF')
+                        lab.verify_audio(pcm['a'],700,400,True)
+                        lab.verify_audio(pcm['b'],400,700,True)
+                        print('DM_PRIORITY_DEAFEN_REAL_DUPLEX_SILENCE_AND_MIC_STOP_BEFORE_HTTP_RESPONSE_PASS',flush=True)
+                    finally:
+                        lab.mark(markers,'release-a-route')
+                else:
+                    lab.mark(markers,'dm-reactivation-verified')
                 lab.wait_markers(markers,['a-deafened'],active,'DM_DEAFEN')
+                if priority_deafen:
+                    lab.wait_markers(markers,['a-deafen-feedback','a-route-released'],active,'DM_PRIORITY_DEAFEN_FEEDBACK')
                 time.sleep(2)
                 require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400,True);lab.verify_audio(pcm['b'],400,700,True)
                 lab.mark(markers,'dm-deafen-verified')
                 lab.wait_markers(markers,['a-undeafen-requested'],active,'DM_UNDEAFEN')
+                if priority_deafen:lab.wait_markers(markers,['a-undeafen-feedback'],active,'DM_UNDEAFEN_FEEDBACK')
                 time.sleep(2)
                 require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
@@ -379,9 +408,10 @@ def main():
     parser.add_argument('--uid',type=int,required=True)
     parser.add_argument('--gid',type=int,required=True)
     parser.add_argument('--participant-mix',action='store_true')
+    parser.add_argument('--priority-deafen',action='store_true')
     args=parser.parse_args()
     try:
-        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid,args.participant_mix)
+        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid,args.participant_mix,args.priority_deafen)
     except LabError as e:
         print(str(e),flush=True);return 1
     except (OSError,ValueError,KeyError,subprocess.SubprocessError,http.client.HTTPException):

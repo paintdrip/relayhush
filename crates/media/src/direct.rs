@@ -1,6 +1,7 @@
 //! Native one-to-one audio, authenticated signaling transport owned by the caller.
 use crate::direct_policy::{
-    AuthorizationWindow, IntentEpoch, Route, Snapshot, sanitize_candidate, sanitize_sdp,
+    AuthorizationWindow, IntentEpoch, PriorityDeafen, Route, Snapshot, sanitize_candidate,
+    sanitize_sdp,
 };
 use crate::{MediaError, VoiceGate};
 use livekit::webrtc::{
@@ -20,7 +21,7 @@ use livekit::webrtc::{
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -59,15 +60,123 @@ impl Drop for Adm {
 /// A route is immutable throughout this session. Poll authenticated route at least once per second;
 /// call `check_authorization(None)` on a failed poll/lease expiry/remote leave, not after a retry loop.
 /// No automatic reconnection or route fallback; create a new session only on a fresh route snapshot.
+/// A clone of precisely the active peer's own factory/connection, registered
+/// only while its process-global ADM lease is held. Guard access is serialized
+/// with enabling I/O and relinquished before the session releases that lease.
+struct PeerIo {
+    id: u64,
+    factory: PeerConnectionFactory,
+    pc: PeerConnection,
+    priority_applied: bool,
+}
+impl PeerIo {
+    fn stop_recording(&self) -> bool {
+        let stopped = !self.factory.recording_is_initialized() || self.factory.stop_recording();
+        self.factory.set_adm_recording_enabled(false);
+        stopped && !self.factory.adm_recording_enabled()
+    }
+    fn silence_all(&mut self) -> bool {
+        // Disable current receiver tracks before any potentially blocking device
+        // operation; outgoing track intent was already revoked by the watchdog.
+        let mut receivers = true;
+        for receiver in self.pc.receivers() {
+            if let Some(MediaStreamTrack::Audio(track)) = receiver.track() {
+                receivers &= set_track_enabled_checked(&track, false);
+            }
+        }
+        // Pinned AdmProxy switches off the platform device immediately; stop
+        // both ADM paths as well and disable recording on this same held factory.
+        self.factory.set_adm_playout_enabled(false);
+        let playout = self.factory.stop_playout();
+        let recording = self.stop_recording();
+        self.priority_applied = true;
+        recording && playout && !self.factory.adm_playout_enabled() && receivers
+    }
+}
 #[derive(Default)]
 pub(crate) struct MicIntent {
     epoch: IntentEpoch,
     auth: AuthorizationWindow,
+    priority: PriorityDeafen,
     track: Mutex<Option<(u64, RtcAudioTrack)>>,
+    io: Mutex<Option<PeerIo>>,
+    session_serial: AtomicU64,
 }
 impl MicIntent {
     pub(crate) fn advance(&self) -> u64 {
         self.epoch.advance()
+    }
+    pub(crate) fn request_deafen(&self) -> u64 {
+        self.priority.request(&self.epoch)
+    }
+    pub(crate) fn priority_blocked(&self) -> bool {
+        self.priority.blocked(&self.epoch)
+    }
+    fn capture_allowed(&self, epoch: u64) -> bool {
+        self.current(epoch) && !self.priority_blocked()
+    }
+    fn register_io(
+        &self,
+        factory: PeerConnectionFactory,
+        pc: PeerConnection,
+    ) -> Result<u64, MediaError> {
+        let mut slot = self.io.lock().map_err(|_| MediaError::DeviceOperation)?;
+        if slot.is_some() || self.stopped() {
+            return Err(MediaError::NotConnected);
+        }
+        let id = self.session_serial.fetch_add(1, Ordering::AcqRel) + 1;
+        let mut io = PeerIo {
+            id,
+            factory,
+            pc,
+            priority_applied: false,
+        };
+        if self.priority_blocked() && !io.silence_all() {
+            self.stop();
+            return Err(MediaError::DeviceOperation);
+        }
+        *slot = Some(io);
+        Ok(id)
+    }
+    fn unregister_io(&self, id: u64) {
+        if let Ok(mut slot) = self.io.lock()
+            && slot.as_ref().is_some_and(|io| io.id == id)
+        {
+            // Wait for any guard call to finish before ADM release.
+            *slot = None;
+        }
+    }
+    fn with_io<T>(&self, id: u64, f: impl FnOnce(&mut PeerIo) -> T) -> Option<T> {
+        let mut slot = self.io.lock().ok()?;
+        let io = slot.as_mut().filter(|io| io.id == id)?;
+        Some(f(io))
+    }
+    fn restore_playout(&self, id: u64, epoch: u64) -> bool {
+        self.with_io(id, |io| {
+            if !self.current(epoch) || !self.priority.restore_current(&self.epoch, epoch) {
+                return false;
+            }
+            io.priority_applied = false;
+            true
+        })
+        .unwrap_or(false)
+    }
+    fn start_recording(&self, id: u64, epoch: u64) -> bool {
+        self.with_io(id, |io| {
+            if !self.capture_allowed(epoch) {
+                return false;
+            }
+            io.factory.set_adm_recording_enabled(true);
+            let started = io.factory.adm_recording_enabled()
+                && (io.factory.recording_is_initialized() || io.factory.init_recording())
+                && io.factory.start_recording();
+            if !started || !self.capture_allowed(epoch) {
+                let _ = io.stop_recording();
+                return false;
+            }
+            true
+        })
+        .unwrap_or(false)
     }
     pub(crate) fn stop(&self) {
         self.epoch.stop()
@@ -90,9 +199,21 @@ impl MicIntent {
             self.stop()
         }
         if let Ok(mut slot) = self.track.lock()
-            && slot.as_ref().is_some_and(|(e, _)| !self.current(*e))
+            && slot
+                .as_ref()
+                .is_some_and(|(e, _)| !self.capture_allowed(*e))
             && let Some((_, track)) = slot.take()
             && !set_track_enabled_checked(&track, false)
+        {
+            self.stop();
+        }
+        // Separate native watchdog: not behind HTTP or the UI command queue.
+        // On expiry/stop/deafen, both the mic device and remote playback stop.
+        if self.priority_blocked()
+            && let Ok(mut slot) = self.io.lock()
+            && let Some(io) = slot.as_mut()
+            && !io.priority_applied
+            && !io.silence_all()
         {
             self.stop();
         }
@@ -101,7 +222,7 @@ impl MicIntent {
         let Ok(mut slot) = self.track.lock() else {
             return false;
         };
-        if !self.current(epoch) {
+        if !self.capture_allowed(epoch) {
             return false;
         };
         *slot = Some((epoch, track));
@@ -111,10 +232,17 @@ impl MicIntent {
         let Ok(slot) = self.track.lock() else {
             return false;
         };
-        self.current(epoch)
-            && slot
-                .as_ref()
-                .is_some_and(|(e, t)| *e == epoch && set_track_enabled_checked(t, true))
+        self.capture_allowed(epoch)
+            && slot.as_ref().is_some_and(|(e, t)| {
+                if *e != epoch || !set_track_enabled_checked(t, true) {
+                    return false;
+                }
+                if !self.capture_allowed(epoch) {
+                    let _ = set_track_enabled_checked(t, false);
+                    return false;
+                }
+                true
+            })
     }
 }
 
@@ -135,6 +263,7 @@ pub struct PeerSession {
     callback_failed: Arc<AtomicBool>,
     pending: Vec<String>,
     intent: Arc<MicIntent>,
+    io_id: u64,
 }
 impl PeerSession {
     pub(crate) fn new_with_participant_mix(
@@ -142,7 +271,9 @@ impl PeerSession {
         ice_servers: Vec<IceServer>,
         deafened: bool,
         mix: crate::ParticipantMix,
+        intent: Arc<MicIntent>,
     ) -> Result<Self, MediaError> {
+        let deafened = deafened || intent.priority_blocked();
         let mix = mix.checked();
         if snapshot.route() == Route::Relay
             && !ice_servers.iter().any(|x| {
@@ -215,6 +346,7 @@ impl PeerSession {
                 _ => failure.store(true, Ordering::Release),
             }
         })));
+        let io_id = intent.register_io(adm.0.clone(), pc.clone())?;
         Ok(Self {
             participant_mix: mix,
             mix_applied_track: None,
@@ -229,12 +361,9 @@ impl PeerSession {
             candidates,
             callback_failed,
             pending: Vec::new(),
-            intent: Arc::new(MicIntent::default()),
+            intent,
+            io_id,
         })
-    }
-    pub(crate) fn with_intent(mut self, intent: Arc<MicIntent>) -> Self {
-        self.intent = intent;
-        self
     }
     pub fn is_authorized(&self, snapshot: Option<&Snapshot>) -> bool {
         snapshot.is_some_and(|s| self.snapshot.still_authorized(s))
@@ -272,6 +401,11 @@ impl PeerSession {
             self.close();
             return Err(MediaError::ConnectionFailed);
         }
+        // A pending deafen may precede the worker's queued state transition.
+        // Never re-enable playback in that window.
+        if self.intent.priority_blocked() {
+            return Ok(());
+        }
         if self.connection_state() == PeerConnectionState::Connected
             && !self.gate.can_receive()
             && !self.gate.is_deafened()
@@ -295,9 +429,10 @@ impl PeerSession {
         Ok(())
     }
     fn apply_participant_mix(&mut self) -> Result<bool, MediaError> {
-        let gain = self
-            .participant_mix
-            .effective(false, !self.gate.can_receive());
+        let gain = self.participant_mix.effective(
+            false,
+            !self.gate.can_receive() || self.intent.priority_blocked(),
+        );
         let mut applied = false;
         for receiver in self.pc.receivers() {
             if let Some(MediaStreamTrack::Audio(track)) = receiver.track() {
@@ -307,6 +442,9 @@ impl PeerSession {
                     let _ = set_track_enabled_checked(&track, false);
                     let _ = self.stop_playout();
                     return Err(MediaError::DeviceOperation);
+                }
+                if self.intent.priority_blocked() {
+                    let _ = set_track_enabled_checked(&track, false);
                 }
                 self.mix_applied_track = Some(track.id());
                 applied = true;
@@ -505,7 +643,7 @@ impl PeerSession {
         self.unmute_with_epoch(epoch)
     }
     pub(crate) fn unmute_with_epoch(&mut self, epoch: u64) -> Result<(), MediaError> {
-        if !self.intent.current(epoch) {
+        if !self.intent.capture_allowed(epoch) {
             return Err(MediaError::MicrophoneBlocked);
         }
         self.tick()?;
@@ -567,12 +705,8 @@ impl PeerSession {
             self.gate.mute();
             return Err(MediaError::MicrophoneBlocked);
         }
-        self.adm.0.set_adm_recording_enabled(true);
         self.mic = Some(track.clone());
-        if !self.adm.0.adm_recording_enabled()
-            || (!self.adm.0.recording_is_initialized() && !self.adm.0.init_recording())
-            || !self.adm.0.start_recording()
-        {
+        if !self.intent.start_recording(self.io_id, epoch) {
             let _ = self.mute();
             return Err(MediaError::DeviceOperation);
         }
@@ -648,15 +782,29 @@ impl PeerSession {
         self.adm.0.set_adm_playout_enabled(false);
         stopped.then_some(()).ok_or(MediaError::DeviceOperation)
     }
+    fn enable_playout(&self, start: bool) -> Result<(), MediaError> {
+        self.intent
+            .with_io(self.io_id, |io| {
+                if self.intent.priority_blocked() {
+                    return Ok(());
+                }
+                io.factory.set_adm_playout_enabled(true);
+                let ready = !start
+                    || ((io.factory.playout_is_initialized() || io.factory.init_playout())
+                        && io.factory.start_playout());
+                if !ready || self.intent.priority_blocked() {
+                    io.factory.set_adm_playout_enabled(false);
+                    let stopped = io.factory.stop_playout();
+                    if !ready || !stopped {
+                        return Err(MediaError::DeviceOperation);
+                    }
+                }
+                Ok(())
+            })
+            .ok_or(MediaError::NotConnected)?
+    }
     fn start_playout(&self) -> Result<(), MediaError> {
-        self.adm.0.set_adm_playout_enabled(true);
-        if (!self.adm.0.playout_is_initialized() && !self.adm.0.init_playout())
-            || !self.adm.0.start_playout()
-        {
-            let _ = self.stop_playout();
-            return Err(MediaError::DeviceOperation);
-        }
-        Ok(())
+        self.enable_playout(true)
     }
     /// Hot-switch only the explicitly selected output. Never change microphone intent;
     /// while deafened, leave all playout stopped after selection.
@@ -669,14 +817,14 @@ impl PeerSession {
         if !self.adm.0.set_playout_device_by_guid(id) {
             return Err(MediaError::DeviceOperation);
         }
-        if !self.gate.is_deafened() {
+        if !self.gate.is_deafened() && !self.intent.priority_blocked() {
             if was_initialized
                 || (cfg!(any(target_os = "windows", target_os = "linux"))
                     && self.connection_state() == PeerConnectionState::Connected)
             {
                 self.start_playout()?;
             } else {
-                self.adm.0.set_adm_playout_enabled(true);
+                self.enable_playout(false)?;
             }
         }
         Ok(())
@@ -685,7 +833,24 @@ impl PeerSession {
         !self.gate.can_transmit() || self.mic.as_ref().is_none_or(|t| !t.enabled())
     }
     pub fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
+        let epoch = if deafened {
+            self.intent.request_deafen()
+        } else {
+            self.intent.advance()
+        };
+        self.set_deafened_with_epoch(deafened, epoch)?
+            .then_some(())
+            .ok_or(MediaError::NotConnected)
+    }
+    pub(crate) fn set_deafened_with_epoch(
+        &mut self,
+        deafened: bool,
+        epoch: u64,
+    ) -> Result<bool, MediaError> {
         self.tick()?;
+        if !deafened && !self.intent.restore_playout(self.io_id, epoch) {
+            return Ok(false);
+        }
         self.gate.set_deafened(deafened);
         self.mix_applied_track = None;
         if deafened {
@@ -702,10 +867,14 @@ impl PeerSession {
             {
                 self.start_playout()?;
             } else if self.participant_mix == crate::ParticipantMix::default() {
-                self.adm.0.set_adm_playout_enabled(true);
+                self.enable_playout(false)?;
             }
         }
-        Ok(())
+        if !deafened && self.intent.priority_blocked() {
+            self.gate.set_deafened(true);
+            return Ok(false);
+        }
+        Ok(true)
     }
     pub fn close(&mut self) {
         if self.phase == Phase::Closed {
@@ -717,6 +886,7 @@ impl PeerSession {
         let _ = self.adm.0.stop_playout();
         self.pc.on_ice_candidate(None);
         self.pc.close();
+        self.intent.unregister_io(self.io_id);
         self.pending.clear();
         self.candidates.close();
         self.phase = Phase::Closed;

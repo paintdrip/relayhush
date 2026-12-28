@@ -217,6 +217,44 @@ impl IntentEpoch {
     }
 }
 
+/// Listener privacy is latched when the safety command is issued, before the
+/// serialized signaling worker can wait for HTTP. Only an authenticated,
+/// current restore epoch can clear the latch. A later mute/stop/deafen cannot
+/// be overwritten by a stale deferred resume.
+#[derive(Default)]
+pub struct PriorityDeafen(std::sync::atomic::AtomicU64);
+impl PriorityDeafen {
+    pub fn request(&self, epochs: &IntentEpoch) -> u64 {
+        use std::sync::atomic::Ordering;
+        let epoch = epochs.advance();
+        self.0.fetch_max(epoch, Ordering::SeqCst);
+        epoch
+    }
+    pub fn blocked(&self, epochs: &IntentEpoch) -> bool {
+        epochs.stopped() || self.0.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+    pub fn restore_current(&self, epochs: &IntentEpoch, epoch: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        if !epochs.current(epoch) {
+            return false;
+        }
+        let prior = self.0.load(Ordering::SeqCst);
+        if prior > epoch
+            || self
+                .0
+                .compare_exchange(prior, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
+            return false;
+        }
+        if !epochs.current(epoch) {
+            self.0.fetch_max(prior, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+}
+
 /// Bound access to a recently confirmed authenticated route (not the 90-second server lease).
 /// Once a previously confirmed route has expired, a late reply cannot revive this worker.
 #[derive(Default)]
