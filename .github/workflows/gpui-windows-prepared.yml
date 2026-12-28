@@ -46,6 +46,7 @@ jobs:
         run: |
           Set-Location "$env:RUNNER_TEMP/gpui-gain/source"
           if(Test-Path target){throw 'Staged target must be fresh'}
+          if($env:GPUI_SHADERS_DIR -or $env:GPUI_FXC_PATH){throw 'Require GPUI native Windows SDK discovery, no shader/compiler overrides'}
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.
           # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
