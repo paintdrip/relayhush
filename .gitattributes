@@ -3,3 +3,5 @@
 scripts/notice-sources/** -text
 # Preserve actual captured screenshot bytes.
 docs/screenshots/*.png -text
+# Stock Windows CMD and first-party locally compiled setup source.
+SETUP-VOICE-WINDOWS.cmd text eol=crlf

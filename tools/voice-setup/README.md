@@ -2,6 +2,16 @@
  
 This is a **source-only** fallback while Relayhush's public native-media binary distribution is blocked. It builds the existing native Rust desktop with the actual voice feature on your Windows computer, directly using the exact reviewed upstream SDK. No linked executable or SDK is distributed by Relayhush; this does not establish codec patent clearance or a right to distribute the locally built program. Never publish the output. See [SDK distribution audit](../../docs/THIRD_PARTY.md) and [full Windows review](../../docs/WINDOWS-DISTRIBUTION-AUDIT.md).
 
+## Быстрый старт на Windows: запустить мастер
+
+Полностью распакуйте официальный архив **`relayhush-0.1.0-alpha.3-source.zip`** в новую локальную папку. Дважды щёлкните **`SETUP-VOICE-WINDOWS.cmd`** в корне. Это открытый текстовый файл: штатный .NET Framework x64 локально компилирует небольшой графический мастер; он не содержит ни SDK, ни готового голосового клиента.
+
+1. **Проверить инструменты** ничего не загружает. Нужны PowerShell 7.2+, Rust 1.101.0 MSVC x64, C++ Build Tools, Windows SDK. Мастер предлагает официальные страницы и команду Rust; ничего не устанавливает вместо вас. Если Windows/организация блокирует запуск, не отключайте защиту: согласуйте запуск со своим администратором.
+2. Если инструменты готовы, поставьте галочку загрузки и нажмите **Собрать и проверить**. Скачивается проверяемый официальный SDK (~114 МБ) и закреплённые версии зависимостей Rust. Рекомендуется 15 ГБ свободного места. [Предыдущая независимая проверка той же командной сборки из ZIP](https://github.com/paintdrip/relayhush/actions/runs/52258012687) заняла около 8,5 минут от начала проверки инструментов до конца, из них 5 мин 39 с на оптимизированную компиляцию на подготовленном Windows CI. Первичная установка инструментов и время на вашем ПК в это не входят.
+3. После локальной проверки кнопка **Открыть проверенный клиент** разблокируется. Клиент не запускается сам. Для общения с другом необходим адрес частного сервера; для группы и экрана нужен собственный LiveKit SFU. [Первый звонок и второй компьютер](FIRST-CALL.md). Самостоятельно собранный клиент не пересылайте. Настройки и старая текстовая версия не перезаписываются.
+
+Ниже приведён тот же сценарий по отдельным командам, включая автономную сборку с уже загруженными зависимостями.
+
 ## Build
 
 1. Read the source and use the exact checked-out revision. Install [PowerShell 7.2+](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), [Rustup and MSVC C++ / Windows SDK prerequisites](https://rust-lang.org/tools/install/), with x64 Visual Studio C++ Build Tools, CMake and NASM if required by native dependencies. Install the exact toolchain yourself: `rustup toolchain install 1.101.0-x86_64-pc-windows-msvc`. The helper does not install software, elevate privileges, change policy or firewall, disable protection, register background services, or download silently.

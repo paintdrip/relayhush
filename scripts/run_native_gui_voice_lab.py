@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import run_sfu_loopback_lab as sfu
@@ -195,6 +196,7 @@ class Gui:
         # Separate authenticated X servers, TCP disabled, no host GUI access.
         authority = self.root / 'Xauthority'
         authority.touch(mode=0o600)
+        print('GUI_'+role.upper()+'_PRIVATE_X_AUTH_START',flush=True)
         subprocess.run(['xauth', '-f', str(authority), 'add', display, '.', secrets.token_hex(16)],
                        env=self.env, cwd=self.root, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=5)
@@ -652,6 +654,7 @@ def run(archive, desktop_json, control_json, host_inode):
                 print('GUI_PRIVATE_FIXTURES_REGISTERED_NO_CALLS_MINTED',flush=True)
                 envs = {role:lab.start_pulse(root,role,processes,gui_names=True) for role in ('a','b')}
                 for env in envs.values(): verify_gui_endpoint_names(env)
+                print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 lab.tone(root,'a',envs['a'],processes,400)
                 lab.tone(root,'b',envs['b'],processes,700)
                 a = Gui('a',desktop,root,envs['a'],processes)
@@ -717,8 +720,13 @@ def main():
     except LabError as err:
         print(str(err),flush=True)
         return 1
-    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
-        print('FAIL_GUI_PRIVATE_RUNTIME',flush=True)
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as err:
+        # Never print the exception text/arguments, private filesystem paths, OCR,
+        # tokens or environment. Fixed source labels and integer lines locate failures.
+        allow={'run_native_gui_voice_lab.py','run_two_peer_media_lab.py','run_sfu_loopback_lab.py'}
+        where=[Path(t.filename).stem+':'+str(t.lineno) for t in traceback.extract_tb(err.__traceback__) if Path(t.filename).name in allow]
+        kind=type(err).__name__ if type(err) in (OSError,ValueError,TypeError,KeyError,FileNotFoundError,PermissionError,subprocess.CalledProcessError,subprocess.TimeoutExpired) else 'Other'
+        print('FAIL_GUI_PRIVATE_RUNTIME '+kind+' '+','.join(where[-4:]),flush=True)
         return 1
     return 0
 

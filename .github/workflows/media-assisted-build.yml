@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [media-assisted-build-20261228, media-release-integration-20261228]
-    paths: [tools/voice-setup/**, Cargo.lock, scripts/release_archive_guard.py, .github/workflows/media-assisted-build.yml]
+    paths: [SETUP-VOICE-WINDOWS.cmd, tools/voice-setup/**, Cargo.lock, scripts/release_archive_guard.py, .github/workflows/media-assisted-build.yml]
 permissions:
   contents: read
 jobs:
@@ -42,10 +42,10 @@ jobs:
         shell: pwsh
         working-directory: ${{ env.RH_SOURCE_DIR }}
         run: ./tools/voice-setup/test-setup.ps1
-      - name: Real direct pinned SDK and native source build
+      - name: Real Windows setup UI opens from the unpacked source ZIP and compiles locally
         shell: pwsh
         working-directory: ${{ env.RH_SOURCE_DIR }}
-        run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork
+        run: ./tools/voice-setup/test-voice-wizard.ps1
       - name: Actual compiled feature and local authenticated token smoke
         shell: pwsh
         working-directory: ${{ env.RH_SOURCE_DIR }}

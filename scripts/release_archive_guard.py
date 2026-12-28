@@ -25,7 +25,7 @@ TEXT_ROOTS = ('LICENSE', 'WINDOWS-TEXT-PREVIEW.md',
 NOTICE_INDEX = 'third-party/crate-notice-index.json'
 RUST_COPYRIGHTS = {'COPYRIGHT.html', 'COPYRIGHT-library.html'}
 SOURCE_ROOT_FILES = {'.gitattributes','.gitignore','AGENTS.md','CHANGELOG.md',
-                     'Cargo.lock','Cargo.toml','LICENSE','README.md'}
+                     'Cargo.lock','Cargo.toml','LICENSE','README.md','SETUP-VOICE-WINDOWS.cmd'}
 SOURCE_ROOT_DIRS = {'.github','crates','deploy','docs','scripts','tools'}
 SOURCE_SUFFIXES = {'.rs', '.toml', '.md', '.py', '.yml', '.yaml', '.json', '.ps1',
                    '.csv', '.lock', '.svg', '.sh', '.txt', '.html'}
@@ -213,6 +213,7 @@ def verify_source(archive, prefix):
         else:
             suffix = PurePosixPath(path).suffix.lower()
             require(suffix in SOURCE_SUFFIXES or path in ('.gitattributes','.gitignore','LICENSE')
+                    or path in ('SETUP-VOICE-WINDOWS.cmd','tools/voice-setup/Wizard.cs')
                     or path.startswith('scripts/notice-sources/') and is_notice(path[len('scripts/notice-sources/'):]),
                     f'unapproved source member type: {name}')
             check_text(raw,name)
