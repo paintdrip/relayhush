@@ -26,6 +26,14 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+// Chromium MediaStreamTrack::set_enabled returns whether state changed, NOT
+// whether the requested state is now true. Repeated mute/selection must be
+// idempotent and verify the actual state without treating false as failure.
+fn set_track_enabled_checked(track: &RtcAudioTrack, enabled: bool) -> bool {
+    track.set_enabled(enabled);
+    track.enabled() == enabled
+}
+
 /// The HTTP layer supplies unique request nonces. Never log payloads, ICE credentials or lease.
 pub struct Signal {
     pub kind: &'static str,
@@ -84,8 +92,9 @@ impl MicIntent {
         if let Ok(mut slot) = self.track.lock()
             && slot.as_ref().is_some_and(|(e, _)| !self.current(*e))
             && let Some((_, track)) = slot.take()
+            && !set_track_enabled_checked(&track, false)
         {
-            track.set_enabled(false);
+            self.stop();
         }
     }
     fn register(&self, epoch: u64, track: RtcAudioTrack) -> bool {
@@ -105,7 +114,7 @@ impl MicIntent {
         self.current(epoch)
             && slot
                 .as_ref()
-                .is_some_and(|(e, t)| *e == epoch && t.set_enabled(true))
+                .is_some_and(|(e, t)| *e == epoch && set_track_enabled_checked(t, true))
     }
 }
 
@@ -374,7 +383,7 @@ impl PeerSession {
                 .adm
                 .0
                 .create_device_audio_track("relayhush-peer-device");
-            if !track.set_enabled(false) || self.adm.0.adm_recording_enabled() {
+            if !set_track_enabled_checked(&track, false) || self.adm.0.adm_recording_enabled() {
                 return Err(MediaError::MicrophoneBlocked);
             }
             let expected_id = track.id();
@@ -490,7 +499,7 @@ impl PeerSession {
                 .adm
                 .0
                 .create_device_audio_track("relayhush-peer-device");
-            if !track.set_enabled(false) || self.adm.0.adm_recording_enabled() {
+            if !set_track_enabled_checked(&track, false) || self.adm.0.adm_recording_enabled() {
                 let _ = self.mute();
                 return Err(MediaError::MicrophoneBlocked);
             }
@@ -537,7 +546,7 @@ impl PeerSession {
         let disabled = self
             .device_track
             .as_ref()
-            .is_none_or(|t| t.set_enabled(false));
+            .is_none_or(|t| set_track_enabled_checked(t, false));
         let stop = !self.adm.0.recording_is_initialized() || self.adm.0.stop_recording();
         self.adm.0.set_adm_recording_enabled(false);
         if stop && disabled && !self.adm.0.adm_recording_enabled() {
@@ -665,5 +674,27 @@ impl PeerSession {
 impl Drop for PeerSession {
     fn drop(&mut self) {
         self.close()
+    }
+}
+
+#[cfg(test)]
+mod track_state_tests {
+    use super::*;
+    use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
+
+    #[tokio::test]
+    async fn repeated_native_track_disable_verifies_state_not_change_return() {
+        // No physical/default audio device: isolated un-fed synthetic native source.
+        let factory = PeerConnectionFactory::default();
+        let track = factory.create_audio_track(
+            "relayhush-state-test",
+            NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20),
+        );
+        assert!(set_track_enabled_checked(&track, false));
+        assert!(!track.enabled());
+        // Upstream returns false because already disabled. Desired safety state is still true.
+        assert!(!track.set_enabled(false));
+        assert!(set_track_enabled_checked(&track, false));
+        assert!(!track.enabled());
     }
 }
