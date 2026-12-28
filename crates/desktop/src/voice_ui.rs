@@ -2,9 +2,10 @@
 use crate::appaudio_ui::AppAudioUi;
 use crate::icons::{self, Icon};
 use crate::key_settings::SharedPreferences;
+use crate::participant_mix_ui::{self, Mix, MixScope, MixerView, ParticipantMixer, StreamAudio};
 use crate::platform_ui::{PlatformUi, ScreenFeed};
 use crate::safety_control::{ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, VIEW};
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 use eframe::egui;
 use relayhush_appaudio::{AppAudioSession, AppAudioStatus};
 use relayhush_desktop::{
@@ -18,6 +19,7 @@ use relayhush_media::{
 };
 use relayhush_platform::call_cues::{CallCues, CallState, Confirmation};
 use std::{
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -33,7 +35,12 @@ fn screen_profile_label(profile: ScreenProfile) -> &'static str {
 }
 
 enum Command {
-    Connect(String, String, u64),
+    Connect(
+        String,
+        String,
+        u64,
+        Vec<(String, relayhush_media::ParticipantMix)>,
+    ),
     Unmute(UnmutePermit),
     Mute,
     UserMute(CallState, u64),
@@ -49,7 +56,7 @@ enum Command {
     StopShare,
     Watch(String, ScreenPermit, u64),
     StopWatch,
-    Participant(String, bool),
+    ParticipantMix(String, Mix, u64),
     Stop,
 }
 #[derive(Default, Clone)]
@@ -67,7 +74,7 @@ struct State {
     screens: Vec<RemoteScreen>,
     watching: bool,
     participants: Vec<String>,
-    muted_users: Vec<String>,
+    mix_acks: Vec<(String, Mix, bool, u64)>,
     noise: String,
     hardware_video: bool,
     plan: Option<ScreenPlan>,
@@ -111,6 +118,8 @@ pub struct VoiceUi {
     hardware_aec: bool,
     hardware_ns: bool,
     hardware_agc: bool,
+    pending_mix: HashMap<String, Mix>,
+    mix_error: bool,
 }
 impl VoiceUi {
     pub fn new(ctx: egui::Context, prefs: SharedPreferences) -> Self {
@@ -461,14 +470,14 @@ impl VoiceUi {
                     };
                     let mut error = None;
                     match cmd {
-                        Command::Connect(url, token, id) => {
+                        Command::Connect(url, token, id, initial) => {
                             if !epochs.current(id) {
                                 continue;
                             }
                             if let Some((s, _)) = session.take() {
                                 let _ = s.disconnect().await;
                             }
-                            match VoiceSession::connect(&url, &token).await {
+                            match VoiceSession::connect_with_participant_mix(&url, &token, initial).await {
                                 Ok(s) if epochs.current(id) => {
                                     let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
                                     q.guard = Some(s.mute_handle());
@@ -567,17 +576,13 @@ impl VoiceUi {
                                             Err(e) => Err(e),
                                         }
                                     }
-                                    Command::Participant(id, muted) => {
-                                        let r = s.set_participant_muted(&id, muted);
-                                        if r.is_ok()
-                                            && let Ok(mut q) = shared.lock()
-                                        {
-                                            q.muted_users.retain(|x| x != &id);
-                                            if muted {
-                                                q.muted_users.push(id);
-                                            }
+                                    Command::ParticipantMix(identity, mix, requested) => {
+                                        let applied=requested==*id && s.is_connected() && s.set_participant_mix(&identity,mix.into()).is_ok();
+                                        if let Ok(mut q)=shared.lock() {
+                                            // Bounded queue; one edit per visible participant, no continuous slider events.
+                                            if q.mix_acks.len()<64 {q.mix_acks.push((identity,mix,applied,requested));}
                                         }
-                                        r
+                                        Ok(())
                                     }
                                     Command::StopWatch => {
                                         receiver.take();
@@ -614,7 +619,7 @@ impl VoiceUi {
                         q.outputs.clear();
                         q.screens.clear();
                         q.participants.clear();
-                        q.muted_users.clear();
+                        q.mix_acks.clear();
                         q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
                     }
                     drop(q);
@@ -644,6 +649,8 @@ impl VoiceUi {
             hardware_aec: false,
             hardware_ns: false,
             hardware_agc: false,
+            pending_mix: HashMap::new(),
+            mix_error: false,
         }
     }
     fn send(&self, c: Command) -> bool {
@@ -654,7 +661,12 @@ impl VoiceUi {
             *at = Instant::now();
         }
     }
-    pub fn connect(&mut self, url: String, token: String) {
+    pub fn connect(
+        &mut self,
+        url: String,
+        token: String,
+        initial: Vec<(String, relayhush_media::ParticipantMix)>,
+    ) {
         self.refresh_auth();
         self.stop();
         let id = self.epoch.next();
@@ -662,7 +674,7 @@ impl VoiceUi {
             q.pending = true;
             q.error = None;
         }
-        if !self.send(Command::Connect(url, token, id)) {
+        if !self.send(Command::Connect(url, token, id, initial)) {
             self.stop();
             if let Ok(mut q) = self.state.lock() {
                 q.error = Some("Voice worker busy".into());
@@ -670,6 +682,8 @@ impl VoiceUi {
         }
     }
     pub fn stop(&mut self) {
+        self.pending_mix.clear();
+        self.mix_error = false;
         self.stop_screen();
         self.stop_view();
         self.epoch.cancel();
@@ -685,6 +699,7 @@ impl VoiceUi {
             s.deafened = false;
             s.inputs.clear();
             s.outputs.clear();
+            s.mix_acks.clear();
         }
         self.send(Command::Stop);
     }
@@ -841,6 +856,144 @@ impl VoiceUi {
             ui.colored_label(Palette::get(ui).danger, localized_error(&e));
         }
     }
+    pub fn sync_participant_mixes(
+        &mut self,
+        mixer: &mut ParticipantMixer,
+        scope: Option<&MixScope>,
+    ) {
+        let (epoch, acks) = if let Ok(mut state) = self.state.lock() {
+            (state.session_epoch, std::mem::take(&mut state.mix_acks))
+        } else {
+            return;
+        };
+        for (identity, mix, applied, requested) in acks {
+            if self.pending_mix.get(&identity) != Some(&mix) {
+                continue;
+            }
+            self.pending_mix.remove(&identity);
+            if epoch != Some(requested) || !self.epoch.current(requested) {
+                continue;
+            }
+            if applied
+                && let (Some(scope), Some(id)) = (scope, participant_mix_ui::remote_user(&identity))
+            {
+                mixer.set(scope, id, mix);
+                self.mix_error = false;
+            } else if !applied {
+                self.mix_error = true;
+            }
+        }
+    }
+
+    pub fn participants_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        avatars: &mut crate::avatar_ui::AvatarUi,
+        mixer: &ParticipantMixer,
+        scope: Option<&MixScope>,
+        names: &BTreeMap<i64, String>,
+    ) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (Some(epoch), Some(scope)) = (state.session_epoch, scope) else {
+            return;
+        };
+        if !state.connected {
+            return;
+        }
+        let roster = state
+            .participants
+            .iter()
+            .filter_map(|identity| {
+                participant_mix_ui::remote_user(identity).map(|id| (identity, id))
+            })
+            .collect::<Vec<_>>();
+        if roster.is_empty() {
+            theme::muted(
+                ui,
+                tr(
+                    "No other voice participants yet.",
+                    "Других голосовых участников пока нет.",
+                ),
+            );
+            return;
+        }
+        ui.separator();
+        egui::ScrollArea::horizontal()
+            .id_salt("voice-participants")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::caption(ui, tr("Participants", "Участники"));
+                    for (identity, id) in roster {
+                        ui.push_id(id, |ui| {
+                            let name = names.get(&id).cloned().unwrap_or_else(|| {
+                                tr_format!("Participant #{}", "Участник #{}", id)
+                            });
+                            avatars.show(ui, &name, id, 26.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(105.0, 26.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(egui::Label::new(&name).truncate())
+                                        .on_hover_text(&name);
+                                },
+                            );
+                            let stream = if state.app_tracks.iter().any(|t| {
+                                t.participant.as_str() == identity.as_str()
+                                    && state.app_listening.as_deref() == Some(&t.track_sid)
+                            }) {
+                                StreamAudio::Listening
+                            } else if state
+                                .app_tracks
+                                .iter()
+                                .any(|t| t.participant.as_str() == identity.as_str())
+                            {
+                                StreamAudio::Available
+                            } else {
+                                StreamAudio::Absent
+                            };
+                            if let Some(mix) = participant_mix_ui::controls(
+                                ui,
+                                MixerView {
+                                    name: &name,
+                                    remote: id,
+                                    mix: mixer.get(scope, id),
+                                    stream,
+                                    deafened: state.deafened,
+                                    ready: true,
+                                    gain_supported: relayhush_media::participant_gain_supported(),
+                                    pending: self.pending_mix.contains_key(identity),
+                                    above: true,
+                                },
+                            ) {
+                                if self.pending_mix.len() < 64
+                                    && self.send(Command::ParticipantMix(
+                                        identity.clone(),
+                                        mix,
+                                        epoch,
+                                    ))
+                                {
+                                    self.pending_mix.insert(identity.clone(), mix);
+                                } else {
+                                    self.mix_error = true;
+                                }
+                            }
+                        });
+                        ui.separator();
+                    }
+                });
+            });
+        if self.mix_error {
+            ui.colored_label(
+                Palette::get(ui).danger,
+                tr(
+                    "Could not apply participant sound settings.",
+                    "Не удалось применить настройки звука участника.",
+                ),
+            );
+        }
+    }
+
     pub fn stop_screen(&mut self) {
         self.stop_app_audio();
         if let Ok(mut s) = self.state.lock()
@@ -1129,7 +1282,7 @@ impl VoiceUi {
             self.remote_texture = None;
         }
     }
-    pub fn settings(&mut self, ui: &mut egui::Ui, avatars: &mut crate::avatar_ui::AvatarUi) {
+    pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if VP8_ONLY_SCREEN {
             ui.label(tr(
@@ -1194,29 +1347,13 @@ impl VoiceUi {
                 }
             }
 
-            for id in s.participants {
-                let muted = s.muted_users.contains(&id);
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(user) = id
-                        .strip_prefix("user-")
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .filter(|v| *v > 0)
-                    {
-                        avatars.show(ui, &id, user, 28.0);
-                    }
-                    if ui
-                        .button(if muted {
-                            tr_format!("Listen to participant {}", "Включить звук участника {}", id)
-                        } else {
-                            tr_format!("Mute participant {}", "Выключить звук участника {}", id)
-                        })
-                        .clicked()
-                        && !self.send(Command::Participant(id, !muted))
-                    {
-                        self.stop();
-                    }
-                });
-            }
+            theme::muted(
+                ui,
+                tr(
+                    "Use Sound next to individual participants in the call bar.",
+                    "Откройте «Звук» рядом с участником на панели звонка.",
+                ),
+            );
             ui.label(tr(
                 "Input device (changing forces mute)",
                 "Устройство ввода (смена отключает микрофон)",

@@ -19,6 +19,8 @@ mod layout;
 mod session_store;
 use layout::SettingsPage;
 mod avatar_ui;
+#[cfg(any(test, feature = "voice"))]
+mod participant_mix_ui;
 mod platform_ui;
 mod theme;
 use key_settings::SharedPreferences;
@@ -95,6 +97,8 @@ struct App {
     show_session: bool,
     platform: PlatformUi,
     prefs: SharedPreferences,
+    #[cfg(feature = "voice")]
+    participant_mixer: participant_mix_ui::ParticipantMixer,
     #[cfg(feature = "voice")]
     voice: VoiceUi,
     #[cfg(feature = "voice")]
@@ -181,6 +185,17 @@ impl App {
             show_session: false,
             platform: PlatformUi::new(cc.egui_ctx.clone()),
             prefs: prefs.clone(),
+            #[cfg(feature = "voice")]
+            participant_mixer: cc
+                .storage
+                .and_then(|storage| {
+                    eframe::get_value::<participant_mix_ui::ParticipantMixer>(
+                        storage,
+                        participant_mix_ui::STORAGE_KEY,
+                    )
+                })
+                .unwrap_or_default()
+                .checked(),
             #[cfg(feature = "voice")]
             voice: VoiceUi::new(cc.egui_ctx.clone(), prefs.clone()),
             #[cfg(feature = "voice")]
@@ -272,6 +287,32 @@ impl App {
             || format!("{} #{id}", tr("Room", "Комната")),
             |s| s.name.clone(),
         )
+    }
+    #[cfg(feature = "voice")]
+    fn mix_scope(&self) -> Option<participant_mix_ui::MixScope> {
+        participant_mix_ui::MixScope::new(
+            self.endpoint.as_ref()?.origin(),
+            self.account.as_ref()?.user_id,
+        )
+    }
+    #[cfg(feature = "voice")]
+    fn participant_names(&self) -> std::collections::BTreeMap<i64, String> {
+        let mut names = std::collections::BTreeMap::new();
+        for message in self.messages.iter().rev().take(256) {
+            names
+                .entry(message.user_id)
+                .or_insert_with(|| message.name.clone());
+        }
+        for dm in self.spaces.iter().filter(|s| s.is_dm()) {
+            if let Some(id) = dm.peer_user_id {
+                names.insert(id, dm.name.clone());
+            }
+        }
+        for friend in &self.friends.friends {
+            names.insert(friend.user_id, friend.name.clone());
+        }
+        names.retain(|_, name| !name.trim().is_empty());
+        names
     }
     fn can_message(&self, id: i64) -> bool {
         self.info(id).is_some_and(Space::can_message)
@@ -654,7 +695,12 @@ impl App {
                 #[cfg(feature = "voice")]
                 Ok(Reply::CallToken(token)) => {
                     if self.call_space.is_some() {
-                        self.voice.connect(token.url, token.token);
+                        let initial = self
+                            .mix_scope()
+                            .as_ref()
+                            .map(|scope| self.participant_mixer.initial(scope))
+                            .unwrap_or_default();
+                        self.voice.connect(token.url, token.token, initial);
                     }
                 }
                 #[cfg(feature = "voice")]
@@ -1293,7 +1339,7 @@ impl App {
                             #[cfg(not(feature="voice"))]
                             theme::muted(ui,tr("This build supports text only; voice devices and calls are not included.","Сборка поддерживает только текст; голосовые устройства и звонки недоступны."));
                             #[cfg(feature="voice")]
-                            {self.voice.settings(ui, &mut self.avatars); self.peer.settings(ui);}
+                            {self.voice.settings(ui); self.peer.settings(ui);}
                             ui.separator();
                             ui.heading(tr("Shortcuts", "Горячие клавиши"));
                             ui.add_enabled_ui(cfg!(feature="voice"), |ui| key_settings::key_settings(ui,&self.prefs));
@@ -1347,6 +1393,12 @@ impl eframe::App for App {
         if let Ok(p) = self.prefs.lock() {
             eframe::set_value(storage, "relayhush-preferences-v1", &*p);
         }
+        #[cfg(feature = "voice")]
+        eframe::set_value(
+            storage,
+            participant_mix_ui::STORAGE_KEY,
+            &self.participant_mixer,
+        );
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.stored_result();
@@ -1371,8 +1423,19 @@ impl eframe::App for App {
             return;
         }
         #[cfg(feature = "voice")]
+        let mix_scope = self.mix_scope();
+        #[cfg(feature = "voice")]
+        let participant_names = if self.call_space.is_some() || self.peer.active() {
+            self.participant_names()
+        } else {
+            Default::default()
+        };
+        #[cfg(feature = "voice")]
         {
-            self.peer.tick(ctx);
+            self.voice
+                .sync_participant_mixes(&mut self.participant_mixer, mix_scope.as_ref());
+            self.peer
+                .tick(ctx, &mut self.participant_mixer, mix_scope.as_ref());
             let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
             self.platform.update_hud(status, &self.prefs);
             let (connected, connecting, error) = self.voice.state();
@@ -1535,7 +1598,13 @@ impl eframe::App for App {
                                 .strong(),
                             );
                         }
-                        self.peer.bar(ui, &mut self.avatars);
+                        self.peer.bar(
+                            ui,
+                            &mut self.avatars,
+                            &self.participant_mixer,
+                            mix_scope.as_ref(),
+                            &participant_names,
+                        );
                         if self.call_space.is_some() {
                             if ui
                                 .add(icons::danger(
@@ -1572,11 +1641,23 @@ impl eframe::App for App {
                                     (&self.endpoint, &self.token, &self.account)
                             {
                                 self.peer_label = self.current_name(id);
+                                let initial = self
+                                    .info(id)
+                                    .and_then(|room| room.peer_user_id)
+                                    .and_then(|remote| {
+                                        mix_scope.as_ref().map(|scope| {
+                                            (
+                                                remote,
+                                                self.participant_mixer.get(scope, remote).into(),
+                                            )
+                                        })
+                                    });
                                 self.peer.start(
                                     &endpoint.url(""),
                                     token.clone(),
                                     account.user_id,
                                     id,
+                                    initial,
                                 );
                             }
                         } else if !self.peer.active() && self.call_space.is_none() {
@@ -1590,6 +1671,14 @@ impl eframe::App for App {
                         }
                     }
                 });
+                #[cfg(feature = "voice")]
+                self.voice.participants_bar(
+                    ui,
+                    &mut self.avatars,
+                    &self.participant_mixer,
+                    mix_scope.as_ref(),
+                    &participant_names,
+                );
                 if !self.notice.is_empty() {
                     ui.add_space(3.0);
                     ui.label(
