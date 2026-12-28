@@ -8,6 +8,11 @@ publish = false
 # Deliberately separate test-only workspace: never adds a native SDK
 # dependency to the production workspace's normal text-only tests.
 [workspace]
+resolver = "2"
+
+# Preserve the production workspace's exact source-only compatibility patch.
+[patch.crates-io]
+from_variants = { path = "../../../crates/relayhush-enum-compat" }
 
 [target.'cfg(windows)'.dependencies]
 relayhush-platform = { path = "../../../crates/platform" }
