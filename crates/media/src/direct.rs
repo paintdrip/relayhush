@@ -5,7 +5,6 @@ use crate::direct_policy::{
 use crate::{MediaError, VoiceGate};
 use livekit::webrtc::{
     MediaType,
-    audio_source::{AudioSourceOptions, native::NativeAudioSource},
     audio_track::RtcAudioTrack,
     ice_candidate::IceCandidate,
     media_stream_track::MediaStreamTrack,
@@ -116,6 +115,9 @@ pub struct PeerSession {
     adm: Adm,
     sender: Option<RtpSender>,
     gate: VoiceGate,
+    // Negotiated device track, always disabled while no explicit permit is active.
+    // Kept attached to avoid changing source type and the pinned null-detach bug.
+    device_track: Option<RtcAudioTrack>,
     mic: Option<RtcAudioTrack>,
     phase: Phase,
     candidates: mpsc::Receiver<String>,
@@ -144,6 +146,9 @@ impl PeerSession {
         }
         let adm = Adm(factory);
         adm.0.set_adm_recording_enabled(false);
+        if adm.0.adm_recording_enabled() {
+            return Err(MediaError::DeviceOperation);
+        }
         adm.0.set_adm_playout_enabled(!deafened);
         if adm.0.playout_devices() <= 0 {
             return Err(MediaError::DeviceUnavailable);
@@ -202,6 +207,7 @@ impl PeerSession {
             adm,
             sender: None,
             gate: crate::direct_policy::fresh_voice_gate(deafened),
+            device_track: None,
             mic: None,
             phase: Phase::Waiting,
             candidates,
@@ -349,8 +355,11 @@ impl PeerSession {
         let answer = if ty == SdpType::Offer {
             // libwebrtc 0.5.2 does not expose transceiver.set_direction(). Use
             // the standard addTrack sender-reuse procedure on the one remote-
-            // created audio transceiver. This placeholder is disabled and fed no
-            // PCM; it is NOT a platform/device track and cannot open a microphone.
+            // created audio transceiver. Reserve a disabled device track while
+            // ADM recording is explicitly false. Pinned AdmProxy::RecordingAdm()
+            // is null in this state; Init/StartRecording are no-ops, so preparing
+            // the negotiated track cannot start physical/virtual microphone capture.
+            // Do not change source type after answer: later explicit unmute reuses it.
             let initial = self.pc.transceivers();
             if initial.len() != 1
                 || initial[0].mid().as_deref() != Some("0")
@@ -358,16 +367,19 @@ impl PeerSession {
             {
                 return Err(MediaError::ConnectionFailed);
             }
-            let placeholder = self.adm.0.create_audio_track(
-                "relayhush-peer-muted-placeholder",
-                NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20),
-            );
-            if !placeholder.set_enabled(false) {
+            if self.adm.0.adm_recording_enabled() {
                 return Err(MediaError::MicrophoneBlocked);
             }
-            let expected_id = placeholder.id();
+            let track = self
+                .adm
+                .0
+                .create_device_audio_track("relayhush-peer-device");
+            if !track.set_enabled(false) || self.adm.0.adm_recording_enabled() {
+                return Err(MediaError::MicrophoneBlocked);
+            }
+            let expected_id = track.id();
             self.pc
-                .add_track(MediaStreamTrack::Audio(placeholder), &["relayhush-peer"])
+                .add_track(MediaStreamTrack::Audio(track.clone()), &["relayhush-peer"])
                 .map_err(|_| MediaError::ConnectionFailed)?;
             let negotiated = self.pc.transceivers();
             if negotiated.len() != 1
@@ -380,6 +392,10 @@ impl PeerSession {
             {
                 return Err(MediaError::ConnectionFailed);
             }
+            if self.adm.0.adm_recording_enabled() || track.enabled() {
+                return Err(MediaError::MicrophoneBlocked);
+            }
+            self.device_track = Some(track);
             let desc = self
                 .pc
                 .create_answer(AnswerOptions::default())
@@ -450,18 +466,52 @@ impl PeerSession {
             self.gate.mute();
             return Err(MediaError::ConnectionFailed);
         };
-        let track = self.adm.0.create_device_audio_track("relayhush-mic");
-        track.set_enabled(false);
+        if self.adm.0.adm_recording_enabled() {
+            let _ = self.mute();
+            return Err(MediaError::MicrophoneBlocked);
+        }
+        let track = if let Some(track) = self.device_track.clone() {
+            // The answerer and subsequent explicit unmute operations must keep
+            // the same negotiated device track; replacing a native synthetic
+            // source with a device source can leave its sender silent.
+            if track.enabled()
+                || !sender
+                    .track()
+                    .is_some_and(|attached| attached.id() == track.id())
+            {
+                let _ = self.mute();
+                return Err(MediaError::ConnectionFailed);
+            }
+            track
+        } else {
+            // The initiator did not need a prepared track before negotiating.
+            // Create and attach it disabled, while ADM capture is still off.
+            let track = self
+                .adm
+                .0
+                .create_device_audio_track("relayhush-peer-device");
+            if !track.set_enabled(false) || self.adm.0.adm_recording_enabled() {
+                let _ = self.mute();
+                return Err(MediaError::MicrophoneBlocked);
+            }
+            if sender
+                .set_track(Some(MediaStreamTrack::Audio(track.clone())))
+                .is_err()
+            {
+                self.gate.mute();
+                return Err(MediaError::DeviceOperation);
+            }
+            self.device_track = Some(track.clone());
+            track
+        };
         if !self.intent.register(epoch, track.clone()) {
             self.gate.mute();
             return Err(MediaError::MicrophoneBlocked);
         }
         self.adm.0.set_adm_recording_enabled(true);
         self.mic = Some(track.clone());
-        if sender
-            .set_track(Some(MediaStreamTrack::Audio(track.clone())))
-            .is_err()
-            || !self.adm.0.recording_is_initialized() && !self.adm.0.init_recording()
+        if !self.adm.0.adm_recording_enabled()
+            || (!self.adm.0.recording_is_initialized() && !self.adm.0.init_recording())
             || !self.adm.0.start_recording()
         {
             let _ = self.mute();
@@ -480,14 +530,17 @@ impl PeerSession {
         self.gate.mute();
         // The pinned libwebrtc 0.5.2 binding passes a null SharedPtr for None;
         // webrtc-sys 0.4.2 RtpSender::set_track dereferences that pointer. Never
-        // detach via set_track(None). The sender may retain only a disabled old
-        // track until explicit unmute replaces it with a new disabled track.
-        // Stop/disable the native capture independently, even if disabling that
-        // track reports failure; the caller will close on any failed safeguard.
-        let disabled = self.mic.take().is_none_or(|t| t.set_enabled(false));
+        // detach via set_track(None). Keep the negotiated track disabled, even
+        // if no active mic permit exists, and stop/disable native capture independently.
+        // Subsequent explicit unmute reuses the same track and must start ADM anew.
+        self.mic = None;
+        let disabled = self
+            .device_track
+            .as_ref()
+            .is_none_or(|t| t.set_enabled(false));
         let stop = !self.adm.0.recording_is_initialized() || self.adm.0.stop_recording();
         self.adm.0.set_adm_recording_enabled(false);
-        if stop && disabled {
+        if stop && disabled && !self.adm.0.adm_recording_enabled() {
             Ok(())
         } else {
             Err(MediaError::DeviceOperation)
