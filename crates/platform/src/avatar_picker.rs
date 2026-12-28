@@ -110,11 +110,38 @@ fn show_dialog(
         dialog
             .SetTitle(PCWSTR(title.as_ptr()))
             .map_err(|_| PickerUnavailable)?;
+        #[cfg(not(test))]
         if let Some(initial) = initial {
             // Only used to select the synthetic fixture in the explicit lab.
             use std::os::windows::ffi::OsStrExt;
             let name: Vec<u16> = initial
                 .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            dialog
+                .SetFileName(PCWSTR(name.as_ptr()))
+                .map_err(|_| PickerUnavailable)?;
+        }
+        #[cfg(test)]
+        if let Some(initial) = initial {
+            // Explicit isolated fixture directory, then base filename. The
+            // shell is not asked to resolve an absolute name in another folder.
+            use std::os::windows::ffi::OsStrExt;
+            use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+            let directory: Vec<u16> = initial
+                .parent()
+                .ok_or(PickerUnavailable)?
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let folder: IShellItem = SHCreateItemFromParsingName(PCWSTR(directory.as_ptr()), None)
+                .map_err(|_| PickerUnavailable)?;
+            dialog.SetFolder(&folder).map_err(|_| PickerUnavailable)?;
+            let name: Vec<u16> = initial
+                .file_name()
+                .ok_or(PickerUnavailable)?
                 .encode_wide()
                 .chain(std::iter::once(0))
                 .collect();
@@ -157,46 +184,72 @@ fn show_dialog(
 mod tests {
     use super::*;
     use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, FindWindowW, GetDlgItem, PostMessageW, WM_CLOSE,
+        BM_CLICK, FindWindowW, GetDlgItem, GetWindowTextW, PostMessageW, WM_CLOSE,
     };
 
     /// Isolated test of the actual system dialog, not the desktop renderer.
     /// No screenshots, foreign-window input, or real files.
-    fn interact(title: &str, accept: bool) -> thread::JoinHandle<()> {
+    fn interact(title: &str, accept: bool, done: Arc<AtomicBool>) -> thread::JoinHandle<()> {
         let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(12);
+            let deadline = Instant::now() + Duration::from_secs(14);
+            let mut observed = None;
+            let mut activated = false;
             while Instant::now() < deadline {
-                // SAFETY: exact unique synthetic title only; verify process
-                // ownership before interacting with the discovered window.
-                let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-                if own_window(hwnd) {
-                    if accept {
-                        // Only the standard Open button of our own dialog.
-                        let button = unsafe { GetDlgItem(hwnd, 1) };
-                        if own_window(button) {
-                            let sent = unsafe { PostMessageW(button, BM_CLICK, 0, 0) };
-                            assert_ne!(sent, 0);
-                            println!("OWNED_PICKER_OPEN_CONTROL_ACTIVATED");
-                            return;
+                if done.load(Ordering::Acquire) {
+                    assert!(activated, "Dialog ended before our verified action");
+                    return;
+                }
+                if !activated {
+                    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+                    if own_window(hwnd) {
+                        let start = *observed.get_or_insert_with(Instant::now);
+                        if start.elapsed() >= Duration::from_millis(450) {
+                            if accept {
+                                // Only the standard Open button in the test-owned dialog.
+                                let button = unsafe { GetDlgItem(hwnd, 1) };
+                                if own_window(button) {
+                                    let mut label = [0u16; 64];
+                                    let len = unsafe {
+                                        GetWindowTextW(
+                                            button,
+                                            label.as_mut_ptr(),
+                                            label.len() as i32,
+                                        )
+                                    };
+                                    if len > 0
+                                        && String::from_utf16_lossy(&label[..len as usize])
+                                            .replace('&', "")
+                                            .eq_ignore_ascii_case("Open")
+                                    {
+                                        assert_ne!(
+                                            unsafe { PostMessageW(button, BM_CLICK, 0, 0) },
+                                            0
+                                        );
+                                        println!("OWNED_PICKER_OPEN_CONTROL_ACTIVATED");
+                                        activated = true;
+                                    }
+                                }
+                            } else {
+                                assert_ne!(unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) }, 0);
+                                println!("OWNED_PICKER_CANCELLED");
+                                activated = true;
+                            }
                         }
-                    } else {
-                        let sent = unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-                        assert_ne!(sent, 0);
-                        println!("OWNED_PICKER_CANCELLED");
-                        return;
                     }
                 }
                 thread::sleep(Duration::from_millis(100));
             }
-            eprintln!("No test-owned Windows file dialog/control appeared");
-            // This process contains only the explicitly requested lab test.
-            // Avoid leaving a modal window hanging if a hosted runner has no desktop.
-            std::process::exit(1);
+            eprintln!("Verified test-owned dialog action did not complete");
+            std::process::exit(1); // only this explicit isolated test process
         })
     }
 
@@ -207,13 +260,17 @@ mod tests {
         assert!(!own_window(std::ptr::null_mut()));
         let before = std::env::current_dir().unwrap();
         let title = format!("Relayhush synthetic picker cancel {}", std::process::id());
-        let observer = interact(&title, false);
-        assert!(show_dialog(None, &title, None).unwrap().is_none());
+        let done = Arc::new(AtomicBool::new(false));
+        let observer = interact(&title, false, done.clone());
+        let cancelled = show_dialog(None, &title, None);
+        done.store(true, Ordering::Release);
         observer.join().unwrap();
+        assert!(cancelled.unwrap().is_none());
         assert_eq!(std::env::current_dir().unwrap(), before);
         println!("NATIVE_PICKER_CANCEL_PASS");
-        let fixture =
-            std::env::temp_dir().join(format!("relayhush-picker-{}.png", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("relayhush-picker-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let fixture = folder.join("selection.png");
         // Selection tests extension and exact path, not decoding: original
         // small synthetic PNG generated by the avatar API fixture.
         const PNG: &[u8] = &[
@@ -224,15 +281,36 @@ mod tests {
         ];
         std::fs::write(&fixture, PNG).unwrap();
         let title = format!("Relayhush synthetic picker select {}", std::process::id());
-        let observer = interact(&title, true);
-        let selected = show_dialog(None, &title, Some(&fixture)).unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let observer = interact(&title, true, done.clone());
+        let selected = show_dialog(None, &title, Some(&fixture));
+        done.store(true, Ordering::Release);
         observer.join().unwrap();
+        let selected = selected
+            .unwrap()
+            .expect("dialog unexpectedly returned cancellation");
+        // Shell paths may differ in case or use a long-path representation.
+        // Never read a different file: require the known synthetic filename
+        // and matching canonical path before checking actual fixture bytes.
         assert!(
-            selected.as_ref().is_some_and(|p| p == &fixture),
-            "fixture path not returned"
+            selected
+                .file_name()
+                .and_then(|v| v.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("selection.png")),
+            "dialog selected a non-fixture filename"
         );
+        let actual = std::fs::canonicalize(&selected).unwrap();
+        let expected = std::fs::canonicalize(&fixture).unwrap();
+        assert!(
+            actual
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&expected.to_string_lossy()),
+            "dialog selected a different canonical file"
+        );
+        assert_eq!(std::fs::read(&fixture).unwrap(), PNG);
         assert_eq!(std::env::current_dir().unwrap(), before);
         std::fs::remove_file(fixture).unwrap();
+        std::fs::remove_dir(folder).unwrap();
         println!("NATIVE_PICKER_SELECT_PASS");
     }
 }
