@@ -1,5 +1,7 @@
 # Private Windows media candidate evidence and packaging gate (2026-12-28)
 
+**Application source updated after the historical baseline.** The final target is regular release **v0.2.0**, not a renamed alpha. The two registry macros listed in old inventories have a first-party MIT [narrow compatibility implementation](../crates/relayhush-enum-compat/README.md). It still needs to be present in the **actual final native compiler graph** and final independent notice review; previous candidate receipts for different application trees are not transferable.
+
 **Not authorization, legal advice, or a distributed executable.** Do not alter the text-only release guard or redistribute the stock WebRTC archive. This independent source-only branch adds a read-only candidate inventory and an exact private-package check, and deliberately contains no approving review lock. The current diagnostic build is separate from the future distribution-review build, which must run on a standard hosted Windows x64 runner with the final exact application checkout. No SDK, wrapper archive, binaries, or private proof files are uploaded by these tools. Any eventual publication, version/flavor naming, attestation, public download and installer gate remains a separate maintainer decision.
 
 ## Facts obtained so far

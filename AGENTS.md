@@ -63,6 +63,8 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 
 ## GitHub and binary distribution
 
+- `crates/relayhush-enum-compat` is the documented first-party MIT procedural macro used by the pinned LiveKit data packages. Verify `[patch.crates-io]`, no registry `from_variants{,_impl}` in actual resolved native target, and upstream-required conversions. [Rationale/verification](crates/relayhush-enum-compat/README.md).
+
 - Future standalone installer/input is fail-closed in `tools/native-notices/`: derive exact target inventory and independently compare actual candidate archive/map/PE/imports/raw upstream legal files; do not approve your own binary by writing a lock. [Native candidate gate and blocked scope](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md). No stock or candidate SDK binaries are embedded here.
 - Public native voice SDK binaries are blocked pending pinned WebRTC/FFmpeg LGPL redistribution compliance and complete notices. CI may compile/test native media on hosted Windows/Linux but must not publish linked SDK artifacts. See `docs/THIRD_PARTY.md`. A narrow separately audited text-only alpha may be distributable; never imply it supports voice. Source prerelease is not stable.
 - README screenshots in `docs/screenshots/` are actual Linux desktop captures; keep their provenance and checksums current if the UI changes. No credentials or real-user data in demos. Original project mark: `docs/assets/relayhush-mark.svg`.

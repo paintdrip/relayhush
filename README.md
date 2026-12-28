@@ -18,7 +18,7 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 [Отчёт по-русски: что работает, как проверено и где остались ограничения](docs/ALPHA-3-REPORT-RU.md).
 
-- **Голос и демонстрация экрана:** распакуйте **source ZIP**, откройте **`SETUP-VOICE-WINDOWS.cmd`** двойным щелчком, затем **Проверить инструменты → Собрать и проверить → Открыть проверенный клиент**. [Требования и ручная альтернатива](tools/voice-setup/README.md). [Первый звонок и выбор окна, по-русски](tools/voice-setup/FIRST-CALL.md). Потребуются Rust/MSVC, PowerShell 7 и доступный обоим клиентам Relayhush-сервер. Для групп и экрана нужен LiveKit SFU, для личного звонка достаточно частного TURN. На втором компьютере `127.0.0.1` указывает на него самого, а не на ваш сервер. Микрофон и трансляция включаются отдельно по вашему действию.
+- **Временный путь из исходников для разработчика (не готовый установщик):** скачайте ZIP нужной ветки со страницы кода GitHub, распакуйте его, откройте **`SETUP-VOICE-WINDOWS.cmd`** двойным щелчком, затем **Проверить инструменты → Собрать и проверить → Открыть проверенный клиент**. [Требования и ручная альтернатива](tools/voice-setup/README.md). [Первый звонок и выбор окна, по-русски](tools/voice-setup/FIRST-CALL.md). Потребуются Rust/MSVC, PowerShell 7 и доступный обоим клиентам Relayhush-сервер. Для групп и экрана нужен LiveKit SFU, для личного звонка достаточно частного TURN. На втором компьютере `127.0.0.1` указывает на него самого, а не на ваш сервер. Микрофон и трансляция включаются отдельно по вашему действию.
 - **Только текст, без сборки:** архив Windows с пометкой `text-preview`. Он не включает голосовой SDK. Не ищите переключатель камеры или микрофона в этом ZIP.
 - **For maintainers:** [authorized native group voice/video](docs/AUTHORIZED-TWO-PEER-MEDIA-LAB.md), [two-process final screen delivery](docs/TWO-PEER-MEDIA-LAB.md), [Windows selected-window acceptance](tools/windows-capture-lab/README.md), [source redistribution review](docs/THIRD_PARTY.md). These are separate checks, not a physical WAN certification.
 
@@ -42,19 +42,11 @@ Actual native desktop against an isolated server, not a design mockup. [Subtle i
 [Historical alpha.2 screenshots](docs/screenshots/README.md)
 </details>
 
-## Download the development alpha
+## What can I download today?
 
-Open the [official Releases page](https://github.com/paintdrip/relayhush/releases). Only select the following **v0.1.0-alpha.3** assets once that tag is visible there; a development branch can be ahead of publication. Select the correct archive:
+The [official v0.1.0-alpha.2 release](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2) is text-only on Windows: [portable chat ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) · [checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [instructions](docs/WINDOWS-TEXT-PREVIEW.md). Do not use this package for a call.
 
-- [Source ZIP for voice and screen sharing](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-source.zip). Follow the [Windows build](tools/voice-setup/README.md) and [two-PC first call](tools/voice-setup/FIRST-CALL.md); this is not a precompiled client.
-- [Windows x64, text chat only](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip). Portable desktop and server, redesigned interface, no voice SDK and no remote screen sharing. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).
-- [Checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt) · [What's verified / what's not](docs/ALPHA-RELEASE-NOTES.md) · [private test environments](docs/ACCEPTANCE.md).
-
-Windows executables are not Authenticode-signed; the public workflow attests and checks the actual release archives. Download only from the official Releases page. Back up the old data and unpack into a fresh directory, rather than overwriting old executables. [Historical alpha.2 verified downloads and rollback](docs/UPDATER-LIVE-LAB.md).
-
-### Previously verified v0.1.0-alpha.2
-
-The [v0.1.0-alpha.2 text-only release](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2) remains available unchanged. [Original verification](docs/RELEASE-RECORD.md).
+**v0.2.0 is a development target, not a download.** We will link the normal Windows voice client here only after its exact bytes clear the distribution, launch and application checks. No SDK or compiler should be necessary for a regular member. There is no published alpha.3 release. The [voice source build](tools/voice-setup/README.md) on this branch is a developer fallback, not an installer or a replacement for the user-facing delivery. [Release acceptance matrix](docs/superpowers/plans/2026-12-28-v020-release.md). [Historical alpha.2 provenance and rollback](docs/UPDATER-LIVE-LAB.md).
 
 ### Previously verified v0.1.0-alpha.1
 
@@ -184,4 +176,4 @@ Settings → Account & appearance → Profile avatar: upload or reset a local PN
 In Settings, **Close settings** (or Esc outside key rebinding) returns to the active chat/call without leaving it; closing a capture preview still follows the separate share-consent rules.
 
 ### Standalone voice binary status
-The [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) examines exact linked output, upstream notices and the approved Windows dependency scope. Its presence does **not** make a candidate publicly redistributable or ready to download. No stock voice SDK is published.
+The next release target is **v0.2.0**. Merging development work does not publish an alpha. The [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) examines exact linked output, upstream notices and the approved Windows dependency scope. Its presence does **not** make a candidate publicly redistributable or ready to download. No stock voice SDK is published.

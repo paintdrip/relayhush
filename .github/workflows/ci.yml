@@ -218,8 +218,10 @@ jobs:
           path: publish
       - run: bash scripts/verify_final_text_release.sh publish
       # No release, tag, attestation, or publisher permissions on this branch.
+  # Retired. A merge must not publish alpha.3 or relabel its source/text package as stable.
+  # The regular v0.2.0 native package needs independent product, device/renderer and rights gates.
   publish-alpha:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
     needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars, verify-native-call-ui, verify-opt-in-credential, verify-avatar-picker, verify-portable-publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 15

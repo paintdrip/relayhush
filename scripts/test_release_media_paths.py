@@ -8,6 +8,12 @@ WF = ROOT / '.github' / 'workflows'
 
 
 class AuthenticatedCallPublication(unittest.TestCase):
+    def test_legacy_alpha_does_not_publish_when_numbered_release_is_pending(self):
+        main = (WF / 'ci.yml').read_text(encoding='utf-8')
+        release = main.split('  publish-alpha:', 1)[1]
+        self.assertRegex(release, r"(?m)^    if: false && ")
+        self.assertNotIn('releases/download/v0.1.0-alpha.3/', (ROOT/'README.md').read_text())
+
     def test_release_depends_on_actual_user_call_paths(self):
         main = (WF / 'ci.yml').read_text(encoding='utf-8')
         publish = main.split('  publish-alpha:', 1)[1]
