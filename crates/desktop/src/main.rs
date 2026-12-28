@@ -883,7 +883,7 @@ impl App {
         egui::TopBottomPanel::top("signin-top")
             .frame(
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 12))
+                    .inner_margin(egui::Margin::symmetric(24, 5))
                     .fill(Palette::from_dark(ctx.style().visuals.dark_mode).bg),
             )
             .show(ctx, |ui| {

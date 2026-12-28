@@ -109,7 +109,7 @@ def main():
             def find(word):
                 for psm in ['11','6']:
                     for row in words(psm):
-                        if row['text'].casefold().strip('#+:,.')==word.casefold():
+                        if row['text'].casefold().strip('#+:,.')==word.casefold() or (word.casefold() in {'sign','session','write'} and row['text'].casefold().startswith(word.casefold())):
                             return ((int(row['left'])+int(row['width'])//2)//2,(int(row['top'])+int(row['height'])//2)//2)
                 return None
             def wait_word(word):
@@ -124,10 +124,10 @@ def main():
             size(1180,760)
             mean(output/'polish-entry-ru.png',False)
             # Actual language button in right-hand header.
-            click(round(1137*args.scale),round(42*args.scale));lang='eng'
+            click(round(1137*args.scale),round(25*args.scale));lang='eng'
             wait_word('Updates')
             mean(output/'polish-entry-en.png',False)
-            click_word('Sign')
+            click(round(550*args.scale),round(255*args.scale))
             x,y=wait_word('SESSION')
             click(x+round(65*args.scale),y+round(30*args.scale))
             result=subprocess.run(['xdotool','type','--clearmodifiers',token],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
