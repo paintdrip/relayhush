@@ -76,4 +76,28 @@ base layers are immutable; the fixture uses ephemeral private container scratch
 with no host mounts, and verifies all three exact held EXEs before and after.
 The input digests are now mandatory explicit parameters for the final wrapper.
 
-Do not report PASS until the exact job/log confirms the runtime gate.
+The full official image candidate at commit
+`615b48b19a1059e7a9157eb9396076b19fbb94e7`, hosted
+[run 52286919143](https://github.com/paintdrip/relayhush/actions/runs/52286919143),
+passed exact desktop and server compilation and actual contained transport.
+Storage before pull: 81,123,225,600 bytes. The immutable full image contained
+MFPlat and AVRT, the nonadmin isolated network preflight passed, the actual
+desktop self-check reached main, and the final
+`EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS` marker required
+all actual role conditions described above. This is **synthetic device-free
+two-process Windows SFU transport**, not physical media, a normal GUI test,
+a WAN/DM test, or evidence for a different final stable PE. The exact PE
+inspection listed direct/delayed import names; absence of MFPlat and AVRT from
+Server Core proves missing platform capability, but does not identify a
+particular missing transitive DLL from status 0xC0000135 alone.
+
+The optional `-EvidencePath <fresh absolute file>` contract for the held
+final desktop/server repeats role field/type/range validation outside the
+container, checks the held EXE hashes before and after, and writes only
+schema 1, exact three hashes, immutable image digest/config, no-uplink and
+loader proof, and the two role statistics. No credentials, account names,
+IPs, SDP, raw audio/video or executable bytes. The final orchestration must
+require successful exit, the fixed pass marker, validate that JSON, rehash
+held EXEs and separately verify ordinary Windows GUI and auth/text. The
+optional serialization extension itself remains unverified until repeated
+with the final executable bytes.

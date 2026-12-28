@@ -1,5 +1,5 @@
 # Exact consumer device-free transport evidence; no media is ever started on the host.
-param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore')
+param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
 if ((docker info --format '{{.OSType}}') -ne 'windows' -or $LASTEXITCODE) { throw 'No Windows Docker engine' }
@@ -7,6 +7,12 @@ $DesktopExe=(Resolve-Path -LiteralPath $DesktopExe).Path; $ServerExe=(Resolve-Pa
 $hashes=@{desktop=(Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash;server=(Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash;livekit=(Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash}
 foreach($expected in @($ExpectedDesktopSha256,$ExpectedServerSha256,$ExpectedLiveKitSha256)){
     if($expected -notmatch '^[0-9a-fA-F]{64}$'){throw 'Exact held input SHA required'}
+}
+if($EvidencePath){
+    if(-not [IO.Path]::IsPathRooted($EvidencePath) -or (Test-Path -LiteralPath $EvidencePath)){throw 'Fresh absolute evidence path required'}
+    $parent=Split-Path -Parent $EvidencePath
+    if(-not (Test-Path -LiteralPath $parent -PathType Container)){throw 'Evidence parent must already exist'}
+    if((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Evidence parent must not be a reparse point'}
 }
 if($hashes.desktop -ine $ExpectedDesktopSha256 -or $hashes.server -ine $ExpectedServerSha256 -or $hashes.livekit -ine $ExpectedLiveKitSha256){throw 'Exact held input digest mismatch'}
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class HostCompartment { [DllImport("iphlpapi.dll")] public static extern uint GetCurrentThreadCompartmentId(); }'
@@ -147,6 +153,7 @@ try{
     foreach($e in @($ea,$eb)){if(!$e.actual_server_lease -or !$e.device_free -or !$e.local_ice_dtls -or $e.opus_sent_packets -le 0 -or $e.opus_received_packets -le 0 -or $e.decoded_audio_amplitude -le 40 -or !$e.revoked_local_source_blocked){throw 'ACTUAL_EVIDENCE_SCHEMA_FAILED'}}
     if($ea.role -cne 'a' -or $eb.role -cne 'b' -or $ea.vp8_sent_packets -le 0 -or $eb.vp8_received_packets -le 0 -or !$eb.decoded_changing_screen -or !$eb.remote_revoke_silent){throw 'ACTUAL_VP8_OR_REVOKE_FAILED'}
     foreach($kind in @('desktop','server','livekit')){if((Get-FileHash -LiteralPath (Join-Path $root ($kind+'.exe')) -Algorithm SHA256).Hash -cne $hashes[$kind]){throw 'EXACT_EXE_CHANGED'}}
+    Write-Output ("EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE "+(@($ea,$eb)|ConvertTo-Json -Compress -Depth 3))
     Write-Output 'EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS'
 }finally{foreach($p in $processes){if(!$p.HasExited){$p.Kill();$p.WaitForExit(3000)|Out-Null}};Remove-Item -LiteralPath $root -Recurse -Force}
 
@@ -174,6 +181,27 @@ try {
     $out | ForEach-Object { $_=$_.Trim(); if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code=[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
     $status = docker container inspect --format '{{.State.ExitCode}}' $id
     if ($rc -ne 0 -or $LASTEXITCODE -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) { throw 'Exact contained transport gate failed: do not run media on the host' }
+    $rows=@($out | ForEach-Object {$_.Trim()} | Where-Object {$_ -cmatch '^EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE \[.*\]$'})
+    if($rows.Count -ne 1 -or $rows[0].Length -gt 8192){throw 'Missing unique bounded role evidence'}
+    $roles=@(($rows[0].Substring('EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE '.Length)|ConvertFrom-Json))
+    if($roles.Count -ne 2){throw 'Unexpected role count'}
+    $expectedKeys=@('role','actual_server_lease','device_free','local_ice_dtls','opus_sent_packets','opus_received_packets','vp8_sent_packets','vp8_received_packets','decoded_audio_amplitude','decoded_changing_screen','revoked_local_source_blocked','remote_revoke_silent')
+    foreach($e in $roles){
+        if(@(Compare-Object ($expectedKeys|Sort-Object) (@($e.PSObject.Properties.Name)|Sort-Object)).Count){throw 'Unexpected role fields'}
+        foreach($k in @('actual_server_lease','device_free','local_ice_dtls','revoked_local_source_blocked')){if($e.$k -isnot [bool] -or !$e.$k){throw 'Required role truth missing'}}
+        foreach($k in @('decoded_changing_screen','remote_revoke_silent')){if($e.$k -isnot [bool]){throw 'Wrong role flag type'}}
+        foreach($k in @('opus_sent_packets','opus_received_packets','vp8_sent_packets','vp8_received_packets')){if(($e.$k -isnot [int] -and $e.$k -isnot [long]) -or $e.$k -lt 0 -or $e.$k -gt 10000000){throw 'Invalid packet count'}}
+        if(($e.decoded_audio_amplitude -isnot [double] -and $e.decoded_audio_amplitude -isnot [int] -and $e.decoded_audio_amplitude -isnot [long]) -or [double]::IsNaN([double]$e.decoded_audio_amplitude) -or [double]::IsInfinity([double]$e.decoded_audio_amplitude) -or $e.opus_sent_packets -le 0 -or $e.opus_received_packets -le 0 -or $e.decoded_audio_amplitude -le 40 -or $e.decoded_audio_amplitude -gt 65536){throw 'Actual decoded duplex evidence failed'}
+    }
+    if($roles[0].role -cne 'a' -or $roles[1].role -cne 'b' -or $roles[0].vp8_sent_packets -le 0 -or $roles[1].vp8_received_packets -le 0 -or !$roles[1].decoded_changing_screen -or !$roles[1].remote_revoke_silent){throw 'Actual remote VP8/revoke evidence failed'}
+    if((Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash -ine $ExpectedServerSha256 -or (Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash -ine $ExpectedLiveKitSha256){throw 'Held EXE modified before proof output'}
+    if($EvidencePath){
+        $summary=[ordered]@{schema=1;desktop_sha256=$hashes.desktop.ToLowerInvariant();server_sha256=$hashes.server.ToLowerInvariant();livekit_sha256=$hashes.livekit.ToLowerInvariant();image_manifest_sha256=$digest;image_config_sha256=$image.Id;image_family=$ImageFamily;no_uplink=true;unprivileged=true;exact_loader_pass=true;roles=$roles}
+        $data=[Text.Encoding]::UTF8.GetBytes(($summary|ConvertTo-Json -Compress -Depth 4))
+        $stream=[IO.File]::Open($EvidencePath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try{$stream.Write($data,0,$data.Length)}finally{$stream.Dispose()}
+    }
+
 } finally {
     if ($id -match '^[a-f0-9]{64}$') { docker container rm --force $id | Out-Null }
     if((Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash -ine $ExpectedServerSha256 -or (Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash -ine $ExpectedLiveKitSha256){throw 'Held EXE modified during private runtime'}
