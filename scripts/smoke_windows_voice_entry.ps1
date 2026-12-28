@@ -91,6 +91,20 @@ public static class OwnWindow {
     System.Threading.Thread.Sleep(120);
     if(!PostMessage(h,0x0202,IntPtr.Zero,lp))throw new Exception("own mouse up failed");
   }
+
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code,uint type);
+  public static void Key(IntPtr h,int pid,uint vk) {
+    if(!Owned(h,pid)||GetForegroundWindow()!=h)throw new Exception("own keyboard foreground unavailable");
+    var scan=MapVirtualKeyW(vk,0);
+    if(scan==0)throw new Exception("key scancode unavailable");
+    var down=new IntPtr((int)(1|(scan<<16)));
+    var up=new IntPtr(unchecked((int)(0xC0000001|(scan<<16))));
+    if(!PostMessage(h,0x0100,new IntPtr(vk),down))throw new Exception("own key down failed");
+    System.Threading.Thread.Sleep(120);
+    if(!Owned(h,pid)||GetForegroundWindow()!=h)throw new Exception("own keyboard foreground changed");
+    if(!PostMessage(h,0x0101,new IntPtr(vk),up))throw new Exception("own key up failed");
+    System.Threading.Thread.Sleep(300);
+  }
   public static int Capture(IntPtr h,int pid,string path) {
     if(!Owned(h,pid)||!IsWindowVisible(h))throw new Exception("refused non-owned capture"); RECT r; if(!GetClientRect(h,out r)||r.R<500||r.B<300)throw new Exception("client dimensions too small");
     if(GetForegroundWindow()!=h)throw new Exception("refused occluded/nonforeground capture");
@@ -191,8 +205,33 @@ try {
     if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
     $changed=Changed-ClientBody $first $second
     if($changed -lt 20){
-        [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-68),27); Start-Sleep -Milliseconds 1000
-        if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Alternate language interaction did not paint'}
+        # Inspect actual stored preferences independently before retrying.
+        $prefsFile=@(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'app.ron')
+        if($prefsFile.Count -eq 1){
+            $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
+            if($prefText -match 'relayhush-preferences-v1' -and $prefText -match 'language\s*:\s*English'){
+                Write-Output 'OWN_ENGLISH_PERSISTED_BUT_GDI_BODY_UNCHANGED'
+                throw 'Independent persistence indicates stale visual surface; WGC observation required'
+            }
+        }
+        # Fresh profile starts Russian. Move focus through the signed-out controls;
+        # never send Enter to an unknown/text field. First Tab selects first
+        # focusable header control (EN); verify actual focused visual change first.
+        [OwnWindow]::Key($hwnd,$proc.Id,9)
+        $focus=Join-Path $out 'windows-voice-focus.png'
+        if((Capture-Png $hwnd $proc.Id $focus) -lt 24){throw 'Keyboard focus capture failed'}
+        # A visible focus change must occur within EN's bounded header region.
+        $a=[System.Drawing.Bitmap]::new($second);$b=[System.Drawing.Bitmap]::new($focus)
+        try {
+            $headerChanged=0
+            for($y=12;$y -lt 42;$y++){for($x=($r.R-53);$x -lt ($r.R-19);$x++){
+                $p=$a.GetPixel($x,$y);$q=$b.GetPixel($x,$y)
+                if(([Math]::Abs([int]$p.R-[int]$q.R)+[Math]::Abs([int]$p.G-[int]$q.G)+[Math]::Abs([int]$p.B-[int]$q.B)) -gt 30){$headerChanged++}
+            }}
+        }finally{$a.Dispose();$b.Dispose()}
+        if($headerChanged -lt 10){throw 'No independently visible focus transition on EN; refusing keyboard activation'}
+        [OwnWindow]::Key($hwnd,$proc.Id,13)
+        if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Keyboard language interaction did not paint'}
         $changed=Changed-ClientBody $first $second
     }
     if($changed -lt 20){throw 'No visible central UI language change from owned native interaction'}
@@ -209,5 +248,23 @@ try {
     $renderer = $stderr.GetAwaiter().GetResult() -split "`n" | Where-Object {$_ -match '^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\s*$'} | Select-Object -First 1
     if(!$renderer){throw 'DX12 backend and real adapter type not proven by ordinary Main'}
     Write-Output $renderer.Trim()
+    $prefsFile=@(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'app.ron')
+    if($prefsFile.Count -ne 1){throw 'Expected one fresh fixture preference file after ordinary close'}
+    $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
+    if($prefText -notmatch 'relayhush-preferences-v1' -or $prefText -notmatch 'language\s*:\s*English'){throw 'Ordinary close did not persist actual English preference'}
+    Write-Output 'OWN_ENGLISH_PREFERENCE_AFTER_CLOSE_PASS'
+    $proc=[Diagnostics.Process]::Start($psi);$stderr2=$proc.StandardError.ReadToEndAsync();$stdout2=$proc.StandardOutput.ReadToEndAsync()
+    $deadline=[DateTime]::UtcNow.AddSeconds(35);$hwnd=[IntPtr]::Zero
+    do {$proc.Refresh();if($proc.HasExited){break};if([OwnWindow]::Owned($proc.MainWindowHandle,$proc.Id) -and $proc.MainWindowTitle -eq 'Relayhush' -and [OwnWindow]::IsWindowVisible($proc.MainWindowHandle)){$hwnd=$proc.MainWindowHandle;break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $deadline)
+    if($hwnd -eq [IntPtr]::Zero){throw 'Normal restart did not reach owned GUI'}
+    [OwnWindow]::Fit($hwnd,$proc.Id);Start-Sleep -Seconds 2
+    $restart=Join-Path $out 'windows-voice-restart.png'
+    if((Capture-Png $hwnd $proc.Id $restart) -lt 24){throw 'Restart GUI paint missing'}
+    $againstEnglish=Changed-ClientBody $second $restart
+    $againstRussian=Changed-ClientBody $first $restart
+    if($againstRussian -lt 20 -or $againstEnglish -ge $againstRussian){throw 'Restart central UI did not retain English compared to original Russian'}
+    if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign restart close'};[void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+    if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Restart failed ordinary close'}
+    Write-Output "OWN_ENGLISH_RESTART_BODY_PASS diff_english=$againstEnglish diff_russian=$againstRussian"
     Write-Output 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
 } finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force }
