@@ -168,15 +168,28 @@ def main():
             peer.click(100,70)
             peer.wait_word('Friends')
             eventual(lambda:peer.pixels('#FB1378',output/'avatar-peer-contacts.png')>100)
-            # If mint Message text is also unreadable, use the adjacent
-            # More control as a stable anchor; the chat proof below checks
-            # that the intended conversation really opened.
+            # The actual avatar pixel is present in the owned contact row.
+            # OCR sometimes misses the amber Message label; identify its
+            # solid native primary fill only near the authenticated friend name.
             message=peer.find('Message')
             if message:
                 peer.click(*message)
             else:
-                x,y=peer.wait_word('More')
-                peer.click(x-72,y)
+                x,y=peer.wait_word('Morgan')
+                peer.capture(peer.scratch)
+                top=max(0,y-24)
+                pixels=cmd('convert',str(peer.scratch),'-crop',f'1180x88+0+{top}','+repage','-depth','8','txt:-')
+                amber=[]
+                for line in pixels.splitlines()[1:]:
+                    if '#D79921' in line.upper():
+                        coords=line.split(':',1)[0].split(',')
+                        amber.append((int(coords[0]),int(coords[1])+top))
+                assert len(amber)>100,'Expected native Message action fill absent'
+                # Exact filled button area has many pixels, unlike a small
+                # accent glyph. Its median is within the visible action.
+                tx=sorted(p[0] for p in amber)[len(amber)//2]
+                ty=sorted(p[1] for p in amber)[len(amber)//2]
+                peer.click(tx,ty)
             peer.wait_word('proof')
             eventual(lambda:peer.pixels('#FB1378',output/'avatar-peer-chat.png')>100)
             author.focus(); author.upload(cyan)
