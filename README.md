@@ -141,7 +141,7 @@ $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build -p relayhush-desktop --features voice --release --locked
 ```
 
-Linux: see [media build requirements](crates/media/README.md) for Chromium clang >=21, libwebrtc and GLib. The native SDK was compiled through clang 23 in an isolated lab. Linux desktop screen/overlay capture is unsupported. Voice build is **experimental**, even when compilation succeeds.
+Linux: see [media build requirements](crates/media/README.md) for Chromium clang >=21, libwebrtc and GLib. The native SDK was compiled through clang 23 in an isolated lab. Linux desktop screen/overlay capture is unsupported. Voice build is **experimental**, even when compilation succeeds. The separate [no-FFmpeg source-build candidate](tools/native-sdk/README.md) is a build-only verification track, not a distributable voice binary.
 
 To test SFU on an isolated local host, provide `RELAYHUSH_LIVEKIT_URL`, `RELAYHUSH_LIVEKIT_KEY`, `RELAYHUSH_LIVEKIT_SECRET` (>=32 bytes) to the server, matching the operator's LiveKit configuration. See [self-host configuration](deploy/README.md). Never commit secrets or expose a plaintext SFU/HTTP server to the internet. To test peer mode, enter your own TURN URL and temporary credentials under Settings, both clients choose Join private peer; direct is allowed only after both explicitly enable it. Join voice • SFU uses a configured room, not direct peer. Leave a peer call before choosing SFU; token scope and active-room enforcement remain alpha limitations.
 

@@ -76,6 +76,7 @@ def read(path): return path.read_text(encoding='utf-8-sig',errors='strict')
 
 def run_tool(tool,*args):
     p=subprocess.run([str(tool),*map(str,args)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=240)
+    require(not p.stderr.strip(),'inspector diagnostics: refusing partial archive or symbol inventory')
     return p.stdout.decode('utf-8',errors='strict')
 
 def main():

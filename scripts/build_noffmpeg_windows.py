@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import time
 from prepare_checkout import SDK_SHA, WEBRTC_SHA, DEPS_SHA
@@ -115,6 +116,92 @@ def gn_revision(version):
     require(bool(match) and GN_REV.startswith(match.group(1)), 'GN_VERSION_PIN_MISMATCH')
     return match.group(1)
 
+# The actual Windows-2022 image that reproduced the blocker lists official
+# image-installed LLVM 20.1.8. These are inspection tools ONLY, never compiler,
+# linker, GN, ninja or artifact inputs. Chromium's pinned clang-cl is unchanged.
+INSPECTOR_VERSION='20.1.8'
+
+def inspector_paths(programfiles):
+    base=programfiles.resolve()/'LLVM/bin'
+    require(base.is_dir() and base.resolve()==base,'INSPECTOR_MISSING_OR_REDIRECTED_BIN')
+    paths=[]
+    for name in ('llvm-ar.exe','llvm-nm.exe'):
+        path=base/name
+        require(path.is_file(),'INSPECTOR_MISSING_'+name)
+        real=path.resolve()
+        require(real==path and real.parent==base,'INSPECTOR_OUTSIDE_REVIEWED_BIN')
+        with real.open('rb') as exe:
+            header=exe.read(64)
+            require(len(header)==64 and header[:2]==b'MZ','INSPECTOR_NOT_X64_PE')
+            offset=struct.unpack_from('<I',header,60)[0]
+            require(64<=offset<=real.stat().st_size-6,'INSPECTOR_NOT_X64_PE')
+            exe.seek(offset);require(exe.read(6)==b'PE\0\0\x64\x86','INSPECTOR_NOT_X64_PE')
+        paths.append(real)
+    return tuple(paths)
+
+def llvm_inspector_version(text):
+    matches=re.findall(r'^\s*LLVM version (\d+\.\d+\.\d+)\s*$',text,re.M)
+    require(matches==[INSPECTOR_VERSION],'INSPECTOR_VERSION_MISMATCH')
+    return matches[0]
+
+def coff_probe_object(symbols):
+    # Minimal real AMD64 COFF object, never linked or executed. One .text
+    # byte and a genuine symbol/string table: external/defined, static
+    # and undefined entries expose incorrect nm filtering or incomplete parsing.
+    offset=61;strings=bytearray(b'\0'*4);entries=bytearray()
+    for name,section,storage in symbols:
+        encoded=name.encode('ascii')+b'\0';index=len(strings);strings.extend(encoded)
+        entries.extend(struct.pack('<IIIhHBB',0,index,0,section,0x20,storage,0))
+    struct.pack_into('<I',strings,0,len(strings))
+    header=struct.pack('<HHIIIHH',0x8664,1,0,offset,len(symbols),0,0)
+    section=struct.pack('<8sIIIIIIHHI',b'.text',0,0,1,60,0,0,0,0,0x60000020)
+    return header+section+b'\xc3'+entries+strings
+
+def inspection_run(r,label,args,seconds=240):
+    stdout=r.run(label,args,seconds=seconds)
+    stderr=r.root/'evidence'/f'{label}.stderr'
+    require(not stderr.read_bytes().strip(),'INSPECTOR_DIAGNOSTICS_'+label)
+    return stdout
+
+def check_inspector_fixture(r,ar,nm):
+    fixture=r.root/'inspector-fixture';fixture.mkdir()
+    good=fixture/'opus-vp8-probe.obj';bad=fixture/'unrelated-probe.obj'
+    good.write_bytes(coff_probe_object([('opus_encode',1,2),('vpx_codec_rh',1,2),('vp8_probe',1,2),('probe_local',1,3),('probe_undefined',0,2)]))
+    bad.write_bytes(coff_probe_object([('av_malloc',1,2)]))
+    allowed=fixture/'positive.lib';forbidden=fixture/'negative.lib'
+    # Actual fixture ar/nm execution is independent of Chromium's compiler,
+    # and both production screening passes still run.
+    inspection_run(r,'fixture_positive_archive',[ar,'rcs','--format=coff',allowed,good],seconds=30)
+    inspection_run(r,'fixture_negative_archive',[ar,'rcs','--format=coff',forbidden,good,bad],seconds=30)
+    members=review.read(inspection_run(r,'fixture_members',[ar,'t',allowed],seconds=30))
+    require(members.splitlines()==[good.name],'INSPECTOR_FIXTURE_MEMBER_LIST')
+    review.check_objects(members)
+    bad_members=review.read(inspection_run(r,'fixture_negative_members',[ar,'t',forbidden],seconds=30))
+    require(bad_members.splitlines()==[good.name,bad.name],'INSPECTOR_FIXTURE_SECOND_MEMBER_MISSING')
+    symbol_args=['--defined-only','--extern-only']
+    symbols=review.read(inspection_run(r,'fixture_defined_symbols',[nm,*symbol_args,allowed],seconds=30))
+    review.check_symbols(symbols)
+    require(all(x in symbols for x in ('opus_encode','vpx_codec_rh','vp8_probe')) and all(x not in symbols for x in ('probe_local','probe_undefined')),'INSPECTOR_FIXTURE_SYMBOL_FILTER')
+    negative=review.read(inspection_run(r,'fixture_forbidden_symbols',[nm,*symbol_args,forbidden],seconds=30))
+    require('av_malloc' in negative,'INSPECTOR_FIXTURE_FORBIDDEN_SYMBOL_NOT_OBSERVED')
+    try:review.check_symbols(negative)
+    except review.ReviewError:pass
+    else:raise BuildError('INSPECTOR_FIXTURE_FORBIDDEN_SYMBOL_NOT_REJECTED')
+    print('NOFFMPEG_INSPECTOR_FIXTURE_PASSED: real AMD64 COFF member and defined-external symbol inventory; forbidden symbol rejected',flush=True)
+
+def inspector_preflight(r,programfiles):
+    ar,nm=inspector_paths(programfiles);pins={}
+    for label,tool in [('llvm_ar',ar),('llvm_nm',nm)]:
+        digest=sha(tool)
+        info=inspection_run(r,label+'_version',[tool,'--version'],seconds=30)
+        version=llvm_inspector_version(review.read(info))
+        require(sha(tool)==digest,'INSPECTOR_CHANGED_DURING_VERSION')
+        pins[tool]=digest
+        print(f'NOFFMPEG_INSPECTOR {label} version={version} sha256={digest} root=ProgramFiles/LLVM/bin',flush=True)
+    check_inspector_fixture(r,ar,nm)
+    require(all(sha(tool)==digest for tool,digest in pins.items()),'INSPECTOR_BYTES_CHANGED')
+    return ar,nm,pins
+
 def check_head(r,path,commit,label):
     stdout=r.run(label,['git','-C',path,'rev-parse','HEAD'],seconds=15)
     require(stdout.read_text(encoding='ascii').strip()==commit,'PIN_MISMATCH_'+label)
@@ -138,6 +225,7 @@ def main():
         require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
         root=project.parent/('rh-nf-'+run_id);require(not root.exists() and not any(c in str(root) for c in ' &|<>^%!"'),'LAB_PATH_REFUSED');root.mkdir();(root/'evidence').mkdir()
         r=Runner(root,temp,clean_env(os.environ));scripts=project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
+        ar,nm,inspector_pins=inspector_preflight(r,Path(os.environ['ProgramFiles']))
         print(f'NOFFMPEG_SOURCE_PINS sdk={SDK_SHA} webrtc={WEBRTC_SHA} depot={DEPOT_SHA} deps_sha256={DEPS_SHA}',flush=True)
         checkout(r,sdk,SDK_URL,SDK_SHA,'sdk');checkout(r,depot,DEPOT_URL,DEPOT_SHA,'depot');r.run('prepare',[py,scripts/'prepare_checkout.py',sdk])
         work=sdk/'webrtc-sys/libwebrtc';src=work/'src';out=src/'out-rh-nf';artifact=root/'custom-sdk'
@@ -167,8 +255,8 @@ def main():
         graph=r.run('gn_webrtc_deps',[gn,'desc',out,'//:webrtc','deps','--all'],cwd=src,seconds=120)
         default=r.run('gn_default_deps',[gn,'desc',out,'//:default','deps','--all'],cwd=src,seconds=120)
         manifests(out,graph,default);print('NOFFMPEG_GN_CLOSURES_SCREENED webrtc_sha256='+sha(graph)+' default_sha256='+sha(default)+f' webrtc_targets={len(re.findall(r"^ *//",review.read(graph),re.M))} default_targets={len(re.findall(r"^ *//",review.read(default),re.M))} opus=present vp8=present ffmpeg_openh264=not_identified',flush=True)
-        ninja=locate(src/'third_party/ninja/ninja.exe');clangdir=src/'third_party/llvm-build/Release+Asserts/bin';clang=locate(clangdir/'clang-cl.exe');ar=locate(clangdir/'llvm-ar.exe');nm=locate(clangdir/'llvm-nm.exe')
-        for label,tool in [('ninja',ninja),('clang',clang),('llvm_ar',ar),('llvm_nm',nm)]:
+        ninja=locate(src/'third_party/ninja/ninja.exe');clangdir=src/'third_party/llvm-build/Release+Asserts/bin';clang=locate(clangdir/'clang-cl.exe')
+        for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
             if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
         limit=min(120*60,r.end-time.monotonic()-35*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
@@ -177,7 +265,8 @@ def main():
         for source,dest in [(out/'obj/webrtc.lib',artifact/'lib/webrtc.lib'),(out/'args.gn',artifact/'args.gn'),(out/'obj/webrtc.ninja',artifact/'webrtc.ninja'),(out/'obj/modules/desktop_capture/desktop_capture.ninja',artifact/'desktop_capture.ninja'),(out/'LICENSE.md',artifact/'LICENSE.md')]:shutil.copy2(locate(source),dest)
         r.run('copy_sdk_headers',['robocopy.exe',src,artifact/'include','*.h','*.inc','/S','/XJ','/XD','.git','/R:0','/W:0','/NFL','/NDL','/NJH','/NJS'],seconds=420,ok=tuple(range(8)))
         locate(artifact/'include/api/peer_connection_interface.h');lib=artifact/'lib/webrtc.lib';require(lib.stat().st_size>1_000_000,'ARCHIVE_MISSING')
-        members=r.run('archive_members',[ar,'t',lib],seconds=240);symbols=r.run('archive_symbols',[nm,'--defined-only','--extern-only',lib],seconds=240)
+        require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
+        members=inspection_run(r,'archive_members',[ar,'t',lib],seconds=240);symbols=inspection_run(r,'archive_symbols',[nm,'--defined-only','--extern-only',lib],seconds=240)
         review.check_objects(review.read(members));review.check_symbols(review.read(symbols));review.check_license(review.read(artifact/'LICENSE.md'))
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+sha(lib)+' notice_sha256='+sha(artifact/'LICENSE.md')+f' bytes={lib.stat().st_size} members={len(review.read(members).splitlines())} symbol_lines={len(review.read(symbols).splitlines())}',flush=True)
         headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',review.read(artifact/'LICENSE.md'),re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
@@ -191,7 +280,9 @@ def main():
         pe=r.run('pe_headers',[dumpbin,'/HEADERS',exe],seconds=120);require(re.search(r'8664 machine \(x64\)',review.read(pe)) is not None,'PE_NOT_X64')
         deps=r.run('pe_dependents',[dumpbin,'/DEPENDENTS',exe],seconds=120);imports=r.run('pe_imports',[dumpbin,'/IMPORTS',exe],seconds=120)
         combined=root/'evidence/pe-imports-and-dependents.txt';combined.write_bytes(deps.read_bytes()+b'\n'+imports.read_bytes())
+        require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
+        require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES');print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True);print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features','voice-vp8-only','-e','normal,build','--prefix','none'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
