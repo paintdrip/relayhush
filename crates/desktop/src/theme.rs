@@ -117,22 +117,22 @@ pub fn install(ctx: &egui::Context, dark: bool) {
     v.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     style.visuals = v;
     style.animation_time = crate::motion::interaction_seconds(crate::motion::reduced(ctx));
-    style.spacing.item_spacing = Vec2::new(8.0, 5.0);
-    style.spacing.button_padding = Vec2::new(10.0, 5.0);
-    style.spacing.interact_size.y = 30.0;
+    style.spacing.item_spacing = Vec2::new(8.0, 4.0);
+    style.spacing.button_padding = Vec2::new(8.0, 6.0);
+    style.spacing.interact_size.y = 34.0;
     style.spacing.indent = 12.0;
     style
         .text_styles
         .insert(egui::TextStyle::Small, FontId::proportional(12.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Body, FontId::proportional(14.0));
+        .insert(egui::TextStyle::Body, FontId::proportional(15.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, FontId::proportional(14.0));
+        .insert(egui::TextStyle::Button, FontId::proportional(15.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Heading, FontId::proportional(20.0));
+        .insert(egui::TextStyle::Heading, FontId::proportional(22.0));
     ctx.set_style(style);
 }
 pub fn card(p: Palette) -> egui::Frame {
@@ -151,7 +151,7 @@ pub fn primary(text: &str, p: Palette) -> egui::Button<'_> {
 pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
         RichText::new(text)
-            .size(12.0)
+            .size(13.0)
             .strong()
             .color(Palette::get(ui).muted),
     )

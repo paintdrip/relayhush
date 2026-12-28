@@ -2,7 +2,15 @@ name: Windows native DX12 voice desktop entry lab
 on:
   workflow_call:
   push:
-    branches: [windows-native-dx12-20261228]
+    branches: [windows-native-dx12-20261228, media-release-integration-20261228]
+    paths:
+      - '.github/workflows/windows-voice-entry-lab.yml'
+      - 'crates/desktop/src/main.rs'
+      - 'crates/desktop/src/theme.rs'
+      - 'crates/desktop/src/layout.rs'
+      - 'crates/desktop/src/windows_renderer.rs'
+      - 'crates/platform/examples/owned_gui_wgc.rs'
+      - 'scripts/smoke_windows_voice_entry.ps1'
 permissions:
   contents: read
 jobs:

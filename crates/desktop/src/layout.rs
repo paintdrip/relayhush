@@ -2,14 +2,20 @@
 
 pub fn sidebar_width(viewport_width: f32, open: bool) -> f32 {
     if open {
-        (viewport_width * 0.23).clamp(208.0, 248.0)
+        (viewport_width * 0.24).clamp(224.0, 264.0)
     } else {
         0.0
     }
 }
 
 pub fn content_gutter(width: f32) -> i8 {
-    if width < 880.0 { 12 } else { 20 }
+    if width < 880.0 { 16 } else { 24 }
+}
+pub fn settings_size(width: f32, height: f32) -> (f32, f32) {
+    (
+        (width - 48.0).clamp(360.0, 920.0),
+        (height - 72.0).clamp(240.0, 680.0),
+    )
 }
 pub fn inline_composer(width: f32) -> bool {
     width >= 420.0
@@ -56,9 +62,18 @@ mod tests {
 
     #[test]
     fn compact_navigation_leaves_room_for_conversation() {
-        assert_eq!(sidebar_width(760.0, true), 208.0);
-        assert_eq!(sidebar_width(1180.0, true), 248.0);
-        assert_eq!(sidebar_width(1920.0, true), 248.0);
+        assert_eq!(sidebar_width(760.0, true), 224.0);
+        assert_eq!(sidebar_width(1180.0, true), 264.0);
+        assert_eq!(sidebar_width(1920.0, true), 264.0);
+    }
+
+    #[test]
+    fn settings_bounds_leave_the_window_chrome_visible_at_supported_widths() {
+        for (width, height) in [(760.0, 520.0), (1000.0, 700.0), (1600.0, 900.0)] {
+            let (w, h) = settings_size(width, height);
+            assert!(w <= width - 48.0 && h <= height - 72.0);
+            assert!((712.0..=920.0).contains(&w) && h <= 680.0);
+        }
     }
 
     #[test]

@@ -178,6 +178,41 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
     return list(dict.fromkeys(result))
 
 
+def settings_voice_choice(points,width,height):
+    # The real native dialog is a centered split view, not a row of tabs.
+    # Require the unique ordered Account / Voice / Screen rail, never another
+    # participant or "Voice" label in the underlying chat or content panel.
+    if not (760<=width<=1600 and 520<=height<=1000):return None
+    left=(width-min(width-48,920))/2
+    top=(height-min(height-44,680))/2
+    def in_rail(label):
+        return list(dict.fromkeys((x,y) for x,y in points.get(label,[])
+                             if left-8<=x<left+192 and top+32<y<top+210))
+    candidates=set()
+    for ax,ay in in_rail('Account'):
+        for vx,vy in in_rail('Voice'):
+            for sx,sy in in_rail('Screen'):
+                if (26<=vy-ay<=52 and 26<=sy-vy<=52
+                    and max(ax,vx,sx)-min(ax,vx,sx)<=64):
+                    candidates.add((vx,vy))
+    return next(iter(candidates)) if len(candidates)==1 else None
+
+
+def private_field_point(captions,placeholders):
+    # 1180x760 owned sign-in window, login tab already selected. Never type
+    # based on a guessed coordinate, a footer privacy note or a server field.
+    if len(captions)!=1 or len(placeholders)!=1:return None
+    cx,cy=captions[0]; px,py=placeholders[0]
+    return (px,py) if (375<=cx<=665 and 337<=cy<=412 and 386<=px<694
+                        and 12<=py-cy<=44 and -20<=px-cx<=170) else None
+
+
+def private_submit_point(field,buttons):
+    if field is None or len(buttons)!=1:return None
+    _,fy=field; x,y=buttons[0]
+    return (x,y) if 389<=x<=792 and 23<=y-fy<=92 else None
+
+
 def device_list_rect(headers,width,height):
     # Two independent, visible ordered controls are stronger than a single
     # heading. Both must belong to the same device column and reviewed viewport.
@@ -482,39 +517,29 @@ class Gui:
             raise LabError('FAIL_GUI_LOGIN_NOT_OWN_WINDOW')
         if self.dimensions() != (1180,760):
             raise LabError('FAIL_GUI_LOGIN_CALIBRATED_GEOMETRY')
-        # Exact owned sign-in tab in current individually verified desktop
-        # UX run 52275069962, including alternate locale subtitle wrapping.
-        self.click_xy(548,267)
-        form_token = None
-        cta = None
-        for invert, psm in [(True,11),(False,11),(True,6),(False,6),(False,7)]:
-            if form_token is None:
-                for word in ('Session token','Session','Token'):
-                    hits=self.crop_read((376,345,422,100),word,invert,psm)
-                    if len(hits)==1:
-                        form_token=hits[0];break
-            if cta is None:
-                for word in ('Connect securely','Connect','securely'):
-                    hits=self.crop_read((385,430,409,78),word,invert,psm)
-                    if len(hits)==1:
-                        cta=hits[0];break
-            if form_token is not None or cta is not None:break
-        if form_token is None and cta is None:
-            raise LabError('FAIL_GUI_LOGIN_NO_PRIVATE_MODE_EVIDENCE')
-        # The calibrated field center is independently verified in the other
-        # normal GUI lab. It is not in the server or display-name field; a
-        # password-specific caption or "Connect" CTA must have been observed.
-        self.click_xy(500,415)
+        # Exact initial UI was independently observed at 1180×760 in native
+        # run 52291951442. Bounded crops must find the real tab, caption,
+        # empty masked-field placeholder and (after typing) submit action.
+        def one(rect,label):
+            for mode,psm in ((True,11),(False,11),(True,6),(False,6),(False,7)):
+                hits=self.crop_read(rect,label,mode,psm)
+                if len(hits)==1:return hits
+            return []
+        tabs=one((500,228,108,52),'Sign in')
+        if not tabs:raise LabError('FAIL_GUI_LOGIN_SIGN_IN_TAB_NOT_VISIBLE')
+        self.click_xy(*tabs[0])
+        captions=one((379,346,258,54),'Session token')
+        placeholders=one((388,387,386,45),'Paste your private token')
+        field=private_field_point(captions,placeholders)
+        if field is None or self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid):
+            raise LabError('FAIL_GUI_LOGIN_PRIVATE_FIELD_NOT_OBSERVED')
+        self.click_xy(*field)
         self.command('xdotool','type','--clearmodifiers','--file','-',text_input=account['token'])
-        self.command('xdotool','key','Return')
-        time.sleep(.8)
-        if not label_boxes(self.words(),account['name']):
-            # Never click after a confirmed login; the fallback is allowed only
-            # while the user-facing connect button is still on this exact form.
-            for word in ('Connect securely','Connect','securely'):
-                hits=self.crop_read((385,430,409,78),word,False,11)
-                if len(hits)==1:
-                    self.click_xy(*hits[0]);break
+        # The blank-token CTA is intentionally disabled. Inspect its actual
+        # enabled label now; if it is absent, do not submit or retry elsewhere.
+        submit=private_submit_point(field,one((394,426,391,69),'Connect securely'))
+        if submit is None:raise LabError('FAIL_GUI_LOGIN_CONNECT_ACTION_NOT_VISIBLE')
+        self.click_xy(*submit)
         self.locate(account['name'],'LOGIN_IDENTITY_NOT_VISIBLE',retries=12)
         self.locate('Settings','EN_SETTINGS_SYSTEM_LABEL_NOT_VISIBLE',max_y=80)
         print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
@@ -641,13 +666,16 @@ class Gui:
 
     def select_input_output(self):
         self.click_label('Settings','SETTINGS_CONTROL_NOT_VISIBLE',max_y=80)
-        anchor=self.locate('Account & appearance','VOICE_SETTINGS_TAB_ROW_NOT_VISIBLE')
-        choices=[pos for pos in label_boxes(self.words(),'Voice')
-                 if abs(pos[1]-anchor[1])<=18 and pos[0]>anchor[0]]
-        if len(choices)!=1:
-            raise LabError('FAIL_GUI_' + self.role.upper() + '_VOICE_SETTINGS_TAB_NOT_UNAMBIGUOUS')
-        self.click_xy(*choices[0])
         width,height=self.dimensions()
+        point=None
+        rail=((width-min(width-48,920))//2-8,(height-min(height-44,680))//2+34,209,196)
+        for invert,psm in ((False,11),(True,11),(False,6),(True,6)):
+            points={key:self.crop_read(rail,key,invert,psm) for key in ('Account','Voice','Screen')}
+            point=settings_voice_choice(points,width,height)
+            if point is not None:break
+        if point is None:
+            raise LabError('FAIL_GUI_'+self.role.upper()+'_VOICE_SETTINGS_COLUMN_NOT_UNAMBIGUOUS')
+        self.click_xy(*point)
         rect=None
         for invert in (True,False,True,False):
             rows=self.words(invert=invert)
@@ -708,7 +736,8 @@ class Gui:
         self.command('xdotool','key','Escape')
         for _ in range(5):
             rows=self.words()
-            if not label_boxes(rows,'Account & appearance') and not label_boxes(rows,'Voice & devices'):
+            rail_hits={name:label_boxes(rows,name) for name in ('Account','Voice','Screen')}
+            if settings_voice_choice(rail_hits,width,height) is None and not label_boxes(rows,'Voice & devices'):
                 break
             time.sleep(.2)
         else:

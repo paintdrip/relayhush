@@ -44,7 +44,7 @@ Wide layout:
 +--------------------+----------------------------------------------+
 [ Call status · controls, or truthful text-only capability warning  ]
 ```
-Narrow: reduce navigation width (or explicit menu collapse), retain the
+Narrow: use a 224pt navigation width (or explicit menu collapse), retain the
 composer and call strip; below the composer threshold stack editor/send.
 No horizontal overflow, no clipped primary actions. Keep explicit
 keyboard focus and existing reduced-motion behavior.
@@ -59,11 +59,11 @@ keyboard focus and existing reduced-motion behavior.
   #d65d0e, muted olive #98971a (decorative/state vocabulary, never status
   by color alone). Dedicated accessible danger text in each theme.
 - Type: existing embedded native egui proportional family with Cyrillic
-  coverage; 12 small labels, 14 controls/body, 16 section headings,
+  coverage; 12 timestamps, 13 secondary labels, 15 controls/body, 22 section headings,
   21 conversation title, 26 welcome. No external fonts or fake monospace
-  decoration. Restrict message measure to ~680 logical pixels.
-- Grid: 4/8pt rhythm, compact 28–32pt desktop rows, 32–40pt important
-  actions, minimum 4pt radius; contiguous panels, no nested cards or gradients.
+  decoration. Restrict message measure to 720 logical pixels.
+- Grid: 4/8pt rhythm, 34pt desktop rows, 34–44pt important
+  actions, 20pt optical icon cells with 1.8pt stroke, 4pt radius; contiguous panels, no nested cards or gradients.
   Modal boundaries use a single border, not stacked shadows.
 - Feedback: preserve native Button focus/hover/pressed/disabled semantics,
   visible text/shape labels, existing state-aware loading skeleton/reduced
@@ -73,7 +73,7 @@ keyboard focus and existing reduced-motion behavior.
 Independent contrast assertions across light/dark foreground, secondary,
 action and selected surfaces. Actual Xvfb native text client with fictional
 accounts, real API chat round trip, both theme switches, wide/narrow,
-and collapsed navigation. Inspect captured renders, make a second pass based
+and collapsed navigation. Inspect captured renders, make a subsequent pass based
 on actual defects. State limits honestly: Linux virtual display is not Windows
 DPI/renderer, physical media, nor a screen-reader conformance certification.
 
@@ -108,3 +108,43 @@ render/critique/polish passes; no generated design-engine result is implied.
 
 ## Native critique → polish, actually run
 The [first render pass](https://github.com/paintdrip/relayhush/actions/runs/52275257542) exposed a composer border under the call strip and a clipped compact DM hint. A font/spacing-derived bounded editor and a shorter hint fixed both. The [second pass](https://github.com/paintdrip/relayhush/actions/runs/52277546946) repeated actual EN/RU invitation, account, and chat flows in both themes at 760/1600; the full border and hint were visually checked. [Exact screenshot provenance](docs/screenshots/GRUVBOX-NATIVE-2026-12-28.md).
+
+
+## Alignment and settings iteration
+After the user reviewed the first Gruvbox release candidate, Impeccable
+Operate/Critique/Polish and UI/UX Pro Max's UX and icon guidance were applied
+again to the real native pixels. The issue was not palette: small glyphs
+had uneven optical mass, actions used different insets, there were too many
+separate compact group administration buttons, and the settings tabs competed
+with their own Close action. UI/UX Pro Max local read-only queries
+`icon sizing alignment visual hierarchy desktop spacing settings --domain ux`,
+`icon button accessible label --domain icons` and
+`settings information architecture progressive disclosure --domain ux`
+supported consistent icon cells, stable hover geometry, 4/8 rhythms, visible
+semantic labels and progressive disclosure.
+
+The new shell has a 44pt signed-in rail, 34pt native button rows, common
+20pt icon masks with centered optical bounds, 15pt body and controls,
+16/24pt adaptive conversation gutters and 36pt message/account avatars.
+Group administration lives in one named menu without losing Invite, refresh
+channels or create-channel actions; refresh groups remains explicit. The
+settings panel uses one native close action, fixed vertical named navigation,
+and a separate scrollable content area; width and height are bounded to the
+actual viewport. Profile file selection remains explicit, Windows gets its
+native Choose file action, and manual path entry is progressive disclosure.
+Escape still distinguishes settings from shortcut rebinding. No new UI
+framework, icon asset dependency or media protocol changes.
+
+[Actual first v2 native render](https://github.com/paintdrip/relayhush/actions/runs/52289677721)
+confirmed real synthetic chat and message delivery, full-height composer
+border and increased spacing. The next iteration simplified visually crowded
+sidebar utility actions and the tiny human-icon silhouettes. That first
+run failed its settings OCR assertion, so it is not acceptance of settings,
+theme or DPI. Final verification must use the exact revised render.
+
+[Final v2 native lab PASS](https://github.com/paintdrip/relayhush/actions/runs/52291951442)
+at 1.0 and 1.25, both themes, 760/1000/1600 logical widths. The real first
+settings capture exposed horizontal layout inheritance; the corrected
+bounded vertical pane was actually rendered and checked. Both locales,
+real chat delivery, theme switch and settings-category navigation were
+verified. See [v2 screenshots and provenance](docs/screenshots/GRUVBOX-POLISH-V2.md).

@@ -4,6 +4,22 @@ from unittest.mock import Mock
 from pathlib import Path
 import run_native_gui_voice_lab as gui
 class Display(unittest.TestCase):
+    def test_settings_nav_prefers_only_complete_modal_column_not_chat_or_content(self):
+        points={'Account':[(313,174),(52,850)],'Voice':[(305,212),(610,210)],'Screen':[(305,249)],'Updates':[(315,288)]}
+        self.assertEqual(gui.settings_voice_choice(points,1400,900),(305,212))
+        self.assertIsNone(gui.settings_voice_choice(dict(points,Screen=[(305,149)]),1400,900))
+        self.assertIsNone(gui.settings_voice_choice(dict(points,Voice=[(80,212),(610,210)]),1400,900))
+        self.assertIsNone(gui.settings_voice_choice(dict(points,Voice=[(305,212),(335,213)]),1400,900))
+    def test_private_login_requires_caption_and_exact_placeholder_at_owned_form_not_notice(self):
+        self.assertEqual(gui.private_field_point([(440,381)],[(494,409)]),(494,409))
+        for caption,placeholder in (([],[(494,409)]), ([(440,381)],[]), ([(440,381)],[(426,290)]),
+                                  ([(440,381),(550,507)],[(494,409)]), ([(440,381)],[(880,411)])):
+            self.assertIsNone(gui.private_field_point(caption,placeholder))
+    def test_connect_after_input_requires_same_form_and_enabled_button_below_known_field(self):
+        self.assertEqual(gui.private_submit_point((495,407),[(590,455)]),(590,455))
+        self.assertIsNone(gui.private_submit_point((495,407),[(590,255)]))
+        self.assertIsNone(gui.private_submit_point((495,407),[]))
+        self.assertIsNone(gui.private_submit_point((495,407),[(590,455),(590,467)]))
     def test_release_requires_duplex_real_control_gui_and_private_windows_user_paths(self):
         workflows=Path(__file__).resolve().parents[1]/'.github'/'workflows'
         s=(workflows/'ci.yml').read_text(); deps=s.split('  publish-alpha:',1)[1].split('needs: [',1)[1].split(']',1)[0].split(', ')
