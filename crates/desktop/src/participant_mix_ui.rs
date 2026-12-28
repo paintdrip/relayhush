@@ -402,6 +402,13 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<MixerIntent> {
 }
 
 #[cfg(any(test, feature = "voice"))]
+fn parse_percent(value: &str) -> Option<u8> {
+    if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<u16>().ok().map(|n| n.min(100) as u8)
+}
+#[cfg(any(test, feature = "voice"))]
 fn lane(
     ui: &mut egui::Ui,
     mix: &mut Mix,
@@ -426,34 +433,55 @@ fn lane(
         ),
     };
     let caption = theme::caption(ui, label);
+    let numeric_id = caption.id.with("editable-percent");
+    let mut numeric = ui
+        .data(|d| d.get_temp::<String>(numeric_id))
+        .unwrap_or_else(|| gain.to_string());
     let (slider, number) = ui
         .horizontal(|ui| {
+            ui.spacing_mut().slider_width = 130.0;
             let slider = ui
                 .add_enabled(
                     gain_supported,
                     egui::Slider::new(&mut gain, 0..=100).show_value(false),
                 )
                 .labelled_by(caption.id);
-            // Unlike Slider's built-in value widget, do not update a partial typed
-            // number before Enter/focus loss. Mouse drag still commits on release.
             let number = ui
                 .add_enabled(
                     gain_supported,
-                    egui::DragValue::new(&mut gain)
-                        .range(0..=100)
-                        .suffix("%")
-                        .speed(1.0)
-                        .update_while_editing(false),
+                    egui::TextEdit::singleline(&mut numeric)
+                        .id(numeric_id)
+                        .desired_width(46.0)
+                        .char_limit(3)
+                        .margin(egui::Margin::symmetric(8, 5))
+                        .min_size(egui::vec2(48.0, 32.0)),
                 )
                 .labelled_by(caption.id);
+            ui.label("%");
             (slider, number)
         })
         .inner;
-    let lane_dragged = slider.dragged() || number.dragged();
-    *dragging |= lane_dragged;
-    *commit |= slider.drag_stopped()
-        || number.drag_stopped()
-        || ((slider.changed() || number.changed()) && !lane_dragged);
+    if number.changed() {
+        numeric.retain(|c| c.is_ascii_digit());
+    }
+    let enter = number.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let done = number.lost_focus() || enter;
+    let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let slider_changed = slider.changed();
+    if done && !cancelled && !slider_changed && !slider.dragged() {
+        if let Some(value) = parse_percent(&numeric) {
+            gain = value;
+            *commit = true;
+        }
+        ui.memory_mut(|m| m.surrender_focus(numeric_id));
+    }
+    if number.has_focus() && !done && !cancelled {
+        ui.data_mut(|d| d.insert_temp(numeric_id, numeric));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(numeric_id));
+    }
+    *dragging |= slider.dragged();
+    *commit |= slider.drag_stopped() || (slider_changed && !slider.dragged());
     if ui.checkbox(&mut muted, mute_label).changed() {
         *commit = true;
     }
@@ -537,6 +565,15 @@ mod tests {
         assert_eq!(mixes.get(&a, 399), Mix::default());
     }
 
+    #[test]
+    fn numeric_gain_editor_accepts_exact_percent_and_never_wraps() {
+        assert_eq!(parse_percent("40"), Some(40));
+        assert_eq!(parse_percent("0"), Some(0));
+        assert_eq!(parse_percent("999"), Some(100));
+        for invalid in ["", "-1", "4.0", "oops", "40%"] {
+            assert_eq!(parse_percent(invalid), None);
+        }
+    }
     #[test]
     fn changing_one_source_never_changes_the_other() {
         let mut value = Mix::default();

@@ -140,3 +140,5 @@ In the normal Linux GUI lab, identify both ordered, co-located input/output sect
 To cancel incoming application sound, revoke the receiver-only epoch synchronously and check the independent selected-track cleanup receipt (native track disabled/undesired, not a server ACK). Never stop a different sender, microphone, newly authorized track, or global output to fake this action. [Design and negative controls](docs/RECEIVER-STREAM-STOP.md).
 
 Installer: the first-party Windows Installer text dialogs use only the OS controls; no WixUIExtension resources or bundled CA DLL. Require zero MSI Binary streams and the one explicitly checkbox-gated LaunchClient action only; see [member installer documentation](docs/WINDOWS-USER-INSTALLER.md). Keep independent actual GUI system-default and explicitly selected device scenarios required.
+
+Participant volume: retain the visible keyboard-editable bounded numeric field alongside the slider, with distinct voice and stream labels; do not confuse input editing with a native mixer acknowledgement. See [runtime verification](docs/RECEIVER-STREAM-STOP.md).

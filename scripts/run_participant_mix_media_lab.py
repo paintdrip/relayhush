@@ -305,8 +305,8 @@ def run(archive, cargo_json, host_inode, uid, gid):
                         if name.startswith('receiver-'):
                             # Never emit peer logs or paths. Exact known test diagnostics only.
                             hints=((b'there is no reactor running','RUNTIME_CONTEXT'),(b'no Tokio runtime','RUNTIME_CONTEXT'),
-                                   (b'independent native safety receipt','STOP_RECEIPT_TIMEOUT_OR_DISCONNECTED'),
-                                   (b'actual local mute/unsubscribe','LOCAL_STOP_POSTCONDITION'),
+                                   (b'independent native safety receipt deadline','STOP_RECEIPT_TIMEOUT'),(b'independent native safety receipt channel','STOP_RECEIPT_DISCONNECTED'),
+                                   (b'actual local mute/unsubscribe','LOCAL_STOP_POSTCONDITION'),(b'receiver selection must be cleared','SELECTION_NOT_CLEARED'),
                                    (b'stale queued activation must reject','STALE_ACTIVATION'),
                                    (b'new explicit consent','FRESH_CONSENT'),(b'new selected stream','FRESH_SELECTION'),
                                    (b'old cleanup must not mute newer selection','STALE_STOP_REPLAY'))

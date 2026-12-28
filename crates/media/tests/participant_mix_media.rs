@@ -163,13 +163,17 @@ async fn production_participant_mix_peer() {
                         .expect("pending explicit listen");
                     let receipt = guard.cancel_app_audio_listening_now();
                     let safety_guard = guard.clone();
-                    let (done, ack) = std::sync::mpsc::sync_channel(1);
+                    // Keep the owning Tokio reactor alive while the independent native safety
+                    // control thread does its synchronous exact-track work.
+                    let (done, ack) = tokio::sync::oneshot::channel();
                     let started = std::time::Instant::now();
                     std::thread::spawn(move || {
                         let _ = done.send(safety_guard.stop_app_audio_listening_now(receipt));
                     });
-                    ack.recv_timeout(Duration::from_secs(2))
-                        .expect("independent native safety receipt")
+                    timeout(Duration::from_secs(2), ack)
+                        .await
+                        .expect("independent native safety receipt deadline")
+                        .expect("independent native safety receipt channel")
                         .expect("actual local mute/unsubscribe");
                     println!(
                         "RECEIVER_LOCAL_STOP_ACK_MS {}",
@@ -181,7 +185,10 @@ async fn production_participant_mix_peer() {
                             .is_err(),
                         "stale queued activation must reject"
                     );
-                    assert!(session.listening_app_audio().is_none());
+                    assert!(
+                        session.listening_app_audio().is_none(),
+                        "receiver selection must be cleared after native stop"
+                    );
                     Some(receipt)
                 } else {
                     None
