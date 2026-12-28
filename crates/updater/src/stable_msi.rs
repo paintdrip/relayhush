@@ -49,7 +49,7 @@ fn string(f: impl FnOnce(*mut u16, *mut u32) -> u32) -> Result<String, UpdateErr
     }
     String::from_utf16(&b[..n as usize]).map_err(|_| UpdateError::UnsafeArchive)
 }
-fn property(db: &Handle, key: &'static str) -> Result<String, UpdateError> {
+fn property(db: &Handle, key: &'static str) -> Result<Option<String>, UpdateError> {
     // Every key is an internal literal, no user/package content enters the query.
     let sql = format!("SELECT `Value` FROM `Property` WHERE `Property`='{key}'")
         .encode_utf16()
@@ -59,13 +59,18 @@ fn property(db: &Handle, key: &'static str) -> Result<String, UpdateError> {
     if unsafe { MsiViewExecute(v.0, 0) } != SUCCESS {
         return Err(UpdateError::UnsafeArchive);
     }
-    let row = handle(|h| unsafe { MsiViewFetch(v.0, h) })?;
+    let mut row = Handle(0);
+    match unsafe { MsiViewFetch(v.0, &mut row.0) } {
+        SUCCESS if row.0 != 0 => (),
+        259 if row.0 == 0 => return Ok(None), // ERROR_NO_MORE_ITEMS, not a read error
+        _ => return Err(UpdateError::UnsafeArchive),
+    }
     let result = string(|buf, n| unsafe { MsiRecordGetStringW(row.0, 1, buf, n) })?;
     let mut next = Handle(0);
     if unsafe { MsiViewFetch(v.0, &mut next.0) } != 259 {
         return Err(UpdateError::UnsafeArchive);
     }
-    Ok(result)
+    Ok(Some(result))
 }
 pub(super) fn verify(path: &Path, expected: &str) -> Result<(), UpdateError> {
     let p = path
@@ -83,11 +88,13 @@ pub(super) fn verify(path: &Path, expected: &str) -> Result<(), UpdateError> {
         ("Manufacturer", "Relayhush"),
         ("ProductVersion", expected),
     ] {
-        if property(&db, key)? != value {
+        if property(&db, key)?.as_deref() != Some(value) {
             return Err(UpdateError::UnsafeArchive);
         }
     }
-    if !property(&db, "UpgradeCode")?.eq_ignore_ascii_case(UPGRADE_CODE) {
+    if !property(&db, "UpgradeCode")?.is_some_and(|code| code.eq_ignore_ascii_case(UPGRADE_CODE))
+        || property(&db, "ALLUSERS")?.is_some()
+    {
         return Err(UpdateError::UnsafeArchive);
     }
     let summary = handle(|h| unsafe { MsiGetSummaryInformationW(db.0, ptr::null(), 0, h) })?;
@@ -111,6 +118,25 @@ pub(super) fn verify(path: &Path, expected: &str) -> Result<(), UpdateError> {
     {
         return Err(UpdateError::UnsafeArchive);
     }
+    // PID_WORDCOUNT (15), VT_I4 (3). The exact per-user member authoring
+    // uses compressed, long-name, original media with the non-elevated bit.
+    let mut wordcount = 0i32;
+    let mut ignored = [0u16; 2];
+    let mut length = ignored.len() as u32;
+    let rc = unsafe {
+        MsiSummaryInfoGetPropertyW(
+            summary.0,
+            15,
+            &mut typ,
+            &mut wordcount,
+            ptr::null_mut(),
+            ignored.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if rc != SUCCESS || typ != 3 || wordcount != 10 {
+        return Err(UpdateError::UnsafeArchive);
+    }
     Ok(())
 }
 
@@ -131,6 +157,10 @@ mod tests {
             "wrong-product",
             "wrong-company",
             "wrong-arch",
+            "per-machine",
+            "dual-scope",
+            "needs-elevation",
+            "no-wordcount",
             "not-msi",
         ] {
             assert!(

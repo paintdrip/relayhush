@@ -93,3 +93,15 @@ Portable SHA-256 from the same runs, 2022: `a3a47f032be31c87d90fe2a70110c412dbdf
 ### Read-only preflight interface for future maintainer and updater
 
 Use Windows Installer [`MsiOpenDatabaseW` read-only](https://learn.microsoft.com/windows/win32/api/msiquery/nf-msiquery-msiopendatabasew) only, never `MsiInstallProduct` during discovery/preflight. Query `Property`: `ProductName=Relayhush`, `Manufacturer=Relayhush`, `ProductVersion=0.2.0`, `UpgradeCode={AC98289C-74C5-430D-9423-E55D033B0913}`, `ProductCode={C13D2F84-951A-5473-AB63-A9CED515D518}`, `ALLUSERS` absent/empty. Summary template (PID 7) `x64;1033`, word count (PID 15) bit 8 means no elevation and bit 2 compressed, page count (PID 14) at least 500. `Directory.installFolder` under LocalAppDataFolder, long name `Relayhush Program`, `File.clientexe` exact desktop, `Shortcut.startShortcut` nonadvertised target `[#clientexe]`, working-directory `installFolder`; actual launch is allowed after interactive ExitDialog checkbox only. `CustomAction.LaunchClient` is the installed local FileKey, immediate impersonating, async/no-wait. Fixture-only `FixtureAbort` must not exist in native output. Inspect actual emitted `Binary`, `Media`, `CustomAction`, `ControlEvent`, `InstallExecuteSequence` and file inventory independently before any release; these are authored expectations, not a byte-level read-only scanner result. See [summary template](https://learn.microsoft.com/windows/win32/msi/template-summary), [summary Word Count](https://learn.microsoft.com/windows/win32/msi/word-count-summary), and [MsiGetProductInfoExW](https://learn.microsoft.com/windows/win32/api/msi/nf-msi-msigetproductinfoexw). Only a trusted, explicitly requested and verified installer may be launched by the user; scope markers and MSI table metadata are not publisher authentication.
+
+Stable update preflight checks the actual MSI database read-only: exact product
+name, manufacturer, version, x64 template and the package family, plus strictly
+absent `ALLUSERS` and summary `PID_WORDCOUNT=10` (original, compressed,
+long file names, no elevated privileges). Per-machine/dual-purpose/elevated
+packages are never offered as updates to this per-user flavor. No preflight
+installation, repair, elevation, custom action or external source selection.
+See Microsoft’s [installation context](https://learn.microsoft.com/en-us/windows/win32/msi/allusers)
+and [Word Count Summary](https://learn.microsoft.com/en-us/windows/win32/msi/word-count-summary).
+The exact SDK source patch and installer tool lock use specific Git
+[unset text attributes](https://git-scm.com/docs/gitattributes) so Windows source exports
+retain reviewed bytes, rather than weakening checks to accept rewritten input.

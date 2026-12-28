@@ -18,7 +18,7 @@ def main():
         v=dw();ok(view(db,q,ctypes.byref(v)))
         try:ok(execute(v,0))
         finally:close(v)
-    for variant in ('good','wrong-family','wrong-product','wrong-company','wrong-arch'):
+    for variant in ('good','wrong-family','wrong-product','wrong-company','wrong-arch','per-machine','dual-scope','needs-elevation','no-wordcount'):
         db=dw();ok(op(str(out/(variant+'.msi')),ctypes.c_void_p(3),ctypes.byref(db)))
         try:
             sql(db,'CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(255) NOT NULL PRIMARY KEY `Property`)')
@@ -26,9 +26,14 @@ def main():
             if variant=='wrong-family':rows['UpgradeCode']='{2EC58512-95DB-440C-B391-C8BBCEBDB416}'
             if variant=='wrong-product':rows['ProductName']='Fixture'
             if variant=='wrong-company':rows['Manufacturer']='Fixture'
+            if variant=='per-machine':rows['ALLUSERS']='1'
+            if variant=='dual-scope':rows['ALLUSERS']='2'
             for key,value in rows.items():sql(db,f"INSERT INTO `Property` (`Property`,`Value`) VALUES ('{key}','{value}')")
-            info=dw();ok(summary(db,None,1,ctypes.byref(info)))
-            try:ok(set_prop(info,7,30,0,None,('Intel' if variant=='wrong-arch' else 'x64')+';1033'));ok(persist(info))
+            info=dw();ok(summary(db,None,2,ctypes.byref(info)))
+            try:
+                ok(set_prop(info,7,30,0,None,('Intel' if variant=='wrong-arch' else 'x64')+';1033'))
+                if variant!='no-wordcount':ok(set_prop(info,15,3,2 if variant=='needs-elevation' else 10,None,None))
+                ok(persist(info))
             finally:close(info)
             ok(commit(db))
         finally:close(db)
