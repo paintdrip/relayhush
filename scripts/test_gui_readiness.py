@@ -3,6 +3,9 @@ import subprocess, unittest
 from unittest.mock import Mock
 import run_native_gui_voice_lab as gui
 class Display(unittest.TestCase):
+    def test_private_ocr_truncated_tsv_rows_have_no_label_and_do_not_hide_valid_control(self):
+        rows=[{'text':None},{'text':'Mute','left':'10','top':'20','width':'40','height':'20','block_num':'1','par_num':'1','line_num':'1'}]
+        self.assertEqual(gui.label_boxes(rows,'Mute'),[(15,15)])
     def test_lobby_navigation_requires_exact_sidebar_label_then_central_room_identity_or_action(self):
         class Fake:
             role='a'

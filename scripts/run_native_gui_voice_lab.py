@@ -93,6 +93,8 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
     lines = {}
     for row in rows:
         try:
+            if not isinstance(row.get('text'),str):
+                continue  # tesseract TSV may end with a coordinate-only row
             word = norm(row['text'])
             if not word:
                 continue
