@@ -45,6 +45,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(prod.attrib['Name'], 'Relayhush Installer Lifecycle Fixture')
         self.assertEqual(prod.find('w:Package', NS).attrib['InstallScope'], 'perUser')
         self.assertEqual(prod.find('w:Package', NS).attrib['InstallPrivileges'], 'limited')
+        self.assertIsNotNone(prod.find('.//w:Directory[@Id="LocalAppDataFolder"]/w:Directory[@Id="installFolder"]', NS)) # no installer-owned shared Programs parent
         shortcut = prod.find('.//w:Shortcut', NS)
         self.assertEqual(shortcut.attrib['Target'], '[#clientexe]')
         self.assertEqual(prod.find('w:CustomAction', NS).attrib['FileKey'], 'clientexe')

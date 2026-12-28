@@ -158,8 +158,9 @@ def render_wix(payload, names, version, mode):
     # No public INSTALLDIR property: ordinary users always get a current-user directory.
     target = add(prod, 'Directory', Id='TARGETDIR', Name='SourceDir')
     local = add(target, 'Directory', Id='LocalAppDataFolder')
-    programs = add(local, 'Directory', Id='localPrograms', Name='Programs')
-    app = add(programs, 'Directory', Id='installFolder', Name=name)
+    # Use one product-owned directory directly below LocalAppData; never claim
+    # ownership/removal of the shared Programs directory (ICE64).
+    app = add(local, 'Directory', Id='installFolder', Name=name if mode == 'fixture' else 'Relayhush Program')
     dirs = {'': app}
     component_ids = []
     for file in names:

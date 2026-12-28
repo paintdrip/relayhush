@@ -17,7 +17,7 @@ if ($AsFixtureUser) {
     $base = [Environment]::GetFolderPath('LocalApplicationData')
     $roaming = [Environment]::GetFolderPath('ApplicationData')
     Assert ($base -and $roaming -and $base -like "*$env:USERNAME*") 'Dedicated user profile not loaded'
-    $install = Join-Path $base "Programs\$fixtureName"
+    $install = Join-Path $base $fixtureName
     $exe = Join-Path $install 'relayhush-lifecycle.exe'
     $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$fixtureName\$fixtureName.lnk"
     $data = Join-Path $roaming 'Relayhush Installer Fixture Data'
