@@ -65,6 +65,18 @@ class EvidenceTests(unittest.TestCase):
     def test_renderer_legal_path_without_extension(self):
         gate.package_path('third-party/rust/gpu-alloc-0.6.2/upstream/commit/license/MIT')
         with self.assertRaises(ValueError):gate.package_path('third-party/rust/gpu-alloc-0.6.2/upstream/commit/license/unreviewed')
+    def test_narrow_independent_native_reference_delta_only(self):
+        import copy
+        base=gate.read_json(gate.REFERENCE);names=sorted(gate.headings(base)-{'g722'});source='a'*40;exes={n:{'sha256':'b'*64,'size':999} for n in gate.EXES};sdk={'sha256':'c'*64,'size':9999};graphs={n:{'sha256':'d'*64,'targets':row['targets']-3} for n,row in base['observed_graphs'].items()};notes=[{'path':'third-party/native/webrtc/LICENSE','sha256':'e'*64}]
+        prior={'status':'DIAGNOSTIC-NOT-APPROVED','checkout':source,'hosted_run':{'run_id':'123','run_attempt':'1'},'actual_graphs':graphs,'generated_notice_headings':names,'gn_target_source_inventory_sha256':'f'*64,'native_notices':notes,'executables':exes,'evidence':{'sdk/LICENSE.md':{'sha256':'1'*64},'sdk/lib/webrtc.lib':sdk}}
+        delta={'schema':1,'status':'independently-reviewed-native-reference-delta','reviewer':'synthetic fixture only','review_record':'synthetic test ref, not approval','source_commit':source,'run_id':'123','run_attempt':'1','initial_inventory_sha256':'2'*64,'base_reference_sha256':gate.sha_file(gate.REFERENCE),'removed_components':['g722'],'no_g722_patch_sha256':gate.NO_G722_PATCH_SHA,'graphs':graphs,'generated_notice_headings':names,'generated_license_sha256':'1'*64,'gn_target_source_inventory_sha256':'f'*64,'native_notices_canonical_sha256':gate.canonical_json_sha(notes),'sdk_archive':sdk,'executables':exes}
+        kwargs={'delta_sha':'3'*64,'prior_sha':'2'*64,'record_commit':'4'*40,'source_commit':source,'run_id':'123','run_attempt':'1','patch_sha':gate.NO_G722_PATCH_SHA}
+        result=gate.independent_native_reference(base,delta,prior,**kwargs)
+        self.assertEqual(gate.headings(result),set(names));self.assertIn('g722',base['components']);self.assertEqual(result['components']['opus'],base['components']['opus'])
+        for field,value in [('removed_components',['g722','opus']),('generated_notice_headings',names+['new-codec']),('run_id','999'),('initial_inventory_sha256','8'*64),('sdk_archive',{'sha256':'8'*64,'size':9999}),('gn_target_source_inventory_sha256','8'*64),('executables',{'relayhush-desktop.exe':{'sha256':'8'*64,'size':999}}),('unexpected_bypass',True)]:
+            altered=copy.deepcopy(delta);altered[field]=value
+            with self.subTest(field=field),self.assertRaises(ValueError):gate.independent_native_reference(base,altered,prior,**kwargs)
+        with self.assertRaises(ValueError):gate.independent_native_reference(base,delta,prior,**{**kwargs,'patch_sha':'8'*64})
     def test_derivation_rejects_wrong_lock(self):
         from derive_expected_graph import derive
         expected=derive();self.assertEqual(len(expected['packages']),313)

@@ -23,6 +23,7 @@ from derive_renderer_model import derive as derive_renderer_model
 
 HERE=Path(__file__).resolve().parent
 REFERENCE=HERE/'native-source-notice-reference.json'
+NO_G722_PATCH_SHA='9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'
 TARGET=inventory.TARGET
 EXES={'relayhush-desktop.exe','relayhush-server.exe'}
 ROOT_TEXT={'LICENSE','WINDOWS-NATIVE-PREVIEW.md','native-components.json','sbom-desktop.cdx.json','sbom-server.cdx.json','BUILD-INFO.json','PACKAGE-MANIFEST.json'}
@@ -149,6 +150,38 @@ def copy_bytes(dest,name,raw):
     return {'path':name,'sha256':sha_bytes(raw),'size':len(raw)}
 
 
+def canonical_json_sha(value):return sha_bytes(json.dumps(value,sort_keys=True,separators=(',',':')).encode())
+
+
+def independent_native_reference(base,delta,prior,*,delta_sha,prior_sha,record_commit,source_commit,run_id,run_attempt,patch_sha):
+    """Strict narrow reference-only review. Not a package approval or auth check.
+    Caller rendezvous authenticates separately owner-reviewed immutable source record.
+    No arbitrary new component, original license pin, source revision or waiver.
+    """
+    keys={'schema','status','reviewer','review_record','source_commit','run_id','run_attempt','initial_inventory_sha256','base_reference_sha256','removed_components','no_g722_patch_sha256','graphs','generated_notice_headings','generated_license_sha256','gn_target_source_inventory_sha256','native_notices_canonical_sha256','sdk_archive','executables'}
+    require(set(delta)==keys and delta['schema']==1 and delta['status']=='independently-reviewed-native-reference-delta','missing strict separately reviewed native reference delta')
+    require(REV.fullmatch(record_commit) and HEX.fullmatch(delta_sha) and HEX.fullmatch(prior_sha) and delta['reviewer'] and delta['review_record'],'immutable independent reviewer record identity missing')
+    require(regex_digit(run_id) and regex_digit(run_attempt) and delta['run_id']==run_id and delta['run_attempt']==run_attempt and delta['source_commit']==source_commit and prior.get('checkout')==source_commit,'native reference review belongs to different build/source')
+    require(prior.get('status')=='DIAGNOSTIC-NOT-APPROVED','independent reference delta must bind original diagnostic inventory, not another approved/rebuilt artifact')
+    require(prior.get('hosted_run')=={'run_id':run_id,'run_attempt':run_attempt} and delta['initial_inventory_sha256']==prior_sha,'initial private receipt does not match independent review')
+    require(delta['base_reference_sha256']==sha_file(REFERENCE),'native reference delta base changed')
+    require(delta['removed_components']==['g722'] and delta['no_g722_patch_sha256']==NO_G722_PATCH_SHA==patch_sha,'only exact reviewed source removal of G.722 is permitted')
+    expected=headings(base)-{'g722'};require(set(delta['generated_notice_headings'])==expected and len(delta['generated_notice_headings'])==len(expected) and delta['generated_notice_headings']==prior.get('generated_notice_headings'),'unexpected new/missing generated native component')
+    require(set(delta['graphs'])==set(base['observed_graphs']) and delta['graphs']==prior.get('actual_graphs'),'reviewed raw GN production graph differs from first actual inspection')
+    for key,row in delta['graphs'].items():require(set(row)=={'sha256','targets'} and HEX.fullmatch(row['sha256']) and 0<row['targets']<base['observed_graphs'][key]['targets'],'unexpected graph change or no actual target removal: '+key)
+    require(delta['generated_license_sha256']==prior['evidence']['sdk/LICENSE.md']['sha256'] and HEX.fullmatch(delta['generated_license_sha256']),'generated native notice bytes differ from first receipt')
+    require(delta['gn_target_source_inventory_sha256']==prior.get('gn_target_source_inventory_sha256') and HEX.fullmatch(delta['gn_target_source_inventory_sha256']),'actual full GN target/source map differs')
+    require(delta['native_notices_canonical_sha256']==canonical_json_sha(prior['native_notices']),'actual original source legal material differs')
+    require(delta['sdk_archive']==prior['evidence']['sdk/lib/webrtc.lib'] and delta['executables']==prior.get('executables') and set(delta['executables'])==EXES and all(HEX.fullmatch(v.get('sha256','')) and v.get('size',0)>0 for v in delta['executables'].values()),'reviewed SDK or exact executable bytes differ from first receipt')
+    # The only allowed scope derivation is explicit G.722 removal. Raw original
+    # source legal pins remain byte-identical; unknown components cannot enter.
+    revised=json.loads(json.dumps(base));del revised['components']['g722'];revised['observed_graphs']=delta['graphs'];revised['observed_sdk_license_sha256']=delta['generated_license_sha256']
+    return revised
+
+
+def regex_digit(value):return isinstance(value,str) and re.fullmatch(r'[0-9]+',value) is not None
+
+
 def scan_native(reference,src,wrapper,sdk,out):
     primary={};notices=[];roots={};cache={};hard=[]
     generated=regular(sdk,'LICENSE.md').read_bytes();text=generated.decode('utf-8-sig').replace('\r\n','\n');found=notice_headings(text)
@@ -238,6 +271,7 @@ def verify_review(actual,review,expected_graph,actual_sha):
     require(actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES and actual.get('rustflags')=='-C target-feature=+crt-static','not a clean actual Windows native scope')
     require(actual.get('checkout')==review.get('checkout') and REV.fullmatch(actual['checkout']),'review checkout does not match actual candidate')
     require(review.get('evidence')==actual.get('evidence'),'exact sealed build evidence differs from independent review')
+    require(review.get('native_reference_review')==actual.get('native_reference_review'),'separate exact native reference review identity differs')
     require(review.get('reviewed_dlls')==actual.get('dlls') and set(actual.get('dlls',{}))=={'desktop','server'},'exact separate OS DLL import list does not match independent review')
     require(review.get('native_notices')==actual.get('native_notices'),'native original legal source manifest differs from independent review')
     require(review.get('gn_target_source_inventory_sha256')==actual.get('gn_target_source_inventory_sha256'),'review does not bind complete actual GN source inventory')
@@ -415,12 +449,12 @@ def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emi
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
-    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--features',choices=sorted(ALLOWED_FEATURES),default='voice-vp8-only');a.add_argument('--source-project',type=Path);a.add_argument('--stage-provenance',type=Path);a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
+    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--features',choices=sorted(ALLOWED_FEATURES),default='voice-vp8-only');a.add_argument('--source-project',type=Path);a.add_argument('--stage-provenance',type=Path);a.add_argument('--native-reference-review',type=Path);a.add_argument('--native-reference-review-sha256');a.add_argument('--native-reference-review-record-commit');a.add_argument('--prior-inventory',type=Path);a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
     b=sub.add_parser('verify-private-package');b.add_argument('--stage',type=Path,required=True);b.add_argument('--inventory',type=Path,required=True);b.add_argument('--review',type=Path,required=True);b.add_argument('--expected-graph',type=Path,required=True);b.add_argument('--review-support',type=Path,required=True);b.add_argument('--zip',type=Path,help='explicit local private candidate output; no upload')
     c=sub.add_parser('prepare-private-stage');c.add_argument('--project',type=Path,required=True);c.add_argument('--build-root',type=Path,required=True);c.add_argument('--inventory',type=Path,required=True);c.add_argument('--component-dispositions',type=Path,required=True);c.add_argument('--stage',type=Path,required=True);c.add_argument('--emit-package-manifest',action='store_true');c.add_argument('--source-project',type=Path);c.add_argument('--stage-provenance',type=Path)
     args=p.parse_args()
     if args.command=='prepare-private-stage':prepare_private_stage(args.project,args.build_root,args.inventory,args.component_dispositions,args.stage,args.emit_package_manifest,args.source_project,args.stage_provenance);return 0
-    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary,args.features,args.source_project,args.stage_provenance)
+    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary,args.features,args.source_project,args.stage_provenance,args.native_reference_review,args.native_reference_review_sha256,args.native_reference_review_record_commit,args.prior_inventory)
     else:
         actual=read_json(args.inventory);review=read_json(args.review);verify_review(actual,review,read_json(args.expected_graph),sha_file(args.inventory));verify_stage_binding(args.stage.resolve(),actual,review,args.review_support.resolve());verify_pack(args.stage.resolve(),review['package_files'],args.zip)
 
@@ -464,7 +498,7 @@ def git_source_index(src,sources):
     return rows,additional,blockers
 
 
-def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source_project=None,stage_provenance=None):
+def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source_project=None,stage_provenance=None,native_reference_review=None,native_reference_review_sha256=None,native_reference_review_record_commit=None,prior_inventory=None):
     """Private isolated collector: no source modification or binary package creation."""
     require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root),'fresh external diagnostic directory required')
     if emit:require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
@@ -493,6 +527,16 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
     require(evidence.get('sdk/lib/webrtc.lib',{}).get('size',0)>1_000_000,'missing actual custom SDK archive; do not inventory a stock substitute')
     require(evidence['sdk/lib/webrtc.lib']['sha256']!='0'*64,'invalid SDK hash')
     actual['checkout']=checkout_identity(source,{})
+    actual['hosted_run']={'run_id':os.environ.get('GITHUB_RUN_ID',''),'run_attempt':os.environ.get('GITHUB_RUN_ATTEMPT','')}
+    delta=None
+    review_inputs=(native_reference_review,native_reference_review_sha256,native_reference_review_record_commit,prior_inventory)
+    require(not any(review_inputs) or all(review_inputs),'all four separate immutable reference-review and initial-inventory arguments required')
+    if all(review_inputs):
+        require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','post-run independent reference review restricted to same hosted runner')
+        delta_raw=native_reference_review.read_bytes();require(sha_bytes(delta_raw)==native_reference_review_sha256,'external independently authenticated reference record bytes differ')
+        delta=read_json(native_reference_review);prior=read_json(prior_inventory)
+        reference=independent_native_reference(reference,delta,prior,delta_sha=native_reference_review_sha256,prior_sha=sha_file(prior_inventory),record_commit=native_reference_review_record_commit,source_commit=actual['checkout'],run_id=actual['hosted_run']['run_id'],run_attempt=actual['hosted_run']['run_attempt'],patch_sha=sha_file(regular(source,'tools/native-sdk/patches/no-g722-builtins.patch')))
+        actual['native_reference_review']={'sha256':native_reference_review_sha256,'record_commit':native_reference_review_record_commit,'initial_inventory_sha256':sha_file(prior_inventory)};evidence['independent-native-reference-review']=file_record(native_reference_review);evidence['initial-candidate-inventory']=file_record(prior_inventory)
     try:
         dirty=command_bytes(['git','-C',source,'status','--porcelain','--untracked-files=no']).decode().strip()
         require(not dirty,'tracked project source is dirty; exact checkout required')
@@ -520,6 +564,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         if emit:
             require(len(labels)<5000 and len(sources)<20000,'unexpectedly excessive source evidence; keep private')
             for label in sorted(labels):print('NATIVE_REVIEW_GN_LABEL',json.dumps(label),flush=True)
+        if delta:require('g722' not in components and not any(re.search(r'(?i)g722',x) for x in labels|sources),'actual native G.722 target/source still present')
         extra=components-headings(reference)
         if extra:blockers.append('unclassified active GN third_party targets (including generator-skipped/build-only candidates): '+', '.join(sorted(extra)))
         # Source files, additional ancestor notices and generated output all remain private diagnostic evidence.
@@ -617,6 +662,8 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
                 actual['native_toolchain_notices'].append(copy_bytes(scratch,'third-party/native/toolchain/'+row['path'],checked_text(path.read_bytes())))
             else:require(row.get('reason'),'runtime notice exclusion unexplained; independent review required')
     except (OSError,ValueError,KeyError) as exc:blockers.append(str(exc))
+    if delta:
+        require(actual.get('gn_target_source_inventory_sha256')==delta['gn_target_source_inventory_sha256'] and canonical_json_sha(actual.get('native_notices',[]))==delta['native_notices_canonical_sha256'] and actual.get('executables')==delta['executables'] and evidence.get('sdk/lib/webrtc.lib')==delta['sdk_archive'],'actual same-runner reference/SDK/PE bytes changed after independent review')
     actual['review_decisions']=sorted(set(actual['review_decisions']))
     write_json(out/'candidate-inventory.json',actual)
     print('NATIVE_DISTRIBUTION_DIAGNOSTIC',len(blockers),'hard evidence blockers;',len(actual['review_decisions']),'independent decisions required; no ZIP or release')
@@ -632,6 +679,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
             for row in index['sources']:print('NATIVE_REVIEW_GN_SOURCE',json.dumps(row,sort_keys=True))
             for row in index['candidate_adjacent_notices'].values():print('NATIVE_REVIEW_ADJACENT_NOTICE',json.dumps(row,sort_keys=True))
         print('NATIVE_REVIEW_EVIDENCE_HASHES',json.dumps(evidence,sort_keys=True))
+        print('NATIVE_REVIEW_REFERENCE_RECEIPT',json.dumps({'source_commit':actual['checkout'],'hosted_run':actual['hosted_run'],'initial_inventory_sha256':sha_file(out/'candidate-inventory.json'),'base_reference_sha256':sha_file(REFERENCE),'graphs':actual.get('actual_graphs',{}),'generated_notice_headings':actual.get('generated_notice_headings',[]),'generated_license_sha256':evidence.get('sdk/LICENSE.md',{}).get('sha256'),'gn_target_source_inventory_sha256':actual.get('gn_target_source_inventory_sha256'),'native_notices_canonical_sha256':canonical_json_sha(actual.get('native_notices',[])),'sdk_archive':evidence.get('sdk/lib/webrtc.lib'),'executables':actual.get('executables',{})},sort_keys=True),flush=True)
     return 1 if blockers else 0
 
 
