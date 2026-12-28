@@ -1,0 +1,22 @@
+"""Public alpha publication must depend on both actual authenticated call paths."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WF = ROOT / '.github' / 'workflows'
+
+
+class AuthenticatedCallPublication(unittest.TestCase):
+    def test_release_depends_on_actual_user_call_paths(self):
+        main = (WF / 'ci.yml').read_text(encoding='utf-8')
+        publish = main.split('  publish-alpha:', 1)[1]
+        needs = re.search(r'^    needs: \[([^\]]+)\]', publish, re.M).group(1).split(', ')
+        for gate, path in [('verify-authorized-group', 'authorized-two-peer-media-lab.yml'),
+                           ('verify-personal-relay', 'dm-peer-media-lab.yml')]:
+            with self.subTest(gate=gate):
+                self.assertIn(gate, needs)
+                self.assertRegex(main, rf'(?m)^  {gate}:\n    if: [^\n]*refs/heads/main[^\n]*\n    uses: \./\.github/workflows/{re.escape(path)}$')
+                flow = (WF / path).read_text(encoding='utf-8')
+                self.assertRegex(flow, r'(?m)^  workflow_call:$')
+                self.assertNotIn('actions/upload-artifact', flow)

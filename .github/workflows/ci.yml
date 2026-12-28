@@ -167,9 +167,15 @@ jobs:
   verify-windows-capture:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/windows-own-window-wgc.yml
+  verify-authorized-group:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/authorized-two-peer-media-lab.yml
+  verify-personal-relay:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/dm-peer-media-lab.yml
   publish-alpha:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
-    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture]
+    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

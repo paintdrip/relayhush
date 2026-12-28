@@ -14,9 +14,11 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## Which download do I need? / Что скачать?
 
+[Отчёт по-русски: что работает, как проверено и где остались ограничения](docs/ALPHA-3-REPORT-RU.md).
+
 - **Голос и демонстрация экрана:** скачайте исходники, затем пройдите [проверку и сборку для Windows](tools/voice-setup/README.md). [Первый звонок и выбор окна, по-русски](tools/voice-setup/FIRST-CALL.md). Потребуются Rust/MSVC, PowerShell 7 и доступный обоим клиентам LiveKit SFU. На втором компьютере `127.0.0.1` указывает на него самого, а не на ваш сервер. Микрофон и трансляция включаются отдельно по вашему действию.
 - **Только текст, без сборки:** архив Windows с пометкой `text-preview`. Он не включает голосовой SDK. Не ищите переключатель камеры или микрофона в этом ZIP.
-- **For maintainers:** [verified two-process media experiment](docs/TWO-PEER-MEDIA-LAB.md), [Windows selected-window acceptance](tools/windows-capture-lab/README.md), [source redistribution review](docs/THIRD_PARTY.md). These are separate checks, not a physical WAN certification.
+- **For maintainers:** [authorized native group voice/video](docs/AUTHORIZED-TWO-PEER-MEDIA-LAB.md), [two-process final screen delivery](docs/TWO-PEER-MEDIA-LAB.md), [Windows selected-window acceptance](tools/windows-capture-lab/README.md), [source redistribution review](docs/THIRD_PARTY.md). These are separate checks, not a physical WAN certification.
 
 ## A look inside
 

@@ -14,6 +14,10 @@ A compiling build, control-policy unit tests, same-host integration tests, and C
 | Performance targets | Preliminary Linux idle/text observations only; Windows/call targets NOT MEASURED | see procedure below |
 | Clean Windows package and install | NOT RUN; Windows CI results are tracked in GitHub Actions; physical installation is separate | clean Windows 11 standard user, no Rust or SDK, portable install, start/exit |
 
+## Current alpha.3 media evidence
+
+[User-facing results and limitations](ALPHA-3-REPORT-RU.md). [Production user registration, invite, lease and actual scoped token through two SFU media endpoints](AUTHORIZED-TWO-PEER-MEDIA-LAB.md), [three separately networked media participants](THREE-PEER-MEDIA-LAB.md), [single final remote repaint](TWO-PEER-MEDIA-LAB.md), [real selected Windows WGC test window](../tools/windows-capture-lab/README.md). These do not replace the physical-Windows/WAN checks below.
+
 ## Manual lab procedure
 1. Record OS build, CPU/GPU, driver versions, power profile, audio hardware, monitor DPI/HDR and binaries SHA-256. Set up a private server and independently configured TURN/SFU using operator TLS. Two physical Windows computers on separate connection types. Test direct only after both opt in; then relay-only with ICE pair type and no peer address leakage; disconnect UDP and confirm authenticated fallback (or explicit failure). Leave room and reconnect 100 times, no stuck stream. Add a third and test 8; note physical vs synthetic clients.
 2. Speak with headphones, then speakers, keyboard/fan noise, double talk and loud transient. Capture reference with consent. Verify muted/deafened PTT cannot transmit, key collision, sleep/resume, loss of focus and USB/BT format changes. Disable permission; verify no media and meaningful status.

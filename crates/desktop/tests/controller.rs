@@ -102,3 +102,23 @@ fn either_ptt_mode_transition_requires_microphone_revocation() {
     ));
     assert!(!relayhush_desktop::ptt_transition_requires_mute(true, true));
 }
+
+#[test]
+fn ultrawide_source_fits_the_720p_call_without_cropping_or_stretching() {
+    use relayhush_platform::{CaptureQuality, scale_bgra};
+    let (width, height) = (3440u32, 1440u32);
+    let pitch = width as usize * 4 + 32;
+    let mut raw = vec![0u8; pitch * height as usize];
+    for row in raw.chunks_exact_mut(pitch) {
+        row[..width as usize * 4].fill(77);
+        row[width as usize * 4..].fill(201);
+    }
+    let source = scale_bgra(&raw, width, height, pitch, CaptureQuality::P720_30).unwrap();
+    assert_eq!((source.width, source.height), (1280, 535));
+    let frame = relayhush_desktop::letterbox_bgra(&source, 1280, 720).unwrap();
+    let pixel = |x: usize, y: usize| &frame.bgra[(y * 1280 + x) * 4..][..3];
+    assert_eq!(pixel(640, 0), [0, 0, 0]);
+    assert_eq!(pixel(0, 92), [77, 77, 77]);
+    assert_eq!(pixel(1279, 626), [77, 77, 77]);
+    assert_eq!(pixel(640, 719), [0, 0, 0]);
+}

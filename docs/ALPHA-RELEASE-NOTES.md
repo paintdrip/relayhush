@@ -1,9 +1,12 @@
 # Relayhush 0.1.0-alpha.3: native media development preview
 
+[Отчёт и проверка по-русски](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/docs/ALPHA-3-REPORT-RU.md).
+
 **Choose the source ZIP for voice and screen sharing.** The Windows `text-preview` archive contains no media runtime. Locally built media EXEs using the pinned stock SDK are not redistributed. The source-built Windows client requires x64 VS C++/Windows SDK, Rust 1.101.0, PowerShell 7.2+, and a private, correctly configured Relayhush server and LiveKit SFU. [Build the native client](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/tools/voice-setup/README.md) · [Первый звонок на двух ПК](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/tools/voice-setup/FIRST-CALL.md).
 
 - Redesigned native navigation names contacts, groups and channels. Chat, settings and call controls explain available actions; a compact window can collapse the sidebar.
 - Actual production SFU media was exercised in two separate native processes: sound moved both ways through private virtual audio devices, mute and reactivation were verified, changed screen pixels were encoded and decoded, streaming stopped and a new session rejoined. [Evidence, environment, exclusions](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/docs/TWO-PEER-MEDIA-LAB.md).
+- [The actual invitation-to-call path](https://github.com/paintdrip/relayhush/actions/runs/52249462866) accepted real per-member tokens from Relayhush itself. Two native clients exchanged audio/video; the control server rejected an outsider and stale leases.
 - [A three-person call in isolated, independently addressed networks](https://github.com/paintdrip/relayhush/actions/runs/52244036960) mixed two simultaneous speakers and delivered the changing screen to the third. All clients used real transport and virtual devices on one hosted Linux machine.
 - Fixed a lost final frame when a selected Windows app changed once immediately after the previous frame. [The same fast/slow native test now passes](https://github.com/paintdrip/relayhush/actions/runs/52244345949), including closing the source without capturing a replacement with the same title.
 - A send-side fix also preserves a single final repaint under frame-rate limits and native backpressure. [A second client actually decoded the unique final color without another capture callback](https://github.com/paintdrip/relayhush/actions/runs/52247368060).
