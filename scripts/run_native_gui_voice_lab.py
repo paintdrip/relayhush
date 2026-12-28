@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Two actual native egui voice clients, private X11/Pulse/TEST-NET only."""
+from __future__ import annotations
+
+import argparse
+import csv
+import http.client
+import io
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import run_sfu_loopback_lab as sfu
+import run_two_peer_media_lab as lab
+from run_sfu_loopback_lab import LabError
+
+
+def exact_binary(path, name):
+    matches = set()
+    for line in path.read_text().splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        target = row.get('target', {})
+        package = row.get('package_id', '')
+        if (row.get('reason') == 'compiler-artifact' and target.get('name') == name
+                and 'bin' in target.get('kind', []) and not row.get('profile', {}).get('test')
+                and (name + '@' in package or '/crates/' + name.split('-')[-1] + '#' in package)
+                and row.get('executable')):
+            matches.add(Path(row['executable']).resolve())
+    if len(matches) != 1:
+        raise LabError('FAIL_GUI_EXACT_BINARY')
+    result = matches.pop()
+    if not result.is_file() or not os.access(result, os.X_OK):
+        raise LabError('FAIL_GUI_EXACT_BINARY')
+    return result
+
+
+def api(method, path, body=None, token=None, expected=200):
+    con = http.client.HTTPConnection('127.0.0.1', 8080, timeout=3.0)
+    headers = {'Content-Type': 'application/json'}
+    if token is not None:
+        headers['Authorization'] = 'Bearer ' + token
+    try:
+        con.request(method, path, json.dumps(body) if body is not None else None, headers)
+        res = con.getresponse()
+        if res.status != expected:
+            raise LabError('FAIL_GUI_CONTROL_HTTP_' + str(res.status) + '_EXPECTED_' + str(expected))
+        data = res.read(65537)
+        if len(data) > 65536:
+            raise LabError('FAIL_GUI_CONTROL_RESPONSE_LIMIT')
+        return json.loads(data)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise LabError('FAIL_GUI_CONTROL_TRANSPORT') from None
+    finally:
+        con.close()
+
+
+def setup_members():
+    a = api('POST', '/api/register', {'name': 'Morgan'})
+    b = api('POST', '/api/register', {'name': 'Jules'})
+    if a['user_id'] == b['user_id'] or a['token'] == b['token']:
+        raise LabError('FAIL_GUI_DISTINCT_FIXTURES')
+    group = api('POST', '/api/spaces', {'name': 'NightCrew'}, a['token'])['id']
+    base = f'/api/spaces/{group}'
+    code = api('POST', base + '/invite', {}, a['token'])['code']
+    if api('POST', '/api/join', {'code': code}, b['token'])['id'] != group:
+        raise LabError('FAIL_GUI_FIXTURE_INVITE')
+    voice = api('POST', base + '/channels', {'name': 'Lobby', 'kind': 'voice'}, a['token'])
+    if voice['kind'] != 'voice':
+        raise LabError('FAIL_GUI_FIXTURE_VOICE_CHANNEL')
+    # Deliberately do not create any call lease or token here. GUI must do that.
+    return {'a': a, 'b': b}, f"/api/spaces/{voice['id']}/call"
+
+
+def norm(value):
+    return re.sub(r'[^a-z0-9]', '', value.casefold())
+
+
+def label_boxes(rows, target, min_y=0, max_y=10000):
+    """Match only exact normalized words/phrases in the same OCR line."""
+    target = norm(target)
+    result = []
+    lines = {}
+    for row in rows:
+        try:
+            word = norm(row['text'])
+            if not word:
+                continue
+            key = tuple(row[k] for k in ('block_num', 'par_num', 'line_num'))
+            box = tuple(int(row[k]) for k in ('left','top','width','height'))
+            lines.setdefault(key, []).append((word, box))
+        except (KeyError, ValueError, TypeError):
+            continue
+    for line in lines.values():
+        line.sort(key=lambda word: word[1][0])
+        for start in range(len(line)):
+            assembled = ''
+            boxes = []
+            for word, box in line[start:]:
+                assembled += word
+                boxes.append(box)
+                if assembled == target:
+                    x = (boxes[0][0] + boxes[-1][0] + boxes[-1][2]) // 4
+                    top = min(b[1] for b in boxes)
+                    bottom = max(b[1]+b[3] for b in boxes)
+                    y = (top+bottom)//4
+                    if min_y <= y <= max_y:
+                        result.append((x,y))
+                    break
+                if not target.startswith(assembled):
+                    break
+    return result
+
+
+class Gui:
+    def __init__(self, role, desktop, root, env, processes):
+        self.role = role
+        self.root = root / role
+        self.env = env.copy()
+        self.processes = processes
+        self.window = None
+        self.proc = None
+        num = 91 if role == 'a' else 92
+        display = f':{num}'
+        if Path(f'/tmp/.X11-unix/X{num}').exists() or Path(f'/tmp/.X{num}-lock').exists():
+            raise LabError('FAIL_GUI_X_DISPLAY_NOT_PRIVATE')
+        # Separate authenticated X servers, TCP disabled, no host GUI access.
+        authority = self.root / 'Xauthority'
+        authority.touch(mode=0o600)
+        subprocess.run(['xauth', '-f', str(authority), 'add', display, '.', secrets.token_hex(16)],
+                       env=self.env, cwd=self.root, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=5)
+        self.env.update(DISPLAY=display, XAUTHORITY=str(authority),
+                        XDG_DATA_HOME=str(self.root/'data'), XDG_CONFIG_HOME=str(self.root/'config'),
+                        WINIT_X11_SCALE_FACTOR='1', LIBGL_ALWAYS_SOFTWARE='1')
+        self.xvfb = lab.spawn(processes, ['Xvfb', display, '-screen', '0', '1600x1000x24',
+                                         '-nolisten', 'tcp', '-auth', str(authority), '-noreset'],
+                              self.env, self.root)
+        for _ in range(40):
+            if self.xvfb.poll() is not None:
+                raise LabError('FAIL_GUI_XVFB_STARTUP')
+            z = subprocess.run(['xdpyinfo'], env=self.env, cwd=self.root,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+            if z.returncode == 0:
+                break
+            time.sleep(.25)
+        else:
+            raise LabError('FAIL_GUI_XVFB_READY')
+        self.proc = lab.spawn(processes, [str(desktop)], self.env, self.root)
+        for _ in range(60):
+            found = self.command('xdotool', 'search', '--onlyvisible', '--name', '^Relayhush$',
+                                 allow_empty=True).splitlines()
+            if len(found) == 1:
+                self.window = found[0]
+                break
+            if len(found) > 1:
+                raise LabError('FAIL_GUI_AMBIGUOUS_WINDOW')
+            if self.proc.poll() is not None:
+                raise LabError('FAIL_GUI_NATIVE_EXIT_BEFORE_WINDOW_' + role.upper())
+            time.sleep(.25)
+        else:
+            raise LabError('FAIL_GUI_WINDOW_TIMEOUT_' + role.upper())
+        self.command('xdotool', 'windowmove', self.window, '0', '0')
+        self.command('xdotool', 'windowsize', self.window, '1180', '760')
+        self.command('xdotool', 'windowfocus', self.window)
+        time.sleep(1)
+
+    def command(self, *args, allow_empty=False, text_input=None):
+        proc = subprocess.run(args, input=text_input, cwd=self.root, env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, timeout=15)
+        if proc.returncode != 0:
+            if allow_empty:
+                return ''
+            raise LabError('FAIL_GUI_AUTOMATION_COMMAND_' + self.role.upper())
+        return proc.stdout.strip()
+
+    def click_xy(self, x, y):
+        if self.proc.poll() is not None:
+            raise LabError('FAIL_GUI_NATIVE_EXIT_' + self.role.upper())
+        self.command('xdotool','mousemove','--window',self.window,str(x),str(y),'click','1')
+        time.sleep(.65)
+
+    def words(self):
+        if self.proc.poll() is not None:
+            raise LabError('FAIL_GUI_NATIVE_EXIT_' + self.role.upper())
+        scratch = self.root / 'private-ocr.png'
+        enlarged = self.root / 'private-ocr-large.png'
+        try:
+            self.command('import','-window',self.window,str(scratch))
+            self.command('convert',str(scratch),'-resize','200%','-colorspace','gray','-negate',str(enlarged))
+            result = self.command('tesseract',str(enlarged),'stdout','--psm','11','tsv')
+            return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
+        finally:
+            scratch.unlink(missing_ok=True)
+            enlarged.unlink(missing_ok=True)
+
+    def locate(self, text, stage, min_y=0, max_y=10000, retries=8, topmost=False):
+        for _ in range(retries):
+            boxes = label_boxes(self.words(),text,min_y,max_y)
+            if len(boxes) == 1:
+                return boxes[0]
+            if topmost and boxes:
+                return min(boxes,key=lambda box: box[1])
+            time.sleep(.25)
+        # Exact stage marker only, never raw OCR or image.
+        raise LabError('FAIL_GUI_' + self.role.upper() + '_' + stage)
+
+    def click_label(self, text, stage, **kwargs):
+        self.click_xy(*self.locate(text,stage,**kwargs))
+
+    def login(self, account):
+        # Coordinates from the earlier actual 1180x760 1x native UX lab.
+        self.click_xy(553,288)
+        self.click_xy(505,457)
+        # Synthetic bearer passed via stdin (not shell/argv/logs).
+        self.command('xdotool','type','--clearmodifiers','--file','-',text_input=account['token'])
+        self.click_xy(590,507)
+        self.locate(account['name'],'LOGIN_IDENTITY_NOT_VISIBLE',retries=12)
+        print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
+        self.command('xdotool','windowsize',self.window,'1400','900')
+        time.sleep(.6)
+
+    def join_call(self):
+        self.click_label('NightCrew','GROUP_NOT_VISIBLE')
+        self.click_label('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
+        print('GUI_' + self.role.upper() + '_VOICE_CHANNEL_SELECTED',flush=True)
+        self.click_label('Join group call','JOIN_GROUP_CALL_CONTROL_NOT_VISIBLE',min_y=760)
+        self.locate('SFU voice','SFU_CONNECTED_LABEL_NOT_VISIBLE',min_y=760,retries=16)
+        self.locate('Unmute','INITIAL_MUTED_CONTROL_NOT_VISIBLE',min_y=760)
+        print('GUI_' + self.role.upper() + '_SFU_JOINED_INITIALLY_MUTED',flush=True)
+
+    def select_input_output(self):
+        self.click_label('Settings','SETTINGS_CONTROL_NOT_VISIBLE',max_y=80)
+        self.click_label('Voice','VOICE_SETTINGS_TAB_NOT_VISIBLE',min_y=40,max_y=700,topmost=True)
+        self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
+        self.click_label('RH_LAB_MIC','EXPLICIT_VIRTUAL_MIC_NOT_VISIBLE',max_y=820)
+        self.click_label('RH_LAB_OUT','EXPLICIT_VIRTUAL_OUTPUT_NOT_VISIBLE',max_y=820)
+        print('GUI_' + self.role.upper() + '_EXPLICIT_MIC_AND_OUT_CLICKED',flush=True)
+
+    def unmute(self):
+        self.click_label('Unmute','UNMUTE_CONTROL_NOT_VISIBLE',min_y=760)
+        self.locate('Mute','MUTE_CONTROL_NOT_VISIBLE_AFTER_UNMUTE',min_y=760)
+        print('GUI_' + self.role.upper() + '_EXPLICIT_UNMUTE_VISIBLE',flush=True)
+
+    def mute(self):
+        self.click_label('Mute','MUTE_CONTROL_NOT_VISIBLE',min_y=760)
+        self.locate('Unmute','UNMUTE_CONTROL_NOT_VISIBLE_AFTER_MUTE',min_y=760)
+        print('GUI_' + self.role.upper() + '_MUTE_VISIBLE',flush=True)
+
+    def leave(self):
+        self.click_label('Leave call','LEAVE_CALL_CONTROL_NOT_VISIBLE',min_y=760)
+
+
+def verify_call_members(call, accounts):
+    want = {account['user_id'] for account in accounts.values()}
+    for account in accounts.values():
+        route = api('GET',call+'/route',token=account['token'])
+        if route['route'] != 'sfu' or {m['user_id'] for m in route['members']} != want:
+            raise LabError('FAIL_GUI_CONTROL_CALL_MEMBERS')
+    print('GUI_CONTROL_REAL_SFU_LEASES_BOTH_PARTICIPANTS',flush=True)
+
+
+def run(archive, desktop_json, control_json, host_inode):
+    sfu.require_isolation(host_inode,'testnet')
+    desktop = exact_binary(desktop_json,'relayhush-desktop')
+    control = exact_binary(control_json,'relayhush-server')
+    processes = []
+    old = os.umask(0o077)
+    def interrupted(_signum,_frame):
+        raise LabError('FAIL_GUI_INTERRUPTED')
+    previous = {sig:signal.signal(sig,interrupted) for sig in (signal.SIGINT,signal.SIGTERM)}
+    try:
+        with tempfile.TemporaryDirectory(prefix='rhgui-',dir='/tmp') as tmp:
+            root = Path(tmp)
+            try:
+                # The build self-check proves voice compiled; no app session/device.
+                check = subprocess.run([str(desktop),'--self-check'],cwd=root,env=sfu.build_env(root),
+                                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+                if check.returncode != 0 or b'native voice compiled: true' not in check.stdout:
+                    raise LabError('FAIL_GUI_VOICE_BUILD')
+                ports = sfu.allocate_ports('testnet')
+                creds = sfu.mint_credentials()
+                server = sfu.extract_verified_server(archive,root/'livekit-server')
+                keys,config = root/'keys.json', root/'config.json'
+                sfu.write_private_json(keys,{creds.key:creds.secret})
+                sfu.write_private_json(config,sfu.build_config(ports,'testnet'))
+                server_proc = lab.spawn(processes,sfu.server_command(server,config,keys,ports,'testnet'),
+                                        sfu.build_env(root),root)
+                sfu.wait_ready(server_proc,ports.signal)
+                ctrl_env = sfu.build_env(root) | {'RELAYHUSH_BIND':'127.0.0.1:8080',
+                           'RELAYHUSH_DB':str(root/'control.sqlite'),
+                           'RELAYHUSH_LIVEKIT_URL':f'ws://127.0.0.1:{ports.signal}',
+                           'RELAYHUSH_LIVEKIT_KEY':creds.key,'RELAYHUSH_LIVEKIT_SECRET':creds.secret}
+                ctrl = lab.spawn(processes,[str(control)],ctrl_env,root)
+                for _ in range(60):
+                    if ctrl.poll() is not None:
+                        raise LabError('FAIL_GUI_CONTROL_STARTUP')
+                    try:
+                        if api('GET','/health') == {'status':'ok'}:
+                            break
+                    except LabError:
+                        pass
+                    time.sleep(.25)
+                else:
+                    raise LabError('FAIL_GUI_CONTROL_READY')
+                accounts, call = setup_members()
+                print('GUI_PRIVATE_FIXTURES_REGISTERED_NO_CALLS_MINTED',flush=True)
+                envs = {role:lab.start_pulse(root,role,processes) for role in ('a','b')}
+                lab.tone(root,'a',envs['a'],processes,400)
+                lab.tone(root,'b',envs['b'],processes,700)
+                a = Gui('a',desktop,root,envs['a'],processes)
+                b = Gui('b',desktop,root,envs['b'],processes)
+                if a.proc.pid == b.proc.pid:
+                    raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
+                for role,gui in [('a',a),('b',b)]:
+                    gui.login(accounts[role])
+                    gui.join_call()
+                verify_call_members(call,accounts)
+                for gui in (a,b):
+                    gui.select_input_output()
+                quiet = lab.capture(root,envs,processes)
+                lab.verify_audio(quiet['a'],700,400,True)
+                lab.verify_audio(quiet['b'],400,700,True)
+                print('GUI_INITIAL_MUTE_NEGATIVE_CONTROL_VERIFIED',flush=True)
+                a.unmute(); b.unmute()
+                time.sleep(3)
+                pcm = lab.capture(root,envs,processes)
+                lab.verify_audio(pcm['a'],700,400)
+                lab.verify_audio(pcm['b'],400,700)
+                print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
+                a.mute()
+                time.sleep(3)
+                pcm = lab.capture(root,envs,processes)
+                lab.verify_audio(pcm['a'],700,400)
+                lab.verify_audio(pcm['b'],400,700,True)
+                print('GUI_REAL_MUTE_REMOTE_AUDIO_STOP_VERIFIED',flush=True)
+                a.leave();b.leave()
+                deadline = time.monotonic()+15
+                while time.monotonic()<deadline:
+                    try:
+                        for account in accounts.values():
+                            api('GET',call+'/route',token=account['token'],expected=403)
+                        break
+                    except LabError:
+                        time.sleep(.2)
+                else:
+                    raise LabError('FAIL_GUI_CONTROL_LEAVE_NOT_OBSERVED')
+                print('GUI_REAL_LEAVE_LEASES_REVOKED',flush=True)
+            finally:
+                for sig in previous:
+                    signal.signal(sig,signal.SIG_IGN)
+                for process in reversed(processes):
+                    sfu.terminate_group(process)
+        print('NATIVE_GUI_VOICE_PASS (two native apps, actual GUI actions, private virtual audio, isolated namespace, teardown complete)',flush=True)
+    finally:
+        for sig,handler in previous.items():
+            signal.signal(sig,handler)
+        os.umask(old)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive',type=Path,required=True)
+    parser.add_argument('--desktop-json',type=Path,required=True)
+    parser.add_argument('--control-json',type=Path,required=True)
+    parser.add_argument('--host-netns-inode',type=int,required=True)
+    args=parser.parse_args()
+    try:
+        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode)
+    except LabError as err:
+        print(str(err),flush=True)
+        return 1
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        print('FAIL_GUI_PRIVATE_RUNTIME',flush=True)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
