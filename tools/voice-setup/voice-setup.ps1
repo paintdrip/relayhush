@@ -4,7 +4,8 @@ param(
     [ValidateSet('Build','Run','Verify','Check')][string]$Action = 'Build',
     [string]$SdkArchive,
     [switch]$DownloadSdk,
-    [switch]$AllowNetwork
+    [switch]$AllowNetwork,
+    [switch]$WindowsNativeRenderer
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -109,7 +110,9 @@ function Invoke-LocalBuild {
             if ($LASTEXITCODE -ne 0) { throw 'Locked Cargo dependency fetch failed' }
         }
         Write-Host 'Compiling native Rust desktop with voice + local control server. This can take many minutes.'
-        & rustup run $toolchain cargo build --frozen --target $triple --release -p relayhush-desktop --features relayhush-desktop/voice -p relayhush-server
+        $features = 'relayhush-desktop/voice'
+        if ($WindowsNativeRenderer) { $features += ',relayhush-desktop/windows-native-renderer' }
+        & rustup run $toolchain cargo build --frozen --target $triple --release -p relayhush-desktop --features $features -p relayhush-server
         if ($LASTEXITCODE -ne 0) { throw 'Local build failed; check official MSVC/SDK prerequisites and Cargo output' }
         Assert-Binaries
         Write-Host "Private build ready: $work. Do not redistribute linked executables."

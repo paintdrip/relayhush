@@ -1,7 +1,7 @@
-name: Windows native voice desktop entry lab
+name: Windows native DX12 voice desktop entry lab
 on:
   push:
-    branches: [windows-voice-entry-20261228]
+    branches: [windows-native-dx12-20261228]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,14 @@ jobs:
         run: ./scripts/smoke_windows_voice_entry.ps1 -ProbeOnly
       - name: Build private voice EXE through the exact user source helper
         shell: pwsh
-        run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork
+        run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork -WindowsNativeRenderer
+      - name: DX12 renderer policy unit test (reuse private target, no SDK required)
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted'
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo test --frozen --target x86_64-pc-windows-msvc --release -p relayhush-desktop --features windows-native-renderer windows_renderer::tests::hardware_first_software_allowed_and_no_other_backend
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer policy test failed' }
       - name: Ordinary native Rust GUI entry, local own-HWND probe and close
         shell: pwsh
         run: ./scripts/smoke_windows_voice_entry.ps1

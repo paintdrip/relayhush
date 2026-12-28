@@ -9,6 +9,8 @@ use relayhush_desktop::{
 use std::time::{Duration, Instant};
 mod icons;
 mod motion;
+#[cfg(all(windows, feature = "windows-native-renderer"))]
+mod windows_renderer;
 use icons::Icon;
 mod key_settings;
 mod layout;
@@ -1773,12 +1775,29 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([760., 520.])
             .with_title("Relayhush"),
         vsync: true,
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
+    };
+    #[cfg(all(windows, feature = "windows-native-renderer"))]
+    let options = {
+        let mut options = options;
+        windows_renderer::configure(&mut options);
+        options
     };
     eframe::run_native(
         "Relayhush",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            #[cfg(all(windows, feature = "windows-native-renderer"))]
+            if let Some(state) = &cc.wgpu_render_state {
+                // Log only generic backend/device class, never device names or user details.
+                eprintln!(
+                    "RELAYHUSH_RENDERER_DX12 {:?}",
+                    state.adapter.get_info().device_type
+                );
+            }
+            Ok(Box::new(App::new(cc)))
+        }),
     )
 }
 

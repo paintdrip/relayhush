@@ -54,6 +54,18 @@ public static class OwnWindow {
       return (Marshal.PtrToStringAnsi(glGetString(0x1F02))??"unknown")+" | "+(Marshal.PtrToStringAnsi(glGetString(0x1F01))??"unknown");
     } finally {wglMakeCurrent(IntPtr.Zero,IntPtr.Zero);if(gl!=IntPtr.Zero)wglDeleteContext(gl);ReleaseDC(h,dc);DestroyWindow(h);}
   }
+  [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid,out IntPtr factory);
+  [DllImport("d3d12.dll")] static extern int D3D12CreateDevice(IntPtr adapter,uint feature,ref Guid iid,out IntPtr device);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int EnumWarp(IntPtr self,ref Guid iid,out IntPtr adapter);
+  public static string Warp12() {
+    var factoryId=new Guid("1bc6ea02-ef36-464f-bf0c-21ca39e5168a"); var adapterId=new Guid("2411e7e1-12ac-4ccf-bd14-9798e8534dc0"); var deviceId=new Guid("189819f1-1db6-4b57-be54-1821339b85f7");
+    IntPtr factory=IntPtr.Zero,adapter=IntPtr.Zero,device=IntPtr.Zero;
+    try {int hr=CreateDXGIFactory1(ref factoryId,out factory);if(hr<0)return "FACTORY_HRESULT="+hr.ToString("X8");
+      IntPtr fn=Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),27*IntPtr.Size);var enumerate=Marshal.GetDelegateForFunctionPointer<EnumWarp>(fn);
+      hr=enumerate(factory,ref adapterId,out adapter);if(hr<0)return "ENUM_WARP_HRESULT="+hr.ToString("X8");
+      hr=D3D12CreateDevice(adapter,0xB000,ref deviceId,out device);return "HRESULT="+hr.ToString("X8")+" REQUESTED_FEATURE_LEVEL=B000";
+    } finally {if(device!=IntPtr.Zero)Marshal.Release(device);if(adapter!=IntPtr.Zero)Marshal.Release(adapter);if(factory!=IntPtr.Zero)Marshal.Release(factory);}
+  }
   public static string Warp() {IntPtr dev,ctx;uint level;int hr=D3D11CreateDevice(IntPtr.Zero,5,IntPtr.Zero,0,IntPtr.Zero,0,7,out dev,out level,out ctx);if(ctx!=IntPtr.Zero)Marshal.Release(ctx);if(dev!=IntPtr.Zero)Marshal.Release(dev);return "HRESULT="+hr.ToString("X8")+" FEATURE_LEVEL="+level.ToString("X");}
   public static void Click(IntPtr h,int pid,int x,int y) {
     if(!Owned(h,pid))throw new Exception("own foreground unavailable"); if(GetForegroundWindow()!=h)SetForegroundWindow(h);if(GetForegroundWindow()!=h)throw new Exception("own foreground unavailable");
@@ -76,6 +88,7 @@ public static class OwnWindow {
 '@
 Write-Output "WGL_OWN_PROBE $([OwnWindow]::Wgl())"
 Write-Output "D3D11_WARP_OWN_PROBE $([OwnWindow]::Warp())"
+Write-Output "D3D12_EXPLICIT_WARP_PROBE $([OwnWindow]::Warp12())"
 if($ProbeOnly){return}
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact helper output missing' }
 $server = Join-Path (Split-Path -Parent $exe) 'relayhush-server.exe'
@@ -126,5 +139,8 @@ try {
     if((Get-FileHash $first).Hash -eq (Get-FileHash $second).Hash -or (Get-FileHash $second).Hash -eq (Get-FileHash $settings).Hash){throw 'No visible change across owned UI interactions'}
     if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign close'}; [void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Native app failed ordinary close'}
+    $renderer = $stderr.GetAwaiter().GetResult() -split "`n" | Where-Object {$_ -match '^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\s*$'} | Select-Object -First 1
+    if(!$renderer){throw 'DX12 backend and real adapter type not proven by ordinary Main'}
+    Write-Output $renderer.Trim()
     Write-Output 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
 } finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force }
