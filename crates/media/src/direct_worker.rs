@@ -513,7 +513,8 @@ fn run(
                 if s.connection_state() != PeerConnectionState::Connected
                     && Instant::now() > deadline
                 {
-                    return Err(lab_failure("PEER_CONNECTION_TIMEOUT"));
+                    lab_failure("PEER_CONNECTION_TIMEOUT");
+                    return Err(());
                 }
             }
             let new = Status {
