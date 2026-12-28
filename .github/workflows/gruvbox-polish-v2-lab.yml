@@ -25,6 +25,8 @@ jobs:
             xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp +extension GLX +render' \
               python scripts/smoke_gruvbox_polish_v2.py --scale "$scale" --desktop target/debug/relayhush-desktop --server target/debug/relayhush-server --output "native-captures/$scale" || status=1
           done
+          xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp +extension GLX +render' \
+            python scripts/smoke_avatar_ux.py --desktop target/debug/relayhush-desktop --server target/debug/relayhush-server --output avatar-captures || status=1
           exit "$status"
       - if: always()
         run: |

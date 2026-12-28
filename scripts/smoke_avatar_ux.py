@@ -89,7 +89,7 @@ def main():
                     cmd('xdotool','windowmove',self.wid,'0','0')
                     self.focus();time.sleep(.7)
                     self.click(1133,29) # explicit EN on pristine Russian sign-in
-                    self.click(548,267) # integrated native sign-in selector
+                    self.click(548,255) # integrated native sign-in selector
                     label=self.find('SESSION')
                     self.click(500,label[1]+30 if label else 415)
                     result=subprocess.run(['xdotool','type','--clearmodifiers','--file','-'],input=account['token'],text=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -141,7 +141,11 @@ def main():
                             return int(line.strip().split(':')[0])
                     return 0
                 def upload(self,path):
-                    self.click_word('Drop')
+                    if not getattr(self,'path_open',False):
+                        self.click_word('file')
+                        self.path_open=True
+                    x,y=self.wait_word('file')
+                    self.click(x+40,y+32)
                     cmd('xdotool','key','ctrl+a')
                     cmd('xdotool','type','--clearmodifiers',str(path))
                     self.click_word('Upload')
@@ -161,7 +165,7 @@ def main():
             peer.capture(output/'avatar-peer-home.png')
             # The mint Contacts CTA is OCR-unreliable. Its native sidebar
             # geometry is verified by the earlier 1180x760 UX capture.
-            peer.click(130,83)
+            peer.click(100,70)
             peer.wait_word('Friends')
             eventual(lambda:peer.pixels('#FB1378',output/'avatar-peer-contacts.png')>100)
             # If mint Message text is also unreadable, use the adjacent

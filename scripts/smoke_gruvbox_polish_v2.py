@@ -133,7 +133,7 @@ def main():
             click(round(550*args.scale),round(255*args.scale))
             x,y=wait_word('SESSION')
             click(x+round(65*args.scale),y+round(30*args.scale))
-            result=subprocess.run(['xdotool','type','--clearmodifiers',token],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
+            result=subprocess.run(['xdotool','type','--clearmodifiers','--file','-'],input=token,text=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
             assert result.returncode==0,'Native input failed'
             cmd('xdotool','key','Return')
             eventually(lambda:find('Morgan'),20)
@@ -141,9 +141,9 @@ def main():
             click_word('general')
             wait_word('Welcome')
             click_word('Write')
-            cmd('xdotool','type','--clearmodifiers','Native Gruvbox composer smoke')
+            cmd('xdotool','type','--clearmodifiers',"I'll bring the map. See you in voice!")
             cmd('xdotool','key','Return')
-            eventually(lambda:any(m['text']=='Native Gruvbox composer smoke' for m in api(chat,token=token)),12)
+            eventually(lambda:any(m['text']=="I'll bring the map. See you in voice!" for m in api(chat,token=token)),12)
             sizes=[(1600,900),(1000,700),(760,520)] if args.scale==1.0 else [(760,520)]
             for w,h in sizes:
                 size(w,h);wait_word('general')
