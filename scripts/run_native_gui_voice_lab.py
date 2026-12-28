@@ -118,7 +118,37 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
                     break
                 if not target.startswith(assembled):
                     break
-    return result
+    # Sparse OCR may place neighboring words of one button in separate blocks.
+    # Join only horizontally close, vertically aligned words and require an
+    # exact complete normalized phrase. Never use substring or guessed input.
+    words = [entry for line in lines.values() for entry in line]
+    words.sort(key=lambda word: word[1][0])
+    for start, (word, first) in enumerate(words):
+        if not target.startswith(word):
+            continue
+        def walk(assembled, boxes, last_index):
+            if assembled == target:
+                top = min(b[1] for b in boxes)
+                bottom = max(b[1]+b[3] for b in boxes)
+                x = (boxes[0][0]+boxes[-1][0]+boxes[-1][2])//4
+                y = (top+bottom)//4
+                if min_y <= y <= max_y and not any(abs(x-u)<=3 and abs(y-v)<=3 for u,v in result):
+                    result.append((x,y))
+                return
+            last = boxes[-1]
+            for i in range(last_index+1,len(words)):
+                next_word,b = words[i]
+                gap=b[0]-last[0]-last[2]
+                if gap>90:
+                    break
+                if gap < -3:
+                    continue
+                if abs((b[1]+b[3]/2)-(first[1]+first[3]/2))>max(first[3],b[3])*0.55:
+                    continue
+                if target.startswith(assembled+next_word):
+                    walk(assembled+next_word,boxes+[b],i)
+        walk(word,[first],start)
+    return list(dict.fromkeys(result))
 
 
 def startup_category(data):
@@ -256,15 +286,35 @@ class Gui:
             scratch.unlink(missing_ok=True)
             enlarged.unlink(missing_ok=True)
 
+    def dimensions(self):
+        output=self.command('xdotool','getwindowgeometry','--shell',self.window)
+        size={k:int(v) for k,v in (line.split('=',1) for line in output.splitlines() if '=' in line) if k in ('WIDTH','HEIGHT')}
+        if not (760 <= size.get('WIDTH',0) <= 1600 and 520 <= size.get('HEIGHT',0) <= 1000):
+            raise LabError('FAIL_GUI_WINDOW_GEOMETRY')
+        return size['WIDTH'],size['HEIGHT']
+
+    def bottom(self):
+        return self.dimensions()[1]-140
+
     def locate(self, text, stage, min_y=0, max_y=10000, retries=8, topmost=False):
+        last=[]
         for _ in range(retries):
-            boxes = label_boxes(self.words(),text,min_y,max_y)
+            last=self.words()
+            boxes = label_boxes(last,text,min_y,max_y)
             if len(boxes) == 1:
                 return boxes[0]
             if topmost and boxes:
                 return min(boxes,key=lambda box: box[1])
             time.sleep(.25)
-        # Exact stage marker only, never raw OCR or image.
+        # Exact stage plus fixed known-label presence only, never raw OCR.
+        width,height=self.dimensions()
+        labels={'join_group_call':'Join group call','join':'Join','group':'group','call':'call',
+                'voice_room':'Voice room','lobby':'Lobby','private_call':'Private call',
+                'sfu_voice':'SFU voice','unmute':'Unmute','devices':'Voice & devices',
+                'mic':'RH_LAB_MIC','output':'RH_LAB_OUT','settings':'Settings'}
+        known=','.join(key for key,label in labels.items() if label_boxes(last,label)) or 'none'
+        bottom=','.join(key for key,label in labels.items() if label_boxes(last,label,height-140)) or 'none'
+        print(f'GUI_{self.role.upper()}_OCR_SAFE_DIAG stage={stage} width={width} height={height} known={known} bottom={bottom}',flush=True)
         raise LabError('FAIL_GUI_' + self.role.upper() + '_' + stage)
 
     def click_label(self, text, stage, **kwargs):
@@ -281,36 +331,44 @@ class Gui:
         print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
         self.command('xdotool','windowsize',self.window,'1400','900')
         time.sleep(.6)
+        width,height=self.dimensions()
+        print(f'GUI_{self.role.upper()}_OWN_WINDOW_GEOMETRY width={width} height={height}',flush=True)
 
     def join_call(self):
         self.click_label('NightCrew','GROUP_NOT_VISIBLE')
         self.click_label('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
+        self.locate('Voice room','VOICE_CHANNEL_SELECTION_HEADING_NOT_VISIBLE')
         print('GUI_' + self.role.upper() + '_VOICE_CHANNEL_SELECTED',flush=True)
-        self.click_label('Join group call','JOIN_GROUP_CALL_CONTROL_NOT_VISIBLE',min_y=760)
-        self.locate('SFU voice','SFU_CONNECTED_LABEL_NOT_VISIBLE',min_y=760,retries=16)
-        self.locate('Unmute','INITIAL_MUTED_CONTROL_NOT_VISIBLE',min_y=760)
+        self.click_label('Join group call','JOIN_GROUP_CALL_CONTROL_NOT_VISIBLE',min_y=self.bottom())
+        self.locate('SFU voice','SFU_CONNECTED_LABEL_NOT_VISIBLE',min_y=self.bottom(),retries=16)
+        self.locate('Unmute','INITIAL_MUTED_CONTROL_NOT_VISIBLE',min_y=self.bottom())
         print('GUI_' + self.role.upper() + '_SFU_JOINED_INITIALLY_MUTED',flush=True)
 
     def select_input_output(self):
         self.click_label('Settings','SETTINGS_CONTROL_NOT_VISIBLE',max_y=80)
-        self.click_label('Voice','VOICE_SETTINGS_TAB_NOT_VISIBLE',min_y=40,max_y=700,topmost=True)
+        anchor=self.locate('Account & appearance','VOICE_SETTINGS_TAB_ROW_NOT_VISIBLE')
+        choices=[pos for pos in label_boxes(self.words(),'Voice')
+                 if abs(pos[1]-anchor[1])<=18 and pos[0]>anchor[0]]
+        if len(choices)!=1:
+            raise LabError('FAIL_GUI_' + self.role.upper() + '_VOICE_SETTINGS_TAB_NOT_UNAMBIGUOUS')
+        self.click_xy(*choices[0])
         self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
         self.click_label('RH_LAB_MIC','EXPLICIT_VIRTUAL_MIC_NOT_VISIBLE',max_y=820)
         self.click_label('RH_LAB_OUT','EXPLICIT_VIRTUAL_OUTPUT_NOT_VISIBLE',max_y=820)
         print('GUI_' + self.role.upper() + '_EXPLICIT_MIC_AND_OUT_CLICKED',flush=True)
 
     def unmute(self):
-        self.click_label('Unmute','UNMUTE_CONTROL_NOT_VISIBLE',min_y=760)
-        self.locate('Mute','MUTE_CONTROL_NOT_VISIBLE_AFTER_UNMUTE',min_y=760)
+        self.click_label('Unmute','UNMUTE_CONTROL_NOT_VISIBLE',min_y=self.bottom())
+        self.locate('Mute','MUTE_CONTROL_NOT_VISIBLE_AFTER_UNMUTE',min_y=self.bottom())
         print('GUI_' + self.role.upper() + '_EXPLICIT_UNMUTE_VISIBLE',flush=True)
 
     def mute(self):
-        self.click_label('Mute','MUTE_CONTROL_NOT_VISIBLE',min_y=760)
-        self.locate('Unmute','UNMUTE_CONTROL_NOT_VISIBLE_AFTER_MUTE',min_y=760)
+        self.click_label('Mute','MUTE_CONTROL_NOT_VISIBLE',min_y=self.bottom())
+        self.locate('Unmute','UNMUTE_CONTROL_NOT_VISIBLE_AFTER_MUTE',min_y=self.bottom())
         print('GUI_' + self.role.upper() + '_MUTE_VISIBLE',flush=True)
 
     def leave(self):
-        self.click_label('Leave call','LEAVE_CALL_CONTROL_NOT_VISIBLE',min_y=760)
+        self.click_label('Leave call','LEAVE_CALL_CONTROL_NOT_VISIBLE',min_y=self.bottom())
 
 
 def verify_call_members(call, accounts):
