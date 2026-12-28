@@ -171,6 +171,11 @@ class BuildPreparationTests(unittest.TestCase):
             data=json.loads((root/'evidence/native_rtp_isolation.json').read_text())
             self.assertEqual(data['status'],'blocked-unverified-windows-network-isolation')
             self.assertIs(data['executed'],False)
+    def test_child_git_keeps_exact_tracked_lf_bytes_and_removes_ambient_config(self):
+        env={'PATH':'path','GIT_CONFIG_COUNT':'3','GIT_CONFIG_KEY_0':'core.autocrlf','GIT_CONFIG_VALUE_0':'true','GIT_CONFIG_KEY_1':'core.longpaths','GIT_CONFIG_VALUE_1':'false','GIT_CONFIG_KEY_2':'credential.helper','GIT_CONFIG_VALUE_2':'unreviewed'}
+        result=clean_env(env)
+        self.assertEqual({k:v for k,v in result.items() if k.startswith('GIT_CONFIG_')},{'GIT_CONFIG_COUNT':'2','GIT_CONFIG_KEY_0':'core.longpaths','GIT_CONFIG_VALUE_0':'true','GIT_CONFIG_KEY_1':'core.autocrlf','GIT_CONFIG_VALUE_1':'false'})
+        self.assertNotIn('unreviewed',str(result))
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)
