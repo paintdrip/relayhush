@@ -146,10 +146,10 @@ fn endpoint(factory: &PeerConnectionFactory, own: HashSet<Ipv4Addr>, name: &str)
     })));
     let t_overflow = overflow.clone();
     pc.on_track(Some(Box::new(move |event| {
-        if let MediaStreamTrack::Audio(track) = event.track {
-            if track_tx.try_send(track).is_err() {
-                t_overflow.store(true, Ordering::Release);
-            }
+        if let MediaStreamTrack::Audio(track) = event.track
+            && track_tx.try_send(track).is_err()
+        {
+            t_overflow.store(true, Ordering::Release);
         }
     })));
     Endpoint {
