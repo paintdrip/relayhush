@@ -15,6 +15,8 @@ rand = "0.9"
 sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
+ring = "=0.17.14"
+url = "2"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 [dev-dependencies]
 tower = {version="0.5",features=["util"]}

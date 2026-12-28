@@ -139,7 +139,8 @@ def run(server, cargo_json, host_inode, uid, gid):
             root=Path(tmp)
             os.chown(root,uid,gid)
             try:
-                env=sfu.build_env(root)|{'RELAYHUSH_BIND':f'127.0.0.1:{API_PORT}', 'RELAYHUSH_DB':str(root/'dm.sqlite')}
+                turn_secret=secrets.token_urlsafe(36)
+                env=sfu.build_env(root)|{'RELAYHUSH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp','RELAYHUSH_TURN_SHARED_SECRET':turn_secret,'RELAYHUSH_BIND':f'127.0.0.1:{API_PORT}', 'RELAYHUSH_DB':str(root/'dm.sqlite')}
                 server_log=root/'application-server-private.log'
                 with server_log.open('wb') as log:
                     sp=unpriv_spawn(processes,[str(server)],env,root,stdout=log,stderr=subprocess.STDOUT)
@@ -170,12 +171,10 @@ def run(server, cargo_json, host_inode, uid, gid):
                                                   f'TCP4:127.0.0.1:{API_PORT}'],sfu.build_env(root),root,stdout=log,stderr=subprocess.STDOUT)
                 proxy.rh_private_log=api_proxy_log
                 proxy.rh_role='API_BRIDGE_PROXY'
-                turn_user='rh'+secrets.token_hex(8)
-                turn_pass=secrets.token_hex(24)
                 turn_cfg=root/'turn.conf'
                 turn_cfg.write_text(f'listening-ip={TURN_IP}\nrelay-ip={TURN_IP}\nlistening-port={TURN_PORT}\n'
                                     f'min-port={MIN_RELAY}\nmax-port={MAX_RELAY}\nrealm=relayhush-private-lab\n'
-                                    f'user={turn_user}:{turn_pass}\nlt-cred-mech\nfingerprint\nno-cli\nno-tls\nno-dtls\n'
+                                    f'use-auth-secret\nstatic-auth-secret={turn_secret}\nfingerprint\nno-cli\nno-tls\nno-dtls\n'
                                     f'no-tcp-relay\nno-multicast-peers\nno-loopback-peers\nno-tcp\n'
                                     f'pidfile={root}/turn.pid\nuserdb={root}/turn.sqlite\nlog-file={root}/turn-private.log\nsimple-log\n')
                 os.chown(turn_cfg,uid,gid)
@@ -220,8 +219,7 @@ def run(server, cargo_json, host_inode, uid, gid):
                         raise LabError('FAIL_DM_PEER_PROXY')
                     penv=envs[r]|{'RH_LAB_ROLE':r,'RH_LAB_URL':f'http://127.0.0.1:{API_PORT}', 'RH_LAB_TOKEN':own['token'],
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
-                                  'RH_LAB_MARKERS':str(markers),'RH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp',
-                                  'RH_TURN_USER':turn_user,'RH_TURN_PASSWORD':turn_pass}
+                                  'RH_LAB_MARKERS':str(markers)}
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],

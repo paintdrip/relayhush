@@ -18,6 +18,7 @@ fn peer_state_label(state: State) -> &'static str {
         State::SfuRequired => tr("SFU required", "Требуется SFU"),
         State::Stopped => tr("Stopped", "Остановлено"),
         State::Failed => tr("Failed", "Ошибка"),
+        State::RelayUnavailable => tr("Call relay unavailable", "Ретранслятор недоступен"),
     }
 }
 /// The native worker is the source of truth. Do not mark a device selected
@@ -215,8 +216,8 @@ impl PeerUi {
             ));
         }
         ui.collapsing(tr("Connection settings (TURN)", "Настройки подключения (TURN)"), |ui| {
-            ui.small(tr("Use the temporary credentials from the operator of your private TURN server. Stored only for this session; no public fallback.",
-                        "Введите временные данные своего TURN-сервера. Они хранятся только в этой сессии. Публичный сервер не подставляется."));
+            ui.small(tr("Optional override. Normally the server configures private calls for you. Leave all fields empty to use it.",
+                        "Обычно личные звонки настраивает сервер. Оставьте все поля пустыми. Заполняйте их только по просьбе администратора."));
             ui.label(tr("Server address", "Адрес сервера"));
             ui.add(egui::TextEdit::singleline(&mut self.turn).hint_text("turns:your-server.example:5349"));
             ui.label(tr("Temporary username", "Временное имя пользователя"));
@@ -236,47 +237,47 @@ impl PeerUi {
         self.group_required = false;
         self.direct = false;
         self.deafened = false;
-        if !(self.turn.trim().starts_with("turn:") || self.turn.trim().starts_with("turns:"))
-            || self.username.trim().is_empty()
-            || self.password.is_empty()
+        let ice = if self.turn.trim().is_empty()
+            && self.username.trim().is_empty()
+            && self.password.is_empty()
         {
+            // Normal user: authenticated production worker obtains a short-lived relay
+            // on the selected private origin, only after it joins the authorized call.
+            Vec::new()
+        } else if (self.turn.trim().starts_with("turn:") || self.turn.trim().starts_with("turns:"))
+            && !self.username.trim().is_empty()
+            && !self.password.is_empty()
+        {
+            vec![IceServer {
+                urls: vec![self.turn.trim().into()],
+                username: self.username.trim().into(),
+                password: self.password.clone(),
+            }]
+        } else {
             self.error = Some(
-                "Configure temporary TURN credentials in Settings before joining a peer call"
-                    .into(),
+                "Complete all manual relay fields or clear them to use the server's relay".into(),
             );
             return;
-        }
-        let ice = IceServer {
-            urls: vec![self.turn.trim().into()],
-            username: self.username.trim().into(),
-            password: self.password.clone(),
         };
         let cue_prefs = self.prefs.clone();
         let cues = CallCues::new();
-        match Worker::spawn_with_feedback(
-            origin,
-            token,
-            user,
-            room,
-            vec![ice],
-            move |before, after| {
-                let enabled = cue_prefs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .call_feedback_sounds;
-                cues.confirmed_change(
-                    enabled,
-                    CallState {
-                        muted: before.muted,
-                        deafened: before.deafened,
-                    },
-                    CallState {
-                        muted: after.muted,
-                        deafened: after.deafened,
-                    },
-                );
-            },
-        ) {
+        match Worker::spawn_with_feedback(origin, token, user, room, ice, move |before, after| {
+            let enabled = cue_prefs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .call_feedback_sounds;
+            cues.confirmed_change(
+                enabled,
+                CallState {
+                    muted: before.muted,
+                    deafened: before.deafened,
+                },
+                CallState {
+                    muted: after.muted,
+                    deafened: after.deafened,
+                },
+            );
+        }) {
             Ok(w) => {
                 self.worker = Some(w);
                 self.room = Some(room);
@@ -350,7 +351,13 @@ impl PeerUi {
             }
             if disconnected
                 && !self.status.is_some_and(|s| {
-                    matches!(s.state, State::Stopped | State::Failed | State::SfuRequired)
+                    matches!(
+                        s.state,
+                        State::Stopped
+                            | State::Failed
+                            | State::SfuRequired
+                            | State::RelayUnavailable
+                    )
                 })
             {
                 self.stop();
@@ -358,11 +365,17 @@ impl PeerUi {
                 return;
             }
             if let Some(s) = self.status
-                && matches!(s.state, State::Stopped | State::Failed | State::SfuRequired)
+                && matches!(
+                    s.state,
+                    State::Stopped | State::Failed | State::SfuRequired | State::RelayUnavailable
+                )
             {
                 self.group_required = s.state == State::SfuRequired;
                 let msg = match s.state {
                     State::Failed => "Peer call failed; verify TURN and network",
+                    State::RelayUnavailable => {
+                        "The private call relay is unavailable. Ask the server owner to check the voice service"
+                    }
                     State::SfuRequired => {
                         "Room requires SFU: peer call closed. Join SFU explicitly."
                     }

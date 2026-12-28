@@ -1,4 +1,4 @@
-use relayhush_server::{app, LiveKit, Settings};
+use relayhush_server::{app, LiveKit, Settings, TurnRelay};
 use std::{env, net::SocketAddr};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,6 +29,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         (Err(_), Err(_), Err(_)) => {}
         _ => return Err("incomplete/invalid LiveKit configuration".into()),
     };
+    match (
+        env::var("RELAYHUSH_TURN_URL"),
+        env::var("RELAYHUSH_TURN_SHARED_SECRET"),
+    ) {
+        (Ok(url), Ok(secret)) => settings.turn = Some(TurnRelay::new(&url, &secret)?),
+        (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => {}
+        _ => return Err("configure both private TURN URL and TURN shared secret".into()),
+    }
     let listener = tokio::net::TcpListener::bind(addr).await?;
     eprintln!("Relayhush listening locally on {}", listener.local_addr()?);
     axum::serve(listener, app(settings)?).await?;

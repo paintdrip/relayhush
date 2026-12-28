@@ -28,6 +28,7 @@ pub enum State {
     Negotiating,
     Connected,
     SfuRequired,
+    RelayUnavailable,
     Stopped,
     Failed,
 }
@@ -242,6 +243,59 @@ struct WireRoute {
     lease: String,
     members: Vec<WireMember>,
 }
+#[derive(Deserialize)]
+struct RelayGrant {
+    url: String,
+    username: String,
+    credential: String,
+    expires_at: u64,
+}
+impl RelayGrant {
+    fn into_ice(self) -> Option<IceServer> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        let authority = self
+            .url
+            .strip_prefix("turn:")
+            .or_else(|| self.url.strip_prefix("turns:"))?;
+        let (raw, transport) = authority
+            .split_once('?')
+            .map_or((authority, None), |(a, b)| (a, Some(b)));
+        if raw.is_empty()
+            || self.url.len() > 512
+            || raw.contains(['@', '/', '\\', '#', '%'])
+            || raw
+                .chars()
+                .any(|c| !c.is_ascii() || c.is_whitespace() || c.is_control())
+            || !matches!(transport, None | Some("transport=udp" | "transport=tcp"))
+            || (self.url.starts_with("turns:") && transport == Some("transport=udp"))
+        {
+            return None;
+        }
+        let end = Url::parse(&format!("https://{raw}")).ok()?;
+        if end.host().is_none()
+            || end.port() == Some(0)
+            || raw.ends_with(':')
+            || self.expires_at <= now
+            || self.expires_at > now.saturating_add(3660)
+            || self.username.is_empty()
+            || self.username.len() > 128
+            || !self.username.bytes().all(|c| c.is_ascii_graphic())
+            || self.credential.is_empty()
+            || self.credential.len() > 256
+            || !self.credential.bytes().all(|c| c.is_ascii_graphic())
+        {
+            return None;
+        }
+        Some(IceServer {
+            urls: vec![self.url],
+            username: self.username,
+            password: self.credential,
+        })
+    }
+}
 impl WireRoute {
     fn snapshot(&self, user: i64, consent: bool) -> Option<Snapshot> {
         let m: Vec<_> = self
@@ -377,6 +431,21 @@ fn run(
         if !intent.authorize() {
             return Ok(State::Stopped);
         }
+        let fetch_relay = || {
+            let grant = http
+                .request::<RelayGrant>("/relay", Some(json!({"lease":initial_lease})))
+                .ok()?;
+            let expiry = grant.expires_at;
+            grant.into_ice().map(|server| (expiry, server))
+        };
+        let mut managed = if ice.is_empty() {
+            match fetch_relay() {
+                Some(v) => Some(v),
+                None => return Ok(State::RelayUnavailable),
+            }
+        } else {
+            None
+        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -597,7 +666,22 @@ fn run(
             if session.is_none()
                 && let Some(snapshot) = snapshot
             {
-                let mut s = PeerSession::new(snapshot, ice.clone(), deafened)
+                let session_ice = if let Some((expiry, _)) = managed.as_ref() {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| ())?
+                        .as_secs();
+                    if *expiry <= now.saturating_add(60) {
+                        managed = fetch_relay();
+                    }
+                    let Some((_, server)) = &managed else {
+                        return Ok(State::RelayUnavailable);
+                    };
+                    vec![server.clone()]
+                } else {
+                    ice.clone()
+                };
+                let mut s = PeerSession::new(snapshot, session_ice, deafened)
                     .map_err(|_| ())?
                     .with_intent(intent.clone());
                 if let Some(id) = selected_recording.as_ref() {

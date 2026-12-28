@@ -14,7 +14,7 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## Which download do I need? / Что скачать?
 
-**Joining a friend’s server?** In a build that supports [private invitations](docs/INVITATIONS.md), paste the owner’s invitation, check the server, enter your name, and join. A member does not need to configure the control server.
+**Joining a friend’s server?** In a build that supports [private invitations](docs/INVITATIONS.md), paste the owner’s invitation, check the server, enter your name, and join. A member does not need to configure the control server or type TURN passwords when the administrator has [set up the private relay](deploy/README.md#managed-personal-call-relay-administrator-only).
 
 [Отчёт по-русски: что работает, как проверено и где остались ограничения](docs/ALPHA-3-REPORT-RU.md).
 

@@ -1396,7 +1396,12 @@ impl eframe::App for App {
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(tr("CALLS", "ЗВОНКИ")).size(12.0).strong().color(p.muted));
+                    ui.label(
+                        RichText::new(tr("CALLS", "ЗВОНКИ"))
+                            .size(12.0)
+                            .strong()
+                            .color(p.muted),
+                    );
                     #[cfg(not(feature = "voice"))]
                     theme::muted(
                         ui,
@@ -1419,9 +1424,18 @@ impl eframe::App for App {
                             );
                         }
                         self.voice.bar(ui);
-                        if self.call_space.is_some() && self.voice.state().0 && cfg!(target_os = "windows")
-                            && ui.add(icons::button(ui,Icon::Screen,tr("Screen & sharing", "Экран и демонстрация"))).clicked() {
-                                self.show_settings(SettingsPage::Screen);
+                        if self.call_space.is_some()
+                            && self.voice.state().0
+                            && cfg!(target_os = "windows")
+                            && ui
+                                .add(icons::button(
+                                    ui,
+                                    Icon::Screen,
+                                    tr("Screen & sharing", "Экран и демонстрация"),
+                                ))
+                                .clicked()
+                        {
+                            self.show_settings(SettingsPage::Screen);
                         }
                         if let Some(id) = self.peer.room() {
                             ui.separator();
@@ -1436,7 +1450,14 @@ impl eframe::App for App {
                         }
                         self.peer.bar(ui, &mut self.avatars);
                         if self.call_space.is_some() {
-                            if ui.add(icons::danger(ui,Icon::EndCall,tr("Leave call", "Завершить звонок"), p)).clicked()
+                            if ui
+                                .add(icons::danger(
+                                    ui,
+                                    Icon::EndCall,
+                                    tr("Leave call", "Завершить звонок"),
+                                    p,
+                                ))
+                                .clicked()
                             {
                                 self.end_call();
                             }
@@ -1444,13 +1465,21 @@ impl eframe::App for App {
                             && let Some(id) = self.selected
                             && self.can_call(id)
                         {
-                            self.group_call_button(ui, id);
-                            if ui
+                            if !self.info(id).is_some_and(Space::is_dm) {
+                                self.group_call_button(ui, id);
+                            } else if ui
                                 .add_enabled(
                                     !self.control.busy(),
-                                    icons::button(ui,Icon::Phone,tr("Private call (P2P)", "Личный звонок (P2P)")),
+                                    icons::button(
+                                        ui,
+                                        Icon::Phone,
+                                        tr("Private call", "Личный звонок"),
+                                    ),
                                 )
-                                .on_hover_text(tr("TURN relay by default; both callers need configured temporary credentials", "По умолчанию через TURN; нужны временные учётные данные у обоих"))
+                                .on_hover_text(tr(
+                                    "Use the private call relay configured by this server",
+                                    "Через приватный ретранслятор, настроенный владельцем сервера",
+                                ))
                                 .clicked()
                                 && let (Some(endpoint), Some(token), Some(account)) =
                                     (&self.endpoint, &self.token, &self.account)
@@ -1463,9 +1492,14 @@ impl eframe::App for App {
                                     id,
                                 );
                             }
-                        }
-                        else if !self.peer.active() && self.call_space.is_none() {
-                            theme::muted(ui, tr("Select a voice channel or private chat", "Выберите голосовой канал или личный чат"));
+                        } else if !self.peer.active() && self.call_space.is_none() {
+                            theme::muted(
+                                ui,
+                                tr(
+                                    "Select a voice channel or private chat",
+                                    "Выберите голосовой канал или личный чат",
+                                ),
+                            );
                         }
                     }
                 });

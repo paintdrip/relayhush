@@ -55,6 +55,12 @@ fn russian_notice(source: &str) -> Option<String> {
         crate::invite_link::INVALID_OR_EXPIRED => {
             "Срок приглашения истёк, код уже использован или неверен. Попросите владельца прислать новую ссылку"
         }
+        "The private call relay is unavailable. Ask the server owner to check the voice service" => {
+            "Личный звонок не подключился. Попросите владельца сервера проверить голосовую связь"
+        }
+        "Complete all manual relay fields or clear them to use the server's relay" => {
+            "Для настройки вручную заполните все поля или очистите их и используйте ретранслятор сервера"
+        }
         "Invalid server URL" => "Некорректный адрес сервера",
         "Use a server origin without credentials, path or query" => {
             "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"

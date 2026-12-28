@@ -958,3 +958,87 @@ async fn clicking_a_private_invitation_opens_instructions_without_any_script_or_
             && !s.contains("src=")
     );
 }
+
+#[tokio::test]
+async fn relay_configuration_is_issued_only_to_an_active_accepted_dm_caller_from_its_own_server() {
+    use relayhush_server::TurnRelay;
+    let mut config = Settings::memory();
+    let secret = "private-test-material-longer-than-thirty-two-characters";
+    config.turn =
+        Some(TurnRelay::new("turn:relay.example.test:3478?transport=udp", secret).unwrap());
+    let a = app(config).unwrap();
+    let (alice, at) = register(&a, "Alice").await;
+    let (bob, bt) = register(&a, "Bob").await;
+    let (_, outsider) = register(&a, "C").await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/request",
+            &at,
+            json!({"user_id":bob})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/respond",
+            &bt,
+            json!({"user_id":alice,"accept":true})
+        )
+        .await
+        .0,
+        200
+    );
+    let (ok, dm) = req(&a, "POST", &format!("/api/dms/{bob}"), &at, json!({})).await;
+    assert_eq!(ok, 200);
+    let base = format!("/api/spaces/{}/call", dm["id"]);
+    let target = format!("{base}/relay");
+    assert_ne!(
+        req(&a, "POST", &target, &at, json!({"lease":"old"}))
+            .await
+            .0,
+        200
+    );
+    let (_, joined) = req(&a, "POST", &format!("{base}/join"), &at, json!({})).await;
+    for auth in ["", &outsider, &bt] {
+        assert_ne!(
+            req(&a, "POST", &target, auth, json!({"lease":joined["lease"]}))
+                .await
+                .0,
+            200
+        );
+    }
+    let (code, ice) = req(&a, "POST", &target, &at, json!({"lease":joined["lease"]})).await;
+    assert_eq!(code, 200);
+    assert_eq!(ice["url"], "turn:relay.example.test:3478?transport=udp");
+    assert_eq!(ice["credential"].as_str().unwrap().len(), 28);
+    assert!(ice["username"]
+        .as_str()
+        .unwrap()
+        .starts_with(&ice["expires_at"].to_string()));
+    assert!(!ice.to_string().contains(secret));
+    assert!(!ice.to_string().contains(&at));
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/leave"),
+            &at,
+            json!({"lease":joined["lease"]})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_ne!(
+        req(&a, "POST", &target, &at, json!({"lease":joined["lease"]}))
+            .await
+            .0,
+        200
+    );
+}

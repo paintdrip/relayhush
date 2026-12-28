@@ -3532,12 +3532,14 @@ dependencies = [
  "hmac",
  "image",
  "rand 0.9.5",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tower",
+ "url",
 ]
 
 [[package]]

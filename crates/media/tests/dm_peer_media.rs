@@ -1,6 +1,6 @@
 #![cfg(all(feature = "sfu", target_os = "linux"))]
 //! Real peer Worker, authenticated application-server lease and relay-only TURN test.
-use relayhush_media::direct_worker::{Command, IceServer, State, Status, Worker};
+use relayhush_media::direct_worker::{Command, State, Status, Worker};
 use std::{
     io::{self, Write},
     path::Path,
@@ -33,6 +33,7 @@ fn status(worker: &Worker, predicate: impl Fn(Status) -> bool, allow_terminal: b
                 State::Connected => "STATUS_CONNECTED",
                 State::SfuRequired => "STATUS_SFU_REQUIRED",
                 State::Stopped => "STATUS_STOPPED",
+                State::RelayUnavailable => "STATUS_PRIVATE_RELAY_UNAVAILABLE",
                 State::Failed => "STATUS_FAILED",
             });
             if predicate(s) {
@@ -40,7 +41,13 @@ fn status(worker: &Worker, predicate: impl Fn(Status) -> bool, allow_terminal: b
             }
             assert!(
                 allow_terminal
-                    || !matches!(s.state, State::Failed | State::Stopped | State::SfuRequired),
+                    || !matches!(
+                        s.state,
+                        State::Failed
+                            | State::Stopped
+                            | State::SfuRequired
+                            | State::RelayUnavailable
+                    ),
                 "DM_WORKER_TERMINAL_EARLY"
             );
         }
@@ -68,13 +75,19 @@ fn production_dm_worker() {
         .expect("private DM")
         .parse::<i64>()
         .expect("space ID");
-    let ice = IceServer {
-        urls: vec![std::env::var("RH_TURN_URL").expect("isolated TURN URL")],
-        username: std::env::var("RH_TURN_USER").expect("TURN user"),
-        password: std::env::var("RH_TURN_PASSWORD").expect("TURN password"),
-    };
+    for name in [
+        "RH_TURN_USER",
+        "RH_TURN_PASSWORD",
+        "RH_TURN_URL",
+        "RELAYHUSH_TURN_SHARED_SECRET",
+    ] {
+        assert!(
+            std::env::var_os(name).is_none(),
+            "no relay config, password or master belongs in a client environment"
+        );
+    }
     milestone("W1_ENV_READ");
-    let worker = Worker::spawn(&origin, token, user, space, vec![ice]).expect("DM_WORKER_SPAWN");
+    let worker = Worker::spawn(&origin, token, user, space, vec![]).expect("DM_WORKER_SPAWN");
     milestone("W2_WORKER_CREATED");
     let current = status(&worker, |s| s.state == State::Connected, false);
     assert!(!current.direct && current.muted && current.peer_id == Some(peer));
