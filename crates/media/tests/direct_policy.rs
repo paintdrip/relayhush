@@ -177,3 +177,29 @@ fn a_queued_consent_from_old_display_cannot_apply_after_peer_or_epoch_change() {
     g.invalidate();
     assert!(!g.matches(new_display));
 }
+
+#[test]
+fn relay_sdp_normalizes_only_the_standard_sdk_origin_placeholder() {
+    // Chromium/libwebrtc generates this loopback origin placeholder independently
+    // of ICE transport addresses. Relay signaling still rejects arbitrary addresses.
+    let input = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=rtcp-mux\r\n";
+    let output = sanitize_sdp(Route::Relay, input)
+        .expect("ordinary SDK origin placeholder accepted and redacted");
+    assert!(output.contains("o=- 1 1 IN IP4 0.0.0.0\r\n"));
+    assert!(!output.contains("127.0.0.1"));
+    assert!(sanitize_sdp(Route::Relay, &input.replace("127.0.0.1", "192.0.2.2")).is_err());
+    assert!(sanitize_sdp(Route::Relay, &input.replace("127.0.0.1", "127.0.0.2")).is_err());
+    assert!(
+        sanitize_sdp(
+            Route::Relay,
+            &input.replace("c=IN IP4 0.0.0.0", "c=IN IP4 127.0.0.1")
+        )
+        .is_err()
+    );
+    assert!(sanitize_sdp(Route::Relay, &input.replace("o=- 1 1", "o=unexpected 1 1")).is_err());
+    assert!(
+        sanitize_sdp(Route::Direct, input)
+            .unwrap()
+            .contains("127.0.0.1")
+    );
+}

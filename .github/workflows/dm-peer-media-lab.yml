@@ -1,7 +1,7 @@
 name: Production isolated DM TURN lab
 on:
   push:
-    branches: [media-dm-network-evidence-20261228]
+    branches: [media-dm-policy-test-20261228]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo systemctl mask coturn.service
           sudo apt-get install -y pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils socat coturn
           test "$(systemctl is-active coturn.service)" != active
@@ -58,6 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cargo test -p relayhush-media --locked --test direct_policy
           cargo build -p relayhush-server --locked
           cargo test -p relayhush-media --features sfu --locked --test dm_peer_media --no-run --message-format=json \
             > "$RUNNER_TEMP/relayhush-sfu-build.jsonl"
