@@ -30,6 +30,19 @@ class FinalContractTests(unittest.TestCase):
                 with self.assertRaises(FinalError):check_compiled_artifact(bad,desktop,'desktop',FINAL_FEATURES)
             pins=executable_records(desktop,server);desktop.write_bytes(b'changed')
             with self.assertRaises(FinalError):require_same_bytes(pins,desktop,server)
+    def test_normal_gui_markers_require_real_whole_lines_and_exact_adapter(self):
+        exact = 'EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS'
+        close = 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
+        def output(adapter,feature=exact,finish=close):
+            return '\r\n'.join([feature,'OWN_LANGUAGE_BODY_CHANGED pixels=360','OWN_SETTINGS_BODY_CHANGED pixels=1234',adapter,finish,''])
+        for name in ('Cpu','DiscreteGpu','IntegratedGpu','VirtualGpu','Other'):
+            self.assertTrue(normal_gui_markers(output('RELAYHUSH_RENDERER_DX12 '+name)))
+        for text in [output(r'RELAYHUSH_RENDERER_DX12 Cpu\s'),output('RELAYHUSH_RENDERER_DX12 Unknown'),
+                     output('prefix RELAYHUSH_RENDERER_DX12 Cpu'),output('RELAYHUSH_RENDERER_DX12 Cpu and something'),
+                     output('RELAYHUSH_RENDERER_DX12 Cpu',feature='expected '+exact),
+                     output('RELAYHUSH_RENDERER_DX12 Cpu',finish='did not get '+close),
+                     output('RELAYHUSH_RENDERER_DX12 Cpu')+'RELAYHUSH_RENDERER_DX12 Other\n']:
+            self.assertFalse(normal_gui_markers(text))
     def test_exact_stage_provenance_requires_actual_source_and_path_packages(self):
         with tempfile.TemporaryDirectory() as name:
             folder=Path(name).resolve();project=folder/'source';stage=folder/'stage';actual=stage/'source'

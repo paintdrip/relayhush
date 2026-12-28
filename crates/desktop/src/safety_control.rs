@@ -1,5 +1,5 @@
 //! Coalescing background safety operations: UI never calls blocking native stop APIs.
-use relayhush_media::{AppAudioListenStop, MuteHandle};
+use relayhush_media::{AppAudioListenStop, MuteHandle, OutputIntent};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, Ordering},
@@ -58,6 +58,18 @@ impl<T> LatestMailbox<T> {
             rx,
         )
     }
+    fn publish_latest<K: Ord>(&self, new: T, rank: impl Fn(&T) -> K) -> bool {
+        self.publish(|old| {
+            (
+                match old {
+                    Some(old) if rank(&old) > rank(&new) => old,
+                    _ => new,
+                },
+                (),
+            )
+        })
+        .1
+    }
     fn publish<R>(&self, replace: impl FnOnce(Option<T>) -> (T, R)) -> (R, bool) {
         let result = {
             let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -72,6 +84,21 @@ impl<T> LatestMailbox<T> {
         (result, scheduled)
     }
 }
+fn merge_session_flags<T>(
+    old: Option<(T, u8)>,
+    incoming: T,
+    flags: u8,
+    order: impl Fn(&T) -> u64,
+) -> (T, u8) {
+    match old {
+        Some((old, previous)) => match order(&old).cmp(&order(&incoming)) {
+            std::cmp::Ordering::Greater => (old, previous),
+            std::cmp::Ordering::Equal => (incoming, flags | previous),
+            std::cmp::Ordering::Less => (incoming, flags),
+        },
+        None => (incoming, flags),
+    }
+}
 #[derive(Clone)]
 pub struct SafetyControl {
     pending: Arc<Mutex<Option<(MuteHandle, u8)>>>,
@@ -79,6 +106,7 @@ pub struct SafetyControl {
     // Independent sleeping receiver-only safety lane. Never waits for a sender
     // capture/device cleanup or the serialized async RTC command worker.
     receive_stop: LatestMailbox<StreamStopJob>,
+    output_stop: LatestMailbox<(MuteHandle, OutputIntent)>,
 }
 impl SafetyControl {
     pub fn new() -> Self {
@@ -127,11 +155,37 @@ impl SafetyControl {
                 }
             }
         });
+        let (output_stop, jobs) = LatestMailbox::<(MuteHandle, OutputIntent)>::new();
+        let output_slot = output_stop.slot.clone();
+        std::thread::spawn(move || {
+            while jobs.recv().is_ok() {
+                let job = output_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some((guard, intent)) = job {
+                    let _ = guard.silence_output_now(intent);
+                }
+            }
+        });
         Self {
             pending,
             wake,
             receive_stop,
+            output_stop,
         }
+    }
+    pub fn output_intent(&self, guard: MuteHandle, deafened: bool) -> Option<OutputIntent> {
+        let action = guard.output_intent(deafened).ok()?;
+        if deafened {
+            let scheduled = self
+                .output_stop
+                .publish_latest((guard.clone(), action), |(g, a)| {
+                    (g.session_generation(), a.sequence())
+                });
+            if !scheduled {
+                self.request(guard, ALL);
+                return None;
+            }
+        }
+        Some(action)
     }
     pub fn stop_receiving_app_audio(
         &self,
@@ -143,6 +197,18 @@ impl SafetyControl {
         let stop = guard.cancel_app_audio_listening_now();
         let (result, scheduled) = self.receive_stop.publish(|previous| {
             let result = match previous {
+                Some(job) if job.guard.session_generation() > guard.session_generation() => {
+                    // Earlier account/call is already torn down. Never replace the
+                    // pending newer-call cleanup or claim old tracking succeeded.
+                    return (job, Arc::new(AtomicU8::new(2)));
+                }
+                Some(job)
+                    if job.guard.same_receiver_session(&guard)
+                        && job.stop.sequence() > stop.sequence() =>
+                {
+                    let result = job.result.clone();
+                    return (job, result);
+                }
                 Some(job) if job.guard.same_receiver_session(&guard) => job.result,
                 Some(job) => {
                     // A distinct guard implies the previous VoiceSession released
@@ -186,9 +252,14 @@ impl SafetyControl {
         if flags & VIEW != 0 {
             g.cancel_viewing_now();
         }
-        if let Ok(mut slot) = self.pending.lock() {
-            let previous = slot.take().map_or(0, |(_, flags)| flags);
-            *slot = Some((g, previous | flags));
+        {
+            let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = Some(merge_session_flags(
+                slot.take(),
+                g,
+                flags,
+                MuteHandle::session_generation,
+            ));
         }
         let _ = self.wake.try_send(());
     }
@@ -197,6 +268,27 @@ impl SafetyControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reverse_publication_never_steals_newer_ticket_or_combines_different_session_flags() {
+        let (mailbox, wake) = LatestMailbox::new();
+        for entry in [(8u64, 5u64), (8, 3), (7, 99)] {
+            assert!(mailbox.publish_latest(entry, |t| *t));
+        }
+        assert_eq!(wake.try_recv(), Ok(()));
+        assert_eq!(mailbox.slot.lock().unwrap().take(), Some((8, 5)));
+        assert_eq!(
+            merge_session_flags(Some((7, ALL)), 8, AUDIO, |n| *n),
+            (8, AUDIO)
+        );
+        assert_eq!(
+            merge_session_flags(Some((8, AUDIO)), 7, ALL, |n| *n),
+            (8, AUDIO)
+        );
+        assert_eq!(
+            merge_session_flags(Some((8, AUDIO)), 8, SCREEN, |n| *n),
+            (8, AUDIO | SCREEN)
+        );
+    }
     #[test]
     fn saturated_receive_mailbox_keeps_latest_native_work_scheduled() {
         let (mailbox, wake) = LatestMailbox::<u64>::new();

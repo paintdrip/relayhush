@@ -329,12 +329,21 @@ def run(archive, cargo_json, host_inode, uid, gid):
                         a_ratio=a_amp/max(1,amplitude(base['a'],700));c_ratio=c_amp/max(1,amplitude(base['c'],700))
                         print(f'MIX_UNRELATED_MIC {name} A={a_amp:.1f} C={c_amp:.1f} normalized_A={a_ratio:.2f} normalized_C={c_ratio:.2f}',flush=True)
                         if min(a_amp,c_amp)<45 or min(a_ratio,c_ratio)<.5 or not .55<=a_ratio/max(c_ratio,.01)<=1.8:raise LabError('FAIL_MIX_UNRELATED_MIC_'+name)
+                    elif check_sender is None:
+                        # Output deafen also stops the sender's mic and explicitly
+                        # resuming the output never restores that mic by itself.
+                        for target in ('a','c'):
+                            relation(pcm[target],base[target],700,0,'B_MIC_MUST_REMAIN_OFF_'+target+'_'+name)
                     print('MIX_PHASE_VERIFIED '+name,flush=True)
                 phase('voice-gain',40,100)
                 phase('both-gain',40,35)
                 phase('receiver-cancel',40,0)
                 phase('receiver-reselect',40,35)
                 print('MIX_RECEIVER_CANCEL_STALE_ENABLE_REJECTED_OTHER_SOURCES_UNCHANGED',flush=True)
+                phase('priority-deafen',0,0,None)
+                phase('priority-resume',40,35,None)
+                phase('priority-explicit-mic',40,35,True)
+                print('MIX_PRIORITY_OUTPUT_BOTH_SILENT_OTHER_LISTENER_UNCHANGED_RESUME_NO_MIC_PASS',flush=True)
                 phase('voice-mute',0,35)
                 phase('stream-mute',40,0)
                 phase('deafen',0,0,False)

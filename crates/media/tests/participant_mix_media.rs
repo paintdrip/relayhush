@@ -209,6 +209,69 @@ async fn production_participant_mix_peer() {
                     assert_eq!(session.listening_app_audio().as_deref(), Some(old.as_str()));
                 }
                 mark(dir, &format!("{role}-receiver-reselect"));
+                // The normal media worker deliberately does not process a deafen
+                // command until the coordinator independently measures this phase.
+                wait(dir, "priority-deafen").await;
+                let requested = if role == "b" {
+                    let guard = session.mute_handle();
+                    let queued_resume = guard.output_intent(false).unwrap();
+                    let stop = guard.output_intent(true).unwrap();
+                    assert!(
+                        guard.request_unmute().is_err(),
+                        "priority stop must revoke outgoing microphone consent"
+                    );
+                    let independent = guard.clone();
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(independent.silence_output_now(stop));
+                    });
+                    timeout(Duration::from_secs(2), rx)
+                        .await
+                        .expect("priority native stop deadline")
+                        .expect("priority stop channel")
+                        .expect("priority stop local receiver postcondition");
+                    assert!(
+                        session
+                            .set_deafened_with_intent(queued_resume)
+                            .await
+                            .is_err(),
+                        "old global resume must not open receiver"
+                    );
+                    Some(stop)
+                } else {
+                    None
+                };
+                mark(dir, &format!("{role}-priority-deafen"));
+                wait(dir, "priority-resume").await;
+                if let Some(stop) = requested {
+                    session
+                        .set_deafened_with_intent(stop)
+                        .await
+                        .expect("main worker finalizes user deafen");
+                    assert!(session.is_deafened());
+                    let guard = session.mute_handle();
+                    let explicit = guard.output_intent(false).unwrap();
+                    session
+                        .set_deafened_with_intent(explicit)
+                        .await
+                        .expect("fresh explicit resume");
+                    guard
+                        .silence_output_now(stop)
+                        .expect("stale native cleanup cannot stop an explicitly resumed listener");
+                    assert!(
+                        session.is_muted(),
+                        "resuming speaker output must not reopen the mic"
+                    );
+                }
+                mark(dir, &format!("{role}-priority-resume"));
+                wait(dir, "priority-explicit-mic").await;
+                if role == "b" {
+                    session
+                        .set_muted(false)
+                        .await
+                        .expect("explicit separate microphone action");
+                }
+                mark(dir, &format!("{role}-priority-explicit-mic"));
             }
         }
         wait(dir, "a-stream-stopped").await;

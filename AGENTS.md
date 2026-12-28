@@ -142,3 +142,5 @@ To cancel incoming application sound, revoke the receiver-only epoch synchronous
 Installer: the first-party Windows Installer text dialogs use only the OS controls; no WixUIExtension resources or bundled CA DLL. Require zero MSI Binary streams and the one explicitly checkbox-gated LaunchClient action only; see [member installer documentation](docs/WINDOWS-USER-INSTALLER.md). Keep independent actual GUI system-default and explicitly selected device scenarios required.
 
 Participant volume: retain the visible keyboard-editable bounded numeric field alongside the slider, with distinct voice and stream labels; do not confuse input editing with a native mixer acknowledgement. See [runtime verification](docs/RECEIVER-STREAM-STOP.md).
+
+Treat global SFU deafen separately from selected-track cancellation: suppress all of this session’s audio (and only its microphone) from a priority lane before network acknowledgements. A stale queued resume must not clear a newer stop or reopen the microphone. Reference [receiver control invariants](docs/RECEIVER-STREAM-STOP.md).

@@ -1,8 +1,9 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
 use crate::{
     AppAudioIntent, AppAudioListenPermit, AppAudioListenStop, AppAudioPermit, IntentSignal,
-    MediaError, MediaHealth, ScreenEncoder, ScreenGeometry, ScreenIntent, ScreenPermit, ScreenPlan,
-    ScreenProfile, UnmutePermit, VoiceGate, validate_credentials,
+    MediaError, MediaHealth, OutputIntent, OutputSignal, ScreenEncoder, ScreenGeometry,
+    ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
+    validate_credentials,
 };
 use crate::{ParticipantMix, validate_app_audio_pcm};
 use futures_util::StreamExt;
@@ -48,16 +49,27 @@ pub struct AudioDevice {
     pub name: String,
 }
 
+struct GuardGeneration(u64);
+impl Default for GuardGeneration {
+    fn default() -> Self {
+        Self(crate::INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+}
 #[derive(Default)]
 struct Signals {
+    generation: GuardGeneration,
     microphone: IntentSignal,
     screen: IntentSignal,
     viewing: IntentSignal,
     app_audio: IntentSignal,
     receiving_app_audio: IntentSignal,
+    output: OutputSignal,
     revoked: AtomicBool,
 }
 impl Signals {
+    fn accepts_mic(&self, permit: UnmutePermit) -> bool {
+        !self.output.blocked() && self.microphone.accepts(permit.0)
+    }
     fn cancel_all(&self) {
         self.revoked.store(true, Ordering::SeqCst);
         self.microphone.cancel();
@@ -178,14 +190,15 @@ fn apply_subscription(
     if let Some(stream) = audio_kind {
         let gain = mix.effective(stream, !state.gate.can_receive() || state.signals.revoked());
         let selected = || {
-            !stream
-                || state
-                    .listening_app_audio
-                    .as_ref()
-                    .is_some_and(|(sid, permit)| {
-                        sid == &publication.sid()
-                            && state.signals.receiving_app_audio.accepts(permit.0)
-                    })
+            !state.signals.output.blocked()
+                && (!stream
+                    || state
+                        .listening_app_audio
+                        .as_ref()
+                        .is_some_and(|(sid, permit)| {
+                            sid == &publication.sid()
+                                && state.signals.receiving_app_audio.accepts(permit.0)
+                        }))
         };
         if gain == 0 || !selected() {
             if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -256,25 +269,47 @@ fn disable_selected_app_audio(room: &Room, sid: &TrackSid) -> Result<(), MediaEr
             {
                 continue;
             }
-            let track = match publication.track() {
-                Some(RemoteTrack::Audio(track)) => Some(track),
-                _ => None,
-            };
-            if let Some(track) = &track {
-                track.disable();
-                let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
-            }
-            publication.set_enabled(false);
-            publication.set_subscribed(false);
-            return (!publication.is_desired()
-                && !publication.is_enabled()
-                && track.as_ref().is_none_or(|t| !t.is_enabled()))
-            .then_some(())
-            .ok_or(MediaError::DeviceOperation);
+            return disable_audio_receiver(&publication);
         }
     }
     // Already-unpublished source has no receiver to disable.
     Ok(())
+}
+/// Disable only audio owned by this receiving session; never mute the OS,
+/// local control cues, another listener, captured application, or video.
+fn disable_audio_receiver(publication: &RemoteTrackPublication) -> Result<(), MediaError> {
+    let track = match publication.track() {
+        Some(RemoteTrack::Audio(track)) => Some(track),
+        _ => None,
+    };
+    if let Some(track) = &track {
+        track.disable();
+        let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
+    }
+    publication.set_enabled(false);
+    publication.set_subscribed(false);
+    (!publication.is_desired()
+        && !publication.is_enabled()
+        && track.as_ref().is_none_or(|t| !t.is_enabled()))
+    .then_some(())
+    .ok_or(MediaError::DeviceOperation)
+}
+fn disable_all_audio_receivers(room: &Room) -> Result<(), MediaError> {
+    // Visit every receiver even if a single SDK postcondition fails.
+    let mut result = Ok(());
+    for peer in room.remote_participants().into_values() {
+        for p in peer
+            .track_publications()
+            .into_values()
+            .filter(|p| p.kind() == TrackKind::Audio)
+        {
+            let stopped = disable_audio_receiver(&p);
+            if stopped.is_err() {
+                result = stopped;
+            }
+        }
+    }
+    result
 }
 fn sync_subscriptions(room: &Room, state: &State) {
     for (identity, participant) in room.remote_participants() {
@@ -423,11 +458,49 @@ pub struct MuteHandle {
     runtime: tokio::runtime::Handle,
 }
 impl MuteHandle {
+    pub fn output_intent(&self, deafened: bool) -> Result<OutputIntent, MediaError> {
+        if self.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        let intent = self.signals.output.intent(deafened);
+        if deafened {
+            self.signals.microphone.cancel();
+        }
+        Ok(intent)
+    }
+    /// No async command queue or HTTP operation required to silence local
+    /// playout and the microphone. Only this guard's audio session is touched.
+    /// A delayed cleanup from before an explicit resume is a harmless no-op.
+    pub fn silence_output_now(&self, intent: OutputIntent) -> Result<(), MediaError> {
+        if !intent.deafened {
+            return Err(MediaError::PlaybackIntentSuperseded);
+        }
+        let _runtime = self.runtime.enter();
+        let (Some(state), Some(room), Some(audio)) = (
+            self.state.upgrade(),
+            self.room.upgrade(),
+            self.audio.upgrade(),
+        ) else {
+            return Ok(());
+        };
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.signals.output.apply(intent) {
+            return Ok(());
+        }
+        state.gate.set_deafened(true);
+        state.disable_mic();
+        let output = disable_all_audio_receivers(&room);
+        let mic = State::stop_recording(&audio);
+        output.and(mic)
+    }
     pub fn request_unmute(&self) -> Result<UnmutePermit, MediaError> {
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         if state.signals.revoked() {
             return Err(MediaError::NotConnected);
+        }
+        if self.signals.output.blocked() {
+            return Err(MediaError::MicrophoneBlocked);
         }
         let permit = state.gate.issue_unmute_permit();
         self.signals.microphone.publish(permit.0);
@@ -481,6 +554,9 @@ impl MuteHandle {
         Ok(())
     }
     /// Identity of this session's monotonic receiver authorization domain.
+    pub fn session_generation(&self) -> u64 {
+        self.signals.generation.0
+    }
     pub fn same_receiver_session(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.signals, &other.signals)
     }
@@ -793,8 +869,7 @@ impl VoiceSession {
     pub async fn unmute_with_permit(&mut self, permit: UnmutePermit) -> Result<(), MediaError> {
         {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if !state.signals.microphone.accepts(permit.0) || !state.gate.permit_is_current(permit)
-            {
+            if !state.signals.accepts_mic(permit) || !state.gate.permit_is_current(permit) {
                 return Err(MediaError::MicrophoneBlocked);
             }
         }
@@ -811,7 +886,7 @@ impl VoiceSession {
         self.set_muted_inner_cleanup().await?;
         let track = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if !state.signals.microphone.accepts(permit.0) || !state.gate.activate_permit(permit) {
+            if !state.signals.accepts_mic(permit) || !state.gate.activate_permit(permit) {
                 return Err(MediaError::MicrophoneBlocked);
             }
             let track = LocalAudioTrack::create_audio_track(
@@ -847,7 +922,7 @@ impl VoiceSession {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !state.gate.can_transmit()
             || !state.gate.permit_is_current(permit)
-            || !state.signals.microphone.accepts(permit.0)
+            || !state.signals.accepts_mic(permit)
             || !self.is_connected()
         {
             let _ = state.silence(&self.audio);
@@ -859,7 +934,7 @@ impl VoiceSession {
             return Err(MediaError::DeviceOperation);
         }
         track.unmute();
-        if !state.signals.microphone.accepts(permit.0) {
+        if !state.signals.accepts_mic(permit) {
             state.gate.mute();
             let _ = state.silence(&self.audio);
             return Err(MediaError::MicrophoneBlocked);
@@ -883,15 +958,30 @@ impl VoiceSession {
         Ok(())
     }
     pub async fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
+        let intent = self.mute_handle().output_intent(deafened)?;
+        self.set_deafened_with_intent(intent).await
+    }
+    pub async fn set_deafened_with_intent(
+        &mut self,
+        intent: OutputIntent,
+    ) -> Result<(), MediaError> {
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.gate.set_deafened(deafened);
-            if deafened {
-                let _ = state.silence(&self.audio);
+            if self.signals.revoked() || !self.signals.output.apply(intent) {
+                return Err(MediaError::PlaybackIntentSuperseded);
             }
-            sync_subscriptions(&self.room, &state);
+            state.gate.set_deafened(intent.deafened);
+            if intent.deafened {
+                state.disable_mic();
+                // Always attempt both independent stops, even if one fails.
+                let output = disable_all_audio_receivers(&self.room);
+                let mic = State::stop_recording(&self.audio);
+                output.and(mic)?;
+            } else {
+                sync_subscriptions(&self.room, &state);
+            }
         }
-        if deafened {
+        if intent.deafened {
             self.set_muted_inner_cleanup().await?;
         }
         Ok(())

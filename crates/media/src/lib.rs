@@ -33,6 +33,59 @@ impl IntentSignal {
     }
 }
 
+/// A queued output action belongs to one explicit, already-observed receive epoch.
+/// Stopping is visible immediately. Resuming is applied only by the original
+/// connected session's worker after checking that no newer stop superseded it.
+#[cfg(any(feature = "sfu", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputIntent {
+    stamp: u64,
+    deafened: bool,
+    sequence: u64,
+}
+#[cfg(any(feature = "sfu", test))]
+impl OutputIntent {
+    pub fn sequence(self) -> u64 {
+        self.sequence
+    }
+}
+#[cfg(any(feature = "sfu", test))]
+#[derive(Default)]
+struct OutputSignal(AtomicU64);
+#[cfg(any(feature = "sfu", test))]
+impl OutputSignal {
+    fn blocked(&self) -> bool {
+        self.0.load(Ordering::SeqCst) & 1 != 0
+    }
+    fn intent(&self, deafened: bool) -> OutputIntent {
+        // Observe first: a resume queued before a concurrent stop may never
+        // borrow the new stop's right to resume, even if enqueued later.
+        let observed = self.0.load(Ordering::SeqCst);
+        let sequence = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let stamp = if deafened {
+            let stop = (sequence << 1) | 1;
+            self.0.fetch_max(stop, Ordering::SeqCst);
+            stop
+        } else {
+            observed
+        };
+        OutputIntent {
+            stamp,
+            deafened,
+            sequence,
+        }
+    }
+    fn apply(&self, action: OutputIntent) -> bool {
+        if action.deafened {
+            return self.0.load(Ordering::SeqCst) == action.stamp;
+        }
+        let resumed = action.stamp + (action.stamp & 1);
+        self.0
+            .compare_exchange(action.stamp, resumed, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
 /// Opaque user-intent ticket, revoked whenever a newer operation or disconnect occurs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnmutePermit(u64);
@@ -46,6 +99,7 @@ pub enum MediaError {
     ConnectionFailed,
     NotConnected,
     MicrophoneBlocked,
+    PlaybackIntentSuperseded,
     PublishFailed,
     DisconnectFailed,
     InvalidScreenFrame,
@@ -64,6 +118,7 @@ impl fmt::Display for MediaError {
             Self::ConnectionFailed => "media connection failed",
             Self::NotConnected => "media session is not connected",
             Self::MicrophoneBlocked => "microphone requires connected, undeafened session",
+            Self::PlaybackIntentSuperseded => "playback request superseded by a newer action",
             Self::PublishFailed => "could not publish microphone",
             Self::DisconnectFailed => "could not close media session",
             Self::InvalidScreenFrame => "screen frame geometry or stride is invalid",
@@ -218,6 +273,9 @@ impl AppAudioListenPermit {
 pub struct AppAudioListenStop(u64);
 #[cfg(any(feature = "sfu", test))]
 impl AppAudioListenStop {
+    pub fn sequence(self) -> u64 {
+        self.0
+    }
     fn fresh() -> Self {
         Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
     }
@@ -286,6 +344,37 @@ pub use sfu::{
 #[cfg(test)]
 mod intent_tests {
     use super::*;
+    #[test]
+    fn incoming_deafen_preempts_stale_resumes_without_reopening_a_microphone() {
+        let output = OutputSignal::default();
+        let mut mic = VoiceGate::default();
+        mic.connected();
+        assert!(mic.request_unmute());
+        let stale_resume = output.intent(false);
+        let first = output.intent(true);
+        assert!(output.blocked());
+        assert!(!output.apply(stale_resume));
+        assert!(output.apply(first));
+        mic.set_deafened(true);
+        let before_newer_stop = output.intent(false);
+        let second = output.intent(true);
+        assert!(!output.apply(before_newer_stop));
+        assert!(!output.apply(first));
+        assert!(output.apply(second));
+        let current = output.intent(false);
+        assert!(
+            output.blocked(),
+            "requesting play is not an applied receiver acknowledgement"
+        );
+        assert!(output.apply(current));
+        assert!(!output.blocked());
+        assert!(
+            !output.apply(second),
+            "old stop cleanup cannot clobber resumed playback"
+        );
+        mic.set_deafened(false);
+        assert!(!mic.can_transmit());
+    }
     #[test]
     fn receiver_stream_stop_is_monotonic_and_independent() {
         let receiving = IntentSignal::default();

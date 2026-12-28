@@ -131,5 +131,6 @@ jobs:
           status=${PIPESTATUS[0]}; set -e
           test "$status" -eq 0
           grep -q '^MIX_RECEIVER_CANCEL_STALE_ENABLE_REJECTED_OTHER_SOURCES_UNCHANGED' "$RUNNER_TEMP/mix-lab-result.log"
+          grep -q '^MIX_PRIORITY_OUTPUT_BOTH_SILENT_OTHER_LISTENER_UNCHANGED_RESUME_NO_MIC_PASS' "$RUNNER_TEMP/mix-lab-result.log"
           grep -q '^MIX_INDEPENDENT_RECEIVE_GAIN_MUTE_DEAFEN_REPUBLISH_PASS' "$RUNNER_TEMP/mix-lab-result.log"
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.

@@ -36,6 +36,49 @@ fn screen_profile_label(profile: ScreenProfile) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+struct OutputCommand {
+    on: bool,
+    before: CallState,
+    session: u64,
+    intent: relayhush_media::OutputIntent,
+}
+impl OutputCommand {
+    fn stamp(self) -> (u64, u64) {
+        (self.session, self.intent.sequence())
+    }
+    fn into_command(self) -> Command {
+        Command::UserDeafen(self.on, self.before, self.session, self.intent)
+    }
+}
+/// A full ordinary command queue must never turn deafen into leaving the call.
+/// Keep the newest per-session output intent in a separate bounded wake slot.
+#[derive(Clone)]
+struct OutputCommands(tokio::sync::watch::Sender<Option<OutputCommand>>);
+impl OutputCommands {
+    fn send(&self, action: OutputCommand) -> bool {
+        if self.0.is_closed() {
+            return false;
+        }
+        self.0.send_if_modified(|out| {
+            if out.is_some_and(|p| p.stamp() >= action.stamp()) {
+                return false;
+            }
+            *out = Some(action);
+            true
+        });
+        !self.0.is_closed()
+    }
+}
+async fn next_call_command(
+    rx: &mut mpsc::Receiver<Command>,
+    output: &mut tokio::sync::watch::Receiver<Option<OutputCommand>>,
+) -> Option<Command> {
+    tokio::select! {biased;
+        changed=output.changed()=>{if changed.is_ok(){output.borrow_and_update().as_ref().copied().map(OutputCommand::into_command)}else{rx.recv().await}},
+        other=rx.recv()=>other,
+    }
+}
 enum Command {
     Connect(
         String,
@@ -47,7 +90,7 @@ enum Command {
     Mute,
     UserMute(CallState, u64),
     UserUnmute(UnmutePermit, CallState, u64),
-    UserDeafen(bool, CallState, u64),
+    UserDeafen(bool, CallState, u64, relayhush_media::OutputIntent),
     Input(String),
     Output(String),
     Share(ScreenFeed, ScreenProfile, bool, ScreenPermit),
@@ -115,6 +158,7 @@ enum PendingStreamAction {
     },
 }
 pub struct VoiceUi {
+    output_commands: OutputCommands,
     tx: mpsc::Sender<Command>,
     state: Arc<Mutex<State>>,
     epoch: Arc<CaptureEpoch>,
@@ -146,6 +190,9 @@ impl VoiceUi {
                 .call_feedback_sounds,
         );
         let (tx, mut rx) = mpsc::channel(8);
+        let (output_tx, mut output_rx) = tokio::sync::watch::channel(None);
+        let output_commands = OutputCommands(output_tx);
+        let key_output = output_commands.clone();
         let state = Arc::new(Mutex::new(State {
             muted: true,
             ..Default::default()
@@ -228,13 +275,14 @@ impl VoiceUi {
                         }
                     }
                     if let Some(next) = commands.deafen {
-                        if next {
-                            key_safety.request(g.clone(), AUDIO);
-                        }
-                        if !session_epoch.is_some_and(|id| {
-                            key_tx
-                                .try_send(Command::UserDeafen(next, before, id))
-                                .is_ok()
+                        let intent = key_safety.output_intent(g.clone(), next);
+                        if !session_epoch.zip(intent).is_some_and(|(id, action)| {
+                            key_output.send(OutputCommand {
+                                on: next,
+                                before,
+                                session: id,
+                                intent: action,
+                            })
                         }) {
                             key_safety.request(g.clone(), ALL);
                         }
@@ -348,7 +396,7 @@ impl VoiceUi {
                             } else {
                                 250
                             }),
-                            rx.recv(),
+                            next_call_command(&mut rx,&mut output_rx),
                         )
                         .await
                         {
@@ -479,7 +527,7 @@ impl VoiceUi {
                             }
                         }
                     } else {
-                        rx.recv().await
+                        next_call_command(&mut rx,&mut output_rx).await
                     };
                     let Some(cmd) = cmd else {
                         break;
@@ -551,9 +599,9 @@ impl VoiceUi {
                                         }
                                         r
                                     }
-                                    Command::UserDeafen(on, before, requested) => {
+                                    Command::UserDeafen(on, before, requested, intent) => {
                                         let current = requested == *id && s.is_connected();
-                                        let r = if on || current { s.set_deafened(on).await } else {
+                                        let r = if current { s.set_deafened_with_intent(intent).await } else {
                                             Err(relayhush_media::MediaError::NotConnected)
                                         };
                                         let after = CallState { muted: s.is_muted(), deafened: s.is_deafened() };
@@ -651,6 +699,7 @@ impl VoiceUi {
             });
         });
         Self {
+            output_commands,
             tx,
             state,
             epoch,
@@ -772,15 +821,22 @@ impl VoiceUi {
                 muted: s.muted,
                 deafened: s.deafened,
             };
+            let intent = self.safety.output_intent(s.guard.clone()?, !s.deafened)?;
             if !s.deafened {
-                self.safety.request(s.guard.clone()?, AUDIO);
                 s.muted = true;
             }
-            Some(Command::UserDeafen(!s.deafened, before, id))
+            Some(OutputCommand {
+                on: !s.deafened,
+                before,
+                session: id,
+                intent,
+            })
         });
         if let Some(command) = command
-            && !self.send(command)
+            && !self.output_commands.send(command)
         {
+            // No RTC worker remains to service this session. This is not the
+            // commonplace case of a full queue; ordinary saturation is harmless.
             self.stop();
         }
     }

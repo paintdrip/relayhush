@@ -149,6 +149,17 @@ def remaining(end,seconds):
     require(available>0,'FINAL_PRIVATE_DEADLINE')
     return available
 
+def normal_gui_markers(text):
+    # The PowerShell helper emits three dedicated lines after its own actual
+    # input, renderer, clean close and unchanged executable hash assertions.
+    # Never accept a command echo, a partial marker, or ambiguous adapter.
+    lines=text.splitlines()
+    feature='EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS'
+    finish='NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
+    adapters=[line for line in lines if line.startswith('RELAYHUSH_RENDERER_DX12 ')]
+    return (lines.count(feature)==1 and lines.count(finish)==1 and len(adapters)==1
+            and re.fullmatch(r'RELAYHUSH_RENDERER_DX12 (?:DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)',adapters[0]) is not None)
+
 def run_private_gui(project,root,desktop,server,pins,end):
     # Exact agent-owned entrypoint, no fallback to old target paths or a mock.
     script=project/'scripts/smoke_windows_voice_entry.ps1'
@@ -164,8 +175,7 @@ def run_private_gui(project,root,desktop,server,pins,end):
         argv+=['-CaptureDir',capture]
         log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,4*60))
         text=log.read_text(encoding='utf-8-sig')
-        markers=('EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS','NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS')
-        require(all(marker in text for marker in markers) and re.search(r'^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\\s*$',text,re.M),'FINAL_NORMAL_GUI_SUCCESS_MARKERS_MISSING')
+        require(normal_gui_markers(text),'FINAL_NORMAL_GUI_SUCCESS_MARKERS_MISSING')
         require_same_bytes(pins,desktop,server)
         return {'status':'passed','evidence':'actual normal desktop Main, owned HWND/pixels, DX12 adapter, independent settings interaction/close and exact before/after hashes; log SHA-256 '+sha(log)}
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):

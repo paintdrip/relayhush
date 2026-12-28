@@ -85,3 +85,5 @@ Alpha.2 hosted PR/main and public package evidence now actual: [release record](
 - After [reproducing the final repaint dropping](https://github.com/paintdrip/relayhush/actions/runs/52244236862), [the repaired Windows WGC path](https://github.com/paintdrip/relayhush/actions/runs/52244345949) passed both immediate and 254 ms delayed quadrant changes in one process. Source-ended took 46 and 27 ms on this host; same-title replacement and stale frame checks passed. Not a timing guarantee.
 
 Actual local audio feedback: [private Linux Pulse output accepted and matched four production control transients](https://github.com/paintdrip/relayhush/actions/runs/52257251946), with silence in disabled/idle windows. Original Windows WinMM playback remains unmeasured on a real endpoint. This check is a separate release requirement, not a substitute for remote-voice or hardware acceptance.
+
+The [real graphical mixer scenario](NATIVE-GUI-MIXER-QA.md) requires two independently measured listening outputs, source-specific mutes, explicit listen/stop/renewal, and actual normal GUI numeric input. Backend-only pass is not equivalent.

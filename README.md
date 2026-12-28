@@ -206,3 +206,5 @@ distribution rights for a future, as-yet unbuilt executable.
 The candidate installer source now authors its own standard Windows Installer dialog/control tables (no external WixUIExtension assets). Acceptance requires zero embedded Binary streams and only the explicitly opted-in launch on successful Finish. Hosted fixture and final native member installer are distinct: [installer scope](docs/WINDOWS-USER-INSTALLER.md).
 
 [Receiver-only stream cancellation evidence](docs/RECEIVER-STREAM-STOP.md) measures the receiving listener, the other participant and the unaffected second listener independently. A GUI edit is not itself proof of audio playback.
+
+[Native graphical participant mixer acceptance](docs/NATIVE-GUI-MIXER-QA.md) checks visible, named controls together with independent output measurements; it does not open real equipment or publish raw calls.
