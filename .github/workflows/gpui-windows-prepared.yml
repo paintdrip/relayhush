@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/gpui-windows-prepared.yml'
       - 'scripts/smoke_gpui_windows.ps1'
+      - 'scripts/windows_gpui_owned_pattern.ps1'
 permissions:
   contents: read
 jobs:
@@ -50,6 +51,6 @@ jobs:
         shell: pwsh
         run: |
           $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
-          ./scripts/smoke_gpui_windows.ps1 -Executable "$bin/relayhush-desktop.exe" -ServerExecutable "$bin/relayhush-server.exe" -RequireVoice -RequireGain
+          ./scripts/smoke_gpui_windows.ps1 -Executable "$bin/relayhush-desktop.exe" -ServerExecutable "$bin/relayhush-server.exe" -RequireVoice -RequireGain -CheckOwnedWgc
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

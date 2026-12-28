@@ -935,11 +935,22 @@ impl Shell {
                 }
             }
             #[cfg(feature = "voice")]
-            Intent::ScreenList => self.session.platform.shell_list(),
+            Intent::ScreenList => {
+                if self.pane == Pane::Screen && self.session.account.is_some() {
+                    self.session.platform.shell_list()
+                }
+            }
             #[cfg(feature = "voice")]
             Intent::ScreenStart(t) => self.session.platform.shell_preview(t),
             #[cfg(feature = "voice")]
-            Intent::ScreenPublish => self.session.voice.shell_publish(&self.session.platform),
+            Intent::ScreenPublish => {
+                if self.pane == Pane::Screen
+                    && self.session.account.is_some()
+                    && self.session.voice.shell_session().is_some()
+                {
+                    self.session.voice.shell_publish(&self.session.platform)
+                }
+            }
             #[cfg(feature = "voice")]
             Intent::ScreenStop => {
                 self.session.voice.stop_screen();

@@ -996,6 +996,17 @@ impl Shell {
                 cx,
                 Look::Plain,
             ));
+            if cfg!(windows) && self.session.account.is_some() {
+                list = list.child(btn(
+                    "preview-owned-window",
+                    tr("Preview a window locally", "Предпросмотр окна на этом ПК"),
+                    Some("screen"),
+                    Intent::Pane(Pane::Screen),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
         }
         list = list.child(
             heading(
@@ -1460,7 +1471,13 @@ impl Shell {
                         cx,
                         Look::Plain,
                     ));
-                if self.session.platform.can_share() {
+                let live = self.session.voice.shell_session().is_some();
+                let sharing = self.session.voice.is_sharing_requested();
+                if !live {
+                    l=l.child(fine(tr("Local preview only. Nothing is sent until you join a call and choose Share.",
+                        "Это предпросмотр на вашем компьютере. Изображение не отправляется, пока вы не войдёте в звонок и не нажмёте «Показать»."),p));
+                }
+                if live && !sharing && self.session.platform.can_share() {
                     l = l.child(btn(
                         "publish",
                         tr("Share selected source", "Показать выбранный источник"),
@@ -1471,15 +1488,21 @@ impl Shell {
                         Look::Primary,
                     ));
                 }
-                l = l.child(btn(
-                    "stop-share",
-                    tr("Stop sharing and capture", "Остановить показ и захват"),
-                    None,
-                    Intent::ScreenStop,
-                    p,
-                    cx,
-                    Look::Danger,
-                ));
+                if sharing || self.session.platform.shell_active_or_pending() {
+                    l = l.child(btn(
+                        "stop-share",
+                        if sharing {
+                            tr("Stop sharing and capture", "Остановить показ и захват")
+                        } else {
+                            tr("Stop local preview", "Остановить предпросмотр")
+                        },
+                        None,
+                        Intent::ScreenStop,
+                        p,
+                        cx,
+                        Look::Danger,
+                    ));
+                }
             } else {
                 l = l.child(fine(
                     tr(

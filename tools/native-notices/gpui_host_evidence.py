@@ -30,7 +30,7 @@ def record(root,store):
     with tempfile.TemporaryDirectory() as d:
         graph=Path(d)/'graph.txt'
         with graph.open('wb') as f:
-            subprocess.run(['cargo','tree','--locked','-p','relayhush-desktop','--features','stable-client','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}'],cwd=root,stdout=f,check=True)
+            subprocess.run(['cargo','tree','--color','never','--locked','-p','relayhush-desktop','--features','stable-client','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}'],cwd=root,stdout=f,check=True)
         facts=read_tree(graph)
     rows=[]
     for (name,ver),lic in sorted(facts.items()):

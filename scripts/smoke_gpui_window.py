@@ -131,19 +131,28 @@ def main():
             except RuntimeError:
                 dest.unlink(missing_ok=True)
                 raise
-        wid=until(owned_window,'owned GPUI client')
-        sp.run(['xdotool','windowmove','--sync',wid,'0','0','windowfocus','--sync',wid],check=True)
-        assert set(sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines())>={'X=0','Y=0'}
+        def place_owned():
+            wid=until(owned_window,'owned GPUI client')
+            sp.run(['xdotool','windowmove','--sync',wid,'0','0','windowfocus','--sync',wid],check=True)
+            assert set(sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines())>={'X=0','Y=0'}
+            return wid
+        wid=place_owned()
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
         paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
         until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
         click('Войти в группу','push button')
         click('Night shift','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
+        print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
+        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
+        click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
+        snap('conversation-narrow.png')
+        print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
+        sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
         click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
-        p=process([client]);wid=until(owned_window,'reopened GPUI client');target('Other sign-in options');click('Settings','push button');target('Theme: Light')
+        p=process([client]);wid=place_owned();target('Other sign-in options');click('Settings','push button');target('Theme: Light')
         print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
 
 if __name__ == '__main__': main()

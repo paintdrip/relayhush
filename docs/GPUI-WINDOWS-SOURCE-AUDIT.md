@@ -11,7 +11,7 @@ Nine archives have no named license/notice text. Original texts for eight of the
 Use separate disposable checkouts of commit `b7d3e129898178b3914795eabdb41de7c44aa972` (legacy `stable-client` selected DX12/egui) and the GPUI PR checkout (new `stable-client`). On the same Linux host, with Cargo 1.101.0:
 
 ```sh
-cargo tree --locked -p relayhush-desktop --features stable-client --target x86_64-pc-windows-msvc \
+cargo tree --color never --locked -p relayhush-desktop --features stable-client --target x86_64-pc-windows-msvc \
   --edges normal,build --prefix none --format '{p}|{l}' > graph.txt
 # Run in each checkout. Save these files separately as old.txt / gpui.txt.
 cargo fetch --locked --target x86_64-pc-windows-msvc

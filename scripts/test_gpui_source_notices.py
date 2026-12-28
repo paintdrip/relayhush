@@ -16,6 +16,12 @@ spec=importlib.util.spec_from_file_location('gpui_source_delta',DIR/'gpui_source
 source=importlib.util.module_from_spec(spec); spec.loader.exec_module(source)
 
 class GpuiNotices(unittest.TestCase):
+    def test_ci_colored_tree_cannot_change_reported_license(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/'tree.txt'; f.write_text('toy v1.0.0|MIT\ntoy v1.0.0|MIT (*)\n')
+            self.assertEqual(source.read_tree(f),{('toy','1.0.0'):'MIT'})
+            f.write_text('toy v1.0.0|MIT \x1b[33m(*)\x1b[0m\n')
+            with self.assertRaisesRegex(ValueError,'color never'):source.read_tree(f)
     def test_exact_immutable_sources_and_packaged_inputs(self):
         src=json.loads((DIR/'gpui-source-delta.json').read_text())
         all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}

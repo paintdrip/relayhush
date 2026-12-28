@@ -53,7 +53,7 @@ jobs:
         run: |
           RELAYHUSH_PRIVATE_XVFB_SCREENSHOT=1 timeout 165s dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
       - name: Verify the ordinary Windows GPUI window, invitation, chat and clean close
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         shell: pwsh
         run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
       - name: Retain empty first-run screen only, even if a later private action fails
@@ -64,14 +64,15 @@ jobs:
           path: ${{ runner.temp }}/gpui-screens/join.png
           if-no-files-found: ignore
           retention-days: 7
-      - name: Retain only sanitized window images from this run
-        if: runner.os == 'Linux' && success()
+      - name: Retain only individually validated synthetic member screens
+        if: runner.os == 'Linux' && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: gpui-fixture-windows
           path: |
             ${{ runner.temp }}/gpui-screens/join.png
             ${{ runner.temp }}/gpui-screens/conversation.png
+            ${{ runner.temp }}/gpui-screens/conversation-narrow.png
             ${{ runner.temp }}/gpui-screens/settings-light.png
           if-no-files-found: error
           retention-days: 7

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc)
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path $Executable).Path
 $flavor=(& $exe --self-check) | Out-String
@@ -52,11 +52,25 @@ public static class RelayGpuiWindow {
     if(at==IntPtr.Zero || GetWindowThreadProcessId(at,out owner)==0 || owner!=(uint)target||!SetCursorPos(x,y))return false;
     mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);return true;
   }
+  [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr h,IntPtr dc);
+  [DllImport("gdi32.dll")] private static extern uint GetPixel(IntPtr dc,int x,int y);
+  // Read only individual pixels when the foreground, top-level and window at
+  // that precise point all belong to the explicitly tracked test app PID.
+  public static int OwnedPixel(IntPtr top,int target,int x,int y) {
+    if(!OwnedForeground(top,target))return -1;
+    var at=WindowFromPoint(new Pos{x=x,y=y});uint owner;
+    if(at==IntPtr.Zero || GetWindowThreadProcessId(at,out owner)==0 || owner!=(uint)target)return -1;
+    var dc=GetDC(IntPtr.Zero); if(dc==IntPtr.Zero)return -1;
+    try{uint c=GetPixel(dc,x,y);return c==0xffffffff ? -1 : (int)c;}finally{ReleaseDC(IntPtr.Zero,dc);}
+  }
   public static bool Close(IntPtr h,int target){return Member(h,target)&&PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);}
 }
 '@
 # Interaction below is confined to the ephemeral hosted runner, fresh loopback
 # service, and PID-verified app. No screenshots, clipboard contents or binary uploads.
+if($CheckOwnedWgc -and (!$RequireVoice -or !$ServerExecutable)){throw 'WGC fixture requires the authenticated real native client'}
+$ownedPattern=$null
 if($ServerExecutable -and $env:GITHUB_ACTIONS -ne 'true'){throw 'Interactive fixture is gated to an ephemeral Actions runner'}
 $ctrl=$null; $fixture=$null
 if($ServerExecutable){
@@ -144,8 +158,49 @@ try {
     $null=FindOwn 'Theme: Light' 'ControlType.Button'
     'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
+    if($CheckOwnedWgc){
+      $nonce=[guid]::NewGuid().ToString('N'); $caption="Relayhush WGC fixture $nonce"
+      $patternScript=(Resolve-Path (Join-Path $PSScriptRoot 'windows_gpui_owned_pattern.ps1')).Path
+      $ownedPattern=Start-Process -FilePath 'powershell.exe' -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-Sta','-File',('"'+$patternScript+'"'),'-Nonce',$nonce)
+      $until=(Get-Date).AddSeconds(10)
+      do {$ownedPattern.Refresh();$sourceReady=!$ownedPattern.HasExited -and $ownedPattern.MainWindowHandle -ne [IntPtr]::Zero -and $ownedPattern.MainWindowTitle -eq $caption; if(!$sourceReady){Start-Sleep -Milliseconds 125}}while(!$sourceReady -and (Get-Date) -lt $until)
+      if(!$sourceReady){throw 'Private synthetic capture window failed exact PID/title verification'}
+      ClickOwn 'Preview a window locally' 'ControlType.Button'
+      ClickOwn 'Choose a window or monitor' 'ControlType.Button'
+      # No monitor, arbitrary screen, existing app, title substring or fallback target.
+      $ownedPattern.Refresh();if($ownedPattern.HasExited -or $ownedPattern.MainWindowTitle -cne $caption){throw 'Owned source changed before explicit capture'}
+      ClickOwn $caption 'ControlType.Button'
+      $null=FindOwn 'Local preview' 'ControlType.Image'
+      $until=(Get-Date).AddSeconds(12);$confirmed=$false
+      while(!$confirmed -and (Get-Date) -lt $until){
+        $n=FindOwn 'Local preview' 'ControlType.Image'
+        $b=$n.Current.BoundingRectangle
+        if($n.Current.ProcessId -ne $p.Id -or $b.Width -lt 100 -or $b.Height -lt 80){throw 'Expected app-owned preview image bounds'}
+        $null=[RelayGpuiWindow]::Activate($h,$p.Id);Start-Sleep -Milliseconds 140
+        $magenta=0;$green=0
+        foreach($fy in @(0.3,0.5,0.7)){foreach($fx in @(0.20,0.28,0.36,0.44,0.56,0.64,0.72,0.80)){
+          $value=[RelayGpuiWindow]::OwnedPixel($h,$p.Id,[int]($b.Left+$fx*$b.Width),[int]($b.Top+$fy*$b.Height))
+          if($value -lt 0){continue}
+          $r=$value -band 255;$g=($value -shr 8) -band 255;$bl=($value -shr 16) -band 255
+          if([math]::Abs($r-216) -le 25 -and [math]::Abs($g-49) -le 25 -and [math]::Abs($bl-157) -le 25){$magenta++}
+          if([math]::Abs($r-43) -le 25 -and [math]::Abs($g-167) -le 25 -and [math]::Abs($bl-90) -le 25){$green++}
+        }}
+        $confirmed=$magenta -ge 3 -and $green -ge 3
+      }
+      if(!$confirmed){throw 'Did not see both distinctive fixture colors inside the actual GPUI preview'}
+      $buttonName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Share selected source')
+      if($element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$buttonName)){throw 'Publish was offered without an active call'}
+      $null=$ownedPattern.CloseMainWindow();if(!$ownedPattern.WaitForExit(6000)){throw 'Fixture source must genuinely close'}
+      $imgName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Local preview')
+      $until=(Get-Date).AddSeconds(12)
+      do {$p.Refresh();if($p.HasExited){throw 'App exited during source revocation'};$remaining=@($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$imgName)|Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Image'}).Count
+        if($remaining){Start-Sleep -Milliseconds 150}
+      }while($remaining -and (Get-Date) -lt $until)
+      if($remaining){throw 'Actual GPUI preview did not disappear after source revocation'}
+      'WINDOWS_GPUI_REAL_OWNED_WGC_PIXELS_AND_CLOSE_PASS (local-only before call, no WAN or received remote video claim)'
+    }
     Set-Clipboard -Value ''
   }
   if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Ordinary WM_CLOSE did not produce a clean shutdown'}
   'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
-} finally {if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($ctrl -and -not $ctrl.HasExited){$ctrl.Kill();$ctrl.WaitForExit()};if($ServerExecutable){Set-Clipboard -Value ''}}
+} finally {if($ownedPattern -and !$ownedPattern.HasExited){$ownedPattern.Kill();$ownedPattern.WaitForExit()};if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($ctrl -and -not $ctrl.HasExited){$ctrl.Kill();$ctrl.WaitForExit()};if($ServerExecutable){Set-Clipboard -Value ''}}

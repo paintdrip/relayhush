@@ -530,23 +530,32 @@ impl Shell {
                 .and_then(|id| names.get(&id).cloned())
                 .unwrap_or_else(|| identity.to_owned())
         };
-        for (label, image) in [
+        for (key, label, image) in [
             (
+                "local-window-preview",
                 tr("Local preview", "Локальный предпросмотр"),
                 self.local_preview.image(),
             ),
             (
+                "remote-screen-preview",
                 tr("Remote screen", "Экран собеседника"),
                 self.remote_preview.image(),
             ),
         ] {
             if let Some(image) = image {
                 l = l.child(fine(label, p)).child(
-                    gpui::img(image)
+                    div()
+                        .id(key)
+                        .role(Role::Image)
+                        .aria_label(label)
                         .w_full()
                         .max_w(px(720.))
                         .h(px(232.))
-                        .object_fit(gpui::ObjectFit::Contain),
+                        .child(
+                            gpui::img(image)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
                 );
             }
         }

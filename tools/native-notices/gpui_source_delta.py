@@ -11,6 +11,7 @@ import tomllib
 def read_tree(path):
     result={}
     for line in path.read_text(encoding='utf-8').splitlines():
+        if any(ord(c)<32 for c in line):raise ValueError('nonplain graph: use cargo tree --color never')
         p,sep,lic=line.removesuffix(' (*)').partition('|')
         if not sep: raise ValueError('unexpected cargo tree line')
         m=re.fullmatch(r'([A-Za-z0-9_-]+) v([A-Za-z0-9.+-]+)(?: \([^\r\n]*\))?',p)

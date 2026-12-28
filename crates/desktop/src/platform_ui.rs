@@ -330,6 +330,12 @@ impl PlatformUi {
         (Some(id), s.frame.take())
     }
     #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_active_or_pending(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.pending || s.status == CaptureStatus::Running)
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
     pub(super) fn shell_quality(&mut self, high: bool) {
         self.quality = if high {
             CaptureQuality::P720_30
