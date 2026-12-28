@@ -13,3 +13,6 @@
 A normal link is `https://your-private-server/invite#<one-use code>`. No credentials or external resources leave the browser landing page. There is no global directory or built-in public hosting. Merely pasting a link makes no network request. Incoming account-recovery tokens require a plain server origin; raw invite codes work only on the already selected origin. Private input/link is not persisted, and registration does not reuse a session bearer. [RFC 3986 §3.5](https://www.rfc-editor.org/rfc/rfc3986#section-3.5), [url::Url](https://docs.rs/url/latest/url/struct.Url.html), [axum routing](https://docs.rs/axum/latest/axum/routing/fn.get.html).
 
 Tests: `cargo test -p relayhush-desktop --test invite_onboarding --test http_e2e --locked` and `cargo test -p relayhush-server --test api --locked`. Actual separate HTTP workers register, create, join once, reject replay and exchange a message; no external server is required.
+
+
+In GPUI the explicit “Paste invitation” action reads only on click, validates the one-use invite locally and moves focus to the name. Joining still requires a separate action; this does not capture audio or sign the user in automatically. `can_manage` on authenticated create/join/group-list responses enables owner-only controls; it reveals no other owner's account ID and is not an authorization credential.

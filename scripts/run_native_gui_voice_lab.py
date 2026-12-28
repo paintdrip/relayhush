@@ -363,6 +363,9 @@ class Gui:
                     data = os.read(self.proc.stderr.fileno(),4096)
                     if not data:
                         return
+                    if b'Duplicate a11y node id' in data:
+                        self.crash_site='DUPLICATE_ACCESSIBILITY_ID'
+                        continue
                     for pattern,code in ((rb'(?:gpui_shell/(?:input|mod|surface)|gpui_platform_linux[^: ]*/src/linux/(?:x11/)?(?:client|window)|gpui[^: ]*/src/(?:app|window))/?.*?\.rs:(\d+):\d+', 'OWN_OR_GPUI'),
                                          (rb'(?:fatal runtime error|thread .*?panicked)', 'NATIVE_PANIC')):
                         match=re.search(pattern,data)

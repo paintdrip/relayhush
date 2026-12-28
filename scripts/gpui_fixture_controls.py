@@ -16,7 +16,7 @@ def start_private_accessibility():
 
 class GpuiGui(Gui):
     def __init__(self,role,desktop,root,env,processes):
-        private=env | {'DBUS_SESSION_BUS_ADDRESS':os.environ['DBUS_SESSION_BUS_ADDRESS'],'NO_AT_BRIDGE':'0'}
+        private=env | {'DBUS_SESSION_BUS_ADDRESS':os.environ['DBUS_SESSION_BUS_ADDRESS'],'NO_AT_BRIDGE':'0','GPUI_X11_SCALE_FACTOR':'1'}
         super().__init__(role,desktop,root,private,processes)
         # Native X11 ownership is required independently of the accessibility bus.
         if self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid):

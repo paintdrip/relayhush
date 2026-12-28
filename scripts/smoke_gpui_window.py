@@ -41,7 +41,7 @@ def main():
         root = Path(name)
         env = os.environ.copy()
         env.pop('WAYLAND_DISPLAY', None)
-        env.update(RELAYHUSH_BIND='127.0.0.1:18745', RELAYHUSH_DB=str(root/'fixture.sqlite'), XDG_CONFIG_HOME=str(root/'config'), NO_AT_BRIDGE='0', LIBGL_ALWAYS_SOFTWARE='1')
+        env.update(GPUI_X11_SCALE_FACTOR='1',RELAYHUSH_BIND='127.0.0.1:18745', RELAYHUSH_DB=str(root/'fixture.sqlite'), XDG_CONFIG_HOME=str(root/'config'), NO_AT_BRIDGE='0', LIBGL_ALWAYS_SOFTWARE='1')
         def process(args):
             p = sp.Popen(args, cwd=root, env=env)
             def close():
@@ -131,10 +131,12 @@ def main():
             except RuntimeError:
                 dest.unlink(missing_ok=True)
                 raise
-        wid=until(owned_window,'owned GPUI client');sp.run(['xdotool','windowfocus','--sync',wid],check=True)
+        wid=until(owned_window,'owned GPUI client')
+        sp.run(['xdotool','windowmove','--sync',wid,'0','0','windowfocus','--sync',wid],check=True)
+        assert set(sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines())>={'X=0','Y=0'}
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
         paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
-        until(lambda: getattr(named('Войти в группу','push button'),'description','')=='Приглашение и имя готовы','validated join control')
+        until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
         click('Войти в группу','push button')
         click('Night shift','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')

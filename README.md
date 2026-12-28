@@ -26,6 +26,12 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 - **Только текст, без сборки:** архив Windows с пометкой `text-preview`. Он не включает голосовой SDK. Не ищите переключатель камеры или микрофона в этом ZIP.
 - **For maintainers:** [authorized native group voice/video](docs/AUTHORIZED-TWO-PEER-MEDIA-LAB.md), [two-process final screen delivery](docs/TWO-PEER-MEDIA-LAB.md), [Windows selected-window acceptance](tools/windows-capture-lab/README.md), [source redistribution review](docs/THIRD_PARTY.md). These are separate checks, not a physical WAN certification.
 
+## Native GPUI workbench in development
+
+![Relayhush GPUI: real Russian first-run window with invitation and display name](docs/gpui-screens/join-ru.png)
+
+The image was captured from the actual GPUI executable on a private X11 fixture **before any credentials were entered** in [run 52404735954](https://github.com/paintdrip/relayhush/actions/runs/52404735954). It demonstrates only this painted screen, not a successful invite, voice call, Windows installer or real hardware trial. The released alpha screenshots below describe the older text preview.
+
 ## A look inside
 
 The active desktop design is a flat [Gruvbox workbench](DESIGN.md); screenshots below are identified by their actual tested revision.

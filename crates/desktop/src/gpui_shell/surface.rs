@@ -14,10 +14,10 @@ fn fine(label: impl Into<SharedString>, p: Colors) -> Div {
         .text_color(rgb(p.subtle))
         .child(label.into())
 }
-fn heading(label: impl Into<SharedString>, sz: f32) -> Stateful<Div> {
+fn heading(key: &'static str, label: impl Into<SharedString>, sz: f32) -> Stateful<Div> {
     let label = label.into();
     div()
-        .id(label.clone())
+        .id(format!("heading-{key}"))
         .role(Role::Heading)
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(sz))
@@ -193,7 +193,11 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(heading(tr("Join your group", "Войти к своим"), 32.))
+            .child(heading(
+                "join-title",
+                tr("Join your group", "Войти к своим"),
+                32.,
+            ))
             .child(fine(
                 tr(
                     "Paste the invitation your friend sent you.",
@@ -221,7 +225,7 @@ impl Shell {
             .child(self.origin.clone());
         // A pasted link must not move the next field between pointer down and up.
         // Leave the same status line in the layout before validation, then replace its text.
-        let mut validity = div().min_h(px(21.));
+        let mut validity = div().min_h(px(17.));
         if !source.is_empty() {
             validity = validity.child(match &dest {
                 Ok(d) => fine(
@@ -233,7 +237,7 @@ impl Shell {
         }
         form = form.child(validity);
         form = form
-            .child(div().mt(px(8.)).child(tr("Display name", "Имя в чате")))
+            .child(div().child(tr("Display name", "Имя в чате")))
             .child(self.name.clone());
         if self.session.vault.available() {
             form = form.child(btn(
@@ -358,7 +362,7 @@ impl Shell {
                 cx,
                 Look::Symbol,
             ));
-        for s in self.session.spaces.iter().filter(|s| s.can_invite()) {
+        for s in self.session.spaces.iter().filter(|s| s.is_group()) {
             let id = s.id;
             let selected = self.session.parent_space == Some(id);
             items = items.child(
@@ -532,6 +536,7 @@ impl Shell {
             Look::Plain,
         ));
         let mut panel = div()
+            .id("channel-navigation")
             .h_full()
             .when(full, |e| e.flex_1().min_w_0())
             .when(!full, |e| e.w(px(226.)).min_w(px(195.)))
@@ -547,7 +552,7 @@ impl Shell {
                     .px(px(16.))
                     .flex()
                     .items_center()
-                    .child(heading(title, 17.).truncate())
+                    .child(heading("channel-pane-title", title, 17.).truncate())
                     .when(full, |e| {
                         e.child(div().flex_1()).child(btn(
                             "close-channels",
@@ -618,6 +623,7 @@ impl Shell {
             Pane::AddFriend => tr("Add a friend", "Добавить друга").into(),
         };
         let mut header = div()
+            .id("conversation-header")
             .h(px(56.))
             .flex_none()
             .px(px(16.))
@@ -637,7 +643,7 @@ impl Shell {
                 Look::Symbol,
             ));
         }
-        header = header.child(heading(head, 18.).truncate().flex_1());
+        header = header.child(heading("content-title", head, 18.).truncate().flex_1());
         if self.pane != Pane::Conversation {
             header = header.child(btn(
                 "go-back",
@@ -648,7 +654,12 @@ impl Shell {
                 cx,
                 Look::Symbol,
             ));
-        } else if self.session.parent_space.is_some() {
+        } else if self
+            .session
+            .parent_space
+            .and_then(|id| self.session.info(id))
+            .is_some_and(Space::can_invite)
+        {
             header = header.child(if self.session.invite.is_some() {
                 btn(
                     "copy-invite",
@@ -672,6 +683,7 @@ impl Shell {
             });
         }
         let mut body = div()
+            .id("content-body")
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -773,6 +785,7 @@ impl Shell {
                 .gap(px(8.))
                 .child(icon("chat", p.subtle, 28.))
                 .child(heading(
+                    "empty-chat-title",
                     tr("Choose a conversation", "Выберите разговор"),
                     20.,
                 ))
@@ -904,7 +917,11 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(heading(tr("Appearance", "Оформление"), 20.))
+            .child(heading(
+                "settings-appearance",
+                tr("Appearance", "Оформление"),
+                20.,
+            ))
             .child(btn(
                 "language",
                 format!(
@@ -956,7 +973,9 @@ impl Shell {
                 cx,
                 Look::Plain,
             ))
-            .child(heading(tr("Application", "Приложение"), 20.).mt(px(14.)))
+            .child(
+                heading("settings-application", tr("Application", "Приложение"), 20.).mt(px(14.)),
+            )
             .child(btn(
                 "updates",
                 tr("Updates", "Обновления"),
@@ -978,7 +997,14 @@ impl Shell {
                 Look::Plain,
             ));
         }
-        list = list.child(heading(tr("Voice shortcuts", "Горячие клавиши"), 20.).mt(px(12.)));
+        list = list.child(
+            heading(
+                "settings-hotkeys",
+                tr("Voice shortcuts", "Горячие клавиши"),
+                20.,
+            )
+            .mt(px(12.)),
+        );
         if cfg!(windows) {
             list = list.child(fine(
                 tr(
@@ -1043,7 +1069,14 @@ impl Shell {
         if let Some(account) = &self.session.account {
             let (file, valid, busy, notice) = self.session.avatars.shell_details();
             list = list
-                .child(heading(tr("Profile photo", "Фото профиля"), 20.).mt(px(12.)))
+                .child(
+                    heading(
+                        "settings-profile-photo",
+                        tr("Profile photo", "Фото профиля"),
+                        20.,
+                    )
+                    .mt(px(12.)),
+                )
                 .child(avatar(
                     &account.name,
                     56.,
@@ -1108,7 +1141,7 @@ impl Shell {
         }
         if self.session.account.is_some() {
             list = list
-                .child(heading(tr("Account", "Аккаунт"), 20.).mt(px(14.)))
+                .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))
                 .child(btn(
                     "copy-key",
                     tr(

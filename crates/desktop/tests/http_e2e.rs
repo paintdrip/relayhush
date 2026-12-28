@@ -394,3 +394,33 @@ fn friend_channel_wire_contract_dtos() {
     let voice: Space = serde_json::from_str(r#"{"id":10,"name":"Lobby","kind":"voice"}"#).unwrap();
     assert!(voice.can_call() && !voice.can_message() && !voice.can_invite());
 }
+
+#[test]
+fn private_group_navigation_does_not_depend_on_management_controls() {
+    for (input, group, manager) in [
+        (
+            r#"{"id":2,"name":"Crew","kind":"space","can_manage":true}"#,
+            true,
+            true,
+        ),
+        (
+            r#"{"id":2,"name":"Crew","kind":"space","can_manage":false}"#,
+            true,
+            false,
+        ),
+        (r#"{"id":2,"name":"Crew"}"#, true, false),
+        (
+            r#"{"id":3,"name":"DM","kind":"dm","can_manage":true}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"id":4,"name":"Channel","kind":"voice","can_manage":true}"#,
+            false,
+            false,
+        ),
+    ] {
+        let s: relayhush_desktop::Space = serde_json::from_str(input).unwrap();
+        assert_eq!((s.is_group(), s.can_invite()), (group, manager));
+    }
+}

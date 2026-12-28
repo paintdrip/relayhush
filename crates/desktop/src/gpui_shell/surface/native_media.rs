@@ -107,7 +107,18 @@ impl Shell {
                 tr("Headphones or speakers", "Наушники или колонки"),
             ),
         ] {
-            l = l.child(heading(caption, 17.).mt(px(12.)));
+            l = l.child(
+                heading(
+                    if dir == Direction::Input {
+                        "microphones"
+                    } else {
+                        "speakers"
+                    },
+                    caption,
+                    17.,
+                )
+                .mt(px(12.)),
+            );
             let devices = if peer {
                 self.session.peer.shell_devices(dir)
             } else {
@@ -154,7 +165,14 @@ impl Shell {
         }
         if !peer {
             let (noise, capability, flags) = self.session.voice.shell_processing();
-            l = l.child(heading(tr("Noise processing", "Шумоподавление"), 17.).mt(px(12.)));
+            l = l.child(
+                heading(
+                    "noise-processing",
+                    tr("Noise processing", "Шумоподавление"),
+                    17.,
+                )
+                .mt(px(12.)),
+            );
             if !noise.is_empty() {
                 l = l.child(fine(localized_notice(&noise), p));
             }
@@ -598,7 +616,7 @@ impl Shell {
             ));
         }
         if cfg!(windows) && allowed && !sharing {
-            l=l.child(heading(tr("Application sound","Звук приложения"),17.)).child(fine(tr("Only the chosen process and its children; all its windows and tabs may be heard. No whole-system fallback.","Только выбранный процесс и его дочерние процессы. Будут слышны все их окна и вкладки. Резервного захвата всей системы нет."),p));
+            l=l.child(heading("app-sound",tr("Application sound","Звук приложения"),17.)).child(fine(tr("Only the chosen process and its children; all its windows and tabs may be heard. No whole-system fallback.","Только выбранный процесс и его дочерние процессы. Будут слышны все их окна и вкладки. Резервного захвата всей системы нет."),p));
             if pending {
                 l = l.child(fine(tr("Listing processes…", "Ищем процессы…"), p));
             } else {

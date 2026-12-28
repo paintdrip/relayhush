@@ -1042,3 +1042,44 @@ async fn relay_configuration_is_issued_only_to_an_active_accepted_dm_caller_from
         200
     );
 }
+
+#[tokio::test]
+async fn management_capability_follows_the_actual_owner_without_exposing_other_user_ids() {
+    let a = app(Settings::memory()).unwrap();
+    let (_, owner) = register(&a, "Fixture owner").await;
+    let (_, member) = register(&a, "Fixture member").await;
+    let (rc, group) = req(
+        &a,
+        "POST",
+        "/api/spaces",
+        &owner,
+        json!({"name":"Fixture group"}),
+    )
+    .await;
+    assert_eq!(rc, 200);
+    assert_eq!(group["can_manage"], true);
+    let id = group["id"].as_i64().unwrap();
+    let (_, iv) = req(
+        &a,
+        "POST",
+        &format!("/api/spaces/{id}/invite"),
+        &owner,
+        json!({}),
+    )
+    .await;
+    let (rc, joined) = req(&a, "POST", "/api/join", &member, json!({"code":iv["code"]})).await;
+    assert_eq!(rc, 200);
+    assert_eq!(joined["can_manage"], false);
+    for (token, expected) in [(&owner, true), (&member, false)] {
+        let (rc, list) = req(&a, "GET", "/api/spaces", token, Value::Null).await;
+        assert_eq!(rc, 200);
+        let row = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        assert_eq!(row["can_manage"], expected);
+        assert!(row.get("owner_id").is_none());
+    }
+}

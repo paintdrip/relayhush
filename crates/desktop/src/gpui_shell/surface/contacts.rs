@@ -50,7 +50,7 @@ impl Shell {
                 "outgoing" => tr("Sent requests", "Отправленные заявки"),
                 _ => tr("Blocked", "Заблокированы"),
             };
-            list = list.child(heading(heading_, 17.).mt(px(12.)));
+            list = list.child(heading(group, heading_, 17.).mt(px(12.)));
             for person in people {
                 let id = person.user_id;
                 let name = if person.name.is_empty() {

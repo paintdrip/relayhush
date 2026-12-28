@@ -164,12 +164,10 @@ fn calling(c: &Connection, space: i64, user: i64, t: i64) -> ApiResult<()> {
         .optional()?;
     yes.ok_or_else(forbidden).map(|_| ())
 }
-fn space(c: &Connection, id: i64) -> ApiResult<Value> {
-    Ok(
-        c.query_row("SELECT id,name FROM spaces WHERE id=?1", [id], |r| {
-            Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?}))
-        })?,
-    )
+fn space(c: &Connection, id: i64, current_user: i64) -> ApiResult<Value> {
+    Ok(c.query_row("SELECT id,name,owner=?2 FROM spaces WHERE id=?1",params![id,current_user],|r|{
+        Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":"space","can_manage":r.get::<_,bool>(2)?}))
+    })?)
 }
 fn message(c: &Connection, id: i64) -> ApiResult<Value> {
     Ok(c.query_row("SELECT m.id,m.user,u.name,m.text,m.created FROM messages m JOIN users u ON u.id=m.user WHERE m.id=?1",[id],message_row)?)
@@ -334,8 +332,8 @@ fn handle(
             | "/api/friends/unblock",
         ) => return friend_action(c, user, path, v, t),
         ("GET", "/api/spaces") => {
-            let mut q=c.prepare("SELECT s.id,COALESCE(peer.name,s.name),CASE WHEN d.space IS NULL THEN 'space' ELSE 'dm' END,peer.id FROM spaces s JOIN members m ON m.space=s.id LEFT JOIN channels ch ON ch.space=s.id LEFT JOIN direct_messages d ON d.space=s.id LEFT JOIN friendships f ON f.low=d.low AND f.high=d.high LEFT JOIN users peer ON peer.id=CASE WHEN d.low=?1 THEN d.high ELSE d.low END WHERE m.user=?1 AND ch.space IS NULL AND (d.space IS NULL OR (f.low IS NOT NULL AND ?1 IN (d.low,d.high))) ORDER BY s.id LIMIT 200")?;
-            let rows=q.query_map([user],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"peer_user_id":r.get::<_,Option<i64>>(3)?})))?.collect::<Result<Vec<_>,_>>()?;
+            let mut q=c.prepare("SELECT s.id,COALESCE(peer.name,s.name),CASE WHEN d.space IS NULL THEN 'space' ELSE 'dm' END,peer.id,(d.space IS NULL AND s.owner=?1) FROM spaces s JOIN members m ON m.space=s.id LEFT JOIN channels ch ON ch.space=s.id LEFT JOIN direct_messages d ON d.space=s.id LEFT JOIN friendships f ON f.low=d.low AND f.high=d.high LEFT JOIN users peer ON peer.id=CASE WHEN d.low=?1 THEN d.high ELSE d.low END WHERE m.user=?1 AND ch.space IS NULL AND (d.space IS NULL OR (f.low IS NOT NULL AND ?1 IN (d.low,d.high))) ORDER BY s.id LIMIT 200")?;
+            let rows=q.query_map([user],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"peer_user_id":r.get::<_,Option<i64>>(3)?,"can_manage":r.get::<_,bool>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
             return Ok(json!(rows));
         }
         ("POST", "/api/spaces") => {
@@ -351,7 +349,7 @@ fn handle(
                 params![id, user],
             )?;
             tx.commit()?;
-            return space(c, id);
+            return space(c, id, user);
         }
         ("POST", "/api/join") => {
             let code = field(v, "code", 64)?;
@@ -373,7 +371,7 @@ fn handle(
                 params![id, user],
             )?;
             tx.commit()?;
-            return space(c, id);
+            return space(c, id, user);
         }
         _ => {}
     }

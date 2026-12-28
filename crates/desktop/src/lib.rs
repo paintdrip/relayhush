@@ -126,6 +126,8 @@ pub struct Space {
     pub kind: String,
     #[serde(default)]
     pub peer_user_id: Option<i64>,
+    #[serde(default)]
+    pub can_manage: bool,
 }
 impl Space {
     pub fn is_dm(&self) -> bool {
@@ -137,8 +139,11 @@ impl Space {
     pub fn is_text(&self) -> bool {
         self.kind == "text"
     }
+    pub fn is_group(&self) -> bool {
+        self.kind.is_empty() || self.kind == "space"
+    }
     pub fn can_invite(&self) -> bool {
-        !self.is_dm() && !self.is_text() && !self.is_voice()
+        self.is_group() && self.can_manage
     }
     pub fn can_message(&self) -> bool {
         !self.is_voice()

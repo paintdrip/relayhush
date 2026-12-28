@@ -463,7 +463,7 @@ impl App {
         self.next_poll = Instant::now();
         if let Some(root) = self.spaces.iter().find(|s| s.id == id) {
             self.channels.clear();
-            self.parent_space = if root.can_invite() { Some(id) } else { None };
+            self.parent_space = if root.is_group() { Some(id) } else { None };
             if self.parent_space.is_some() {
                 self.start(Request::Channels(id));
                 return;

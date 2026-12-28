@@ -109,11 +109,10 @@ try {
     }
     $null=FindOwn 'Другие способы входа' 'ControlType.Button'
     PasteOwn 'Ссылка-приглашение' $invite;PasteOwn 'Ваше имя' 'Rook'
-    # AccessKit maps description to UIA_FullDescriptionPropertyId; not legacy HelpText.
-    $fullDescription=[System.Windows.Automation.AutomationProperty]::LookupById(30159)
-    if($null -eq $fullDescription){throw 'UIA FullDescription property unavailable'}
+    # Enabled variant is keyboard-focusable; .NET Framework automation clients
+    # do not register the newer FullDescriptionProperty even on a modern OS.
     $until=(Get-Date).AddSeconds(6)
-    do {$ready=(FindOwn 'Войти в группу' 'ControlType.Button').GetCurrentPropertyValue($fullDescription) -eq 'Приглашение и имя готовы'
+    do {$ready=(FindOwn 'Войти в группу' 'ControlType.Button').Current.IsKeyboardFocusable
         if(!$ready){Start-Sleep -Milliseconds 100}
     }while(!$ready -and (Get-Date) -lt $until)
     if(!$ready){throw 'Join control did not validate the invitation and name'}

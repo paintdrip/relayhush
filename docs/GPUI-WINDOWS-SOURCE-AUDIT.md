@@ -26,3 +26,6 @@ python3 -m unittest discover -s scripts -p 'test_gpui_source_notices.py'
 ## Gates still separate
 
 The actual Windows host includes host build tools; the release build additionally uses patched, pinned no-FFmpeg/no-G722 SDK and reviewed gain shim sources. Validate final features, lld/link map and DLL imports; verify each linked component, native font, shader, icon, asset, generated code and required notice against the **same final EXE/MSI/ZIP bytes**. Observe consent/defaults in the actual GUI and test Windows install/update/rollback; obtain independent privacy review and physical two-computer headset/WAN evidence via [acceptance](ACCEPTANCE.md). An archive check does not authorize producing public diagnostic binaries, artifacts or a release.
+
+
+The normal GPUI workflow independently runs `gpui_host_evidence.py` on an actual x64 Windows host with pinned Cargo 1.101.0. It records only the known package names, versions, declared licenses and Cargo.lock identities in a single JSON file. This is the current project's stock Rust graph before the separately reviewed gain-stage transformation; it is not the final Windows linker map. No uploads of diagnostic PE, PDB, libraries or SDKs are permitted.
