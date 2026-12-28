@@ -268,6 +268,12 @@ impl Http {
         Ok(())
     }
 }
+// Diagnostic-branch only: fixed labels, never tokens/SDP/remote addresses or raw errors.
+fn lab_failure(label: &'static str) {
+    if std::env::var_os("RELAYHUSH_PRIVATE_DM_LAB_DIAGNOSTICS").is_some() {
+        eprintln!("DM_LAB_STAGE_{label}");
+    }
+}
 fn run(
     config: (String, String, i64, i64, Vec<IceServer>),
     commands: Receiver<(Command, u64)>,
@@ -289,7 +295,9 @@ fn run(
         base: format!("{origin}/api/spaces/{space}/call"),
         token,
     };
-    let initial_route: WireRoute = http.request("/join", Some(json!({})))?;
+    let initial_route: WireRoute = http
+        .request("/join", Some(json!({})))
+        .map_err(|_| lab_failure("HTTP_JOIN"))?;
     let initial_lease = initial_route.lease;
     if initial_lease.is_empty() {
         return Err(());
@@ -339,7 +347,7 @@ fn run(
                         }
                         // Waiting state cannot grant consent. Bind the action to the currently verified peer epoch.
                         let Some(s) = session.as_ref() else { continue };
-                        let current = http.route()?;
+                        let current = http.route().map_err(|_| lab_failure("HTTP_ROUTE"))?;
                         if !s.is_authorized(current.snapshot(user, consent).as_ref())
                             || current.lease != initial_lease
                             || !intent.authorize()
@@ -364,7 +372,8 @@ fn run(
                                 s.set_muted(true).map_err(|_| ())?
                             } else if intent.current(epoch) {
                                 // Do not open microphone on an earlier route snapshot.
-                                let current = http.route()?;
+                                let current =
+                                    http.route().map_err(|_| lab_failure("HTTP_ROUTE"))?;
                                 s.check_authorization(current.snapshot(user, consent).as_ref())
                                     .map_err(|_| ())?;
                                 if current.lease != initial_lease || !intent.authorize() {
@@ -389,7 +398,7 @@ fn run(
                 last_beat = Instant::now();
                 http.request("/heartbeat", Some(json!({"lease":initial_lease})))?
             } else {
-                http.route()?
+                http.route().map_err(|_| lab_failure("HTTP_ROUTE"))?
             };
             if route.lease != initial_lease {
                 return Err(());
@@ -412,7 +421,7 @@ fn run(
                         selected: selected_recording.clone(),
                     });
                 } else {
-                    s.tick().map_err(|_| ())?;
+                    s.tick().map_err(|_| lab_failure("PEER_TICK"))?;
                 }
             }
             if !intent.authorize() {
@@ -422,7 +431,13 @@ fn run(
                 && let Some(snapshot) = snapshot
             {
                 let mut s = PeerSession::new(snapshot, ice.clone(), deafened)
-                    .map_err(|_| ())?
+                    .map_err(|e| {
+                        lab_failure(match e {
+                            crate::MediaError::DeviceUnavailable => "PEER_NEW_DEVICE_UNAVAILABLE",
+                            crate::MediaError::InvalidCredentials => "PEER_NEW_CREDENTIALS",
+                            _ => "PEER_NEW_OTHER",
+                        })
+                    })?
                     .with_intent(intent.clone());
                 if let Some(id) = selected_recording.as_ref() {
                     s.select_recording_device(id).map_err(|_| ())?;
@@ -435,22 +450,25 @@ fn run(
                     .block_on(async {
                         tokio::time::timeout(Duration::from_secs(3), s.start()).await
                     })
-                    .map_err(|_| ())?
-                    .map_err(|_| ())?
+                    .map_err(|_| lab_failure("PEER_START_TIMEOUT"))?
+                    .map_err(|_| lab_failure("PEER_START"))?
                 {
                     if intent.stopped() {
                         return Ok(State::Stopped);
                     }
-                    http.signal(&s, start)?;
+                    http.signal(&s, start)
+                        .map_err(|_| lab_failure("HTTP_OFFER"))?;
                 }
                 deadline = Instant::now() + Duration::from_secs(25);
                 generation.activate().ok_or(())?;
                 session = Some(s);
             }
             if let Some(s) = &mut session {
-                let events: Vec<Event> = http.request(&format!("/events?after={cursor}"), None)?;
+                let events: Vec<Event> = http
+                    .request(&format!("/events?after={cursor}"), None)
+                    .map_err(|_| lab_failure("HTTP_EVENTS"))?;
                 // Poll once more before processing the fetched events; fail-closed on revoked authorization.
-                let current = http.route()?;
+                let current = http.route().map_err(|_| lab_failure("HTTP_ROUTE"))?;
                 s.check_authorization(current.snapshot(user, consent).as_ref())
                     .map_err(|_| ())?;
                 if current.lease != initial_lease || !intent.authorize() {
@@ -472,20 +490,25 @@ fn run(
                             )
                             .await
                         })
-                        .map_err(|_| ())?
-                        .map_err(|_| ())?
+                        .map_err(|_| lab_failure("PEER_RECEIVE_TIMEOUT"))?
+                        .map_err(|_| lab_failure("PEER_RECEIVE"))?
                     {
                         if intent.stopped() {
                             return Ok(State::Stopped);
                         }
-                        http.signal(s, reply)?;
+                        http.signal(s, reply)
+                            .map_err(|_| lab_failure("HTTP_REPLY"))?;
                     }
                 }
-                for signal in s.drain_candidates().map_err(|_| ())? {
+                for signal in s
+                    .drain_candidates()
+                    .map_err(|_| lab_failure("PEER_DRAIN"))?
+                {
                     if intent.stopped() {
                         return Ok(State::Stopped);
                     }
-                    http.signal(s, signal)?;
+                    http.signal(s, signal)
+                        .map_err(|_| lab_failure("HTTP_CANDIDATE"))?;
                 }
                 if s.connection_state() != PeerConnectionState::Connected
                     && Instant::now() > deadline

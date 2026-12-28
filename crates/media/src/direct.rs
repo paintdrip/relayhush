@@ -26,6 +26,13 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+// Diagnostic branch only; safe static categories for the disposable lab.
+fn lab_failure(label: &'static str) -> MediaError {
+    if std::env::var_os("RELAYHUSH_PRIVATE_DM_LAB_DIAGNOSTICS").is_some() {
+        eprintln!("DM_LAB_STAGE_{label}");
+    }
+    MediaError::ConnectionFailed
+}
 /// The HTTP layer supplies unique request nonces. Never log payloads, ICE credentials or lease.
 pub struct Signal {
     pub kind: &'static str,
@@ -139,12 +146,14 @@ impl PeerSession {
         }
         let factory = PeerConnectionFactory::default();
         if !factory.acquire_platform_adm() {
+            let _ = lab_failure("ADM_ACQUIRE");
             return Err(MediaError::DeviceUnavailable);
         }
         let adm = Adm(factory);
         adm.0.set_adm_recording_enabled(false);
         adm.0.set_adm_playout_enabled(!deafened);
         if adm.0.playout_devices() <= 0 {
+            let _ = lab_failure("ADM_PLAYOUT_ENUM");
             return Err(MediaError::DeviceUnavailable);
         }
         let mut cfg = RtcConfiguration::default();
@@ -158,7 +167,7 @@ impl PeerSession {
         let pc = adm
             .0
             .create_peer_connection(cfg)
-            .map_err(|_| MediaError::ConnectionFailed)?;
+            .map_err(|_| lab_failure("PC_CREATE"))?;
         let t = match pc.add_transceiver_for_media(
             MediaType::Audio,
             RtpTransceiverInit {
@@ -170,7 +179,7 @@ impl PeerSession {
             Ok(t) => t,
             Err(_) => {
                 pc.close();
-                return Err(MediaError::ConnectionFailed);
+                return Err(lab_failure("TRANSCEIVER_CREATE"));
             }
         };
         let (tx, candidates) = mpsc::channel(128);
@@ -179,6 +188,7 @@ impl PeerSession {
         let route = snapshot.route();
         pc.on_ice_candidate(Some(Box::new(move |candidate| {
             if candidate.sdp_mline_index() != 0 || candidate.sdp_mid() != "0" {
+                let _ = lab_failure("ICE_BAD_MID");
                 failure.store(true, Ordering::Release);
                 return;
             }
@@ -188,7 +198,10 @@ impl PeerSession {
                         failure.store(true, Ordering::Release);
                     }
                 }
-                _ => failure.store(true, Ordering::Release),
+                _ => {
+                    let _ = lab_failure("ICE_CANDIDATE_SANITIZE");
+                    failure.store(true, Ordering::Release);
+                }
             }
         })));
         Ok(Self {
@@ -271,13 +284,13 @@ impl PeerSession {
         let desc = res
             .ok()
             .and_then(Result::ok)
-            .ok_or(MediaError::ConnectionFailed)?;
+            .ok_or_else(|| lab_failure("CREATE_OFFER"))?;
         let payload = sanitize_sdp(self.snapshot.route(), &desc.to_string())
-            .map_err(|_| MediaError::ConnectionFailed)?;
+            .map_err(|_| lab_failure("OFFER_SANITIZE"))?;
         self.pc
             .set_local_description(desc)
             .await
-            .map_err(|_| MediaError::ConnectionFailed)?;
+            .map_err(|_| lab_failure("OFFER_LOCAL_DESCRIPTION"))?;
         self.phase = Phase::Offered;
         Ok(Some(Signal {
             kind: "offer",
@@ -329,13 +342,13 @@ impl PeerSession {
             _ => return Ok(None),
         };
         let text = sanitize_sdp(self.snapshot.route(), payload)
-            .map_err(|_| MediaError::ConnectionFailed)?;
+            .map_err(|_| lab_failure("REMOTE_SDP_SANITIZE"))?;
         let desc =
-            SessionDescription::parse(&text, ty).map_err(|_| MediaError::ConnectionFailed)?;
+            SessionDescription::parse(&text, ty).map_err(|_| lab_failure("REMOTE_SDP_PARSE"))?;
         self.pc
             .set_remote_description(desc)
             .await
-            .map_err(|_| MediaError::ConnectionFailed)?;
+            .map_err(|_| lab_failure("REMOTE_DESCRIPTION"))?;
         let answer = if ty == SdpType::Offer {
             let desc = self
                 .pc
