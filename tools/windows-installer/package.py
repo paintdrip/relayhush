@@ -141,11 +141,12 @@ def ident(prefix, key):
     return prefix + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
 
 
-def render_wix(payload, names, version, mode):
+def render_wix(payload, names, version, mode, fail_upgrade=False):
     require(re.fullmatch(r'(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,4})', version), 'use a numeric MSI product version major.minor.build')
     major, minor, build = map(int, version.split('.'))
     require(major <= 255 and minor <= 255 and build <= 65535, 'MSI version out of range')
     require(mode in IDENTITIES, 'unknown installer stage')
+    require(not fail_upgrade or mode == 'fixture', 'intentional rollback failure allowed only in isolated fixture')
     name, exe, upgrade = IDENTITIES[mode]
     require(exe in names, 'client executable missing')
     ns = uuid.UUID(upgrade)
@@ -206,6 +207,10 @@ def render_wix(payload, names, version, mode):
     # Type 18 immediate EXE action: existing installed file, local user, no shell,
     # no elevation. It is reachable only from the successful interactive UI.
     add(prod, 'CustomAction', Id='LaunchClient', FileKey='clientexe', ExeCommand='', Execute='immediate', Return='asyncNoWait', Impersonate='yes')
+    if fail_upgrade:
+        add(prod, 'CustomAction', Id='FixtureAbort', Error='Intentional fixture-only rollback test failure.')
+        sequence = add(prod, 'InstallExecuteSequence')
+        add(sequence, 'Custom', 'NOT Installed', Action='FixtureAbort', After='InstallFiles')
     ui = add(prod, 'UI')
     add(ui, 'Publish', 'WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed', Dialog='ExitDialog', Control='Finish',
         Event='DoAction', Value='LaunchClient', Order='1')
@@ -222,13 +227,14 @@ def main():
     parser.add_argument('--review', type=Path)
     parser.add_argument('--expected-graph', type=Path)
     parser.add_argument('--review-support', type=Path)
+    parser.add_argument('--fixture-fail-upgrade', action='store_true')
     args = parser.parse_args()
     if args.mode == 'native':
         names = native_paths(args.payload, args.inventory, args.review, args.expected_graph, args.review_support, args.version)
     else:
         names = fixture_paths(validate_payload(args.payload, read_json(args.inventory)))
     require(not args.output.exists(), 'refusing to overwrite installer source')
-    source = render_wix(args.payload, names, args.version, args.mode)
+    source = render_wix(args.payload, names, args.version, args.mode, fail_upgrade=args.fixture_fail_upgrade)
     args.output.write_text(source, encoding='utf-8')
     print(f'{args.mode}: exact {len(names)} files validated; WiX source generated, not a release.')
 

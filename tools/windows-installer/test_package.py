@@ -63,6 +63,14 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0-alpha.1', 'native')
 
+    def test_intentional_failure_is_only_available_to_fixture(self):
+        root = ET.fromstring(package.render_wix(self.payload, sorted(self.files), '0.2.1', 'fixture', fail_upgrade=True))
+        product = root.find('w:Product', NS)
+        self.assertIsNotNone(product.find('w:CustomAction[@Id="FixtureAbort"]', NS))
+        self.assertEqual(product.find('w:InstallExecuteSequence/w:Custom[@Action="FixtureAbort"]', NS).attrib['After'], 'InstallFiles')
+        with self.assertRaises(ValueError):
+            package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.1', 'native', fail_upgrade=True)
+
     def test_native_fails_closed_without_checked_in_approval(self):
         with self.assertRaisesRegex(ValueError, 'independent review'):
             package.native_paths(self.payload, self.root / 'candidate-inventory.json')
