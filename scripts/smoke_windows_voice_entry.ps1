@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 # Actual Rust voice desktop; hosted Windows only. All HWND/GDI access is to our own child or probe.
-param([switch]$ProbeOnly,[string]$DesktopExe,[string]$ServerExe,[string]$ExpectedDesktopSha256)
+param([switch]$ProbeOnly,[string]$DesktopExe,[string]$ServerExe,[string]$ExpectedDesktopSha256,[string]$CaptureDir)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted isolated Windows fixture only' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -35,7 +35,6 @@ public static class OwnWindow {
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref POINT p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
-  [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
   [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h,IntPtr dc);
@@ -83,7 +82,14 @@ public static class OwnWindow {
   public static void Click(IntPtr h,int pid,int x,int y) {
     if(!Owned(h,pid))throw new Exception("own foreground unavailable"); if(GetForegroundWindow()!=h)SetForegroundWindow(h);if(GetForegroundWindow()!=h)throw new Exception("own foreground unavailable");
     var p=new POINT{X=x,Y=y};if(!ClientToScreen(h,ref p)||!SetCursorPos(p.X,p.Y)||!Owned(WindowFromPoint(p),pid))throw new Exception("refused non-owned click");
-    mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
+    // The hosted interactive desktop can suppress global injected input. Use ordinary
+    // Win32 mouse messages strictly to the confirmed owned HWND (not process injection).
+    var lp=new IntPtr((y<<16)|(x&0xFFFF));
+    if(!PostMessage(h,0x0200,IntPtr.Zero,lp))throw new Exception("own mouse move failed");
+    System.Threading.Thread.Sleep(60);
+    if(!PostMessage(h,0x0201,new IntPtr(1),lp))throw new Exception("own mouse down failed");
+    System.Threading.Thread.Sleep(120);
+    if(!PostMessage(h,0x0202,IntPtr.Zero,lp))throw new Exception("own mouse up failed");
   }
   public static int Capture(IntPtr h,int pid,string path) {
     if(!Owned(h,pid)||!IsWindowVisible(h))throw new Exception("refused non-owned capture"); RECT r; if(!GetClientRect(h,out r)||r.R<500||r.B<300)throw new Exception("client dimensions too small");
@@ -118,6 +124,21 @@ Write-Output "HOSTED_UI_SESSION id=$([Diagnostics.Process]::GetCurrentProcess().
 $dbytes = (Get-Item -LiteralPath $exe).Length; $sbytes = (Get-Item -LiteralPath $server).Length
 Write-Output "PRIVATE_WINDOWS_RELEASE_EXE_BYTES desktop=$dbytes server=$sbytes combined=$($dbytes+$sbytes) (not SDK/build-tree/installed total)"
 Add-Type -AssemblyName System.Drawing
+# Changes must reach the central UI, not merely a hovered header button.
+function Changed-ClientBody([string]$before,[string]$after){
+    $a=[System.Drawing.Bitmap]::new($before);$b=[System.Drawing.Bitmap]::new($after)
+    try {
+        if($a.Width -ne $b.Width -or $a.Height -ne $b.Height){throw 'Unexpected client resize between interaction captures'}
+        $changed=0
+        for($y=[int]($a.Height*.15);$y -lt [int]($a.Height*.85);$y+=3){
+            for($x=[int]($a.Width*.22);$x -lt [int]($a.Width*.78);$x+=3){
+                $p=$a.GetPixel($x,$y);$q=$b.GetPixel($x,$y)
+                if(([Math]::Abs([int]$p.R-[int]$q.R)+[Math]::Abs([int]$p.G-[int]$q.G)+[Math]::Abs([int]$p.B-[int]$q.B)) -gt 30){$changed++}
+            }
+        }
+        return $changed
+    }finally{$a.Dispose();$b.Dispose()}
+}
 function Capture-Png([IntPtr]$h,[int]$ownerPid,[string]$path){
     $bmp=$path+'.bmp';$colors=[OwnWindow]::Capture($h,$ownerPid,$bmp)
     if($colors -ge 24){try{$img=[System.Drawing.Bitmap]::new($bmp);try{$img.Save($path,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$img.Dispose()}}finally{Remove-Item -LiteralPath $bmp -Force}}
@@ -126,7 +147,16 @@ function Capture-Png([IntPtr]$h,[int]$ownerPid,[string]$path){
 
 $dir = Join-Path $env:RUNNER_TEMP ('rh-native-entry-' + [Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $dir | Out-Null
-$out = Join-Path $root 'entry-captures'; New-Item -ItemType Directory -Path $out | Out-Null
+if(!$CaptureDir){$CaptureDir=Join-Path $root 'entry-captures'}
+$out=[IO.Path]::GetFullPath($CaptureDir)
+$runnerTemp=[IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\'
+$defaultCapture=[IO.Path]::GetFullPath((Join-Path $root 'entry-captures'))
+if($out -ine $defaultCapture -and !$out.StartsWith($runnerTemp,[StringComparison]::OrdinalIgnoreCase)){throw 'Capture directory must be private runner temp or exact fixture default'}
+if(Test-Path -LiteralPath $out){throw 'Capture directory must be fresh'}
+$ancestor=Split-Path -Parent $out
+while(!(Test-Path -LiteralPath $ancestor)){$ancestor=Split-Path -Parent $ancestor}
+if((Get-Item -LiteralPath $ancestor).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Capture ancestor is a reparse point'}
+New-Item -ItemType Directory -Path $out | Out-Null
 $proc = $null
 try {
     $psi = [Diagnostics.ProcessStartInfo]::new($exe); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; $psi.RedirectStandardError=$true; $psi.RedirectStandardOutput=$true
@@ -155,12 +185,24 @@ try {
     }
     $rssSorted=@($rss|Sort-Object);$privateSorted=@($private|Sort-Object);$cpuMean=($cpu|Measure-Object -Average).Average
     Write-Output "WINDOWS_IDLE_VOICE_GUI samples=30 seconds~=30 warmup=20 logical_cpus=$cpuCount ws_p95_bytes=$($rssSorted[28]) private_p95_bytes=$($privateSorted[28]) normalized_cpu_mean_pct=$([Math]::Round($cpuMean,4)) (own process; no call, game, devices)"
-    # First launch top-right language control: actual click on our foreground only. Updates is the adjacent button.
-    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-35),27); Start-Sleep -Milliseconds 700
-    $second=Join-Path $out 'windows-voice-language.png'; if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
-    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-140),27); Start-Sleep -Milliseconds 800
-    $settings=Join-Path $out 'windows-voice-update-settings.png'; if((Capture-Png $hwnd $proc.Id $settings) -lt 24){throw 'Settings interaction did not paint'}
-    if((Get-FileHash $first).Hash -eq (Get-FileHash $second).Hash -or (Get-FileHash $second).Hash -eq (Get-FileHash $settings).Hash){throw 'No visible change across owned UI interactions'}
+    # First launch may select either language; try the opposite header control if needed.
+    $second=Join-Path $out 'windows-voice-language.png'
+    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-35),27); Start-Sleep -Milliseconds 1000
+    if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
+    $changed=Changed-ClientBody $first $second
+    if($changed -lt 20){
+        [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-68),27); Start-Sleep -Milliseconds 1000
+        if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Alternate language interaction did not paint'}
+        $changed=Changed-ClientBody $first $second
+    }
+    if($changed -lt 20){throw 'No visible central UI language change from owned native interaction'}
+    Write-Output "OWN_LANGUAGE_BODY_CHANGED pixels=$changed"
+    $settings=Join-Path $out 'windows-voice-update-settings.png'
+    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-130),27); Start-Sleep -Milliseconds 1200
+    if((Capture-Png $hwnd $proc.Id $settings) -lt 24){throw 'Settings interaction did not paint'}
+    $changed=Changed-ClientBody $second $settings
+    if($changed -lt 100){throw 'No visible central settings modal change from owned native interaction'}
+    Write-Output "OWN_SETTINGS_BODY_CHANGED pixels=$changed"
     if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign close'}; [void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Native app failed ordinary close'}
     if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256){throw 'Native executable changed during test'}
