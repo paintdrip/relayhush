@@ -114,6 +114,16 @@ class BuildPreparationTests(unittest.TestCase):
             (out/'objects.ninja').write_text('build obj/a/candidate.obj: cxx ../modules/a.cc\nbuild obj/b/candidate.obj: cxx ../modules/b.cc\nbuild obj/x/candidate.obj: cxx ../../private.cc\nbuild obj/other.obj: cxx ../modules/b.cc\n')
             origins=source_origin_candidates(out,src,{'candidate.obj'})
             self.assertEqual(origins,{'candidate.obj':['modules/a.cc','modules/b.cc']})
+    def test_g722_pinned_patch_rejects_modified_patch_and_source(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);patch=root/'no-g722-builtins.patch';patch.write_bytes(b'changed or unreviewed patch')
+            with self.assertRaisesRegex(BuildError,'G722_PATCH_HASH'):verified_g722_patch_bytes(patch)
+            source=root/'api/audio_codecs/BUILD.gn';source.parent.mkdir(parents=True);source.write_text('unreviewed')
+            with self.assertRaisesRegex(BuildError,'G722_SOURCE_PRE_HASH'):verify_g722_source_files(root,post=False)
+    def test_candidate_ice_address_inventory_is_private_and_never_uses_external_network(self):
+        self.assertEqual(local_candidate_ips('10.0.0.7\n172.31.0.8\n192.168.1.3\n8.8.8.8\n169.254.1.2\n10.0.0.7\n'),
+                         ['10.0.0.7','127.0.0.1','172.31.0.8','192.168.1.3'])
+        with self.assertRaisesRegex(BuildError,'CANDIDATE_IPV4_INVENTORY_INVALID'):local_candidate_ips('10.0.0.7\nunexpected output')
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One hosted source build; no upload, no retry, no stock SDK fallback."""
 import hashlib
+import ipaddress
 import json
 import datetime
 import os
@@ -15,6 +16,7 @@ from prepare_checkout import SDK_SHA, WEBRTC_SHA, DEPS_SHA
 import verify_noffmpeg as review
 
 DEPOT_SHA='f16280dcfa3b87960a46ddd57f019f0f6a66c683'
+AUDIT_SHA='3446e4fe0f0c2202c38475dd146b11f84e83769b'
 SDK_URL='https://github.com/livekit/rust-sdks.git'
 DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
@@ -37,7 +39,7 @@ def clean_env(env):
     out=dict(env)
     for key in list(out):
         u=key.upper()
-        if u in {'GH_TOKEN','GITHUB_TOKEN','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
+        if u in {'GH_TOKEN','GITHUB_TOKEN','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS','RELAYHUSH_CANDIDATE_LOCAL_IPS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
     out.update(GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never',GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='core.longpaths',GIT_CONFIG_VALUE_0='true',DEPOT_TOOLS_UPDATE='0',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',CARGO_TERM_COLOR='never',CARGO_BUILD_JOBS='4')
     return out
 
@@ -307,6 +309,102 @@ def report_symbol_blockers(out,src,symbol_text,scope_name='defined'):
         row['source_candidate_count']=len(possible);row['source_candidates']=possible[:6];row['scope']=scope_name
         print('NOFFMPEG_SYMBOL_BLOCKER '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
 
+# Project-owned minimal source delta for the separately gated no-G.722
+# candidate. Only exact pinned public source content is accepted.
+G722_PATCH_SHA='9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'
+G722_SOURCE_SHA=review.G722_SOURCE_SHA
+def verified_g722_patch_bytes(path):
+    require(path.is_file() and path.resolve()==path.absolute(),'G722_PATCH_PATH_REFUSED')
+    data=path.read_bytes().replace(b'\r\n',b'\n')
+    require(hashlib.sha256(data).hexdigest()==G722_PATCH_SHA,'G722_PATCH_HASH_MISMATCH')
+    return data
+
+def verify_g722_source_files(src,*,post):
+    root=src.resolve()
+    for rel,pins in G722_SOURCE_SHA.items():
+        path=root/rel
+        require(path.is_file() and path.resolve()==path,'G722_SOURCE_PATH_REFUSED')
+        data=path.read_bytes().replace(b'\r\n',b'\n')
+        digest=hashlib.sha256(data).hexdigest()
+        require(digest==pins[int(post)],'G722_SOURCE_'+('POST' if post else 'PRE')+'_HASH_MISMATCH')
+        if post:
+            require(not re.search(rb'g\.?722',data,re.I) and re.search(rb'opus',data,re.I) and re.search(rb'g711',data,re.I),'G722_SOURCE_FACTORY_POLICY_MISMATCH')
+
+def apply_g722_exclusion(r,src,project):
+    verify_g722_source_files(src,post=False)
+    data=verified_g722_patch_bytes(project/'tools/native-sdk/patches/no-g722-builtins.patch')
+    canonical=r.root/'evidence/no-g722-builtins.patch';canonical.write_bytes(data)
+    r.run('g722_patch_check',['git','apply','--check','--ignore-space-change','--ignore-whitespace',canonical],cwd=src,seconds=30)
+    r.run('g722_patch_apply',['git','apply','--ignore-space-change','--ignore-whitespace','--whitespace=nowarn',canonical],cwd=src,seconds=30)
+    verify_g722_source_files(src,post=True)
+    print('NOFFMPEG_NO_G722_PATCH_VERIFIED sha256='+G722_PATCH_SHA+' exact_pre_post_sources='+json.dumps(G722_SOURCE_SHA,sort_keys=True),flush=True)
+
+def local_candidate_ips(text):
+    # Query the actual hosted machine's Windows IPv4 addresses before testing.
+    # No public address, mDNS hostname, relay or arbitrary external destination
+    # is ever handed to the synthetic same-host ICE exchange.
+    networks=tuple(ipaddress.IPv4Network(x) for x in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8'))
+    result={ipaddress.IPv4Address('127.0.0.1')}
+    for line in text.splitlines():
+        if not line.strip():continue
+        try:address=ipaddress.IPv4Address(line.strip())
+        except ipaddress.AddressValueError as exc:raise BuildError('CANDIDATE_IPV4_INVENTORY_INVALID') from exc
+        if any(address in network for network in networks):result.add(address)
+    return list(map(str,sorted(result)))
+
+def run_candidate_opus_loopback(r,project,cargo,opts):
+    powershell=locate(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe')
+    inventory=r.run('candidate_local_ipv4_inventory',[powershell,'-NoProfile','-NonInteractive','-Command','Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | Select-Object -ExpandProperty IPAddress'],cwd=project,seconds=30)
+    ips=local_candidate_ips(review.read(inventory))
+    print(f'NOFFMPEG_CANDIDATE_PRIVATE_IPV4_COUNT {len(ips)}',flush=True)
+    require('RELAYHUSH_CANDIDATE_LOCAL_IPS' not in r.env,'CANDIDATE_IPV4_OVERRIDE_REFUSED')
+    prior={key:r.env.get(key) for key in ('RUST_LOG','RUST_BACKTRACE')}
+    r.env.update(RELAYHUSH_CANDIDATE_LOCAL_IPS=','.join(ips),RUST_LOG='off',RUST_BACKTRACE='0')
+    try:
+        log=r.run('custom_actual_opus_rtp',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen','--test','noffmpeg_opus_loopback']+opts+['--','custom_sdk_same_host_opus_rtp','--ignored','--exact','--nocapture'],cwd=project,seconds=300)
+    finally:
+        r.env.pop('RELAYHUSH_CANDIDATE_LOCAL_IPS',None)
+        for key,value in prior.items():
+            if value is None:r.env.pop(key,None)
+            else:r.env[key]=value
+    text=review.read(log)
+    require('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_VERIFIED' in text and 'test result: ok. 1 passed; 0 failed;' in text,'ACTUAL_CUSTOM_OPUS_RTP_TEST_NOT_OBSERVED')
+    print('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_VERIFIED: two fresh native peer connections, same-host private selected ICE, correlated Opus RTP and distinct decoded PCM both ways; no platform ADM, external service, P2P authorization or WAN proof',flush=True)
+
+def collect_candidate_review(r,root,project,cargo,opts,dumpbin,py):
+    evidence=root/'evidence';server_target=root/'server-cargo-target'
+    require(not server_target.exists(),'SERVER_CARGO_TARGET_NOT_FRESH')
+    saved=r.env.copy()
+    try:
+        r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
+        server_map=evidence/'server.map'
+        trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features']+opts+['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)],cwd=project,seconds=20*60)
+        shutil.copy2(trace,evidence/'server_artifacts.jsonl')
+        server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
+        headers=r.run('server_headers',[dumpbin,'/HEADERS',server_exe],seconds=120)
+        require(re.search(r'8664 machine \(x64\)',review.read(headers)) is not None,'SERVER_PE_NOT_X64')
+        deps=r.run('server_dependents',[dumpbin,'/DEPENDENTS',server_exe],seconds=120)
+        imports=r.run('server_imports',[dumpbin,'/IMPORTS',server_exe],seconds=120)
+        body=review.read(locate(server_map))+'\n'+review.read(imports)+'\n'+review.read(deps)
+        require(not re.search(r'(?i)(webrtc\.lib|libwebrtc|livekit[-_]|ffmpeg|openh264|avcodec|avformat|avutil|libvpx|libaom|dav1d|g\.?722)',body),'SERVER_NATIVE_MEDIA_REFERENCE')
+        print('NOFFMPEG_SERVER_SEPARATE_PE_SCREENED exe_sha256='+sha(server_exe)+' map_sha256='+sha(server_map),flush=True)
+    finally:
+        r.env.clear();r.env.update(saved)
+    audit=root/'source-review'
+    checkout(r,audit,'https://github.com/paintdrip/relayhush.git',AUDIT_SHA,'source_review')
+    r.env['RUSTUP_TOOLCHAIN']=RUST
+    try:
+        result=r.run('source_review_collect',[py,audit/'tools/native-notices/native_package_evidence.py','collect','--project',project,'--build-root',root,'--output',root.parent/(root.name+'-private-review'),'--gn-json',evidence/'gn-default.json','--emit-public-source-summary'],cwd=audit,seconds=15*60,ok=(0,1))
+        lines=review.read(result).splitlines()
+        # Collector emits only reviewed public-source metadata here, never raw compiler paths or executable bytes.
+        for line in lines:
+            if line.startswith(('NATIVE_REVIEW_GRAPH_SUMMARY ','NATIVE_REVIEW_HEADINGS ','NATIVE_REVIEW_NOTICE ','NATIVE_REVIEW_GN_LABEL ','NATIVE_REVIEW_GN_SOURCE ','NATIVE_REVIEW_EVIDENCE_HASHES ','NATIVE_DISTRIBUTION_DIAGNOSTIC ')):
+                print(line,flush=True)
+        require(any(line.startswith('NATIVE_DISTRIBUTION_DIAGNOSTIC ') for line in lines),'SOURCE_REVIEW_DIAGNOSTIC_NOT_OBSERVED')
+        print('NOFFMPEG_INDEPENDENT_DISTRIBUTION_REVIEW_DIAGNOSTIC_ONLY; no approval or upload',flush=True)
+    finally:
+        r.env.pop('RUSTUP_TOOLCHAIN',None)
+
 def manifests(out,graph,default):
     review.check_args(review.read(out/'args.gn'));review.check_graph(review.read(graph));review.check_graph(review.read(default))
     review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
@@ -342,6 +440,7 @@ def main():
             path=locate(work/'patches'/f'{patch}.patch');print(f'NOFFMPEG_PATCH {patch} sha256={sha(path)}',flush=True)
             r.run('patch_check_'+patch,['git','apply','--check','--ignore-space-change','--ignore-whitespace',path],cwd=src,seconds=30)
             r.run('patch_'+patch,['git','apply','--ignore-space-change','--ignore-whitespace','--whitespace=nowarn',path],cwd=src,seconds=30)
+        apply_g722_exclusion(r,src,project)
         diff=r.run('patched_diff',['git','diff','--binary'],cwd=src,seconds=60);require(diff.stat().st_size>0,'PATCH_DIFF_EMPTY');print('NOFFMPEG_PATCH_DIFF_SHA256 '+sha(diff),flush=True)
         shutil.copy2(locate(src/'.vpython3'),work/'.vpython3');out.mkdir();shutil.copy2(locate(work/'relayhush-noffmpeg.args.gn'),out/'args.gn')
         r.run('gn_gen',[gn,'gen',out,'--root='+str(src),'--fail-on-unused-args'],cwd=work,seconds=300)
@@ -351,12 +450,16 @@ def main():
         eff=r.run('gn_args',[gn,'args',out,'--list','--short'],cwd=src,seconds=120);print('NOFFMPEG_EFFECTIVE_ARGS_SHA256 '+sha(eff),flush=True)
         graph=r.run('gn_webrtc_deps',[gn,'desc',out,'//:webrtc','deps','--all'],cwd=src,seconds=120)
         default=r.run('gn_default_deps',[gn,'desc',out,'//:default','deps','--all'],cwd=src,seconds=120)
-        manifests(out,graph,default);print('NOFFMPEG_GN_CLOSURES_SCREENED webrtc_sha256='+sha(graph)+' default_sha256='+sha(default)+f' webrtc_targets={len(re.findall(r"^ *//",review.read(graph),re.M))} default_targets={len(re.findall(r"^ *//",review.read(default),re.M))} opus=present vp8=present ffmpeg_openh264=not_identified',flush=True)
+        verify_g722_source_files(src,post=True)
+        manifests(out,graph,default);print('NOFFMPEG_GN_CLOSURES_SCREENED webrtc_sha256='+sha(graph)+' default_sha256='+sha(default)+f' webrtc_targets={len(re.findall(r"^ *//",review.read(graph),re.M))} default_targets={len(re.findall(r"^ *//",review.read(default),re.M))} opus=present vp8=present ffmpeg_openh264_g722=not_identified',flush=True)
+        gn_json=r.run('gn_default_json',[gn,'desc','--all','--format=json',out,'//:default'],cwd=src,seconds=180)
+        graph_data=json.loads(review.read(gn_json));require(isinstance(graph_data,dict) and '//:default' in graph_data,'GN_DEFAULT_JSON_ROOT_MISSING')
+        shutil.copy2(gn_json,root/'evidence/gn-default.json');print(f'NOFFMPEG_GN_JSON_TARGETS count={len(graph_data)} sha256={sha(gn_json)}',flush=True)
         ninja=locate(src/'third_party/ninja/ninja.exe');clangdir=src/'third_party/llvm-build/Release+Asserts/bin';clang=locate(clangdir/'clang-cl.exe')
         for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
             if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
-        protoc_limit=min(15*60,r.end-time.monotonic()-35*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
+        protoc_limit=min(15*60,r.end-time.monotonic()-55*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
         r.run('ninja_protoc',[ninja,'-C',out,'-j','4','protoc.exe'],cwd=src,seconds=protoc_limit)
         protoc=locate(out/'protoc.exe');actual_protoc_epoch=check_protoc_pe_timestamp(protoc,build_timestamp)
         print(f'NOFFMPEG_PROTOC_PE_TIMESTAMP epoch={actual_protoc_epoch} sha256={sha(protoc)}',flush=True)
@@ -377,6 +480,7 @@ def main():
         review.check_objects(member_text);print('NOFFMPEG_ARCHIVE_MEMBERS_SCREENED',flush=True)
         headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',notice_text,re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
         review.check_license(notice_text);print('NOFFMPEG_GENERATED_NOTICES_SCREENED',flush=True)
+        verify_g722_source_files(src,post=True)
         review.verify_codec_list_provenance(src,out)
         reviewed=review.verify_codec_list_demangle(symbol_text,review.read(demangled))
         for symbol in sorted(reviewed):print('NOFFMPEG_CODEC_LIST_REVIEW '+json.dumps({'raw':symbol,'demangled':review.CODEC_LIST_DEMANGLED[symbol],'member':'codec_vendor.obj','origin':'pc/codec_vendor.cc'},sort_keys=True),flush=True)
@@ -391,7 +495,8 @@ def main():
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
-        r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features','voice-vp8-only']+opts+['--','-C','link-arg=/MAP:'+str(map_path)],cwd=project,seconds=25*60);locate(exe);locate(map_path)
+        desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features','voice-vp8-only']+opts+['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)],cwd=project,seconds=25*60);locate(exe);locate(map_path)
+        shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
         paths=[Path(line) for line in found.read_text(encoding='utf-8-sig').splitlines() if line.strip()];require(bool(paths),'DUMPBIN_MISSING');dumpbin=locate(paths[0])
         pe=r.run('pe_headers',[dumpbin,'/HEADERS',exe],seconds=120);require(re.search(r'8664 machine \(x64\)',review.read(pe)) is not None,'PE_NOT_X64')
@@ -413,7 +518,11 @@ def main():
         mt=r.run('native_media_tests',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts,cwd=project,seconds=15*60)
         results=re.findall(r'test result: ok\. (\d+) passed; 0 failed;',review.read(mt));require(sum(map(int,results))>0,'NATIVE_TESTS_NOT_OBSERVED');print('NOFFMPEG_NATIVE_LOCAL_TESTS_PASSED '+str(sum(map(int,results))),flush=True)
         ct=r.run('custom_codec_capability',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen','--test','noffmpeg_candidate']+opts+['--','custom_sdk_raw_vp8_and_opus_without_h26x','--ignored','--exact','--nocapture'],cwd=project,seconds=300)
-        ct_text=review.read(ct);require('custom_sdk_raw_vp8_and_opus_without_h26x' in ct_text and 'NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED' in ct_text and 'test result: ok. 1 passed; 0 failed;' in ct_text,'CUSTOM_CAPABILITY_TEST_NOT_OBSERVED');print('NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED; raw Software/Auto VP8, no H26x; Opus send/receive, VP8 receive; 1 passed; 0 failed',flush=True)
+        ct_text=review.read(ct);require('custom_sdk_raw_vp8_and_opus_without_h26x' in ct_text and 'NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED' in ct_text and 'NOFFMPEG_CANDIDATE_G722_NOT_ADVERTISED' in ct_text and 'test result: ok. 1 passed; 0 failed;' in ct_text,'CUSTOM_CAPABILITY_TEST_NOT_OBSERVED');print('NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED; raw Software/Auto VP8, no H26x; Opus send/receive, no G.722 advertisement, VP8 receive; 1 passed; 0 failed',flush=True)
+        run_candidate_opus_loopback(r,project,cargo,opts)
+        # A distinct server build and independent source inventory are diagnostic only.
+        # Neither produces distributable artifacts or grants legal clearance.
+        collect_candidate_review(r,root,project,cargo,opts,dumpbin,py)
         print('NOFFMPEG_BUILD_ONLY_PASS: linked Windows EXE, evidence screening and local native tests passed; not distribution or physical-device clearance',flush=True);return 0
     except (BuildError,review.ReviewError,OSError,UnicodeError,subprocess.SubprocessError,KeyError,ValueError) as e:
         print('NOFFMPEG_BUILD_ONLY_FAIL '+(str(e) if isinstance(e,(BuildError,review.ReviewError)) else type(e).__name__),flush=True);return 1

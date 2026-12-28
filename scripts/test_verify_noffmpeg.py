@@ -90,6 +90,21 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(rows[1]['identifier'],'<redacted>')
         self.assertNotIn('secret.txt',str(rows));self.assertNotIn('private',str(rows))
         self.assertEqual(rows[2]['identifier'],'WelsCreateSVCEncoder')
+    def test_g722_implementation_absence_is_required_across_every_evidence_domain(self):
+        graph='//third_party/opus:opus\n//third_party/libvpx:libvpx\n//modules/video_coding:webrtc_vp8'
+        with self.assertRaises(ReviewError):check_graph(graph+'\n//api/audio_codecs/g722:audio_decoder_g722')
+        with self.assertRaises(ReviewError):check_ninja('build obj/webrtc.lib: alink opus.obj g722_decode.obj')
+        with self.assertRaises(ReviewError):check_objects('opus_encoder.obj\nvp8_encoder.obj\nG722_Encode.obj')
+        for bad in ('WebRtcG722_Encode','g722_decode','?Create@AudioDecoderG722@webrtc@@','G.722','?AudioEncoderG722@webrtc@@'):
+            with self.assertRaises(ReviewError):check_symbols('opus_encode\nvpx_codec_vp8\n'+bad)
+            with self.assertRaises(ReviewError):check_undefined_symbols('                 U malloc\n                 U '+bad)
+            with self.assertRaises(ReviewError):check_map('webrtc.lib:opus_encode\nwebrtc.lib:vp8_encoder\n'+bad)
+        with self.assertRaises(ReviewError):check_imports('KERNEL32.dll\nlibg722.dll')
+        with self.assertRaises(ReviewError):check_license('# webrtc\n# opus\n# libvpx\n# g722')
+        self.assertEqual(EXPECTED['rtc_include_builtin_audio_codecs'],'true')
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            with self.assertRaisesRegex(ReviewError,'no-G.722 patched source'):verify_g722_patched_sources(Path(name))
     def test_ninja_and_stubs(self):
         check_ninja('defines = -DWEBRTC_WIN\nbuild obj/webrtc.lib: alink opus.obj h264_decoder_impl.obj')
         with self.assertRaises(ReviewError):check_ninja('defines = -DWEBRTC_USE_H264\nbuild obj/webrtc.lib: alink opus.obj')

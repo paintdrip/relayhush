@@ -8,13 +8,13 @@ import subprocess
 
 # No H264/H265 parser/stub blanket ban: those WebRTC objects can be present without
 # the OpenH264/FFmpeg code. External library names and C APIs are distinct.
-FORBIDDEN = re.compile(r'(?i)(?<![a-z0-9])(?:lib)?(?:ffmpeg|openh264|avcodec|avformat|avutil|swresample|swscale|avfilter|avdevice)|(?<![a-z0-9])(?:WelsCreateSVCEncoder|WelsCreateDecoder|WelsDestroySVCEncoder|WelsDestroyDecoder|av_packet_[a-z0-9_]+|av_frame_[a-z0-9_]+|av_buffer_[a-z0-9_]+|av_malloc(?:z)?|av_free(?:p)?)(?![a-z0-9])')
+FORBIDDEN = re.compile(r'(?i)(?<![a-z0-9])(?:lib)?(?:ffmpeg|openh264|avcodec|avformat|avutil|swresample|swscale|avfilter|avdevice)|(?<![a-z0-9])(?:WelsCreateSVCEncoder|WelsCreateDecoder|WelsDestroySVCEncoder|WelsDestroyDecoder|av_packet_[a-z0-9_]+|av_frame_[a-z0-9_]+|av_buffer_[a-z0-9_]+|av_malloc(?:z)?|av_free(?:p)?)(?![a-z0-9])|g\.?722')
 MACROS = re.compile(r'(?i)(?:^|\s)[-/]D(?:WEBRTC_USE_H264|RTC_ENABLE_H265)(?:=\S+)?(?:\s|$)')
 EXPECTED = {'is_debug':'false', 'is_clang':'true','target_os':'"win"','target_cpu':'"x64"',
  'use_custom_libcxx':'false','is_component_build':'false','rtc_include_tests':'false',
  'rtc_build_examples':'false','rtc_build_tools':'false','rtc_enable_protobuf':'false',
  'rtc_use_h264':'false','rtc_use_h265':'false','proprietary_codecs':'false',
- 'rtc_include_opus':'true','rtc_build_opus':'true','rtc_build_libvpx':'true',
+ 'rtc_include_opus':'true','rtc_include_builtin_audio_codecs':'true','rtc_build_opus':'true','rtc_build_libvpx':'true',
  'rtc_libvpx_build_vp9':'true','enable_libaom':'true','symbol_level':'0','enable_iterator_debugging':'false'}
 
 # Exactly the six raw COFF names from sealed run 52256404059. The actual
@@ -33,6 +33,18 @@ CODEC_LIST_SOURCES = {
  'pc/codec_vendor.h':'b2ac8df98e9faecc18227d0ec7d20d69b28ca4896a9333d1276ef21d3b9c9dea',
  'media/base/codec_list.h':'eee749c177715123c22d9198c21e325f3e1083f61b25a933e39349bfae415f7b',
  'media/base/codec_list.cc':'a6ba9b18215288d049487bad5357fefcd82413126940ebe2ab1d094a6ab42262',
+}
+
+G722_SOURCE_SHA={
+ 'api/audio_codecs/BUILD.gn':(
+  '23498914e98652a7e22922dfec144b6e4afcf0ac58d3d937630d9c3f2b021886',
+  '9c8314942afc4a8d1dc92b702c208c127d53391a50bfc7e28ee12eb5b9e5d0de'),
+ 'api/audio_codecs/builtin_audio_decoder_factory.cc':(
+  'c2e7e76ed6ec9274d5641a460c7953be91492436c311911043d732c1e9c598ce',
+  '4d24cd0ad9fcb85ae3381aa4ef649c5e21c23cfcc27ed4425f6aa8ad1c26fc9f'),
+ 'api/audio_codecs/builtin_audio_encoder_factory.cc':(
+  'df87c93868441058e701c5862ab41868dee5289897023e85e21ff7fe2505a109',
+  '1b5330e07141a60ca7d0400b47e760825c022ceed61b0fcc94b803f80eff0066'),
 }
 
 class ReviewError(Exception): pass
@@ -110,6 +122,15 @@ def source_origin_candidates(out,src,members):
             if source.suffix.lower() not in {'.c','.cc','.cpp','.cxx','.s','.asm','.mm'} or not re.fullmatch(r'[A-Za-z0-9_./+-]{1,300}',relative):continue
             origins[wanted[member]].add(relative)
     return {member:sorted(paths) for member,paths in origins.items()}
+
+def verify_g722_patched_sources(source_root):
+    root=source_root.resolve()
+    for rel,(_,expected) in G722_SOURCE_SHA.items():
+        path=root/rel
+        require(path.is_file() and path.resolve()==path,'no-G.722 patched source missing or redirected: '+rel)
+        data=path.read_bytes().replace(b'\r\n',b'\n')
+        require(hashlib.sha256(data).hexdigest()==expected,'no-G.722 patched source SHA mismatch: '+rel)
+        require(not re.search(rb'g\.?722',data,re.I) and re.search(rb'opus',data,re.I) and re.search(rb'g711',data,re.I),'no-G.722 factory source policy differs')
 
 def verify_codec_list_provenance(source_root,gn_out):
     root=source_root.resolve();out=gn_out.resolve()
@@ -251,6 +272,7 @@ def main():
         check_args(read(sdk/'args.gn'));check_graph(read(a.gn_deps));check_graph(read(a.gn_default_deps));check_ninja(read(sdk/'webrtc.ninja'))
         desktop_ninja=read(sdk/'desktop_capture.ninja');clean(desktop_ninja,'desktop_capture.ninja');require(not MACROS.search(desktop_ninja),'H264/H265 macro in desktop capture manifest')
         check_objects(run_tool(a.llvm_ar.resolve(),'t',lib))
+        verify_g722_patched_sources(a.source_root)
         verify_codec_list_provenance(a.source_root,a.gn_out)
         nm=a.llvm_nm.resolve()
         raw=run_tool(nm,'--defined-only','--extern-only',lib)

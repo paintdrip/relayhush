@@ -169,3 +169,5 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 ### Isolated alpha.2 updater runtime lab
 
 A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
+
+The isolated native source candidate also excludes G.722 at the upstream factory/graph level while preserving Opus; actual Windows archive/PE/runtime checks and independent redistribution review remain mandatory. See [source-only candidate status](tools/native-sdk/README.md#source-only-no-g722-candidate-additional-strict-legal-gate). The existing stock SDK is not a distributable voice binary.
