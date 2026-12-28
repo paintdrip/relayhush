@@ -1,3 +1,4 @@
+use crate::icons::{self, Icon};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Operation {
     Check,
@@ -457,7 +458,11 @@ impl UpdateUi {
             if ui
                 .add_enabled(
                     !self.gate.busy() && self.verified.is_none(),
-                    egui::Button::new(tr("Check for updates", "Проверить обновления")),
+                    icons::button(
+                        ui,
+                        Icon::Refresh,
+                        tr("Check for updates", "Проверить обновления"),
+                    ),
                 )
                 .clicked()
             {
@@ -467,7 +472,11 @@ impl UpdateUi {
                 && ui
                     .add_enabled(
                         !self.gate.busy() && self.verified.is_none(),
-                        egui::Button::new(tr("Download and verify", "Скачать и проверить")),
+                        icons::button(
+                            ui,
+                            Icon::Download,
+                            tr("Download and verify", "Скачать и проверить"),
+                        ),
                     )
                     .clicked()
             {
@@ -478,7 +487,7 @@ impl UpdateUi {
                 && ui
                     .add_enabled(
                         !job.cancel.load(Ordering::Acquire),
-                        egui::Button::new(tr("Cancel", "Отмена")),
+                        icons::button(ui, Icon::Close, tr("Cancel", "Отмена")),
                     )
                     .clicked()
             {
@@ -569,7 +578,7 @@ impl UpdateUi {
                 "Cancellation requested. Waiting for the ongoing operation to finish safely.",
                 "Запрошена отмена. Ожидается безопасное завершение текущей операции.",
             ));
-            ui.spinner();
+            crate::motion::spinner(ui);
             return;
         }
         match self.status {
@@ -578,7 +587,7 @@ impl UpdateUi {
             }
             Status::Checking => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    crate::motion::spinner(ui);
                     ui.label(tr(
                         "Checking official alpha releases…",
                         "Проверка официальных альфа-релизов…",
@@ -606,7 +615,7 @@ impl UpdateUi {
                     .unwrap_or(DisplayProgress::Checking);
                 match progress {
                     DisplayProgress::Checking => {
-                        ui.spinner();
+                        crate::motion::spinner(ui);
                         ui.label(tr(
                             "Checking release checksums…",
                             "Проверка контрольных сумм релиза…",
@@ -626,7 +635,7 @@ impl UpdateUi {
                         ));
                     }
                     DisplayProgress::Validating => {
-                        ui.spinner();
+                        crate::motion::spinner(ui);
                         ui.label(tr(
                             "Validating downloaded archive…",
                             "Проверка скачанного архива…",
@@ -666,14 +675,14 @@ impl UpdateUi {
                 ));
             }
             Status::Discarding => {
-                ui.spinner();
+                crate::motion::spinner(ui);
                 ui.label(tr(
                     "Removing staged download…",
                     "Удаление скачанного пакета…",
                 ));
             }
             Status::Opening => {
-                ui.spinner();
+                crate::motion::spinner(ui);
                 ui.label(tr(
                     "Opening verified download directory…",
                     "Открытие папки проверенной загрузки…",
@@ -703,11 +712,9 @@ impl UpdateUi {
             CornerPhase::Retry => tr("Retry update", "Повторить"),
         };
         let p = crate::theme::Palette::get(ui);
-        let text = egui::RichText::new(format!("{label} {version}"))
-            .strong()
-            .color(p.accent_text);
+        let text = format!("{label} {version}");
         Some(
-            ui.add(egui::Button::new(text).fill(p.accent).corner_radius(14))
+            ui.add(icons::primary(ui, Icon::Download, &text, p))
                 .on_hover_text(tr(
                     "Open update details. Nothing is installed automatically.",
                     "Открыть обновление. Ничего не установится автоматически.",

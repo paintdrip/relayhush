@@ -33,12 +33,6 @@ function Use-Button($element) {
     if (!$element.Current.IsEnabled) { throw 'Refusing to invoke a disabled real setup control' }
     $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-function Read-Log($element) {
-    try {
-        $p = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        return [string]$p.Current.Value
-    } catch { return '' }
-}
 function Wait-Until([scriptblock]$condition,[int]$seconds,[string]$description) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
@@ -66,13 +60,16 @@ try {
     $consent = Find-OwnControl 'NetworkConsent' 'Разрешаю скачать официальный SDK (~114 МБ) и зависимости Cargo для этой сборки'
     $build = Find-OwnControl 'BuildAndVerify' '2. Собрать и проверить'
     $launch = Find-OwnControl 'LaunchVerified' '3. Открыть проверенный клиент'
-    $log = Find-OwnControl 'BuildLog' 'Журнал текущего запуска'
     $toggle = $consent.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off -or $build.Current.IsEnabled -or $launch.Current.IsEnabled) {
         throw 'Fresh source unexpectedly allowed build/launch without prerequisite check and opt-in'
     }
     Use-Button $check
-    Wait-Until { (Read-Log $log) -match 'PASS: exact Rust compiler' -and $check.Current.IsEnabled } 135 'real offline prerequisite scan'
+    Wait-Until {
+        $app.Refresh()
+        if ($app.MainWindowTitle -ceq 'Ошибка | Relayhush') {throw 'Actual offline prerequisite scan failed'}
+        return $app.MainWindowTitle -ceq 'Инструменты готовы | Relayhush' -and $check.Current.IsEnabled
+    } 135 'real offline prerequisite scan'
     if ($build.Current.IsEnabled) { throw 'Prerequisite scan alone must not grant network consent' }
     'WIZARD_PREREQUISITES_PASSED_BUILD_DISABLED_WITHOUT_CONSENT'
     $toggle.Toggle()
@@ -80,21 +77,15 @@ try {
     Use-Button $build
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Wait-Until {
-        if ($launch.Current.IsEnabled) { return $true }
-        if ($timer.Elapsed.TotalSeconds -gt 3 -and $check.Current.IsEnabled) {
-            $trace = (Read-Log $log)
-            $diag = @($trace -split '[\r\n]+' | Where-Object {$_ -match '(error|fail|отказ|ошиб|not found|cannot|failed)'} | Select-Object -Last 4) -join ' '
-            $diag = $diag -replace '[a-zA-Z0-9._-]{64,}', '[omitted]'
-            throw ('Owned build/verify ended without verified launch: '+$diag.Substring(0,[Math]::Min(350,$diag.Length)))
-        }
-        return $false
+        $app.Refresh()
+        if ($app.MainWindowTitle -ceq 'Ошибка | Relayhush') { throw 'Real source build or authorization verification failed; examine the separate CLI verification step' }
+        return $launch.Current.IsEnabled -and $app.MainWindowTitle -ceq 'Голосовая сборка проверена | Relayhush'
     } 2820 'real pinned private local build and authenticated verification'
     $timer.Stop()
-    $trace = Read-Log $log
-    if ($trace -notmatch 'PASS: actual native-feature executable; actual loopback server health; outsider rejected; two invited identities and distinct signed scoped SFU JWTs' -or
-        !(Test-Path -LiteralPath $desktopPath -PathType Leaf)) {
-        throw 'Visible success did not correspond to native executable and real loopback authorization evidence'
-    }
+    if (!(Test-Path -LiteralPath $desktopPath -PathType Leaf)) { throw 'Verified ready state with no private native executable' }
+    $selfCheck = & $desktopPath --self-check | Out-String
+    if ($LASTEXITCODE -ne 0 -or $selfCheck -notmatch 'native voice compiled: true') {throw 'Verified ready state did not yield a real voice executable'}
+    # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
     Write-Output ("WIZARD_SOURCE_BUILD_VERIFIED elapsed_seconds={0} (no desktop launch, no devices, no SFU control server deployment)" -f [int]$timer.Elapsed.TotalSeconds)
     $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()

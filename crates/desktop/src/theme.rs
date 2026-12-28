@@ -98,6 +98,7 @@ pub fn install(ctx: &egui::Context, dark: bool) {
     v.widgets.active.weak_bg_fill = p.selected;
     v.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     style.visuals = v;
+    style.animation_time = crate::motion::interaction_seconds(crate::motion::reduced(ctx));
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.button_padding = Vec2::new(12.0, 7.0);
     style.spacing.interact_size.y = 34.0;
@@ -128,9 +129,6 @@ pub fn primary(text: &str, p: Palette) -> egui::Button<'_> {
         .fill(p.accent)
         .stroke(Stroke::NONE)
         .corner_radius(8)
-}
-pub fn subtle(text: &str) -> egui::Button<'_> {
-    egui::Button::new(text).frame(false)
 }
 pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
@@ -189,26 +187,6 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
         FontId::proportional(size * 0.35),
         if ui.visuals().dark_mode { c } else { p.text },
     );
-}
-pub fn nav_row(ui: &mut egui::Ui, text: &str, active: bool, p: Palette) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).color(if active { p.accent } else { p.text }))
-            .fill(if active { p.selected } else { p.panel })
-            .stroke(if active {
-                Stroke::new(1.0_f32, p.accent)
-            } else {
-                Stroke::NONE
-            })
-            .min_size(Vec2::new(ui.available_width(), 30.0))
-            .corner_radius(8)
-            .truncate(),
-    )
-    .on_hover_text(text)
-}
-pub fn danger(text: &str, p: Palette) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(p.danger).strong())
-        .stroke(Stroke::new(1.0_f32, p.danger))
-        .fill(p.raised)
 }
 pub fn mark(ui: &mut egui::Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());

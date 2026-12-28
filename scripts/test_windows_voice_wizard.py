@@ -36,4 +36,11 @@ class WizardContract(unittest.TestCase):
         w=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
         for value in (LAUNCH,'System.Windows.Automation','InvokePattern','TogglePattern','WIZARD_SOURCE_BUILD_VERIFIED'):
             self.assertIn(value,w)
+    def test_progress_uses_visible_taskbar_caption_not_automation_of_optional_readonly_log(self):
+        ui=(ROOT/SOURCE).read_text(encoding='utf-8')
+        probe=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
+        for title in ('Инструменты готовы | Relayhush','Голосовая сборка проверена | Relayhush'):
+            self.assertIn(title,ui); self.assertIn(title,probe)
+        self.assertIn('MainWindowTitle',probe)
+        self.assertNotIn("$log = Find-OwnControl 'BuildLog'",probe)
 if __name__=='__main__':unittest.main()

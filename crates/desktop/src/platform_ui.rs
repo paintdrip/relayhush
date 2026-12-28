@@ -459,7 +459,7 @@ impl PlatformUi {
             }
         }
         if self.probing {
-            ui.spinner();
+            crate::motion::spinner(ui);
         }
         if let Some(result) = &self.probe_result {
             ui.label(tr_format!("Candidates: {}; type negotiation accepted: {}. Active hardware encoding: not proven.", "Кандидатов: {}; согласование типа успешно: {}. Активное аппаратное кодирование не подтверждено.", result.candidates.len(), if result.has_accepted_candidate() { tr("yes", "да") } else { tr("no", "нет") }));

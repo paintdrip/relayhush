@@ -1,4 +1,5 @@
 //! Operator-configured peer call; TURN-only until both users explicitly opt in.
+use crate::icons::{self, Icon};
 use crate::key_settings::SharedPreferences;
 use crate::theme::Palette;
 use eframe::egui;
@@ -397,21 +398,29 @@ impl PeerUi {
                     .unwrap_or_else(|e| e.into_inner())
                     .push_to_talk
                     && ui
-                        .button(if s.muted {
-                            tr("Unmute my microphone", "Включить мой микрофон")
-                        } else {
-                            tr("Mute my microphone", "Выключить мой микрофон")
-                        })
+                        .add(icons::button(
+                            ui,
+                            Icon::microphone(s.muted),
+                            if s.muted {
+                                tr("Unmute my microphone", "Включить мой микрофон")
+                            } else {
+                                tr("Mute my microphone", "Выключить мой микрофон")
+                            },
+                        ))
                         .clicked()
                 {
                     self.send(Command::UserMute(!s.muted, s));
                 }
                 if ui
-                    .button(if self.deafened {
-                        tr("Listen", "Включить звук")
-                    } else {
-                        tr("Deafen", "Выключить звук и микрофон")
-                    })
+                    .add(icons::button(
+                        ui,
+                        Icon::headphones(self.deafened),
+                        if self.deafened {
+                            tr("Listen", "Включить звук")
+                        } else {
+                            tr("Deafen", "Выключить звук и микрофон")
+                        },
+                    ))
                     .clicked()
                 {
                     self.send(Command::UserDeafen(!s.deafened, s));
@@ -441,7 +450,12 @@ impl PeerUi {
                 }
             }
             if ui
-                .button(tr("Leave peer", "Завершить прямой звонок"))
+                .add(icons::danger(
+                    ui,
+                    Icon::EndCall,
+                    tr("Leave peer", "Завершить прямой звонок"),
+                    crate::theme::Palette::get(ui),
+                ))
                 .clicked()
             {
                 self.stop();

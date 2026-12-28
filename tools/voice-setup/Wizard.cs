@@ -52,8 +52,8 @@ internal sealed class VoiceWizard : Form
         LinkLabel l=Id(new LinkLabel(),"",title); l.AutoSize=true; l.Margin=new Padding(3,4,16,5);
         l.LinkClicked += delegate { try { action(); } catch(Exception e) { ShowError(e.Message); } }; row.Controls.Add(l);
     }
-    void Mark(string message) { state.Text=message; }
-    void ShowError(string s) { Mark("Ошибка: " + s); Append(s); }
+    void Mark(string message, string caption=null) { state.Text=message; state.AccessibleName=message; if(caption!=null) Text=caption; }
+    void ShowError(string s) { Mark("Ошибка: " + s,"Ошибка | Relayhush"); Append(s); }
     void Append(string s) {
         if(String.IsNullOrWhiteSpace(s)) return;
         s=Regex.Replace(s,@"\x1B\[[0-9;]*[a-zA-Z]","").Trim();
@@ -92,7 +92,7 @@ internal sealed class VoiceWizard : Form
             if(!p.Start()) { p.Dispose(); throw new InvalidOperationException("Не удалось запустить помощник."); }
             proc=p; phase=name; halt=false; clock.Restart();
             Append("› "+args); p.BeginOutputReadLine(); p.BeginErrorReadLine();
-            Mark(name=="Check"?"Проверяю установленные инструменты…":name=="Build"?"Скачиваю зависимости и собираю клиент…":"Проверяю голосовую сборку и локальную авторизацию…");
+            Mark(name=="Check"?"Проверяю установленные инструменты…":name=="Build"?"Скачиваю зависимости и собираю клиент…":"Проверяю голосовую сборку и локальную авторизацию…", name=="Build"?"Сборка | Relayhush":"Проверка | Relayhush");
             timer.Start(); ControlsForState();
         } catch(Exception e) { if(proc==null) {clock.Stop(); timer.Stop();} ShowError(e.Message); FlushLog(); ControlsForState(); }
     }
@@ -102,11 +102,11 @@ internal sealed class VoiceWizard : Form
         if(!proc.HasExited) return;
         proc.WaitForExit(); int result=proc.ExitCode; proc.Dispose(); proc=null; timer.Stop(); clock.Stop(); FlushLog();
         string finished=phase; phase="";
-        if(result!=0) { if(finished=="Check") prerequisites=false; verified=false; Mark("Ошибка ("+result+"). Подробности ниже; исправьте причину и повторите."); }
-        else if(finished=="Check") { prerequisites=true; Mark("Инструменты готовы. Разрешите загрузку, чтобы начать сборку."); }
+        if(result!=0) { if(finished=="Check") prerequisites=false; verified=false; Mark("Ошибка ("+result+"). Подробности ниже; исправьте причину и повторите.","Ошибка | Relayhush"); }
+        else if(finished=="Check") { prerequisites=true; Mark("Инструменты готовы. Разрешите загрузку, чтобы начать сборку.","Инструменты готовы | Relayhush"); }
         else if(finished=="Build"&&!halt) { StartPhase("Verify"); return; }
         else if(finished=="Build") { Mark("Сборка закончилась. Следующий шаг отменён; доступна отдельная проверка."); }
-        else if(finished=="Verify"&&File.Exists(desktop)) { verified=true; Mark("Голосовая сборка проверена. Теперь можно открыть клиент."); }
+        else if(finished=="Verify"&&File.Exists(desktop)) { verified=true; Mark("Голосовая сборка проверена. Теперь можно открыть клиент.","Голосовая сборка проверена | Relayhush"); }
         else { verified=false; Mark("Не найден итоговый EXE. Проверьте журнал и путь к исходникам."); }
         ControlsForState();
     }
