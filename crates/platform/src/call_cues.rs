@@ -209,7 +209,7 @@ mod native {
     }
 
     pub(super) fn set_enabled(enabled: bool) {
-        let _ = PREFERENCE.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+        let _ = PREFERENCE.try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
             (old & 1 != u64::from(enabled)).then(|| (old.wrapping_add(2) & !1) | u64::from(enabled))
         });
     }
