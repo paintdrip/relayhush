@@ -1,6 +1,6 @@
 # Hosted disposable Windows lifecycle fixture only. Never run on a personal PC.
 [CmdletBinding()]
-param([string]$FixtureRoot, [string]$FixtureAccount, [switch]$AsFixtureUser)
+param([string]$FixtureRoot, [string]$FixtureAccount, [switch]$AsFixtureUser, [switch]$RunnerAccountOnly)
 $ErrorActionPreference = 'Stop'
 $fixtureName = 'Relayhush Installer Lifecycle Fixture'
 function Assert($Condition, [string]$Message) { if (!$Condition) { throw $Message } }
@@ -9,15 +9,28 @@ function Invoke-Msi([string]$Action, [string]$File, [int[]]$Expected, [string]$L
     $args = "$Action `"$File`" /qn /norestart /l*v `"$log`""
     $p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $args -Wait -PassThru
     Write-Host "$LogName MSI exit=$($p.ExitCode)"
-    if ($p.ExitCode -notin $Expected) { Get-Content -LiteralPath $log -Tail 35 | Write-Host; throw "MSI failed: $LogName" }
+    if ($p.ExitCode -notin $Expected) {
+        $rawLog = Get-Content -LiteralPath $log -Raw
+        if (!$RunnerAccountOnly -and $LogName -eq 'install' -and $p.ExitCode -eq 1625 -and
+            $rawLog.Contains('Package is marked as LUA installation capable with no elevation required') -and
+            $rawLog.Contains('Non-assigned apps are disabled for non-admin users')) {
+            Write-Host 'LIFECYCLE_FIXTURE_STANDARD_USER_POLICY_BLOCKED: genuine LUA-capable MSI, hosted Windows policy rejected non-assigned app (1625); policy unchanged.'
+            Get-Content -LiteralPath $log -Tail 35 | Write-Host
+            exit 25
+        }
+        Get-Content -LiteralPath $log -Tail 35 | Write-Host
+        throw "MSI failed: $LogName"
+    }
 }
 if ($AsFixtureUser) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    Assert (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'Expected a separate standard user, not admin'
+    $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (!$RunnerAccountOnly) { Assert (!$isAdmin) 'Expected a separate standard user, not admin' }
+    Write-Host "RunnerAccountOnly=$RunnerAccountOnly tokenAdmin=$isAdmin"
     # Start-Process inherits environment variables from the hosted parent; use
     # the actual disposable token and its registered profile, never USERNAME.
-    Assert ($identity.Name -eq "$env:COMPUTERNAME\$FixtureAccount") 'Unexpected standard-user token'
+    Assert ($identity.Name -eq $FixtureAccount) 'Unexpected fixture execution token'
     $sid = $identity.User.Value
     $profile = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
     $profile = [Environment]::ExpandEnvironmentVariables($profile)
@@ -77,7 +90,11 @@ if ($AsFixtureUser) {
     Assert (!(Test-Path -LiteralPath $exe) -and !(Test-Path -LiteralPath $lnk)) 'uninstall left client or shortcut'
     Assert ((Installed-Product).Count -eq 0) 'uninstall left per-user Add/Remove Programs entry'
     Assert-Data
-    Write-Host 'LIFECYCLE_FIXTURE_STANDARD_USER_PASSED: install, exact hash, shortcut launch, upgrade, downgrade rejection, uninstall, data retention; no voice.'
+    if ($RunnerAccountOnly) {
+        Write-Host 'LIFECYCLE_FIXTURE_RUNNER_ACCOUNT_PASSED: install, exact hash, shortcut launch, upgrade, downgrade rejection, uninstall, data retention; no voice and no standard-user installation claim.'
+    } else {
+        Write-Host 'LIFECYCLE_FIXTURE_STANDARD_USER_PASSED: install, exact hash, shortcut launch, upgrade, downgrade rejection, uninstall, data retention; no voice.'
+    }
     exit 0
 }
 Assert ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_OS -eq 'Windows') 'This test is restricted to disposable GitHub-hosted Windows'
@@ -129,7 +146,7 @@ public static class Program {
     Assert ($LASTEXITCODE -eq 0) 'fixture path ACL failed'
     $worker = Join-Path $FixtureRoot 'standard user test.ps1'
     Copy-Item -LiteralPath $PSCommandPath -Destination $worker
-    $arguments = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount $account -AsFixtureUser"
+    $arguments = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount `"$env:COMPUTERNAME\$account`" -AsFixtureUser"
     # Unlike PowerShell Start-Process, do not access/populate EnvironmentVariables:
     # .NET passes a null environment block to CreateProcessWithLogonW, allowing
     # Windows to build the actual fresh user's environment from its loaded profile.
@@ -142,16 +159,36 @@ public static class Program {
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
-    $p = [System.Diagnostics.Process]::Start($startInfo)
-    $outTask = $p.StandardOutput.ReadToEndAsync()
-    $errTask = $p.StandardError.ReadToEndAsync()
-    if (!$p.WaitForExit(240000)) { $p.Kill($true); throw 'Standard-user lifecycle timed out' }
-    $stdout = $outTask.GetAwaiter().GetResult()
-    $stderr = $errTask.GetAwaiter().GetResult()
-    Write-Host $stdout
-    Write-Host $stderr
-    Assert ($p.ExitCode -eq 0) "Standard-user lifecycle failed ($($p.ExitCode))"
-    Assert ($stdout.Contains('LIFECYCLE_FIXTURE_STANDARD_USER_PASSED')) 'Missing standard-user lifecycle success marker'
+    function Run-FixtureProcess($info) {
+        $p = [System.Diagnostics.Process]::Start($info)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (!$p.WaitForExit(240000)) { $p.Kill($true); throw 'Fixture lifecycle timed out' }
+        $stdout = $outTask.GetAwaiter().GetResult()
+        $stderr = $errTask.GetAwaiter().GetResult()
+        Write-Host $stdout
+        Write-Host $stderr
+        return @{ExitCode=$p.ExitCode;Stdout=$stdout}
+    }
+    $result = Run-FixtureProcess $startInfo
+    if ($result.ExitCode -eq 25 -and $result.Stdout.Contains('LIFECYCLE_FIXTURE_STANDARD_USER_POLICY_BLOCKED')) {
+        # Respect the hosted policy. Do not retry under elevated alternate
+        # credentials, change the machine/user policy, or impersonate admin.
+        # Test only the MSI lifecycle mechanical path on the existing disposable
+        # runner account, explicitly excluding any standard-user success claim.
+        $runnerIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $runnerArgs = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount `"$runnerIdentity`" -AsFixtureUser -RunnerAccountOnly"
+        $runnerInfo = [System.Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", $runnerArgs)
+        $runnerInfo.WorkingDirectory = $FixtureRoot
+        $runnerInfo.UseShellExecute = $false
+        $runnerInfo.RedirectStandardOutput = $true
+        $runnerInfo.RedirectStandardError = $true
+        $result = Run-FixtureProcess $runnerInfo
+        Assert ($result.ExitCode -eq 0 -and $result.Stdout.Contains('LIFECYCLE_FIXTURE_RUNNER_ACCOUNT_PASSED')) 'Hosted runner-account lifecycle failed'
+    } else {
+        Assert ($result.ExitCode -eq 0 -and $result.Stdout.Contains('LIFECYCLE_FIXTURE_STANDARD_USER_PASSED')) "Standard-user lifecycle failed ($($result.ExitCode))"
+    }
+
 } finally {
     if ($created) { Remove-LocalUser -Name $account }
     # Disposable test files alone; no release upload, no personal user data.

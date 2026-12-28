@@ -86,17 +86,18 @@ def fixture_paths(paths):
     return sorted(paths)
 
 
-def native_paths(root, candidate, review=None, expected_graph=None, review_support=None):
+def native_paths(root, candidate, review=None, expected_graph=None, review_support=None, product_version=None):
     require(REVIEW_LOCK.is_file(), 'Native installer blocked: no checked-in independent review approval for exact candidate.')
     # The reviewed repository lock, NOT a build's own result or command-line
     # boolean, pins the complete candidate and private native package review.
     lock = read_json(REVIEW_LOCK)
     keys = {'schema', 'candidate_inventory_sha256', 'source_commit', 'native_review_sha256',
-            'expected_graph_sha256', 'installer_toolchain_review_sha256'}
+            'expected_graph_sha256', 'installer_toolchain_review_sha256', 'product_version'}
     require(set(lock) == keys, 'unrecognized independent review lock schema')
     require(lock['schema'] == 'relayhush-native-installer-review-v1' and
             all(HEX.fullmatch(lock[k]) for k in keys if k.endswith('_sha256')), 'unrecognized independent review')
     require(re.fullmatch(r'[0-9a-f]{40}', lock['source_commit']), 'invalid reviewed source revision')
+    require(lock['product_version'] == product_version and re.fullmatch(r'\d+\.\d+\.\d+', product_version or ''), 'MSI version does not match approved native release')
     require(review and expected_graph and review_support, 'native review, expected graph and private review support are mandatory')
     for path, key in [(candidate, 'candidate_inventory_sha256'), (review, 'native_review_sha256'),
                       (expected_graph, 'expected_graph_sha256'),
@@ -107,6 +108,8 @@ def native_paths(root, candidate, review=None, expected_graph=None, review_suppo
             'installer review does not bind actual pinned WiX tool bytes')
     actual = read_json(candidate)
     require(actual.get('checkout') == lock['source_commit'], 'candidate source differs from approved checkout')
+    versions = {row['name']: row['version'] for row in actual['rust_inventory']['workspace']}
+    require(versions.get('relayhush-desktop') == versions.get('relayhush-server') == product_version, 'native EXEs are not the approved numbered product version')
     verifier = Path(__file__).resolve().parents[1] / 'native-notices' / 'native_package_evidence.py'
     require(verifier.is_file(), 'independent native package verifier absent: merge reviewed gate first')
     # Re-run the exact separate complete native/codec/notice/package gate against
@@ -139,7 +142,7 @@ def ident(prefix, key):
 
 
 def render_wix(payload, names, version, mode):
-    require(re.fullmatch(r'[1-9]\d{0,2}\.\d{1,3}\.\d{1,5}', version), 'use a numeric MSI product version major.minor.build')
+    require(re.fullmatch(r'(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,4})', version), 'use a numeric MSI product version major.minor.build')
     major, minor, build = map(int, version.split('.'))
     require(major <= 255 and minor <= 255 and build <= 65535, 'MSI version out of range')
     require(mode in IDENTITIES, 'unknown installer stage')
@@ -221,7 +224,7 @@ def main():
     parser.add_argument('--review-support', type=Path)
     args = parser.parse_args()
     if args.mode == 'native':
-        names = native_paths(args.payload, args.inventory, args.review, args.expected_graph, args.review_support)
+        names = native_paths(args.payload, args.inventory, args.review, args.expected_graph, args.review_support, args.version)
     else:
         names = fixture_paths(validate_payload(args.payload, read_json(args.inventory)))
     require(not args.output.exists(), 'refusing to overwrite installer source')

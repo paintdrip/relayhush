@@ -54,6 +54,15 @@ class PackageTest(unittest.TestCase):
         self.assertFalse(prod.findall('.//w:RemoveFile', NS))
         self.assertEqual(prod.find('w:MajorUpgrade', NS).attrib['Schedule'], 'afterInstallInitialize')
 
+    def test_normal_numbered_native_version_is_supported(self):
+        root = ET.fromstring(package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0', 'native'))
+        product = root.find('w:Product', NS)
+        self.assertEqual(product.attrib['Version'], '0.2.0')
+        self.assertEqual(product.attrib['UpgradeCode'], package.IDENTITIES['native'][2])
+        self.assertNotEqual(product.attrib['UpgradeCode'], package.IDENTITIES['fixture'][2])
+        with self.assertRaises(ValueError):
+            package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0-alpha.1', 'native')
+
     def test_native_fails_closed_without_checked_in_approval(self):
         with self.assertRaisesRegex(ValueError, 'independent review'):
             package.native_paths(self.payload, self.root / 'candidate-inventory.json')

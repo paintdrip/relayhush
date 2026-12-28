@@ -10,7 +10,11 @@ permissions:
 jobs:
   standard-user-fixture:
     if: github.repository == 'paintdrip/relayhush'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -19,7 +23,7 @@ jobs:
       - name: Exact input, distinct fixture, and closed native stage tests
         shell: pwsh
         run: python -m unittest discover -s tools/windows-installer -p 'test_*.py' -v
-      - name: Actual offline MSI install upgrade launch and uninstall as disposable non-admin
+      - name: Actual offline MSI lifecycle; distinguish standard-user policy from current runner account
         shell: pwsh
         run: ./tools/windows-installer/test-lifecycle.ps1
       # No artifact upload, source/native SDK build or publication.
