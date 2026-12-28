@@ -1142,12 +1142,12 @@ impl VoiceUi {
         (s.muted, s.deafened, s.connected)
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_quality(&mut self, high: bool) {
-        self.profile = if high {
-            ScreenProfile::P720_30
-        } else {
-            ScreenProfile::P480_15
-        };
+    pub(super) fn shell_profile(&self) -> ScreenProfile {
+        self.profile
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_quality(&mut self, profile: ScreenProfile) {
+        self.profile = profile;
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_publish(&mut self, platform: &PlatformUi) {

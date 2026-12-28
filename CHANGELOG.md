@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Preferences now retain a consistent full-height hit target and aligned values/keycaps, instead of compressing to a single line on small viewports. Windows screen sharing labels the actual Auto/480p/720p ceiling before preview.
+
 - GPUI ordinary Linux client verified end to end for actual two-way sound, real independently selected devices and independently measured per-peer voice/stream gain. [Methods, 20-second footprint and limits](docs/GPUI-VERIFICATION.md).
 - Fixed a native accessibility-tree collision when navigation and the conversation header both read “Разговоры”. An owner capability now separates group visibility from invitation/channel administration. [Evidence, including the actual first-run pixels](docs/GPUI-VERIFICATION.md).
 - Source only: full member/space contact controls, reduced-motion native feedback and a 126-source GPUI inventory, not a final Windows license or hardware clearance.

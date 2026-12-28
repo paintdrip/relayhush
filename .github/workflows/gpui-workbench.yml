@@ -51,7 +51,7 @@ jobs:
       - name: Exercise actual Linux GPUI invitation and composer; check restart and theme
         if: runner.os == 'Linux'
         run: |
-          RELAYHUSH_PRIVATE_XVFB_SCREENSHOT=1 timeout 165s dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
+          RELAYHUSH_PRIVATE_XVFB_SCREENSHOT=1 timeout 165s dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1250x24 -nolisten tcp' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
       - name: Verify the ordinary Windows GPUI window, invitation, chat and clean close
         if: runner.os == 'Windows' && !cancelled()
         shell: pwsh

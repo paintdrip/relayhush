@@ -1,4 +1,9 @@
 //! Logical pixels, not physical monitor pixels. Keep the message pane usable at small widths.
+pub(super) fn split_preference(caption: &str) -> Option<(&str, &str)> {
+    caption
+        .split_once(": ")
+        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+}
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(super) enum Layout {
     Columns,

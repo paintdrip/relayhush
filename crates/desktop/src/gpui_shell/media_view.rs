@@ -1,5 +1,43 @@
 //! At most one current authorized frame. No frame or slider edit is written to disk.
 use std::sync::Arc;
+#[cfg(feature = "voice")]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum MemberQuality {
+    Adaptive,
+    Economy,
+    Balanced,
+}
+#[cfg(feature = "voice")]
+impl MemberQuality {
+    pub(super) const ALL: [Self; 3] = [Self::Adaptive, Self::Economy, Self::Balanced];
+    pub(super) fn transport(self) -> relayhush_media::ScreenProfile {
+        use relayhush_media::ScreenProfile;
+        match self {
+            Self::Adaptive => ScreenProfile::Auto,
+            Self::Economy => ScreenProfile::P480_15,
+            Self::Balanced => ScreenProfile::P720_30,
+        }
+    }
+    pub(super) fn capture_720(self) -> bool {
+        self != Self::Economy
+    }
+}
+#[cfg(all(test, feature = "voice"))]
+#[test]
+fn member_quality_choices_only_offer_the_reviewed_transmission_profiles() {
+    use relayhush_media::ScreenProfile;
+    assert_eq!(
+        MemberQuality::ALL.map(MemberQuality::transport),
+        [
+            ScreenProfile::Auto,
+            ScreenProfile::P480_15,
+            ScreenProfile::P720_30
+        ]
+    );
+    assert!(MemberQuality::Adaptive.capture_720());
+    assert!(!MemberQuality::Economy.capture_720());
+}
+
 #[derive(Default)]
 pub(super) struct Preview {
     generation: Option<u64>,

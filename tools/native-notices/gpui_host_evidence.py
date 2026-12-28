@@ -25,7 +25,9 @@ def record(root,store):
     git=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
     if not re.fullmatch('[a-f0-9]{40}',git):raise ValueError('source revision required')
     lock=root/'Cargo.lock'
-    packages=tomllib.loads(lock.read_text(encoding='utf-8'))['package']
+    committed=subprocess.check_output(['git','-C',str(root),'show','HEAD:Cargo.lock'])
+    if lock.read_bytes()!=committed:raise ValueError('working Cargo.lock differs from committed bytes')
+    packages=tomllib.loads(committed.decode('utf-8'))['package']
     locked={(x['name'],x['version']):x for x in packages}
     with tempfile.TemporaryDirectory() as d:
         graph=Path(d)/'graph.txt'

@@ -27,3 +27,7 @@ tools/native-notices/staged-prospective-graph-delta.json -text
 tools/native-notices/gpui-referenced-notices/** -text
 tools/native-notices/gpui-source-delta.json -text
 docs/gpui-screens/*.png -text
+
+# Source review compares Cargo.lock bytes across Windows/Linux.
+Cargo.lock text eol=lf
+tools/native-notices/gpui-windows-host-difference.json -text

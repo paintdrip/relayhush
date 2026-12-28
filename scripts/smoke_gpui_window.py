@@ -55,7 +55,10 @@ def main():
         owner = api('/api/register', {'name': 'Finch'})['token']
         room = api('/api/spaces', {'name': 'Night shift'}, owner)['id']
         path = f'/api/spaces/{room}'
-        api(path+'/messages', {'text':'Ready when you are.'}, owner)
+        text_room=api(path+'/channels',{'name':'Squad chat','kind':'text'},owner)['id']
+        api(path+'/channels',{'name':'Raid room','kind':'voice'},owner)
+        messages=f'/api/spaces/{text_room}/messages'
+        api(messages, {'text':'Ready when you are.'}, owner)
         invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
         # AccessKit subscribes to this property. A minimal Xvfb desktop has no
         # screen reader to enable it automatically. Set only this private test bus.
@@ -136,13 +139,17 @@ def main():
             sp.run(['xdotool','windowmove','--sync',wid,'0','0','windowfocus','--sync',wid],check=True)
             assert set(sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines())>={'X=0','Y=0'}
             return wid
-        wid=place_owned()
+        def owned_dimensions(wid):
+            g=sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines()
+            v={k:int(n) for k,n in (ln.split('=',1) for ln in g if '=' in ln) if k in ('WIDTH','HEIGHT')}
+            return v['WIDTH'],v['HEIGHT']
+        wid=place_owned();base_w,base_h=owned_dimensions(wid)
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
         paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
         until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
         click('Войти в группу','push button')
-        click('Night shift','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
-        until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
+        click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
+        until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(messages,token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
         click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
@@ -153,6 +160,20 @@ def main():
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         p=process([client]);wid=place_owned();target('Other sign-in options');click('Settings','push button');target('Theme: Light')
+        sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
+        # The pinned X11 platform explicitly uses GPUI_X11_SCALE_FACTOR (not a zoomed bitmap).
+        # Measure actual window dimensions and use an ordinary, owned settings button at each scale.
+        for scale in (1.25,1.50):
+            env['GPUI_X11_SCALE_FACTOR']=str(scale)
+            p=process([client]);wid=place_owned();target('Other sign-in options')
+            measured=owned_dimensions(wid)
+            if any(abs(actual-base*scale)>4 for actual,base in zip(measured,(base_w,base_h))):
+                raise RuntimeError(f'Native DPI mismatch: actual {measured}, base {(base_w,base_h)}, scale {scale}')
+            click('Settings','push button');n=target('Theme: Light','push button')
+            bounds=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if bounds.width<=0 or bounds.height<32:raise RuntimeError('Native preferences hit target compressed')
+            print(f'GPUI_NATIVE_DPI_ACTUAL scale={scale} window={measured} row_height={bounds.height}',flush=True)
+            sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
 
 if __name__ == '__main__': main()

@@ -154,7 +154,33 @@ fn btn(
     if let Some(g) = glyph {
         content = content.child(icon(g, fg, 17.));
     }
-    if !matches!(look, Look::Symbol) {
+    if matches!(look, Look::Option | Look::Key)
+        && let Some((name, value)) = style::split_preference(&label)
+    {
+        let mut v = div()
+            .max_w(gpui::relative(0.55))
+            .truncate()
+            .text_size(px(13.))
+            .text_color(rgb(p.subtle));
+        if matches!(look, Look::Key) {
+            v = v
+                .min_w(px(36.))
+                .px(px(7.))
+                .h(px(24.))
+                .line_height(px(22.))
+                .rounded(px(4.))
+                .text_center()
+                .bg(rgb(p.field))
+                .border_1()
+                .border_color(rgb(p.line));
+        }
+        content = content
+            .w_full()
+            .min_w_0()
+            .gap(px(12.))
+            .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
+            .child(v.child(value.to_owned()));
+    } else if !matches!(look, Look::Symbol) {
         content = content.child(div().truncate().child(label));
     }
     if !cx.reduce_motion()
@@ -172,6 +198,8 @@ fn btn(
 }
 #[derive(Copy, Clone)]
 enum Look {
+    Option,
+    Key,
     Plain,
     Primary,
     Selected,
@@ -911,12 +939,13 @@ impl Shell {
     fn settings(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let prefs = *self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
         let mut list = div()
-            .id("options")
-            .overflow_y_scroll()
-            .p(px(20.))
+            .id("option-list")
+            .w_full()
+            .max_w(px(580.))
+            .flex_none()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(4.))
             .child(heading(
                 "settings-appearance",
                 tr("Appearance", "Оформление"),
@@ -937,7 +966,7 @@ impl Shell {
                 Intent::Language,
                 p,
                 cx,
-                Look::Plain,
+                Look::Option,
             ))
             .child(btn(
                 "theme",
@@ -954,7 +983,7 @@ impl Shell {
                 Intent::Theme,
                 p,
                 cx,
-                Look::Plain,
+                Look::Option,
             ))
             .child(btn(
                 "motion",
@@ -971,7 +1000,7 @@ impl Shell {
                 Intent::Motion,
                 p,
                 cx,
-                Look::Plain,
+                Look::Option,
             ))
             .child(
                 heading("settings-application", tr("Application", "Приложение"), 20.).mt(px(14.)),
@@ -1054,7 +1083,7 @@ impl Shell {
                 Intent::CaptureKey(key),
                 p,
                 cx,
-                Look::Plain,
+                Look::Key,
             ));
         }
         if let Some(n) = &self.key_notice {
@@ -1075,7 +1104,7 @@ impl Shell {
             Intent::Feedback,
             p,
             cx,
-            Look::Plain,
+            Look::Option,
         ));
         if let Some(account) = &self.session.account {
             let (file, valid, busy, notice) = self.session.avatars.shell_details();
@@ -1186,7 +1215,14 @@ impl Shell {
                 Look::Plain,
             ));
         }
-        list.into_any_element()
+        div()
+            .id("options")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .child(list)
+            .into_any_element()
     }
     fn updates(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let (status, supported, offer, ready, busy) = self.session.update.shell_state();
@@ -1426,6 +1462,34 @@ impl Shell {
         {
             l = self.screen_sources(l, p, cx);
             if cfg!(windows) {
+                l = l.child(fine(
+                    tr(
+                        "Quality for the next share",
+                        "Качество для следующей трансляции",
+                    ),
+                    p,
+                ));
+                for (i, choice) in media_view::MemberQuality::ALL.into_iter().enumerate() {
+                    let caption = match choice {
+                        media_view::MemberQuality::Adaptive => tr("Automatic", "Автоматически"),
+                        media_view::MemberQuality::Economy => "480p · 15 FPS",
+                        media_view::MemberQuality::Balanced => "720p · 30 FPS",
+                    };
+                    let selected = self.session.voice.shell_profile() == choice.transport();
+                    l = l.child(btn(
+                        format!("screen-quality-{i}"),
+                        caption,
+                        None,
+                        Intent::ShareQuality(choice),
+                        p,
+                        cx,
+                        if selected {
+                            Look::Selected
+                        } else {
+                            Look::Plain
+                        },
+                    ));
+                }
                 l = l.child(btn(
                     "list-windows",
                     tr("Choose a window or monitor", "Выбрать окно или монитор"),
@@ -1452,25 +1516,6 @@ impl Shell {
                         Look::Plain,
                     ));
                 }
-                l = l
-                    .child(btn(
-                        "low-quality",
-                        "480p · 15 FPS",
-                        None,
-                        Intent::ShareQuality(false),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ))
-                    .child(btn(
-                        "high-quality",
-                        "720p · 30 FPS",
-                        None,
-                        Intent::ShareQuality(true),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
                 let live = self.session.voice.shell_session().is_some();
                 let sharing = self.session.voice.is_sharing_requested();
                 if !live {

@@ -2,6 +2,13 @@
 mod tests {
     use super::*;
     #[test]
+    fn native_options_keep_the_complete_accessible_caption_but_separate_visual_values() {
+        assert_eq!(split_preference("Язык: Русский"), Some(("Язык", "Русский")));
+        assert_eq!(split_preference("Mute toggle: Ctrl+F9"), Some(("Mute toggle", "Ctrl+F9")));
+        assert_eq!(split_preference("Back"), None);
+        assert_eq!(split_preference("Theme: "), None);
+    }
+    #[test]
     fn navigation_never_strands_the_composer_at_small_sizes() {
         assert_eq!(Layout::at(520., false), Layout::ChatOnly);
         assert_eq!(Layout::at(520., true), Layout::NavigationOnly);

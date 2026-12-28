@@ -22,6 +22,18 @@ class GpuiNotices(unittest.TestCase):
             self.assertEqual(source.read_tree(f),{('toy','1.0.0'):'MIT'})
             f.write_text('toy v1.0.0|MIT \x1b[33m(*)\x1b[0m\n')
             with self.assertRaisesRegex(ValueError,'color never'):source.read_tree(f)
+    def test_actual_windows_host_delta_registry_pins_and_counts(self):
+        d=json.loads((DIR/'gpui-windows-host-difference.json').read_text())
+        raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),d['git_lf_lock_sha256'])
+        self.assertEqual(hashlib.sha256(raw.replace(b'\n',b'\r\n')).hexdigest(),d['then_host_crlf_lock_sha256'])
+        registry={(p['name'],p['version']):p.get('checksum') for p in tomllib.loads(raw.decode())['package']}
+        additions=d['host_only'];self.assertEqual(d['cross_count']+len(additions)-len(d['cross_only']),d['host_count'])
+        self.assertEqual({a['name'] for a in additions},{'schannel','vswhom','vswhom-sys','winapi-util','winreg'})
+        for a in additions:
+            self.assertEqual(registry[(a['name'],a['version'])],a['registry_sha256'])
+            self.assertTrue(a['packaged_notice_inputs'])
+            for n in a['packaged_notice_inputs']:self.assertRegex(n['sha256'],r'^[a-f0-9]{64}$')
     def test_exact_immutable_sources_and_packaged_inputs(self):
         src=json.loads((DIR/'gpui-source-delta.json').read_text())
         all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}

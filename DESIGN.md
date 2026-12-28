@@ -157,3 +157,5 @@ Local sound belongs to a participant, not the whole channel: click/right-click a
 GPUI interactions use short input-triggered opacity transitions (95 ms), native focus outlines and no idle pulse. Space-admin actions stay in the channel pane; destructive contact actions require a second, explicit confirmation. Asynchronous room loading must not dislodge a person reading older messages. The join form reserves the validation line so pasting an invitation does not move the name field under the pointer.
 
 The screen view shows a confirmed incoming frame only after explicit watch. Watching video never subscribes to process sound. Stopping either track does not change the other.
+
+Preferences use 36-logical-pixel rows within a 580-pixel reading column. Labels stay aligned while current values and shortcut keycaps sit on the right, with a single complete accessible button name. The natural-height preference list scrolls instead of shrinking controls when space is limited.

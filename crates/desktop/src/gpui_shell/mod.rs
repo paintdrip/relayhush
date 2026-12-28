@@ -91,7 +91,7 @@ enum Intent {
     #[cfg(feature = "voice")]
     ScreenStop,
     #[cfg(feature = "voice")]
-    ShareQuality(bool),
+    ShareQuality(media_view::MemberQuality),
     #[cfg(feature = "voice")]
     MixOpen(i64),
     #[cfg(feature = "voice")]
@@ -957,9 +957,9 @@ impl Shell {
                 self.session.platform.stop_capture();
             }
             #[cfg(feature = "voice")]
-            Intent::ShareQuality(high) => {
-                self.session.platform.shell_quality(high);
-                self.session.voice.shell_quality(high);
+            Intent::ShareQuality(choice) => {
+                self.session.platform.shell_quality(choice.capture_720());
+                self.session.voice.shell_quality(choice.transport());
             }
         }
         cx.notify();
