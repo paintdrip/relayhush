@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.1.0-alpha.3 — native media development preview
+## 0.2.0 — release candidate, not yet published
+
+- Member onboarding takes a one-use private invitation and a display name. Windows users can explicitly remember their own login in Credential Manager. Operators, not each member, configure private relay credentials.
+- The [two actual graphical clients](https://github.com/paintdrip/relayhush/actions/runs/52268020266) exchanged distinct remote signals; [private DM relay](https://github.com/paintdrip/relayhush/actions/runs/52268020242), separate three-participant SFU, selected native capture, per-action local audio feedback and Windows global shortcuts have independent scoped evidence.
+- A keyboard-accessible native Gruvbox workbench with dark/light and Russian/English. Private per-identity avatars synchronize to other allowed users.
+- Packaged Windows clients now recognize stable MSI vs portable upgrades; [read-only MSI verification](https://github.com/paintdrip/relayhush/actions/runs/52272688909) rejects a differently versioned, different-family, non-x64 or misidentified package. Historical dev builds never silently become a member installation.
+- [Windows installer lifecycle](https://github.com/paintdrip/relayhush/actions/runs/52272305714) was verified with harmless fixture files, not a distributable voice client. On two Windows Server images standard users could launch/relaunch both portable versions, while MSI was refused by the hosted enterprise policy; no policy edits. The runner account tested actual MSI upgrade, rollback from a failed update and profile-preserving uninstall.
+- Not a download announcement: exact clean codec/renderer build, final redistributable package with licenses, subscriber mix, full combined UX and final release proof remain gates. [Tracking checklist](docs/superpowers/plans/2026-12-28-v020-release.md).
+
+## Unpublished 0.1.0-alpha.3 development history
 
 - Authenticated private TURN conversations, actual two- and three-client SFU audio and remote screen delivery tested in isolated hosted virtual devices. Explicit microphone, output, screen and friend-revocation paths; final-frame fix.
 - Redesigned native desktop with Russian-first and English UI, persistent dark/light appearance, separate background Windows mic/deafen shortcuts and four original local sounds.

@@ -25,12 +25,12 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'rh-local-source.zip'
           $destination = Join-Path $env:RUNNER_TEMP 'rh-local-source'
           if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $destination)) { throw 'Refusing to overwrite an existing export' }
-          git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/ "--output=$archive" $env:GITHUB_SHA
+          git archive --format=zip --prefix=relayhush-0.2.0/ "--output=$archive" $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Failed to export exact release source' }
-          python scripts/release_archive_guard.py source $archive --prefix relayhush-0.1.0-alpha.3
+          python scripts/release_archive_guard.py source $archive --prefix relayhush-0.2.0
           if ($LASTEXITCODE -ne 0) { throw 'Source ZIP failed pre-extraction checks' }
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
-          $source = Join-Path $destination 'relayhush-0.1.0-alpha.3'
+          $source = Join-Path $destination 'relayhush-0.2.0'
           if (!(Test-Path -LiteralPath (Join-Path $source 'Cargo.lock') -PathType Leaf) -or
               (Test-Path -LiteralPath (Join-Path $source '.git'))) { throw 'Expected an extracted release source tree without .git' }
           "RH_SOURCE_DIR=$source" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

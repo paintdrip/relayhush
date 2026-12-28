@@ -109,3 +109,5 @@ Native desktop uses the [Gruvbox design system](DESIGN.md), including Impeccable
 Keep the [stable update scope](docs/superpowers/plans/2026-12-28-stable-updates.md) separate from historical text preview: canonical release/commit, correct MSI vs portable marker, expected read-only installer identities, no automatic launch. Re-run the native Windows inert-database preflight and final packaged tests.
 
 The [experimental clean native SDK](tools/native-sdk/README.md) removes bundled G.722 and FFmpeg; preserve exact pinned source patch SHA, link map attribution, explicit actual native Opus and final independent legal/package gates. A private candidate build is never permission to publish its output.
+
+Current workspace member version 0.2.0 is a **candidate version**, not itself proof of a release. Tag only after the [acceptance checklist](docs/superpowers/plans/2026-12-28-v020-release.md); the alpha publisher is intentionally disabled.

@@ -43,7 +43,7 @@ class AuthenticatedCallPublication(unittest.TestCase):
         flow = (WF / 'media-assisted-build.yml').read_text(encoding='utf-8')
         self.assertIn('media-release-integration-20261228', flow)
         self.assertIn('.github/workflows/media-assisted-build.yml', flow)
-        self.assertIn('git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/', flow)
+        self.assertIn('git archive --format=zip --prefix=relayhush-0.2.0/', flow)
         self.assertIn('scripts/release_archive_guard.py source', flow)
         self.assertIn('Expand-Archive -LiteralPath', flow)
         self.assertIn("Test-Path -LiteralPath (Join-Path $source '.git')", flow)

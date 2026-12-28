@@ -3411,7 +3411,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "relayhush-appaudio"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -3419,11 +3419,11 @@ dependencies = [
 
 [[package]]
 name = "relayhush-core"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 
 [[package]]
 name = "relayhush-desktop"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "axum",
  "eframe",
@@ -3442,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-media"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "getrandom 0.2.17",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-platform"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "sha2",
  "url",
@@ -3468,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-server"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "relayhush-updater"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 dependencies = [
  "semver",
  "serde",

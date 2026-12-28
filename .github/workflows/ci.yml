@@ -129,7 +129,7 @@ jobs:
       - name: Collect reviewed notices and package text-only executables
         shell: pwsh
         run: |
-          $namespace = 'relayhush-0.1.0-alpha.3-windows-x64-text-preview'
+          $namespace = 'relayhush-0.2.0-ci-text-fixture'
           $package = "dist/$namespace"
           if ((Test-Path $package) -or (Test-Path "dist/$namespace.zip") -or (Test-Path 'dist/BUILD-PE-EVIDENCE.json')) { throw 'Package staging is not fresh' }
           New-Item -ItemType Directory $package | Out-Null
@@ -151,7 +151,7 @@ jobs:
         with:
           name: relayhush-windows-text-preview
           path: |
-            dist/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip
+            dist/relayhush-0.2.0-ci-text-fixture.zip
             dist/SHA256-TEXT.txt
             dist/BUILD-PE-EVIDENCE.json
           if-no-files-found: error
@@ -197,8 +197,9 @@ jobs:
   verify-portable-publisher:
     if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/portable-publisher-adoption-20261228')
     uses: ./.github/workflows/portable-publisher-verifier-lab.yml
+  # Frozen historical alpha publisher adoption only, not part of v0.2.0.
   verify-adoption-exact-zip:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/portable-publisher-adoption-20261228' && github.repository == 'paintdrip/relayhush'
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/portable-publisher-adoption-20261228' && github.repository == 'paintdrip/relayhush'
     needs: [core-and-desktop, windows-text-preview, verify-portable-publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
