@@ -103,7 +103,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let path = PathBuf::from(&args[2]);
     let temp = PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("no runner temp")?);
-    if !path.starts_with(&temp) || path.exists() || path.extension().and_then(|s| s.to_str()) != Some("bmp") {
+    if !path.starts_with(&temp)
+        || path.exists()
+        || path.extension().and_then(|s| s.to_str()) != Some("bmp")
+    {
         return Err("refused nonfresh private output".into());
     }
     let (tx, rx) = mpsc::sync_channel(1);
@@ -123,11 +126,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !owner.owned() {
         return Err("source ownership changed during WGC".into());
     }
-    let colors: HashSet<_> = pixels.chunks_exact(4).step_by(25).map(|p| [p[0], p[1], p[2]]).collect();
+    let colors: HashSet<_> = pixels
+        .chunks_exact(4)
+        .step_by(25)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
     if colors.len() < 24 {
         return Err("WGC did not deliver a sufficiently painted fixture".into());
     }
-    let mut output = std::fs::OpenOptions::new().create_new(true).write(true).open(path)?;
+    let mut output = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)?;
     output.write_all(b"BM")?;
     output.write_all(&(54 + pixels.len() as u32).to_le_bytes())?;
     output.write_all(&[0; 4])?;
@@ -141,7 +151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     output.write_all(&(pixels.len() as u32).to_le_bytes())?;
     output.write_all(&[0; 16])?;
     output.write_all(&pixels)?;
-    println!("OWN_WGC_GPU_BGRA_PASS dimensions={w}x{h} colors={}", colors.len());
+    println!(
+        "OWN_WGC_GPU_BGRA_PASS dimensions={w}x{h} colors={}",
+        colors.len()
+    );
     Ok(())
 }
 #[cfg(not(windows))]
