@@ -12,6 +12,12 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 > **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
 
+## Which download do I need? / Что скачать?
+
+- **Голос и демонстрация экрана:** скачайте исходники, затем пройдите [проверку и сборку для Windows](tools/voice-setup/README.md). [Первый звонок и выбор окна, по-русски](tools/voice-setup/FIRST-CALL.md). Потребуются Rust/MSVC, PowerShell 7 и доступный обоим клиентам LiveKit SFU. На втором компьютере `127.0.0.1` указывает на него самого, а не на ваш сервер. Микрофон и трансляция включаются отдельно по вашему действию.
+- **Только текст, без сборки:** архив Windows с пометкой `text-preview`. Он не включает голосовой SDK. Не ищите переключатель камеры или микрофона в этом ZIP.
+- **For maintainers:** [verified two-process media experiment](docs/TWO-PEER-MEDIA-LAB.md), [Windows selected-window acceptance](tools/windows-capture-lab/README.md), [source redistribution review](docs/THIRD_PARTY.md). These are separate checks, not a physical WAN certification.
+
 ## A look inside
 
 ![Relayhush alpha.2 native text workspace in English](docs/screenshots/alpha2-chat-en.png)

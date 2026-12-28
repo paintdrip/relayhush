@@ -8,7 +8,7 @@ commit=$2
 repo='paintdrip/relayhush'
 verified=$(mktemp)
 trap 'rm -f -- "$verified"' EXIT
-for name in 'relayhush-0.1.0-alpha.2-source.zip' 'relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip' 'SHA256SUMS.txt'; do
+for name in 'relayhush-0.1.0-alpha.3-source.zip' 'relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip' 'SHA256SUMS.txt'; do
   [[ -f "$root/$name" && ! -L "$root/$name" ]] || { echo "Missing/nonregular release asset: $name" >&2; exit 1; }
   gh attestation verify "$root/$name" \
     --repo "$repo" \

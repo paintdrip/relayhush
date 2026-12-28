@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use windows_capture::{
     capture::{CaptureControl, Context, GraphicsCaptureApiHandler},
     frame::Frame as WgcFrame,
-    graphics_capture_api::InternalCaptureControl,
+    graphics_capture_api::{GraphicsCaptureApi, InternalCaptureControl},
     monitor::Monitor,
     settings::{
         ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
@@ -152,7 +152,6 @@ pub fn list_targets() -> Result<Vec<CaptureTargetInfo>, PlatformError> {
 struct Handler {
     source: FrameSource,
     quality: CaptureQuality,
-    last: Option<Instant>,
     closed: Arc<AtomicBool>,
 }
 impl GraphicsCaptureApiHandler for Handler {
@@ -163,7 +162,6 @@ impl GraphicsCaptureApiHandler for Handler {
         Ok(Self {
             source,
             quality,
-            last: None,
             closed,
         })
     }
@@ -179,14 +177,6 @@ impl GraphicsCaptureApiHandler for Handler {
             control.stop();
             return Ok(());
         }
-        let (_, _, fps) = self.quality.dimensions();
-        let now = Instant::now();
-        if self.last.is_some_and(|last| {
-            now.duration_since(last) < Duration::from_secs_f64(1.0 / fps as f64)
-        }) {
-            return Ok(());
-        }
-        self.last = Some(now);
         let result = copy_frame(frame, self.quality);
         match result {
             Ok(frame) => {
@@ -248,12 +238,23 @@ impl NativeCapture {
             (CaptureTarget::Monitor(_), Detail::Monitor(_)) => SecondaryWindowSettings::Default,
             _ => return Err(PlatformError::InvalidTarget),
         };
+        // Win11 (24H2+) can pace acquisition before the expensive texture readback.
+        // Older systems retain the default capture cadence and coalesce the newest
+        // frame in FrameSource. Do not retry an invalid target with a wider source.
+        let interval =
+            if GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false) {
+                MinimumUpdateIntervalSettings::Custom(Duration::from_secs_f64(
+                    1.0 / f64::from(quality.dimensions().2),
+                ))
+            } else {
+                MinimumUpdateIntervalSettings::Default
+            };
         let control = Handler::start_free_threaded(Settings::new(
             selection.input(),
             CursorCaptureSettings::Default,
             DrawBorderSettings::Default,
             secondary,
-            MinimumUpdateIntervalSettings::Default,
+            interval,
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
             (source.clone(), quality, selection.closed.clone()),

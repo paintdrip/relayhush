@@ -70,3 +70,12 @@ Actual native voice-feature GUI (not an active call), synthetic local chat, 60s 
 Alpha.2 hosted PR/main and public package evidence now actual: [release record](RELEASE-RECORD.md), all hosted jobs green. Exact public source and Windows ZIP checked independently; official keyless provenance verified by hosted CI. Physical acceptance, signed runtime verifier and actual application remain outstanding.
 
 - [Actual hosted Windows updater runtime lab 51834952536](https://github.com/paintdrip/relayhush/actions/runs/51834952536): five offline fixtures pass; one explicit real Windows HTTP case pass in 1.86s with all nine fixed markers. Exact current alpha.2 official offer from alpha.1 version parameter, no version/flavor mismatch, real partial cancel/stage cleanup, full SHA256SUMS + ZIP verification and independent exact rehash, manual-only/discard, dummy installation/SQLite unchanged. No execution or install; physical Windows and one-click apply remain untested. See [lab](UPDATER-LIVE-LAB.md).
+
+## December 28 production-path checks
+
+- [Two different native client processes + different virtual audio sources/sinks](TWO-PEER-MEDIA-LAB.md): bidirectional audible-frequency content, mute/re-activation, actual decoded moving pixels and session rejoin. Linux host and virtual source clearly labeled; not a physical-device or WAN test.
+- [Windows own-window capture check](../tools/windows-capture-lab/README.md) tests OS capture independently. Do not equate its result with a combined GUI-to-remote-device call.
+- [Windows local-source builder](../tools/voice-setup/README.md) and [first-call instructions](../tools/voice-setup/FIRST-CALL.md) distinguish a local binary from the shipped text-only ZIP.
+
+- [Group SFU with three network-isolated native processes](THREE-PEER-MEDIA-LAB.md): the third receiver actually decoded two simultaneous tones and observed the changed remote screen. No NAT/uplink or human mic in this test.
+- After [reproducing the final repaint dropping](https://github.com/paintdrip/relayhush/actions/runs/52244236862), [the repaired Windows WGC path](https://github.com/paintdrip/relayhush/actions/runs/52244345949) passed both immediate and 254 ms delayed quadrant changes in one process. Source-ended took 46 and 27 ms on this host; same-title replacement and stale frame checks passed. Not a timing guarantee.

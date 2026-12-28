@@ -11,6 +11,12 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 - `deploy`: self-host instructions, local and production constraints.
 - `docs`: design decisions, acceptance matrix, limits, measurements.
 
+## Continuing the 2026-12 native media work
+
+- Windows first-call entry point, prerequisites, source-only build, private signaling and operating limits: [`tools/voice-setup`](tools/voice-setup/README.md) and [Russian first-call guide](tools/voice-setup/FIRST-CALL.md). Keep exact Rust/tool, SDK and license pins; build opt-in; do not attach the linked stock SDK or binaries to releases. [Upstream Rust SDK](https://github.com/livekit/rust-sdks), [LiveKit self-hosting](https://docs.livekit.io/transport/self-hosting/).
+- `crates/desktop/src/layout.rs` owns logical-point navigation breakpoints; `main.rs` and `theme.rs` own native panels, accessible names and styling. [UI design and checks](docs/desktop-ux-design.md), [eframe/egui docs](https://docs.rs/eframe/0.31.1/eframe/).
+- Media evidence is per path: [two distinct SFU client processes](docs/TWO-PEER-MEDIA-LAB.md), [three distinctly networked group members](docs/THREE-PEER-MEDIA-LAB.md), [actual Windows capture](tools/windows-capture-lab/README.md), and separately the [fixed Windows build-tool probe](https://github.com/paintdrip/relayhush/actions/runs/52242456462). Never present virtual devices, generated screen content, physical device, real network path or source license audit as interchangeable. `voice-vp8-only` configures software VP8; it is **not** by itself evidence that a linked native SDK excludes FFmpeg.
+
 ## Commands
 `cargo fmt --all -- --check`; `cargo test --workspace --locked`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo build --workspace --release --locked` (as crates become members). See README for the actual implemented commands and feature flags. Commit lockfile; no hardcoded production secrets.
 

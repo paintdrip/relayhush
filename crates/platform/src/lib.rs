@@ -1,6 +1,7 @@
 //! OS capture adapters. Never capture without an explicitly approved target.
 use std::sync::{Arc, Mutex};
 
+use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureTarget {
     Window(u64),
@@ -80,6 +81,8 @@ impl Frame {
 struct Slot {
     status: CaptureStatus,
     frame: Option<Frame>,
+    interval: Duration,
+    delivered: Option<Instant>,
 }
 /// A single, consuming, newest-frame slot. Closure and reads are linearized.
 #[derive(Debug, Clone)]
@@ -91,9 +94,14 @@ impl Default for FrameSource {
 }
 impl FrameSource {
     pub fn new() -> Self {
+        Self::with_interval(Duration::ZERO)
+    }
+    fn with_interval(interval: Duration) -> Self {
         Self(Arc::new(Mutex::new(Slot {
             status: CaptureStatus::Running,
             frame: None,
+            interval,
+            delivered: None,
         })))
     }
     pub fn push(&self, frame: Frame) -> bool {
@@ -107,11 +115,21 @@ impl FrameSource {
         true
     }
     pub fn latest(&self) -> Option<Frame> {
+        self.take_at(Instant::now())
+    }
+    fn take_at(&self, now: Instant) -> Option<Frame> {
         let mut s = self.0.lock().ok()?;
-        if s.status != CaptureStatus::Running {
+        // Pace delivery rather than discarding WGC events. Static changes have no
+        // guaranteed follow-up event. Leave the last eligible frame in the bounded slot.
+        if s.status != CaptureStatus::Running
+            || s.delivered
+                .is_some_and(|time| now.saturating_duration_since(time) < s.interval)
+        {
             return None;
         }
-        s.frame.take()
+        let frame = s.frame.take()?;
+        s.delivered = Some(now);
+        Some(frame)
     }
     pub fn close(&self, status: CaptureStatus) {
         if let Ok(mut s) = self.0.lock()
@@ -189,7 +207,9 @@ impl CaptureSession {
         if !approved {
             return Err(PlatformError::NotApproved);
         }
-        let source = FrameSource::new();
+        let source = FrameSource::with_interval(Duration::from_secs_f64(
+            1.0 / f64::from(quality.dimensions().2),
+        ));
         let native = native::NativeCapture::start(target, quality, source.clone())?;
         Ok(Self { source, native })
     }
@@ -391,5 +411,38 @@ mod overlay_language_tests {
             );
         }
         assert_eq!(OverlayLanguage::default(), OverlayLanguage::English);
+    }
+}
+
+#[cfg(test)]
+mod paced_source_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn paced_read_keeps_final_change_and_never_resurrects_closed_frame() {
+        let interval = Duration::from_millis(32);
+        let source = FrameSource::with_interval(interval);
+        let t = Instant::now();
+        let draw = |v| Frame {
+            width: 1,
+            height: 1,
+            bgra: vec![v; 4],
+        };
+        assert!(source.push(draw(1)));
+        assert_eq!(source.take_at(t).unwrap().bgra[0], 1);
+        assert!(source.push(draw(2)));
+        assert!(source.take_at(t + interval / 4).is_none());
+        assert!(source.push(draw(3)));
+        assert!(source.take_at(t + interval / 2).is_none());
+        assert_eq!(source.take_at(t + interval).unwrap().bgra[0], 3);
+        assert!(source.take_at(t + interval * 2).is_none());
+        // A poll without a frame must not advance the delivery clock.
+        assert!(source.push(draw(4)));
+        assert_eq!(source.take_at(t + interval * 2).unwrap().bgra[0], 4);
+        assert!(source.push(draw(5)));
+        source.close(CaptureStatus::Ended);
+        assert!(!source.push(draw(6)));
+        assert!(source.take_at(t + interval * 4).is_none());
     }
 }

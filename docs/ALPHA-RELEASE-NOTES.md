@@ -1,20 +1,10 @@
-## Relayhush 0.1.0-alpha.2
+# Relayhush 0.1.0-alpha.3: native media development preview
 
-Native Rust desktop and self-hosted server for private gaming groups. This is a **development prerelease**: not a finished Discord alternative or production service.
+**Choose the source ZIP for voice and screen sharing.** The Windows `text-preview` archive contains no media runtime. Locally built media EXEs using the pinned stock SDK are not redistributed. The source-built Windows client requires x64 VS C++/Windows SDK, Rust 1.101.0, PowerShell 7.2+, and a private, correctly configured Relayhush server and LiveKit SFU. [Build the native client](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/tools/voice-setup/README.md) · [Первый звонок на двух ПК](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/tools/voice-setup/FIRST-CALL.md).
 
-### What's new
-- Redesigned native workspace: space rail, clear text/voice channel navigation, message avatars, readable composer, new sign-in fields and organized settings.
-- English/Russian interface selection and persisted non-secret preference, including localized platform HUD. User/server-generated text remains as authored.
-- Windows x64 update discovery from the official GitHub alpha channel, strict version and build flavor selection, explicit download, progress/cancel/error states, bounded SHA-256 and ZIP verification. **Unsigned packages are never installed or executed by the application**; the verified archive is available for manual installation and backup/rollback. Linux automatic update discovery is not supported. Alpha.1 must be manually upgraded once.
-
-### Available downloads
-- **Windows x64 text-only preview**: portable desktop + server; private spaces, invites, text channels, friends and DMs. Includes audited third-party notices and PE dependency inventory. No native voice, streaming, process audio or call overlay in this executable. Unsigned; physical clean Windows installation remains untested.
-- **Complete source**: includes the separately compiled optional native WebRTC voice implementation, P2P consent/relay policy, SFU, Windows selected capture, quality adaptation, process audio, Media Foundation probe and non-injecting HUD. Source build instructions and limitations in README.
-- **SHA256SUMS.txt**: checksums for both custom ZIP assets. GitHub also supplies its standard source snapshots.
-
-### Validation scope
-Publication additionally requires official GitHub keyless provenance verification of the exact source ZIP, Windows ZIP and checksum manifest, pinned to main, workflow and commit. This is separate from Windows Authenticode signing and the desktop does not yet verify or apply attestations itself. See docs/UPDATE-PROVENANCE.md.
-
-Publication requires Linux and Windows default-feature tests, strict Clippy and full native voice-feature checks; deterministic updater fixtures exercise version/flavor selection, digest and archive rejection, cancellation/rollback of staging. The separately packaged Windows text executables must pass x64 PE/linkage checks, exact dependency notice collection and actual local executable HTTP smoke. Historical alpha.1 isolated hosted same-host two-client SFU Opus transport succeeded (run 51823143265); this is not a WAN or physical device test. Actual native GUI captures in source docs show the text interface using fictional local data.
-
-Physical Windows audio/video and GPUs, NAT/TURN/SFU across separate networks, real game overlay and resource/latency goals remain unverified. Native media binary upload is blocked because the pinned SDK statically incorporates LGPL FFmpeg and distribution requires additional compliance work; see docs/THIRD_PARTY.md. Hardware-only encode is not yet enabled. Application data and text are server-readable, group E2EE is not implemented. Run only a controlled local development instance.
+- Redesigned native navigation names contacts, groups and channels. Chat, settings and call controls explain available actions; a compact window can collapse the sidebar.
+- Actual production SFU media was exercised in two separate native processes: sound moved both ways through private virtual audio devices, mute and reactivation were verified, changed screen pixels were encoded and decoded, streaming stopped and a new session rejoined. [Evidence, environment, exclusions](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/docs/TWO-PEER-MEDIA-LAB.md).
+- [A three-person call in isolated, independently addressed networks](https://github.com/paintdrip/relayhush/actions/runs/52244036960) mixed two simultaneous speakers and delivered the changing screen to the third. All clients used real transport and virtual devices on one hosted Linux machine.
+- Fixed a lost final frame when a selected Windows app changed once immediately after the previous frame. [The same fast/slow native test now passes](https://github.com/paintdrip/relayhush/actions/runs/52244345949), including closing the source without capturing a replacement with the same title.
+- A separate [Windows WGC check](https://github.com/paintdrip/relayhush/blob/v0.1.0-alpha.3/tools/windows-capture-lab/README.md) opens only its own test window and validates native captured pixels, distinct from the generated video sent during the SFU test.
+- No production deployment, precompiled native media runtime, E2EE, real hardware mic/speakers, two household networks, game-overlay compatibility or hardware-encoding performance is certified. Never open a development server to the Internet. Old releases are not replaced. Extract updates into a new directory and back up your data.
