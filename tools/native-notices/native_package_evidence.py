@@ -411,7 +411,7 @@ def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emi
     if stage_provenance:
         proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve());require(proof['stage_provenance_sha256']==actual.get('source_stage_provenance_sha256'),'actual reviewed stage provenance changed before packaging')
     else:require(not actual.get('source_stage_provenance_sha256'),'required actual patched source stage proof missing')
-    require(not stage.exists() and not stage.is_relative_to(project),'new private external stage required')
+    require(not stage.exists() and not stage.is_relative_to(project) and not stage.is_relative_to(source),'new private external stage required')
     require(not actual['hard_blockers'],'candidate still has hard source/graph/runtime evidence blockers: '+str(actual['hard_blockers']))
     require(checkout_identity(source,{})==actual['checkout'] and actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES,'stage source identity/scope changed')
     expected=expected_scope_graph(actual['features'],project);fields=('packages','workspace','patched_packages','cargo_lock_sha256','rust_commit','feature','target')
@@ -500,7 +500,7 @@ def git_source_index(src,sources):
 
 def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source_project=None,stage_provenance=None,native_reference_review=None,native_reference_review_sha256=None,native_reference_review_record_commit=None,prior_inventory=None):
     """Private isolated collector: no source modification or binary package creation."""
-    require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root),'fresh external diagnostic directory required')
+    require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root) and not out.is_relative_to(source_project.resolve() if source_project else project),'fresh external diagnostic directory required')
     if emit:require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
     out.mkdir(parents=True);scratch=out/'notice-material';scratch.mkdir()
     evidence_dir=root/'evidence';sdk=root/'custom-sdk';wrapper=root/'sdk';src=wrapper/'webrtc-sys/libwebrtc/src'
@@ -570,7 +570,8 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         # Source files, additional ancestor notices and generated output all remain private diagnostic evidence.
         source_rows,additional,issues=git_source_index(src,sources);blockers.extend(issues)
         actual['active_third_party_targets']=sorted(components);actual['gn_source_count']=len(source_rows)
-        source_index={'labels':sorted(labels),'sources':source_rows,'candidate_adjacent_notices':additional,'source_roots':sorted({x.get('repo_root','GENERATED') for x in source_rows})}
+        target_rows={label:{'type':data[label].get('type','unknown'),'deps':sorted(gn_label(dep) for dep in data[label].get('deps',[])),'sources':sorted(gn_source(path) for path in data[label].get('sources',[]))} for label in sorted(labels)}
+        source_index={'labels':sorted(labels),'targets':target_rows,'sources':source_rows,'candidate_adjacent_notices':additional,'source_roots':sorted({x.get('repo_root','GENERATED') for x in source_rows})}
         write_json(out/'gn-target-source-inventory.json',source_index);actual['gn_target_source_inventory_sha256']=sha_file(out/'gn-target-source-inventory.json')
         exact_source_paths={x['checkout']+'/'+x['path'] if x['checkout'] else x['path'] for row in reference['components'].values() for x in row['files'] if x['root']=='webrtc'}
         additional_only=sorted(set(additional)-exact_source_paths)
@@ -676,6 +677,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         source_index=out/'gn-target-source-inventory.json'
         if source_index.is_file():
             index=read_json(source_index);require(len(index['labels'])<5000 and len(index['sources'])<20000,'unexpectedly excessive source evidence; keep private')
+            for label,row in index['targets'].items():print('NATIVE_REVIEW_GN_TARGET',json.dumps({'label':label,**row},sort_keys=True))
             for row in index['sources']:print('NATIVE_REVIEW_GN_SOURCE',json.dumps(row,sort_keys=True))
             for row in index['candidate_adjacent_notices'].values():print('NATIVE_REVIEW_ADJACENT_NOTICE',json.dumps(row,sort_keys=True))
         print('NATIVE_REVIEW_EVIDENCE_HASHES',json.dumps(evidence,sort_keys=True))
