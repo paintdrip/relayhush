@@ -43,3 +43,23 @@ References: [X11 xdotool](https://github.com/jordansissel/xdotool),
 [Rx private SFU setup](SFU-LOOPBACK-LAB.md),
 [server API](../crates/server/README.md),
 [official LiveKit grants](https://docs.livekit.io/frontends/reference/tokens-grants/).
+
+## Observed hosted run — 2026-12-28 UTC
+
+[Run 52251235512](https://github.com/paintdrip/relayhush/actions/runs/52251235512),
+job 161582753542, commit `27cd85371bab6e3bf98de51ce0731630a65c069f`: **RED**.
+Pinned SDK/Clang/SFU verification and exact native egui voice executable plus
+production control server builds passed. The strictly isolated runtime reached
+`GUI_PRIVATE_FIXTURES_REGISTERED_NO_CALLS_MINTED`. Both private virtual Pulse
+endpoints were set up; role A's private Xvfb passed the readiness query.
+Immediately afterwards, its actual desktop process exited before a visible
+Relayhush window was found: `FAIL_GUI_NATIVE_EXIT_BEFORE_WINDOW_A`.
+No GUI login, join, device selection, unmute/mute audio evidence, or GUI leave
+was observed. The exact startup/renderer cause was not established; native
+stderr was intentionally discarded to avoid accidental secret logging. A
+minimal next diagnostic is to capture a bounded pre-login startup log into
+the temporary private directory, classify only safe fixed error markers and
+process exit code, and test GLX readiness on the same authenticated private Xvfb.
+Do not start a real user's GUI or bypass network isolation. This result is an
+unresolved harness/native startup blocker, not proof of an application
+functional defect.
