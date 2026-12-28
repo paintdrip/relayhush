@@ -638,13 +638,20 @@ class Gui:
                 raise LabError('FAIL_GUI_'+self.role.upper()+'_'+stage+'_IN_NAMED_SECTION')
             self.click_xy(*found)
         print('GUI_' + self.role.upper() + '_EXPLICIT_MIC_AND_OUT_CLICKED',flush=True)
-        # Exit the actual settings overlay through its labelled, focusable action.
-        # It must not intercept taps intended for the call dock.
-        self.click_label('Close settings','EXPLICIT_CLOSE_SETTINGS_NOT_VISIBLE',topmost=True)
+        # The documented normal keyboard dismissal is stable even when the
+        # tiny header button is not legible to OCR. Both exact section tabs
+        # were observed above; now require them to disappear and the existing
+        # call dock to remain, rather than trusting a blind click.
+        self.command('xdotool','windowfocus',self.window)
+        self.command('xdotool','key','Escape')
         for _ in range(5):
-            if not label_boxes(self.words(),'Close settings'): break
+            rows=self.words()
+            if not label_boxes(rows,'Account & appearance') and not label_boxes(rows,'Voice & devices'):
+                break
             time.sleep(.2)
-        else: raise LabError('FAIL_GUI_SETTINGS_SURFACE_DID_NOT_CLOSE')
+        else:
+            raise LabError('FAIL_GUI_SETTINGS_SURFACE_DID_NOT_CLOSE')
+        self.locate('SFU voice','CLOSE_DID_NOT_RETURN_TO_EXISTING_CALL',min_y=self.bottom())
         print('GUI_'+self.role.upper()+'_CLOSED_AUDIO_SETTINGS_RETURNED_TO_ACTIVE_CALL',flush=True)
 
     def verify_named_capture(self, expected, *, timeout=5):

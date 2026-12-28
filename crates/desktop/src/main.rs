@@ -117,6 +117,10 @@ struct App {
     call_media_requested: bool,
     #[cfg(feature = "voice")]
     next_heartbeat: Instant,
+    #[cfg(feature = "voice")]
+    call_members: Vec<relayhush_desktop::Friend>,
+    #[cfg(feature = "voice")]
+    next_call_members: Instant,
     pending_request: Option<Request>,
 }
 impl App {
@@ -214,6 +218,10 @@ impl App {
             call_media_requested: false,
             #[cfg(feature = "voice")]
             next_heartbeat: Instant::now(),
+            #[cfg(feature = "voice")]
+            call_members: Vec::new(),
+            #[cfg(feature = "voice")]
+            next_call_members: Instant::now(),
             pending_request: None,
         }
     }
@@ -312,6 +320,9 @@ impl App {
         }
         for friend in &self.friends.friends {
             names.insert(friend.user_id, friend.name.clone());
+        }
+        for member in &self.call_members {
+            names.insert(member.user_id, member.name.clone());
         }
         names.retain(|_, name| !name.trim().is_empty());
         names
@@ -468,6 +479,12 @@ impl App {
             let pending = self.pending_request.take();
             match result {
                 Err(e) => {
+                    #[cfg(feature = "voice")]
+                    if matches!(&pending,Some(Request::CallMembers(room)) if self.call_space==Some(*room))
+                    {
+                        self.call_members.clear();
+                        continue;
+                    }
                     if matches!(&pending, Some(Request::Register(_) | Request::Me)) {
                         self.pending_invite = None;
                         self.token = None;
@@ -678,7 +695,8 @@ impl App {
                     Reply::CallJoined(_)
                     | Reply::CallHeartbeat
                     | Reply::CallLeft
-                    | Reply::CallToken(_),
+                    | Reply::CallToken(_)
+                    | Reply::CallMembers(..),
                 ) => {
                     self.notice = "Media engine unavailable in this build".into();
                 }
@@ -687,6 +705,8 @@ impl App {
                     self.call_lease = Some(lease.lease.clone());
                     self.voice.refresh_auth();
                     self.next_heartbeat = Instant::now() + Duration::from_secs(25);
+                    self.call_members.clear();
+                    self.next_call_members = Instant::now();
                     if let Some(id) = self.call_space
                         && !self.call_media_requested
                     {
@@ -707,6 +727,12 @@ impl App {
                 }
                 #[cfg(feature = "voice")]
                 Ok(Reply::CallHeartbeat) => self.voice.refresh_auth(),
+                #[cfg(feature = "voice")]
+                Ok(Reply::CallMembers(room, members)) => {
+                    if self.call_space == Some(room) {
+                        self.call_members = members.into_iter().take(100).collect();
+                    }
+                }
                 #[cfg(feature = "voice")]
                 Ok(Reply::CallLeft) => {}
             }
@@ -751,6 +777,7 @@ impl App {
     }
     #[cfg(feature = "voice")]
     fn end_call(&mut self) {
+        self.call_members.clear();
         self.voice.stop();
         self.call_media_requested = false;
         self.call_label.clear();
@@ -1459,6 +1486,16 @@ impl eframe::App for App {
                 if let Some(lease) = self.call_lease.clone() {
                     self.start(Request::CallHeartbeat(id, lease));
                 }
+            }
+            // Existing server-authorized call membership endpoint is read only for
+            // names; no local mix values are transmitted. Heartbeat retains priority.
+            if connected
+                && let Some(id) = self.call_space
+                && !self.control.busy()
+                && Instant::now() >= self.next_call_members
+            {
+                self.next_call_members = Instant::now() + Duration::from_secs(5);
+                self.start(Request::CallMembers(id));
             }
             if self.call_space.is_some() {
                 ctx.request_repaint_after(Duration::from_secs(1));

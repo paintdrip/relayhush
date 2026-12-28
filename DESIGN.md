@@ -105,3 +105,6 @@ applied these recommendations directly, not a web framework.
 The Impeccable engine is not available in this subagent session, so its
 official written guidance was read and applied manually to the native Xvfb
 render/critique/polish passes; no generated design-engine result is implied.
+
+## Native critique → polish, actually run
+The [first render pass](https://github.com/paintdrip/relayhush/actions/runs/52275257542) exposed a composer border under the call strip and a clipped compact DM hint. A font/spacing-derived bounded editor and a shorter hint fixed both. The [second pass](https://github.com/paintdrip/relayhush/actions/runs/52277546946) repeated actual EN/RU invitation, account, and chat flows in both themes at 760/1600; the full border and hint were visually checked. [Exact screenshot provenance](docs/screenshots/GRUVBOX-NATIVE-2026-12-28.md).

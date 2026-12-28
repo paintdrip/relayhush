@@ -1,0 +1,530 @@
+{
+  "anticipated_generated_notice_headings": [
+    "abseil-cpp",
+    "boringssl",
+    "compiler-rt",
+    "dav1d",
+    "fft",
+    "fiat",
+    "g711",
+    "libaom",
+    "libjpeg_turbo",
+    "libsrtp",
+    "libvpx",
+    "libyuv",
+    "nasm",
+    "ooura",
+    "opus",
+    "perfetto",
+    "pffft",
+    "protobuf",
+    "rnnoise",
+    "spl_sqrt_floor",
+    "webrtc",
+    "zlib"
+  ],
+  "base_reference_sha256": "d4727b16b46484bb3907bd2a5167e2244546273b3822edf6e5dea1d147a623a5",
+  "components": {
+    "abseil-cpp": {
+      "actual_evidence_required": "Actual GN target and archive/link inclusion; nested actual legal obligations.",
+      "license": "Apache-2.0",
+      "obligations": "Retain exact root LICENSE and AUTHORS, review actual source-adjacent NOTICE/attribution, record modifications.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "abseil-cpp/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/abseil-cpp/LICENSE"
+        },
+        {
+          "path": "abseil-cpp/AUTHORS",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "1fd39030c119b4c97014f59e0ad0ed65f23475bbdf55a52740f31eb82b34b4ee",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/abseil-cpp/AUTHORS"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "boringssl": {
+      "actual_evidence_required": "Actual component/source path and link map inclusion; every nested legal dependency separately.",
+      "license": "LicenseRef-BoringSSL-Mixed (full pinned original terms)",
+      "obligations": "Retain whole exact mixed terms and applicable nested source licenses; do not deduplicate with independent Cargo ring/AWS-LC code.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "f91f1447397c6719f9774dfb8e67329378e1f3d3",
+          "sha256": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
+          "source": "https://boringssl.googlesource.com/boringssl.git",
+          "url": "https://boringssl.googlesource.com/boringssl.git/+/f91f1447397c6719f9774dfb8e67329378e1f3d3/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "compiler-rt": {
+      "actual_evidence_required": "Actual compiler runtime object/library identity, selected installed bytes and source/terms; distinguish tool-only.",
+      "license": "Apache-2.0 WITH LLVM-exception + exact legacy notices",
+      "obligations": "Retain full original compiler-rt LICENSE.TXT; distinct actual LLVM linked runtime and generated-support materials.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE.TXT",
+          "revision": "b7f9fa6b211b362d3ca07ab2043419ebaf75d1d0",
+          "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git/+/b7f9fa6b211b362d3ca07ab2043419ebaf75d1d0/LICENSE.TXT"
+        }
+      ],
+      "proposed_relationship": "system-runtime"
+    },
+    "dav1d": {
+      "actual_evidence_required": "Actual compiled/linked decoder objects and advertised capability, not assumed from headings.",
+      "license": "BSD-2-Clause (wrapper + upstream original terms)",
+      "obligations": "Include original wrapper LICENSE and upstream COPYING plus vendor README; AV1 patent policy separately reviewed.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "dav1d/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "2da4494d2a8b5c742afbb905b10621e40129284c977ac138e3081ed0d9d83aed",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/dav1d/LICENSE"
+        },
+        {
+          "path": "dav1d/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "e5dd900645b96dec9a75608e965651c276293440986f6908ffbcd1ea1b334570",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/dav1d/README.chromium"
+        },
+        {
+          "path": "COPYING",
+          "revision": "1718ff9aded99f0a89f5c7940d6afb8948301e33",
+          "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5",
+          "source": "https://chromium.googlesource.com/external/github.com/videolan/dav1d.git",
+          "url": "https://chromium.googlesource.com/external/github.com/videolan/dav1d.git/+/1718ff9aded99f0a89f5c7940d6afb8948301e33/COPYING"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "fft": {
+      "actual_evidence_required": "Actual GN source and map inclusion; exact original inherited notice.",
+      "license": "LicenseRef-WebRTC-FFT-Custom-Permissive",
+      "obligations": "Preserve full unaltered copyright/permission text and supporting documentation attribution; review modifications.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "modules/third_party/fft/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "6fdbabd2c95c5efc6f1e46175278239afb9343120a3022ed0e0cb04267a6aeb3",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/fft/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "fiat": {
+      "actual_evidence_required": "Actual nested source/target and link map review.",
+      "license": "LicenseRef-Fiat-Original (actual pinned upstream legal text)",
+      "obligations": "Retain original full Fiat legal text separately from BoringSSL and separate Cargo source identities.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "third_party/fiat/LICENSE",
+          "revision": "f91f1447397c6719f9774dfb8e67329378e1f3d3",
+          "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f",
+          "source": "https://boringssl.googlesource.com/boringssl.git",
+          "url": "https://boringssl.googlesource.com/boringssl.git/+/f91f1447397c6719f9774dfb8e67329378e1f3d3/third_party/fiat/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "g711": {
+      "actual_evidence_required": "Actual G.711 source/target/link capability; confirm no unresolved adjacent legal material.",
+      "license": "LicenseRef-SpanDSP-Author-Public-Domain",
+      "obligations": "Preserve exact complete author public-domain dedication and attribution; no extra patent assertion.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "modules/third_party/g711/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "b29c8f13f91feb2dab7d6655444369fa9f29c0d7121a52dab90ff97e40343a85",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/g711/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "libaom": {
+      "actual_evidence_required": "Actual compiled/link codec components incl AV1; do not assert VP8-only compile.",
+      "license": "BSD-style + AOM Patent License (exact original terms)",
+      "obligations": "Retain original LICENSE, PATENTS, AUTHORS and modified source provenance; independently assess AV1 policy and grant scope.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/LICENSE"
+        },
+        {
+          "path": "PATENTS",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/PATENTS"
+        },
+        {
+          "path": "AUTHORS",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "sha256": "1bf4faf64255fc1ffe1428e56f58f36050eeaac47a6401e532ca15823d21e9ac",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/AUTHORS"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "libjpeg_turbo": {
+      "actual_evidence_required": "Actual JPEG target and object/link closure with all adjacent notice files.",
+      "license": "LicenseRef-IJG-BSD-Zlib-Mixed",
+      "obligations": "Retain complete LICENSE.md and README.ijg plus applicable attribution/source modifications; do not omit IJG referenced terms.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE.md",
+          "revision": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+          "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/640f254ad0fa03f6b1f29f89b7dd9366f2f6e533/LICENSE.md"
+        },
+        {
+          "path": "README.ijg",
+          "revision": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+          "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/640f254ad0fa03f6b1f29f89b7dd9366f2f6e533/README.ijg"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "libsrtp": {
+      "actual_evidence_required": "Actual production component/objects and source map.",
+      "license": "BSD-3-Clause",
+      "obligations": "Retain exact original full LICENSE and actual additional source attribution if found.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e",
+          "sha256": "8e19d42a1eec9561f3f347253ddf2e385c55f392f025bb0fd41b88dbf38db5ae",
+          "source": "https://chromium.googlesource.com/chromium/deps/libsrtp.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libsrtp.git/+/cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "libvpx": {
+      "actual_evidence_required": "Actual VP8+potential VP9 compiled capability and archive/map inclusion.",
+      "license": "BSD-style + WebM Additional IP Rights Grant",
+      "obligations": "Retain original LICENSE, PATENTS, AUTHORS; inspect actual VP8 and VP9 source/object scope and applicable patent grant.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/LICENSE"
+        },
+        {
+          "path": "PATENTS",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/PATENTS"
+        },
+        {
+          "path": "AUTHORS",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "sha256": "fd2d1ac03d9d3c864bd98c2042de2d8f7fbd78b298c8d9c506076b6c6a9de889",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/AUTHORS"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "libyuv": {
+      "actual_evidence_required": "Actual source/target/map closure.",
+      "license": "BSD-style + original additional IP rights grant",
+      "obligations": "Retain full exact LICENSE and PATENTS, source changes.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "de63bd90f4396313f864ad58b65279e7894451a9",
+          "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f",
+          "source": "https://chromium.googlesource.com/libyuv/libyuv.git",
+          "url": "https://chromium.googlesource.com/libyuv/libyuv.git/+/de63bd90f4396313f864ad58b65279e7894451a9/LICENSE"
+        },
+        {
+          "path": "PATENTS",
+          "revision": "de63bd90f4396313f864ad58b65279e7894451a9",
+          "sha256": "4da84211f947c6f9f7dd8fbce513e1522e01833407ae732b8c9a2bbb75fed495",
+          "source": "https://chromium.googlesource.com/libyuv/libyuv.git",
+          "url": "https://chromium.googlesource.com/libyuv/libyuv.git/+/de63bd90f4396313f864ad58b65279e7894451a9/PATENTS"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "livekit-build-wrapper": {
+      "actual_evidence_required": "Actual pinned wrapper patch and generated C++ linkage; original modified Apache SDK crates separately verified.",
+      "license": "Apache-2.0 + original exact upstream NOTICE/third-party source notices",
+      "obligations": "Retain exact build-wrapper root LICENSE/NOTICE/webrtc-sys NOTICE and original patch provenance. Separate actual original patched crate notices/source history.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/LICENSE"
+        },
+        {
+          "path": "NOTICE",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/NOTICE"
+        },
+        {
+          "path": "webrtc-sys/NOTICE.md",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "sha256": "d6aea75749fea86fda6bf81453bfb507a005de04d21d8a77ef9625fd19c39cc7",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/webrtc-sys/NOTICE.md"
+        }
+      ],
+      "proposed_relationship": "generated"
+    },
+    "msvc-llvm-static-runtime": {
+      "actual_evidence_required": "Actual selected installed VS/Windows SDK/LLVM link libraries and hashes/object aliases, applicable exact version redistribution rights/conditions, actual PE imports/runtime, independent reviewer; unresolved until actual data.",
+      "license": "LicenseRef-Microsoft-VC-SDK-Redistribution-Terms + LLVM-exception",
+      "obligations": "Do not bundle MSVC/SDK/compiler tools, .lib or arbitrary DLL; retain required original exact runtime legal terms if distributable and separate reviewed evidence.",
+      "official_conditional_terms_sources": [
+        "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
+        "https://visualstudio.microsoft.com/license-terms/",
+        "https://llvm.org/LICENSE.txt"
+      ],
+      "pinned_original_source_legal_files": [],
+      "proposed_relationship": "system-runtime"
+    },
+    "nasm": {
+      "actual_evidence_required": "Confirm actual NASM role from GN action, no bundled/linked NASM program; generated source obligations separate.",
+      "license": "BSD-2-Clause",
+      "obligations": "Retain complete original LICENSE and AUTHORS as build evidence/notice; no compiler/tool binary in user package.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "525a09a813be0f75b646ee93fc2a31c27b87d722",
+          "sha256": "7436a7c46b6e4d969b41e1ce387885ae4ced25710662189ff2983665253729ac",
+          "source": "https://chromium.googlesource.com/chromium/deps/nasm.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/nasm.git/+/525a09a813be0f75b646ee93fc2a31c27b87d722/LICENSE"
+        },
+        {
+          "path": "AUTHORS",
+          "revision": "525a09a813be0f75b646ee93fc2a31c27b87d722",
+          "sha256": "8a7bd0cc6c517a220265548bf2ecf62fe89bf682b6a9938afb7521008679149e",
+          "source": "https://chromium.googlesource.com/chromium/deps/nasm.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/nasm.git/+/525a09a813be0f75b646ee93fc2a31c27b87d722/AUTHORS"
+        }
+      ],
+      "proposed_relationship": "build-only"
+    },
+    "ooura": {
+      "actual_evidence_required": "Actual GN source/map component, preserved upstream notice.",
+      "license": "LicenseRef-Ooura-Custom-Permissive",
+      "obligations": "Retain complete original permission/attribution including reference request for modifications.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "common_audio/third_party/ooura/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "25b7731b70c77ecd5f3bb19303fbaa99be18860f81d44f71da670fdcd04829db",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/common_audio/third_party/ooura/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "opus": {
+      "actual_evidence_required": "Actual Opus encoder/decoder capability and objects/link map; applicable patent review.",
+      "license": "BSD-3-Clause + original IETF patent grant references",
+      "obligations": "Retain complete original vendored COPYING, AUTHORS, README.chromium and original IPR grant references; no universal patent clearance.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "opus/src/COPYING",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/src/COPYING"
+        },
+        {
+          "path": "opus/src/AUTHORS",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/src/AUTHORS"
+        },
+        {
+          "path": "opus/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "e09b127a9a06d41673a98357ed758d6a6628621189961565f90bf368c6c88dff",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/README.chromium"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "perfetto": {
+      "actual_evidence_required": "Actual generated/linked targets vs build helper; review source-adjacent terms.",
+      "license": "Apache-2.0 + full included original mixed terms",
+      "obligations": "Retain full pinned complete mixed LICENSE and actual additional source/attribution files discovered.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "82ad4b69cbaf64e26c639061b1712756a9cc5e20",
+          "sha256": "9a682a56cffc9524dfa9b0b1c0dca9cb81a19e96d5bd0793aaf02c08a95ee7ca",
+          "source": "https://chromium.googlesource.com/external/github.com/google/perfetto.git",
+          "url": "https://chromium.googlesource.com/external/github.com/google/perfetto.git/+/82ad4b69cbaf64e26c639061b1712756a9cc5e20/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "pffft": {
+      "actual_evidence_required": "Actual target/source/objects plus additional nested legal source.",
+      "license": "LicenseRef-PFFFT-Original-Custom-Permissive",
+      "obligations": "Retain complete original LICENSE and vendor README/source modification attribution.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "pffft/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "a46200592eb193853527250da098e6bb0c75424e7a2c7db8da526c4f301c3d88",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/pffft/LICENSE"
+        },
+        {
+          "path": "pffft/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "6d53a57a94467b529def637e84fe00969f088394749a95ccf77d7dcc6e0bb5e7",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/pffft/README.chromium"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "protobuf": {
+      "actual_evidence_required": "Even though rtc_enable_protobuf false, generated notice present: determine actual compiled/linked vs build-only from GN/source/archive/map; change disposition if linked.",
+      "license": "BSD-3-Clause",
+      "obligations": "Retain complete original LICENSE and vendor README identifying exact upstream 33.0 revision, local modifications.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "protobuf/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/protobuf/LICENSE"
+        },
+        {
+          "path": "protobuf/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "c0608351e42dd0e988565e04a0db25d1be4a243ad1379310a6ca37838a926bf8",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/protobuf/README.chromium"
+        }
+      ],
+      "proposed_relationship": "build-only"
+    },
+    "rnnoise": {
+      "actual_evidence_required": "Actual RNNoise/model generated/linked source/data, any additional actual model/artifact terms.",
+      "license": "BSD-3-Clause",
+      "obligations": "Retain original COPYING and vendor README/source revision with retained model/data attribution; review actual embedded model terms.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "rnnoise/COPYING",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "e2f59ff41d9d03adc3dcf3deff170f8c8cf4a6eb4a9b174762a7656d23200ffa",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/rnnoise/COPYING"
+        },
+        {
+          "path": "rnnoise/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "396a75a64c73e0348967bc08460b19fab2829b04368088f8cd61dfed47d4d7eb",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/rnnoise/README.chromium"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "spl_sqrt_floor": {
+      "actual_evidence_required": "Actual source/map path and source-adjacent material.",
+      "license": "LicenseRef-Author-Public-Domain",
+      "obligations": "Preserve whole original public-domain correspondence/declaration and attribution.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "common_audio/third_party/spl_sqrt_floor/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "41d791701e3e1c1073470403de7e342442d1e6a2af72681023b13a2f45f2125c",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/common_audio/third_party/spl_sqrt_floor/LICENSE"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "webrtc": {
+      "actual_evidence_required": "Actual custom SDK archive and final WebRTC map/PE; exact GN source paths and original graph; actual G.722 exclusion.",
+      "license": "BSD-style + WebRTC Additional IP Rights Grant",
+      "obligations": "Retain full root LICENSE, PATENTS, AUTHORS; record exact source DEPS/patch and generated LICENSE. No blanket patent freedom.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/LICENSE"
+        },
+        {
+          "path": "PATENTS",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/PATENTS"
+        },
+        {
+          "path": "AUTHORS",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "sha256": "0d111130ece163ae3d65918344ebdbdba5072135c0447eed1d71804753e1b9cd",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/AUTHORS"
+        }
+      ],
+      "proposed_relationship": "linked"
+    },
+    "zlib": {
+      "actual_evidence_required": "Actual source/target/object linkage; distinguish independent Cargo zlib implementation.",
+      "license": "Zlib",
+      "obligations": "Retain exact original LICENSE and vendor README/local modification attribution.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "zlib/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/zlib/LICENSE"
+        },
+        {
+          "path": "zlib/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "18f3b809738eb94ac818546ca8a67563691697aecaa77f052610264dee8ba5b7",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/zlib/README.chromium"
+        }
+      ],
+      "proposed_relationship": "linked"
+    }
+  },
+  "schema": 1,
+  "scope": "anticipated exact no-G722 generated headings only; final actual full graph/link/source notice review and separately authenticated public disposition map required",
+  "source_adjacent_policy": "Do not invent names or dispositions before actual GN/source-legal inventory. Every actual additional source-adjacent legal path must receive independently authored exact relationship/license/obligation row after inspecting actual path/revision/digest and applicable target/link evidence. Unknown new active components or changed upstream identity block. The authenticated reviewer may supply this exact public map in the first reference review record after actual evidence; this proposal itself cannot be passed to prepare-private-stage.",
+  "status": "SOURCE-LEVEL-PROPOSAL-NOT-APPROVAL"
+}

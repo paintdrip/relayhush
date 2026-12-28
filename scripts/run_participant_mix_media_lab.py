@@ -49,6 +49,7 @@ def relation(data,base,freq,percent,label):
     if percent==0:ok=actual<max(65,ref*.12)
     elif percent==100:ok=.58<=ratio<=1.55
     else:ok=percent/100*.5<=ratio<=percent/100*1.65
+    print(f'MIX_RATIO {label} baseline={ref:.1f} actual={actual:.1f} ratio={ratio:.2f} expected_percent={percent}',flush=True)
     if not ok:
         print(f'MIX_RATIO_FAIL {label} baseline={ref:.1f} actual={actual:.1f} ratio={ratio:.2f} expected_percent={percent}',flush=True)
         raise LabError('FAIL_MIX_GAIN_'+label)
@@ -282,8 +283,16 @@ def run(archive, cargo_json, host_inode, uid, gid):
                 lab.mark(markers, 'start-group')
                 lab.wait_markers(markers, [r+'-ready' for r in ROLES], active, 'GROUP_PUBLISH')
                 lab.wait_markers(markers,['a-stream-ready','b-listening','c-listening'],active,'MIX_STREAM_READY')
-                time.sleep(3)
-                base=lab.capture(root,envs,processes)
+                # Allow platform ADM AEC/AGC to stabilize before measuring gain.
+                # Reject an unstable baseline instead of comparing a ramp-up cell to an unrelated change.
+                time.sleep(8)
+                prior=lab.capture(root,envs,processes)
+                for attempt in range(4):
+                    base=lab.capture(root,envs,processes)
+                    ratios=[amplitude(base[role],freq)/max(1,amplitude(prior[role],freq)) for role,freq in [('a',700),('b',400),('b',1000),('c',400),('c',700),('c',1000)]]
+                    if all(.72<=x<=1.38 for x in ratios):break
+                    prior=base;time.sleep(2)
+                else:raise LabError('FAIL_MIX_UNSTABLE_BASELINE')
                 for role,freqs in {'a':[700],'b':[400,1000],'c':[400,700,1000]}.items():
                     for freq in freqs:
                         if amplitude(base[role],freq)<45: raise LabError('FAIL_MIX_BASELINE_REAL_SPECTRUM')
@@ -296,8 +305,13 @@ def run(archive, cargo_json, host_inode, uid, gid):
                     relation(pcm['c'],base['c'],400,100,'C_VOICE_'+name)
                     relation(pcm['c'],base['c'],1000,100,'C_STREAM_'+name)
                     if check_sender:
-                        relation(pcm['a'],base['a'],700,100,'UNCHANGED_SENDER_'+name)
-                        relation(pcm['c'],base['c'],700,100,'C_OTHER_MIC_'+name)
+                        # B's own mic still arrives independently at A and C; compare
+                        # their simultaneous normalized same-source ratios, not absolute
+                        # AGC amplitude of a third track against a warm-up cell.
+                        a_amp=amplitude(pcm['a'],700);c_amp=amplitude(pcm['c'],700)
+                        a_ratio=a_amp/max(1,amplitude(base['a'],700));c_ratio=c_amp/max(1,amplitude(base['c'],700))
+                        print(f'MIX_UNRELATED_MIC {name} A={a_amp:.1f} C={c_amp:.1f} normalized_A={a_ratio:.2f} normalized_C={c_ratio:.2f}',flush=True)
+                        if min(a_amp,c_amp)<45 or min(a_ratio,c_ratio)<.5 or not .55<=a_ratio/max(c_ratio,.01)<=1.8:raise LabError('FAIL_MIX_UNRELATED_MIC_'+name)
                     print('MIX_PHASE_VERIFIED '+name,flush=True)
                 phase('voice-gain',40,100)
                 phase('both-gain',40,35)

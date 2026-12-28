@@ -1,5 +1,6 @@
 #![cfg(all(feature = "sfu", target_os = "linux"))]
 //! Real peer Worker, authenticated application-server lease and relay-only TURN test.
+use relayhush_media::ParticipantMix;
 use relayhush_media::direct_worker::{Command, State, Status, Worker};
 use std::{
     io::{self, Write},
@@ -87,7 +88,21 @@ fn production_dm_worker() {
         );
     }
     milestone("W1_ENV_READ");
-    let worker = Worker::spawn(&origin, token, user, space, vec![]).expect("DM_WORKER_SPAWN");
+    let mix_lab = std::env::var("RH_LAB_PARTICIPANT_MIX").is_ok_and(|value| value == "1");
+    let worker = if mix_lab {
+        assert!(relayhush_media::participant_gain_supported());
+        let initial = (role == "a").then_some((
+            peer,
+            ParticipantMix {
+                voice_gain: 40,
+                ..ParticipantMix::default()
+            },
+        ));
+        Worker::spawn_with_feedback_and_mix(&origin, token, user, space, vec![], |_, _| {}, initial)
+    } else {
+        Worker::spawn(&origin, token, user, space, vec![])
+    }
+    .expect("DM_WORKER_SPAWN");
     milestone("W2_WORKER_CREATED");
     let current = status(&worker, |s| s.state == State::Connected, false);
     assert!(!current.direct && current.muted && current.peer_id == Some(peer));
@@ -155,6 +170,35 @@ fn production_dm_worker() {
     let active = status(&worker, |s| s.state == State::Connected && !s.muted, false);
     assert!(!active.direct && active.peer_id == Some(peer));
     mark(dir, &format!("{role}-active"));
+    if mix_lab && role == "a" {
+        for (phase, target, gain, muted, applied) in [
+            ("dm-wrong-target", peer + 1_000_000, 100, false, false),
+            ("dm-gain-full", peer, 100, false, true),
+            ("dm-gain-restore", peer, 40, false, true),
+            ("dm-local-mute", peer, 40, true, true),
+            ("dm-local-unmute", peer, 40, false, true),
+            ("dm-gain-reset", peer, 100, false, true),
+        ] {
+            wait(dir, phase);
+            let mix = ParticipantMix {
+                voice_gain: gain,
+                voice_muted: muted,
+                ..ParticipantMix::default()
+            };
+            worker
+                .control()
+                .set_participant_mix_for(target, mix)
+                .expect("DM local mix queue");
+            let ack = worker
+                .participant_mix
+                .recv_timeout(Duration::from_secs(8))
+                .expect("DM local mix ack");
+            assert_eq!(ack.peer_id, target);
+            assert_eq!(ack.mix, mix);
+            assert_eq!(ack.applied, applied);
+            mark(dir, &format!("{phase}-acked"));
+        }
+    }
     wait(dir, "dm-voice-verified");
     if role == "a" {
         worker.send(Command::Mute(true)).expect("DM_MUTE_COMMAND");

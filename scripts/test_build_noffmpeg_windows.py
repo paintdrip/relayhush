@@ -124,6 +124,53 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertEqual(local_candidate_ips('10.0.0.7\n172.31.0.8\n192.168.1.3\n8.8.8.8\n169.254.1.2\n10.0.0.7\n'),
                          ['10.0.0.7','127.0.0.1','172.31.0.8','192.168.1.3'])
         with self.assertRaisesRegex(BuildError,'CANDIDATE_IPV4_INVENTORY_INVALID'):local_candidate_ips('10.0.0.7\nunexpected output')
+    def test_exact_final_self_check_rejects_missing_false_or_duplicate_flavor_markers(self):
+        lines=['Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed','Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true']
+        check_final_self_check('\r\n'.join(lines))
+        for index in range(len(lines)):
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(line for i,line in enumerate(lines) if i!=index))
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines+[lines[index]]))
+        for marker in ('native voice compiled: true','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true'):
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace(marker,marker.replace('true','false')))
+        with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace('0.2.0','0.1.0'))
+    def test_exact_msvc_link_input_rsp_rejects_nonabsolute_unc_unquoted_and_binary(self):
+        names=[r'C:\Program Files\Microsoft VS\lib\libcmt.lib',r'D:\a\candidate\example.obj']
+        raw=('\r\n'.join('"'+v+'"' for v in names)+'\r\n').encode()
+        self.assertEqual(read_link_input_report(raw),names)
+        self.assertEqual(read_link_input_report(('\r\n'.join('"'+v+'"' for v in names)+'\r\n').encode('utf-16')),names)
+        for bad in (b'',b'local.obj',b'"local.obj"\n',b'"\\\\host\\share\\x.lib"\n',b'"C:relative.lib"\n',b'MZ\x00',b'/DEFAULTLIB:libcmt.lib'):
+            with self.assertRaises((BuildError,UnicodeError)):read_link_input_report(bad)
+    def test_actual_link_rsp_alias_must_resolve_one_exact_installed_library(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder=Path(name).resolve();msvc=folder/'msvc';sdk=folder/'sdk';msvc.mkdir();sdk.mkdir()
+            lib=msvc/'libcmt.lib';lib.write_bytes(b'actual selected SDK CRT')
+            another=sdk/'kernel32.lib';another.write_bytes(b'actual selected import lib')
+            outsider=folder/'libcmt.lib';outsider.write_bytes(b'outside selected installed roots')
+            unknown=folder/'native-wrapper.lib';unknown.write_bytes(b'not toolchain')
+            roots={'msvc':msvc,'windows-sdk':sdk}
+            text=' 0001:00000000 symbol 0000000000000000 f LIBCMT:exe_main.obj\n'
+            result=link_input_records([str(lib),str(another),str(unknown)],roots,text,desktop=True)
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['sha256'],sha(lib))
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['relative_path'],'libcmt.lib')
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['members'],['exe_main.obj'])
+            self.assertEqual(result['unclassified_library_input_count'],1)
+            self.assertNotIn(str(folder),str(result))
+            with self.assertRaisesRegex(BuildError,'OUTSIDE_VERIFIED_ROOTS'):link_input_records([str(outsider)],roots,text,desktop=True)
+            with self.assertRaisesRegex(BuildError,'ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT'):link_input_records([str(another)],roots,text,desktop=True)
+            duplicate=sdk/'libcmt.lib';duplicate.write_bytes(b'other library')
+            with self.assertRaisesRegex(BuildError,'ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT'):link_input_records([str(lib),str(duplicate)],roots,text,desktop=True)
+            with self.assertRaisesRegex(BuildError,'STATIC_DESKTOP_RUNTIME_OBJECTS'):link_input_records([str(another)],roots,'no mapped static runtime',desktop=True)
+    def test_host_rtc_transport_is_never_run_without_proven_isolation(self):
+        import json
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();(root/'evidence').mkdir()
+            class ForbiddenRunner:
+                def run(self,*args,**kwargs):raise AssertionError('host RTC must not execute')
+            runner=ForbiddenRunner();runner.root=root
+            run_candidate_opus_loopback(runner,root,[],[])
+            data=json.loads((root/'evidence/native_rtp_isolation.json').read_text())
+            self.assertEqual(data['status'],'blocked-unverified-windows-network-isolation')
+            self.assertIs(data['executed'],False)
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)

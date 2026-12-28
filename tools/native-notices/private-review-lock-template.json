@@ -12,5 +12,7 @@
   "decisions": {},
   "component_dispositions": {},
   "package_files": {},
-  "notes": "Deliberately cannot pass. An independent reviewer must establish every exact technical and legal/patent/runtime point and bind private proof files; no auto-generated approval or stock fallback."
+  "notes": "Deliberately cannot pass. An independent reviewer must establish every exact technical and legal/patent/runtime point and bind private proof files; no auto-generated approval or stock fallback.",
+  "native_reference_review": null,
+  "source_stage_provenance_sha256": null
 }

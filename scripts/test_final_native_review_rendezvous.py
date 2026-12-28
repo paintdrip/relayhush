@@ -15,6 +15,18 @@ class RendezvousContractTests(unittest.TestCase):
         with self.assertRaises(RendezvousError):validate_review_record(q,dict(p,hard_blocker_count=1))
         with self.assertRaises(RendezvousError):validate_review_record(q,dict(p,runtime={'status':'partial-not-approved'}))
         with self.assertRaises(RendezvousError):validate_review_record(dict(q,files=dict(q['files'],**{'proofs/install.exe':{'size':10,'sha256':'a'*64}})),p)
+        with self.assertRaises(RendezvousError):validate_review_record(dict(q,files={k:v for k,v in q['files'].items() if k!='proofs/approved-native-installer.json'}),p)
+    def test_native_reference_delta_only_factual_exact_no_g722(self):
+        p=self.public_fixture();pin={'size':10,'sha256':'a'*64}
+        p.update(raw_evidence_records={'sdk/lib/webrtc.lib':pin},native_reference={'base_reference_sha256':'b'*64,'generated_license_sha256':'c'*64,'gn_target_source_inventory_sha256':'d'*64,'native_notices_canonical_sha256':'e'*64},graphs={'gn_webrtc_deps.stdout':{'sha256':'f'*64,'targets':100},'gn_default_deps.stdout':{'sha256':'1'*64,'targets':200}},native_notice_headings=['webrtc','opus','libvpx'])
+        delta={'schema':1,'status':'independently-reviewed-native-reference-delta','reviewer':'independent reviewer','review_record':'review-id','source_commit':p['candidate']['commit'],'run_id':p['candidate']['run_id'],'run_attempt':p['candidate']['attempt'],'initial_inventory_sha256':p['inventory_sha256'],'removed_components':['g722'],'no_g722_patch_sha256':builder.G722_PATCH_SHA,'graphs':p['graphs'],'generated_notice_headings':p['native_notice_headings'],'sdk_archive':pin,'executables':p['candidate_executables'],**p['native_reference']}
+        self.assertEqual(validate_reference_delta(delta,p),delta)
+        outer={'schema':1,'status':'independent-native-reference-delta-submitted','candidate':p['candidate'],'public_evidence_sha256':'2'*64,'initial_inventory_sha256':p['inventory_sha256'],'candidate_executables':p['candidate_executables'],'sdk_archive':pin,'files':{'native-reference-review.json':pin,'component-dispositions.json':pin}}
+        self.assertEqual(validate_reference_record(outer,p,'2'*64),outer)
+        for key,value in [('removed_components',['g722','opus']),('graphs',{}),('generated_notice_headings',['webrtc','g722']),('source_commit','3'*40),('sdk_archive',{'size':11,'sha256':'a'*64}),('initial_inventory_sha256','4'*64),('generated_license_sha256','5'*64),('waive_runtime',True)]:
+            with self.assertRaises((RendezvousError,KeyError)):validate_reference_delta(dict(delta,**{key:value}),p)
+        with self.assertRaises(RendezvousError):validate_reference_record(outer,p,'3'*64)
+        with self.assertRaises(RendezvousError):validate_reference_record(dict(outer,files=dict(outer['files'],**{'review.json':pin})),p,'2'*64)
     def test_proof_bytes_never_allow_binary_or_sensitive_content(self):
         for raw in (b'MZfake',b'PK\x03\x04fake',b'\x00',b'-----BEGIN PRIVATE KEY-----',b'github_pat_'+b'a'*24):
             with self.assertRaises((RendezvousError,ValueError)):proof_text(raw,'proofs/evidence.txt')
@@ -37,7 +49,7 @@ class RendezvousContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             folder=Path(name).resolve();value={'files':{}}
             for path in CORE_REVIEW_FILES:
-                data=b'{"public":true}';(folder/path).write_bytes(data);value['files'][path]={'size':len(data),'sha256':sha_bytes(data)}
+                data=b'{"public":true}';(folder/path).parent.mkdir(parents=True,exist_ok=True);(folder/path).write_bytes(data);value['files'][path]={'size':len(data),'sha256':sha_bytes(data)}
             (folder/RECORD).write_bytes(b'{}')
             review_files_local(folder,value)
             (folder/'review.json').write_bytes(b'{"changed":true}')

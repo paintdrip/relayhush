@@ -5,8 +5,10 @@ from pathlib import Path,PurePosixPath
 
 REPO='paintdrip/relayhush';OWNER='paintdrip';REF='refs/heads/media-native-review-20261228'
 CANDIDATE_REF='refs/heads/media-native-final-20261228'
+REFERENCE_REF='refs/heads/media-native-reference-review-20261228'
+REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REVIEW_DIR='tools/native-notices/review-rendezvous'
-CORE={'review.json','expected-graph.json','component-dispositions.json'}
+CORE={'review.json','expected-graph.json','component-dispositions.json','proofs/installer-toolchain-review.json','proofs/approved-native-installer.json'}
 MAX=1024*1024
 
 def require(c):
@@ -34,13 +36,38 @@ def text(path):
     if path.suffix=='.json':json.loads(value,object_pairs_hook=pairs)
     return raw
 
+def validate_reference(directory):
+    raw=text(directory/'reference-review-record.json');q=json.loads(raw,object_pairs_hook=pairs)
+    require(set(q)=={'schema','status','candidate','public_evidence_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'} and q['schema']==1 and q['status']=='independent-native-reference-delta-submitted')
+    c=q['candidate'];require(set(c)=={'repository','ref','commit','tree','run_id','attempt','cargo_lock_sha256','product_version','feature_args'})
+    require(c['repository']==REPO and c['ref']==CANDIDATE_REF and c['attempt']=='1' and c['product_version']=='0.2.0' and c['feature_args']=='stable-client,voice-vp8-only' and re.fullmatch(r'\d{1,20}',c['run_id']))
+    for k in ('commit','tree'):hexstr(c[k],40)
+    for digest in (c['cargo_lock_sha256'],q['public_evidence_sha256'],q['initial_inventory_sha256']):hexstr(digest,64)
+    require(set(q['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'})
+    for row in q['candidate_executables'].values():record(row)
+    record(q['sdk_archive']);files=q['files']
+    require(set(files)=={'native-reference-review.json','component-dispositions.json'})
+    require({path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}==set(files)|{'reference-review-record.json'})
+    for name,row in files.items():
+        record(row);data=text(directory/name);require(row=={'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+    delta=json.loads(text(directory/'native-reference-review.json'),object_pairs_hook=pairs)
+    keys={'schema','status','reviewer','review_record','source_commit','run_id','run_attempt','initial_inventory_sha256','base_reference_sha256','removed_components','no_g722_patch_sha256','graphs','generated_notice_headings','generated_license_sha256','gn_target_source_inventory_sha256','native_notices_canonical_sha256','sdk_archive','executables'}
+    require(set(delta)==keys and delta['schema']==1 and delta['status']=='independently-reviewed-native-reference-delta' and delta['removed_components']==['g722'])
+    require(delta['source_commit']==c['commit'] and delta['run_id']==c['run_id'] and delta['run_attempt']==c['attempt'] and delta['initial_inventory_sha256']==q['initial_inventory_sha256'] and delta['sdk_archive']==q['sdk_archive'] and delta['executables']==q['candidate_executables'])
+    for k in ('base_reference_sha256','no_g722_patch_sha256','generated_license_sha256','gn_target_source_inventory_sha256','native_notices_canonical_sha256'):hexstr(delta[k],64)
+    require(set(delta['graphs'])=={'gn_webrtc_deps.stdout','gn_default_deps.stdout'} and bool(delta['reviewer']) and bool(delta['review_record']) and 'g722' not in [x.lower() for x in delta['generated_notice_headings']])
+    for row in delta['graphs'].values():require(set(row)=={'sha256','targets'} and type(row['targets']) is int and row['targets']>0);hexstr(row['sha256'],64)
+    print('INDEPENDENT_NATIVE_REFERENCE_RECORD_SCHEMA_VERIFIED '+hashlib.sha256(raw).hexdigest()+'; factual reference delta, no package approval')
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--expected-sha',required=True);args=p.parse_args();sha=args.expected_sha;hexstr(sha,40)
-    require(all(os.environ.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REPOSITORY':REPO,'GITHUB_REF':REF,'GITHUB_ACTOR':OWNER,'GITHUB_RUN_ATTEMPT':'1','GITHUB_EVENT_NAME':'push','GITHUB_SHA':sha}.items()))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--expected-sha',required=True);p.add_argument('--lane',choices=('package','reference'),default='package');args=p.parse_args();sha=args.expected_sha;hexstr(sha,40)
+    ref=REFERENCE_REF if args.lane=='reference' else REF
+    require(all(os.environ.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REPOSITORY':REPO,'GITHUB_REF':ref,'GITHUB_ACTOR':OWNER,'GITHUB_RUN_ATTEMPT':'1','GITHUB_EVENT_NAME':'push','GITHUB_SHA':sha}.items()))
     event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes(),object_pairs_hook=pairs)
-    require(event['ref']==REF and event['before']=='0'*40 and event['after']==sha and event['created'] is True and event['forced'] is False and event['deleted'] is False)
+    require(event['ref']==ref and event['before']=='0'*40 and event['after']==sha and event['created'] is True and event['forced'] is False and event['deleted'] is False)
     project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
     require(subprocess.check_output(['git','-C',str(project),'rev-parse','HEAD'],timeout=30).decode().strip()==sha)
+    if args.lane=='reference':validate_reference(project/REFERENCE_DIR);return
     directory=project/REVIEW_DIR;raw=text(directory/'review-record.json')
     q=json.loads(raw,object_pairs_hook=pairs)
     require(set(q)=={'schema','status','candidate','public_evidence_sha256','inventory_sha256','candidate_executables','package_manifest','files'} and q['schema']==1 and q['status']=='independent-review-submitted')

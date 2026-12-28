@@ -153,6 +153,17 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].id, message.id);
     assert_eq!(messages[0].text, "Ready to play?");
+    assert!(
+        request(
+            &bob,
+            &mut b,
+            &endpoint,
+            Request::CallMembers(space.id),
+            Some(&bob_token)
+        )
+        .is_err(),
+        "space membership alone is not a call roster grant"
+    );
     let Reply::CallJoined(old) = request(
         &alice,
         &mut a,
@@ -174,6 +185,21 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         panic!("replacement lease")
     };
     assert_ne!(old.lease, new.lease);
+    let Reply::CallMembers(room, members) = request(
+        &alice,
+        &mut a,
+        &endpoint,
+        Request::CallMembers(space.id),
+        Some(&alice_token),
+    )
+    .unwrap() else {
+        panic!("authorized roster")
+    };
+    assert_eq!(room, space.id);
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].user_id, alice_account.user_id);
+    assert_eq!(members[0].name, "Alice");
+
     assert!(
         request(
             &alice,
@@ -206,6 +232,17 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         .unwrap(),
         Reply::CallLeft
     ));
+    assert!(
+        request(
+            &alice,
+            &mut a,
+            &endpoint,
+            Request::CallMembers(space.id),
+            Some(&alice_token)
+        )
+        .is_err(),
+        "leaving revokes call roster visibility"
+    );
     let Reply::Channel(text) = request(
         &alice,
         &mut a,

@@ -5,7 +5,7 @@ import ipaddress
 import json
 import datetime
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -100,6 +100,17 @@ class Runner:
                 try:child.wait(timeout=10)
                 except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
         self.disk();print(f'NOFFMPEG_PHASE_OK {label} elapsed_s={int(time.monotonic()-start)} free_gib={gib(self.root)}',flush=True);return stdout
+
+def check_final_self_check(text):
+    expected=(
+        'Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed',
+        'Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.',
+        'Subscriber-local voice/stream gain compiled: true',
+        'Windows native DX12 renderer compiled: true',
+    )
+    lines=[line.strip() for line in text.splitlines()]
+    require(all(lines.count(marker)==1 for marker in expected),'FINAL_EXACT_BUILD_CAPABILITY_MARKER_MISSING')
+    require(sum(line.startswith('Relayhush ') for line in lines)==1 and sum(line.startswith('Subscriber-local voice/stream gain compiled:') for line in lines)==1 and sum(line.startswith('Windows native DX12 renderer compiled:') for line in lines)==1 and sum(line.startswith('Screen policy:') for line in lines)==1,'FINAL_BUILD_CAPABILITY_MARKER_AMBIGUOUS')
 
 def locate(path):require(path.is_file(),'REQUIRED_FILE_MISSING_'+path.name);return path
 
@@ -356,23 +367,80 @@ def local_candidate_ips(text):
     return list(map(str,sorted(result)))
 
 def run_candidate_opus_loopback(r,project,cargo,opts):
-    powershell=locate(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe')
-    inventory=r.run('candidate_local_ipv4_inventory',[powershell,'-NoProfile','-NonInteractive','-Command','Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred | Select-Object -ExpandProperty IPAddress'],cwd=project,seconds=30)
-    ips=local_candidate_ips(review.read(inventory))
-    print(f'NOFFMPEG_CANDIDATE_PRIVATE_IPV4_COUNT {len(ips)}',flush=True)
-    require('RELAYHUSH_CANDIDATE_LOCAL_IPS' not in r.env,'CANDIDATE_IPV4_OVERRIDE_REFUSED')
-    prior={key:r.env.get(key) for key in ('RUST_LOG','RUST_BACKTRACE')}
-    r.env.update(RELAYHUSH_CANDIDATE_LOCAL_IPS=','.join(ips),RUST_LOG='off',RUST_BACKTRACE='0')
-    try:
-        log=r.run('custom_actual_opus_rtp',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen','--test','noffmpeg_opus_loopback']+opts+['--','custom_sdk_same_host_opus_rtp','--ignored','--exact','--nocapture'],cwd=project,seconds=300)
-    finally:
-        r.env.pop('RELAYHUSH_CANDIDATE_LOCAL_IPS',None)
-        for key,value in prior.items():
-            if value is None:r.env.pop(key,None)
-            else:r.env[key]=value
-    text=review.read(log)
-    require('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_VERIFIED' in text and 'test result: ok. 1 passed; 0 failed;' in text,'ACTUAL_CUSTOM_OPUS_RTP_TEST_NOT_OBSERVED')
-    print('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_VERIFIED: two fresh native peer connections, same-host private selected ICE, correlated Opus RTP and distinct decoded PCM both ways; no platform ADM, external service, P2P authorization or WAN proof',flush=True)
+    # The ignored raw test opens RTC sockets. Candidate address filtering
+    # after ICE gathering is NOT a network isolation guarantee. Do not execute
+    # the test on the hosted Windows host or infer transport readiness.
+    # A separate, reviewed container/kernel isolation runner must establish
+    # the isolation boundary before it executes the exact test binary.
+    result={'status':'blocked-unverified-windows-network-isolation','executed':False,'reason':'no verified isolated Windows RTC endpoint harness; no wildcard host sockets or firewall changes'}
+    path=r.root/'evidence/native_rtp_isolation.json'
+    with path.open('x',encoding='utf-8',newline='\n') as f:json.dump(result,f,sort_keys=True,indent=2);f.write('\n')
+    print('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_NOT_RUN_NO_VERIFIED_WINDOWS_NETWORK_ISOLATION',flush=True)
+
+LINK_RSP_RUNTIME=re.compile(r'(?i)^(?:libcmt(?:d)?|libcpmt(?:d)?|libvcruntime(?:d)?|libucrt(?:d)?|msvcrt(?:d)?|msvcprt(?:d)?|vcruntime\w*|ucrt\w*|clang_rt[.\w-]*|oldnames|legacy_stdio_definitions|legacy_stdio_wide_specifiers)(?:\.lib)?$')
+def read_link_input_report(raw):
+    # Official /LINKREPROFULLPATHRSP writes one quoted absolute input file
+    # per line. No command execution, no relative paths, no copied libraries.
+    require(0<len(raw)<=16*1024*1024,'FINAL_LINK_INPUT_REPORT_SIZE')
+    text=raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig',errors='strict')
+    lines=text.splitlines();require(0<len(lines)<=20000,'FINAL_LINK_INPUT_REPORT_COUNT')
+    paths=[]
+    for line in lines:
+        match=re.fullmatch(r'\s*"([^"\r\n]+)"\s*',line)
+        require(bool(match),'FINAL_LINK_INPUT_REPORT_FORMAT')
+        item=PureWindowsPath(match.group(1))
+        require(item.is_absolute() and not str(item).startswith(('\\\\','//')) and re.fullmatch(r'[A-Za-z]:',item.drive) is not None,'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
+        paths.append(str(item))
+    return paths
+
+def link_map_runtime_aliases(text):
+    rows=set()
+    for line in text.splitlines():
+        match=re.search(r'(?i)\b([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+\.obj)\s*$',line)
+        if match and LINK_RSP_RUNTIME.fullmatch(match[1]):
+            rows.add((match[1].lower().removesuffix('.lib'),match[2]))
+    require(len(rows)<=20000,'FINAL_LINK_RUNTIME_MAP_LIMIT')
+    return sorted(rows)
+
+def link_input_records(paths,roots,map_text,*,desktop):
+    # Keep paths only in the private RSP. Public tool identities are relative
+    # to the actual verified selected MSVC/SDK/LLVM/Rust installation roots.
+    canonical={}
+    for role,root in roots.items():
+        require(root.is_dir() and root.resolve()==root,'FINAL_LINK_TOOLCHAIN_ROOT_REFUSED')
+        canonical[role]=root
+    selected={};unknown=0
+    for name in paths:
+        path=Path(name)
+        if path.suffix.lower()!='.lib':continue
+        origin=next(((role,root) for role,root in canonical.items() if path.is_relative_to(root)),None)
+        if origin is None:
+            # Microsoft runtime aliases must not silently resolve to another
+            # install, external library, local unreviewed archive or PATH.
+            require(not LINK_RSP_RUNTIME.fullmatch(path.name),'FINAL_RUNTIME_INPUT_OUTSIDE_VERIFIED_ROOTS')
+            unknown+=1;continue
+        role,root=origin;real=path.resolve()
+        require(real==path and real.is_file() and real.is_relative_to(root),'FINAL_LINK_SELECTED_LIBRARY_REDIRECTED_OR_MISSING')
+        relative=real.relative_to(root).as_posix()
+        require(re.fullmatch(r'[A-Za-z0-9_.+/-]{1,320}',relative),'FINAL_LINK_SELECTED_LIBRARY_RELATIVE_PATH')
+        key=(role,relative)
+        selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
+    require(selected,'FINAL_INSTALLED_LINK_LIBRARIES_NOT_IDENTIFIED')
+    mapped=link_map_runtime_aliases(map_text);mapped_names={name for name,_ in mapped}
+    if desktop:require(mapped_names & {'libcmt','libcpmt','libvcruntime','libucrt'},'FINAL_STATIC_DESKTOP_RUNTIME_OBJECTS_NOT_IDENTIFIED')
+    bindings=[]
+    for alias in sorted(mapped_names):
+        libs=[value for value in selected.values() if value['name'].removesuffix('.lib')==alias]
+        require(len(libs)==1,'FINAL_RUNTIME_MAP_ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT')
+        bindings.append({'alias':alias,'input':libs[0],'members':[member for name,member in mapped if name==alias]})
+    return {'selected_installed_libraries':list(sorted(selected.values(),key=lambda row:(row['root'],row['relative_path']))),'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':unknown,'input_path_count':len(paths)}
+
+def observe_link_inputs(root,role,roots,map_path):
+    rsp=locate(root/'evidence'/(role+'_link_inputs.rsp'));data=read_link_input_report(rsp.read_bytes())
+    result=link_input_records(data,roots,review.read(map_path),desktop=role=='desktop')
+    result['raw_rsp']={'size':rsp.stat().st_size,'sha256':sha(rsp)}
+    print('NOFFMPEG_FINAL_ACTUAL_LINK_INPUTS role='+role+' rsp_sha256='+sha(rsp)+' installed_libraries='+str(len(result['selected_installed_libraries']))+' runtime_aliases='+str(len(result['map_runtime_alias_bindings'])),flush=True)
+    return result
 
 def msvc_release_tools(vs):
     # Explicit actual Rust/MSVC linker identity, from the selected VS install's
@@ -391,14 +459,16 @@ def msvc_release_tools(vs):
             require(f.read(6)==b'PE\x00\x00\x64\x86','MSVC_SELECTED_TOOL_NOT_X64')
     return linker,dumpbin
 
-def build_separate_server(r,root,project,cargo,opts,dumpbin):
+def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=False):
     evidence=root/'evidence';server_target=root/'server-cargo-target'
     require(not server_target.exists(),'SERVER_CARGO_TARGET_NOT_FRESH')
     saved=r.env.copy()
     try:
         r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
         server_map=evidence/'server.map'
-        trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features']+opts+['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)],cwd=project,seconds=20*60)
+        link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
+        if capture_inputs:link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
+        trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features']+opts+link_args,cwd=project,seconds=20*60)
         shutil.copy2(trace,evidence/'server_artifacts.jsonl')
         server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
         headers=r.run('server_headers',[dumpbin,'/HEADERS',server_exe],seconds=120)
@@ -448,6 +518,11 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         vswhere=locate(Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
         vs_out=r.run('vs_install',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],seconds=30)
         vs=Path(vs_out.read_text(encoding='utf-8-sig').strip());require(vs.is_dir(),'VS_NOT_FOUND')
+        if final_mode:
+            msvc_link,msvc_dumpbin=msvc_release_tools(vs)
+            link_help=r.run('msvc_link_input_report_help',[msvc_link,'/?'],seconds=30)
+            require('/LINKREPROFULLPATHRSP' in (review.read(link_help)+review.read(root/'evidence/msvc_link_input_report_help.stderr')).upper(),'FINAL_MSVC_LINK_INPUT_REPORT_UNSUPPORTED')
+            print('NOFFMPEG_FINAL_LINK_INPUT_REPORT_SUPPORTED',flush=True)
         r.env.update(PATH=str(depot)+os.pathsep+r.env['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
         gclient=locate(depot/'gclient.bat')
         help_output=r.run('gclient_help',[gclient,'help','sync'],cwd=work,seconds=240);help_text=review.read(help_output);require('--jobs' in help_text and '--no-history' in help_text,'UNVERIFIED_GCLIENT_FLAGS')
@@ -523,7 +598,6 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         feature_args=FINAL_FEATURE_ARGS if final_mode else 'voice-vp8-only'
         desktop_opts=opts+(['--no-default-features'] if final_mode else [])
         if final_mode:
-            msvc_link,msvc_dumpbin=msvc_release_tools(vs)
             r.env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER']=str(msvc_link)
             print('NOFFMPEG_FINAL_EXPLICIT_LINKER sha256='+sha(msvc_link)+' msvc_version='+msvc_link.parents[3].name,flush=True)
 
@@ -531,7 +605,9 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             metadata=r.run('desktop_metadata',cargo+['metadata','--locked','--format-version','1','--manifest-path',project/'crates/desktop/Cargo.toml','--no-default-features','--features',feature_args,'--filter-platform',TARGET],cwd=project,seconds=300)
             review.staged_webrtc_package_id(review.read(metadata),project)
             shutil.copy2(metadata,root/'evidence/desktop_cargo_metadata.json')
-        desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)],cwd=project,seconds=25*60);locate(exe);locate(map_path)
+        desktop_link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)]
+        if final_mode:desktop_link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
+        desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+desktop_link_args,cwd=project,seconds=25*60);locate(exe);locate(map_path)
         shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
         paths=[Path(line) for line in found.read_text(encoding='utf-8-sig').splitlines() if line.strip()];require(bool(paths),'DUMPBIN_MISSING');dumpbin=msvc_dumpbin if final_mode else locate(paths[0])
@@ -552,13 +628,28 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
+        if final_mode:check_final_self_check(review.read(sc))
         if final_mode:
-            build_separate_server(r,root,project,cargo,opts,dumpbin)
-            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
+            build_separate_server(r,root,project,cargo,opts,dumpbin,capture_inputs=True)
+            rust_root_info=r.run('final_rust_sysroot',['rustc','+'+RUST,'--print','sysroot'],cwd=project,seconds=30)
+            rust_root=Path(review.read(rust_root_info).strip()).resolve()
+            input_roots={'msvc':msvc_link.parents[3],'windows-sdk':(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),'clang':(src/'third_party/llvm-build/Release+Asserts').resolve(),'rust-toolchain':rust_root}
+            held_inputs={'desktop':observe_link_inputs(root,'desktop',input_roots,map_path),'server':observe_link_inputs(root,'server',input_roots,root/'evidence/server.map')}
+            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
             (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none']+(['--no-default-features'] if final_mode else []),cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
-        mt=r.run('native_media_tests',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts,cwd=project,seconds=15*60)
-        results=re.findall(r'test result: ok\. (\d+) passed; 0 failed;',review.read(mt));require(sum(map(int,results))>0,'NATIVE_TESTS_NOT_OBSERVED');print('NOFFMPEG_NATIVE_LOCAL_TESTS_PASSED '+str(sum(map(int,results))),flush=True)
+        media_args=cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts
+        # Compile all sources/tests, but execute only the reviewed local
+        # policy/synthetic-track suite. No --ignored RTC/SFU/DM transport.
+        r.run('native_media_compile_all',media_args+['--no-run'],cwd=project,seconds=15*60)
+        local_targets=['--lib','--test','direct_policy','--test','policy','--test','quality','--test','screen_delivery']
+        mt=r.run('native_media_tests',media_args+local_targets,cwd=project,seconds=8*60)
+        results=re.findall(r'test result: ok\. (\d+) passed; 0 failed;',review.read(mt));require(sum(map(int,results))>0,'NATIVE_TESTS_NOT_OBSERVED')
+        local_track_tests=('native_pcm_source_reaches_native_track_sink','native_video_source_reaches_bounded_native_track_sink','native_app_audio_stereo_source_preserves_distinct_channels','native_encoder_runtime_reports_software_baseline')
+        for index,name in enumerate(local_track_tests):
+            track=r.run('native_local_track_'+str(index),media_args+['--test','sfu_lab','--',name,'--exact'],cwd=project,seconds=120)
+            require('test result: ok. 1 passed; 0 failed;' in review.read(track),'NATIVE_LOCAL_SYNTHETIC_TRACK_TEST_NOT_OBSERVED')
+        print('NOFFMPEG_NATIVE_LOCAL_TESTS_PASSED '+str(sum(map(int,results))+len(local_track_tests)),flush=True)
         ct=r.run('custom_codec_capability',cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen','--test','noffmpeg_candidate']+opts+['--','custom_sdk_raw_vp8_and_opus_without_h26x','--ignored','--exact','--nocapture'],cwd=project,seconds=300)
         ct_text=review.read(ct);require('custom_sdk_raw_vp8_and_opus_without_h26x' in ct_text and 'NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED' in ct_text and 'NOFFMPEG_CANDIDATE_G722_NOT_ADVERTISED' in ct_text and 'test result: ok. 1 passed; 0 failed;' in ct_text,'CUSTOM_CAPABILITY_TEST_NOT_OBSERVED');print('NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED; raw Software/Auto VP8, no H26x; Opus send/receive, no G.722 advertisement, VP8 receive; 1 passed; 0 failed',flush=True)
         run_candidate_opus_loopback(r,project,cargo,opts)

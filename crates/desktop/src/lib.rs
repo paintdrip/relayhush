@@ -59,6 +59,7 @@ pub enum Request {
     CallHeartbeat(i64, String),
     CallLeave(i64, String),
     CallToken(i64, String),
+    CallMembers(i64),
     Friends,
     FriendRequest(i64),
     FriendRespond(i64, bool),
@@ -190,6 +191,7 @@ pub enum Reply {
     CallHeartbeat,
     CallLeft,
     CallToken(CallToken),
+    CallMembers(i64, Vec<Friend>),
     Friends(FriendList),
     FriendChanged,
     Channels(Vec<Space>),
@@ -281,6 +283,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
             Some(json!({"name":name,"kind":kind})),
         ),
         Request::CallJoin(id) => (format!("/api/spaces/{id}/call/join"), Some(json!({}))),
+        Request::CallMembers(id) => (format!("/api/spaces/{id}/call/members"), None),
         Request::CallHeartbeat(id, lease) => (
             format!("/api/spaces/{id}/call/heartbeat"),
             Some(json!({"lease":lease})),
@@ -354,6 +357,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         Request::CreateChannel(..) => parse(v).map(Reply::Channel),
         Request::CallToken(..) => parse(v).map(Reply::CallToken),
         Request::CallJoin(_) => parse(v).map(Reply::CallJoined),
+        Request::CallMembers(id) => parse(v).map(|members| Reply::CallMembers(id, members)),
         Request::CallLeave(..)
         | Request::CallHeartbeat(..)
         | Request::FriendRequest(_)
