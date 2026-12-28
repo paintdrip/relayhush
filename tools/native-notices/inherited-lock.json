@@ -171,6 +171,282 @@
       "url": "https://raw.githubusercontent.com/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/NOTICE",
       "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
       "local_path": "notice-sources/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/NOTICE"
+    },
+    {
+      "packages": [
+        "codespan-reporting-0.11.1"
+      ],
+      "repository": "https://github.com/brendanzab/codespan",
+      "revision": "fd389a13f5bb6d625b71e2e4694b26e127f393f9",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/brendanzab/codespan/fd389a13f5bb6d625b71e2e4694b26e127f393f9/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/brendanzab/codespan/fd389a13f5bb6d625b71e2e4694b26e127f393f9/LICENSE"
+    },
+    {
+      "packages": [
+        "egui-wgpu-0.31.1"
+      ],
+      "repository": "https://github.com/emilk/egui",
+      "revision": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887",
+      "upstream_path": "LICENSE-APACHE",
+      "url": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-APACHE",
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+      "local_path": "notice-sources/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "egui-wgpu-0.31.1"
+      ],
+      "repository": "https://github.com/emilk/egui",
+      "revision": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887",
+      "upstream_path": "LICENSE-MIT",
+      "url": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+      "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+      "local_path": "notice-sources/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "naga-24.0.0"
+      ],
+      "repository": "https://github.com/gfx-rs/wgpu",
+      "revision": "dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a",
+      "upstream_path": "LICENSE.APACHE",
+      "url": "https://raw.githubusercontent.com/gfx-rs/wgpu/dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a/LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+      "local_path": "notice-sources/gfx-rs/wgpu/dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a/LICENSE.APACHE"
+    },
+    {
+      "packages": [
+        "naga-24.0.0"
+      ],
+      "repository": "https://github.com/gfx-rs/wgpu",
+      "revision": "dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a",
+      "upstream_path": "LICENSE.MIT",
+      "url": "https://raw.githubusercontent.com/gfx-rs/wgpu/dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a/LICENSE.MIT",
+      "sha256": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4",
+      "local_path": "notice-sources/gfx-rs/wgpu/dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a/LICENSE.MIT"
+    },
+    {
+      "packages": [
+        "spirv-0.3.0+sdk-1.3.268.0"
+      ],
+      "repository": "https://github.com/gfx-rs/rspirv",
+      "revision": "e91a5debc10c395b36db7721dfff6326d697a1e2",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/gfx-rs/rspirv/e91a5debc10c395b36db7721dfff6326d697a1e2/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "local_path": "notice-sources/gfx-rs/rspirv/e91a5debc10c395b36db7721dfff6326d697a1e2/LICENSE"
+    },
+    {
+      "packages": [
+        "wgpu-hal-24.0.4"
+      ],
+      "repository": "https://github.com/gfx-rs/wgpu",
+      "revision": "993fc39b07e8a4418a15043265298d7bc016d059",
+      "upstream_path": "LICENSE.APACHE",
+      "url": "https://raw.githubusercontent.com/gfx-rs/wgpu/993fc39b07e8a4418a15043265298d7bc016d059/LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+      "local_path": "notice-sources/gfx-rs/wgpu/993fc39b07e8a4418a15043265298d7bc016d059/LICENSE.APACHE"
+    },
+    {
+      "packages": [
+        "wgpu-hal-24.0.4"
+      ],
+      "repository": "https://github.com/gfx-rs/wgpu",
+      "revision": "993fc39b07e8a4418a15043265298d7bc016d059",
+      "upstream_path": "LICENSE.MIT",
+      "url": "https://raw.githubusercontent.com/gfx-rs/wgpu/993fc39b07e8a4418a15043265298d7bc016d059/LICENSE.MIT",
+      "sha256": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4",
+      "local_path": "notice-sources/gfx-rs/wgpu/993fc39b07e8a4418a15043265298d7bc016d059/LICENSE.MIT"
+    },
+    {
+      "packages": [
+        "gpu-alloc-0.6.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "61020bdcb4eb04fca6bbf748aeb9570e859236e0",
+      "upstream_path": "COPYING",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/COPYING",
+      "sha256": "12121dfa588677007848ab922a45a1e3248868f6ff063598fceb3141d7897314",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/COPYING"
+    },
+    {
+      "packages": [
+        "gpu-alloc-0.6.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "61020bdcb4eb04fca6bbf748aeb9570e859236e0",
+      "upstream_path": "license/APACHE",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/license/APACHE",
+      "sha256": "58317934bf818c379e4215fad7e8dfb6812edff32c9557b8b039343f69711e08",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/license/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "gpu-alloc-0.6.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "61020bdcb4eb04fca6bbf748aeb9570e859236e0",
+      "upstream_path": "license/MIT",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/license/MIT",
+      "sha256": "f774bf68151714985324d90adbd59e8f271b7ba518608d871b6ba16464692879",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/license/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "gpu-alloc-types-0.3.1"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "7ddd1fe576fcfc503347eb97e476a47581479f22",
+      "upstream_path": "COPYING",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/COPYING",
+      "sha256": "12121dfa588677007848ab922a45a1e3248868f6ff063598fceb3141d7897314",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/COPYING"
+    },
+    {
+      "packages": [
+        "gpu-alloc-types-0.3.1"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "7ddd1fe576fcfc503347eb97e476a47581479f22",
+      "upstream_path": "license/APACHE",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/license/APACHE",
+      "sha256": "58317934bf818c379e4215fad7e8dfb6812edff32c9557b8b039343f69711e08",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/license/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "gpu-alloc-types-0.3.1"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-alloc",
+      "revision": "7ddd1fe576fcfc503347eb97e476a47581479f22",
+      "upstream_path": "license/MIT",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/license/MIT",
+      "sha256": "f774bf68151714985324d90adbd59e8f271b7ba518608d871b6ba16464692879",
+      "local_path": "notice-sources/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/license/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-0.3.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a",
+      "upstream_path": "COPYING",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/COPYING",
+      "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/COPYING"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-0.3.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a",
+      "upstream_path": "license/APACHE",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/license/APACHE",
+      "sha256": "6bec8c944a6d4251be50ac86bb4ca360bcce5aea472505dee2800e160bf1cdbf",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/license/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-0.3.2"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a",
+      "upstream_path": "license/MIT",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/license/MIT",
+      "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/license/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-types-0.2.0"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "9f2fb9546591322e7b77ee1e79385e01effd85e4",
+      "upstream_path": "COPYING",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/COPYING",
+      "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/COPYING"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-types-0.2.0"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "9f2fb9546591322e7b77ee1e79385e01effd85e4",
+      "upstream_path": "license/APACHE",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/license/APACHE",
+      "sha256": "6bec8c944a6d4251be50ac86bb4ca360bcce5aea472505dee2800e160bf1cdbf",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/license/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "gpu-descriptor-types-0.2.0"
+      ],
+      "repository": "https://github.com/zakarumych/gpu-descriptor",
+      "revision": "9f2fb9546591322e7b77ee1e79385e01effd85e4",
+      "upstream_path": "license/MIT",
+      "url": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/license/MIT",
+      "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+      "local_path": "notice-sources/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/license/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "ash-0.38.0+1.3.281"
+      ],
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "revision": "38899bf60605f0a2c50f7968e5c4c9826a824683",
+      "upstream_path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSE.md",
+      "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc",
+      "local_path": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSE.md",
+      "crate_revision": "b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf",
+      "submodule_evidence": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/parent-gitlink.json",
+      "submodule_evidence_sha256": "509fc16abf6b1513719a5a6b0771e41c7722a6ac0875444aea0653f73cfd79eb"
+    },
+    {
+      "packages": [
+        "ash-0.38.0+1.3.281"
+      ],
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "revision": "38899bf60605f0a2c50f7968e5c4c9826a824683",
+      "upstream_path": "LICENSES/Apache-2.0.txt",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSES/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "local_path": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSES/Apache-2.0.txt",
+      "crate_revision": "b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf",
+      "submodule_evidence": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/parent-gitlink.json",
+      "submodule_evidence_sha256": "509fc16abf6b1513719a5a6b0771e41c7722a6ac0875444aea0653f73cfd79eb"
+    },
+    {
+      "packages": [
+        "ash-0.38.0+1.3.281"
+      ],
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+      "revision": "38899bf60605f0a2c50f7968e5c4c9826a824683",
+      "upstream_path": "LICENSES/MIT.txt",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSES/MIT.txt",
+      "sha256": "1ca3502222d967f3be5751c55f6b7ee735b5383909c3b501495f54b216dbf227",
+      "local_path": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSES/MIT.txt",
+      "crate_revision": "b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf",
+      "submodule_evidence": "notice-sources/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/parent-gitlink.json",
+      "submodule_evidence_sha256": "509fc16abf6b1513719a5a6b0771e41c7722a6ac0875444aea0653f73cfd79eb"
+    },
+    {
+      "packages": [
+        "spirv-0.3.0+sdk-1.3.268.0"
+      ],
+      "repository": "https://github.com/KhronosGroup/SPIRV-Headers",
+      "revision": "e867c06631767a2d96424cbec530f9ee5e78180f",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/e867c06631767a2d96424cbec530f9ee5e78180f/LICENSE",
+      "sha256": "9b243f6f0bf44e295ff411a0f7b7642d1d0dff7cdc42507e9f7206f439e51b5a",
+      "local_path": "notice-sources/KhronosGroup/SPIRV-Headers/e867c06631767a2d96424cbec530f9ee5e78180f/LICENSE",
+      "crate_revision": "e91a5debc10c395b36db7721dfff6326d697a1e2",
+      "submodule_evidence": "notice-sources/KhronosGroup/SPIRV-Headers/e867c06631767a2d96424cbec530f9ee5e78180f/parent-gitlink.json",
+      "submodule_evidence_sha256": "db326798f42535ca502c008bbd1b041ac9a28e2308e76aa8e56febcdcdd60817"
     }
   ]
 }

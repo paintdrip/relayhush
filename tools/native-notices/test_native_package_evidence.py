@@ -46,6 +46,25 @@ class EvidenceTests(unittest.TestCase):
             (root/'relayhush-desktop.exe').write_bytes(bytes(pe)+b'relayhush-desktop.exe')
             (root/'gh.exe').write_bytes(bytes(pe)+b'not permitted')
             with self.assertRaises(ValueError):gate.verify_pack(root,record)
+    def test_prospective_renderer_is_not_final_expected(self):
+        from derive_renderer_model import derive,HERE
+        model=derive(HERE/'renderer-prospective-graph-delta.json')
+        self.assertEqual(len(model['packages']),342)
+        self.assertEqual(len(model['workspace']),7)
+        self.assertNotIn('from_variants',{r['name'] for r in model['packages']})
+        self.assertIn('snap',{r['name'] for r in model['packages']})
+        with self.assertRaisesRegex(ValueError,'no independently'):derive(HERE/'renderer-prospective-graph-delta.json',require_final=True)
+    def test_runtime_alias_observation_does_not_infer_paths(self):
+        text=' 0001:01234567 symbol 12345678 f i libcmt:malloc.obj\n 0001:01234568 symbol 12345679 f clang_rt.builtins-x86_64.lib:foo.obj\n 0001:01234569 symbol 12345680 f userlib:bad.obj\n'
+        self.assertEqual(gate.runtime_map_objects(text),[{'library_alias':'clang_rt.builtins-x86_64.lib','member':'foo.obj'},{'library_alias':'libcmt','member':'malloc.obj'}])
+    def test_prepare_stage_refuses_unreviewed_actual_blockers_before_copy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);inventory=root/'inventory.json';inventory.write_text(json.dumps({'hard_blockers':['no exact runtime proof']}));stage=root/'never-created'
+            with self.assertRaisesRegex(ValueError,'hard source/graph/runtime'):gate.prepare_private_stage(root/'source',root/'build',inventory,root/'missing.json',stage)
+            self.assertFalse(stage.exists())
+    def test_renderer_legal_path_without_extension(self):
+        gate.package_path('third-party/rust/gpu-alloc-0.6.2/upstream/commit/license/MIT')
+        with self.assertRaises(ValueError):gate.package_path('third-party/rust/gpu-alloc-0.6.2/upstream/commit/license/unreviewed')
     def test_derivation_rejects_wrong_lock(self):
         from derive_expected_graph import derive
         expected=derive();self.assertEqual(len(expected['packages']),313)

@@ -1,0 +1,121 @@
+{
+  "sha": "4225763d744183d720f575ae96d04161b4d08ea0",
+  "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/4225763d744183d720f575ae96d04161b4d08ea0",
+  "tree": [
+    {
+      "path": ".github",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "6241e0e722affcca93ea70eabd392a2e210cc232",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/6241e0e722affcca93ea70eabd392a2e210cc232"
+    },
+    {
+      "path": ".github/workflows",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "d4de0b376ff43155df6fc8b4f47994a5aa9d8844",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/d4de0b376ff43155df6fc8b4f47994a5aa9d8844"
+    },
+    {
+      "path": ".github/workflows/rust.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b00eb2245a5e459c44774a5f1a456754db296b59",
+      "size": 597,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/b00eb2245a5e459c44774a5f1a456754db296b59"
+    },
+    {
+      "path": ".gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a9d37c560c6ab8d4afbf47eda643e8c42e857716",
+      "size": 18,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/a9d37c560c6ab8d4afbf47eda643e8c42e857716"
+    },
+    {
+      "path": ".travis.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "837bd3a31bd5f3ab0f14975838e8431fe3a818fd",
+      "size": 255,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/837bd3a31bd5f3ab0f14975838e8431fe3a818fd"
+    },
+    {
+      "path": "Cargo.toml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "75a44675757ee22e80f14f516a247260bb7a7f23",
+      "size": 567,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/75a44675757ee22e80f14f516a247260bb7a7f23"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "dfd660183c18f9cfac8968d0d64dd380abc2077e",
+      "size": 4386,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/dfd660183c18f9cfac8968d0d64dd380abc2077e"
+    },
+    {
+      "path": "parse",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "ea4e582fa910773a8d53961fe048c40cf004c3fb",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/ea4e582fa910773a8d53961fe048c40cf004c3fb"
+    },
+    {
+      "path": "parse/Cargo.toml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2833f557b25322ab20cc78254e057f132c6e6a0e",
+      "size": 344,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/2833f557b25322ab20cc78254e057f132c6e6a0e"
+    },
+    {
+      "path": "parse/src",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7993f16e2bdae3522ef93ae5c3bf04b285d9e231",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/7993f16e2bdae3522ef93ae5c3bf04b285d9e231"
+    },
+    {
+      "path": "parse/src/lib.rs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "60439bb5beadd6823330d0293cc3d74e2790171f",
+      "size": 19527,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/60439bb5beadd6823330d0293cc3d74e2790171f"
+    },
+    {
+      "path": "src",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "112cbae78fc64909f60befd236963daeafe759a1",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/112cbae78fc64909f60befd236963daeafe759a1"
+    },
+    {
+      "path": "src/lib.rs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4d4a1a9f02dadc4bd02527a168309a7abfed56bb",
+      "size": 1634,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/4d4a1a9f02dadc4bd02527a168309a7abfed56bb"
+    },
+    {
+      "path": "tests",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4b9b156593cf7cedb8ce20a565df5c82ebcf4d30",
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/trees/4b9b156593cf7cedb8ce20a565df5c82ebcf4d30"
+    },
+    {
+      "path": "tests/example.rs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "60739211ef7df738b84ec791ee936c085fa9beb0",
+      "size": 880,
+      "url": "https://api.github.com/repos/lifthrasiir/hexf/git/blobs/60739211ef7df738b84ec791ee936c085fa9beb0"
+    }
+  ],
+  "truncated": false
+}

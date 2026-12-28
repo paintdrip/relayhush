@@ -1,0 +1,6 @@
+{
+  "path": "autogen/external/SPIRV-Headers",
+  "mode": "160000",
+  "type": "commit",
+  "sha": "e867c06631767a2d96424cbec530f9ee5e78180f"
+}

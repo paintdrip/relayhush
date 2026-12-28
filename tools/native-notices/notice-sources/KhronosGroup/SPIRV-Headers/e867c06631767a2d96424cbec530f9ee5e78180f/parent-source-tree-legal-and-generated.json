@@ -1,0 +1,14 @@
+{
+  "actual_git_tree_entries": {
+    "spirv/autogen_spirv.rs": {
+      "mode": "100644",
+      "path": "spirv/autogen_spirv.rs",
+      "sha": "b0d4c7b47aafcd8986a4d36edef852c03efefa4b",
+      "size": 183307,
+      "type": "blob",
+      "url": "https://api.github.com/repos/gfx-rs/rspirv/git/blobs/b0d4c7b47aafcd8986a4d36edef852c03efefa4b"
+    }
+  },
+  "official_tree_response_sha256": "c38d5b67c0e118cc414f31651d675b6939ca8130092c27b465580e7cb7eb2f27",
+  "official_tree_url": "https://api.github.com/repos/gfx-rs/rspirv/git/trees/e91a5debc10c395b36db7721dfff6326d697a1e2?recursive=1"
+}

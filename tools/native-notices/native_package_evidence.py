@@ -14,9 +14,11 @@ import stat
 import subprocess
 import sys
 import zipfile
+from urllib.parse import quote
 
 import inventory
 from derive_expected_graph import derive as derive_expected_graph
+from derive_renderer_model import derive as derive_renderer_model
 
 HERE=Path(__file__).resolve().parent
 REFERENCE=HERE/'native-source-notice-reference.json'
@@ -32,7 +34,9 @@ MAGICS=(b'PK\x03\x04',b'PK\x05\x06',b'PK\x07\x08',b'\x7fELF',b'!<arch>\n',b'!<th
 LEGAL=re.compile(r'(?i)^(?:LICENSE|LICENCE|COPYING|NOTICE|PATENTS|AUTHORS|COPYRIGHT|README\.ijg|README\.chromium|THANKS)(?:$|[._-])')
 UNREVIEWED_CODEC_LIB=re.compile(r"(?i)(?<![a-z0-9])(?:lib)?(?:fdk[-_]?aac|faad2?|faac|x264|x265|de265|hevcdecoder|aacdecoder)(?![a-z0-9])")
 INSPECTORS={'llvm-ar.exe':'ac241b193d1954102c9282caa1fb0f2faf0331c6b3d137bc704a04b0f8763e76','llvm-nm.exe':'bda095ade0b513bdf1c60f2fba85036c98f0b72c025531061931864f4213ff7a'}
-KNOWN_DECISIONS={'rust-from-variants-apache-election','g722-cmu-rights','native-codec-patent-and-distribution-policy','msvc-llvm-static-runtime-terms','generated-and-embedded-material-completeness','actual-media-and-privacy-acceptance'}
+FINAL_FEATURES='stable-client,voice-vp8-only'
+ALLOWED_FEATURES={'voice-vp8-only',FINAL_FEATURES}
+KNOWN_DECISIONS={'rust-from-variants-obligations-resolved','g722-cmu-rights','native-codec-patent-and-distribution-policy','msvc-llvm-static-runtime-terms','generated-and-embedded-material-completeness','actual-media-and-privacy-acceptance'}
 # No permitted G.722 rights reference or legal signoff is built into this branch.
 # A reviewed legal decision must be a separate exact-candidate record, not a string toggle.
 
@@ -187,6 +191,15 @@ def compiler_artifact_inventory(path):
     return {'registry_ids':sorted(extern),'workspace_ids':sorted(workspace),'artifacts':sorted(artifacts,key=lambda row:(row['id'],row['kind'],row['features']))}
 
 
+def runtime_map_objects(text):
+    runtime=re.compile(r'(?i)^(?:libcmt(?:d)?|libcpmt(?:d)?|libvcruntime(?:d)?|libucrt(?:d)?|msvcrt(?:d)?|msvcprt(?:d)?|vcruntime\w*|ucrt\w*|clang_rt[.\w-]*)(?:\.lib)?$')
+    rows=set()
+    for line in text.splitlines():
+        m=re.search(r'(?i)\b([a-z0-9_.-]+):([a-z0-9_.+-]+\.obj)\s*$',line)
+        if m and runtime.fullmatch(m.group(1)):rows.add(m.groups())
+    return [{'library_alias':lib,'member':member} for lib,member in sorted(rows)]
+
+
 def checked_text(raw):
     require(b'\x00' not in raw and not raw.startswith(b'MZ') and not any(m in raw for m in MAGICS),'notice/document contains binary or archive signature')
     raw.decode('utf-8-sig');return raw
@@ -198,7 +211,7 @@ def package_path(name):
     if len(p.parts)==5 and p.parts[:2]==("third-party","rust") and p.parts[2] in {"from_variants-1.0.2","from_variants_impl-1.0.2"} and p.parts[3]=="apache-election" and p.name in {"Cargo.toml.orig","Cargo.toml","cargo-vcs-info.json","evidence.json","Apache-2.0.txt"}:return p
     require(len(p.parts)>=3 and p.parts[0]=='third-party' and p.parts[1] in {'rust','rust-toolchain','native'},'unreviewed package root/file: '+name)
     require(p.suffix.lower() not in BINARY_SUFFIX,'forbidden package type: '+name)
-    require(LEGAL.match(p.name) or p.suffix.lower() in {'.txt','.json','.html','.md','.toml'},'not a reviewed legal text type: '+name)
+    require(LEGAL.match(p.name) or p.suffix.lower() in {'.txt','.json','.html','.md','.toml'} or (p.parent.name.lower() in {'license','licenses'} and p.name in {'MIT','APACHE','CC0'}),'not a reviewed legal text type: '+name)
     return p
 
 
@@ -208,23 +221,31 @@ def file_record(path):return {'sha256':sha_file(path),'size':path.stat().st_size
 def exact_records(root, names):return {name:file_record(regular(root,name)) for name in sorted(names)}
 
 
+def expected_scope_graph(features,project=None):
+    if features==FINAL_FEATURES:
+        return derive_renderer_model(HERE/'expected-stable-candidate-reference.json',project,require_final=True)
+    require(features=='voice-vp8-only','invalid expected graph feature scope')
+    return derive_expected_graph(project)
+
+
 def verify_review(actual,review,expected_graph,actual_sha):
     require(review.get('status')=='independently-reviewed-exact-candidate' and review.get('inventory_sha256')==actual_sha,'no independent exact-candidate review lock')
     require(bool(review.get('reviewer')) and bool(review.get('review_record')),'missing independent reviewer/reference')
     require(not actual['hard_blockers'],'hard technical/completeness blockers: '+str(actual['hard_blockers']))
     require(set(actual.get('executables',{}))==EXES and all(HEX.fullmatch(v.get('sha256','')) and v.get('size',0)>0 for v in actual['executables'].values()),'actual exact two executables missing')
     require(actual.get('runtime_acceptance',{}).get('executables')==actual['executables'],'same-byte runtime evidence missing')
-    require(actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features')=='voice-vp8-only' and actual.get('rustflags')=='-C target-feature=+crt-static','not a clean actual Windows native scope')
+    require(actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES and actual.get('rustflags')=='-C target-feature=+crt-static','not a clean actual Windows native scope')
     require(actual.get('checkout')==review.get('checkout') and REV.fullmatch(actual['checkout']),'review checkout does not match actual candidate')
     require(review.get('evidence')==actual.get('evidence'),'exact sealed build evidence differs from independent review')
     require(review.get('reviewed_dlls')==actual.get('dlls') and set(actual.get('dlls',{}))=={'desktop','server'},'exact separate OS DLL import list does not match independent review')
     require(review.get('native_notices')==actual.get('native_notices'),'native original legal source manifest differs from independent review')
     require(review.get('gn_target_source_inventory_sha256')==actual.get('gn_target_source_inventory_sha256'),'review does not bind complete actual GN source inventory')
     required=set(actual.get('review_decisions',[]));require(KNOWN_DECISIONS<=required,'policy decisions missing from actual candidate')
+    if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime'}<=required,'renderer license/provenance decisions missing')
     decisions=review.get('decisions',{});require(set(decisions)==required,'explicit legal/patent/runtime decision set differs')
     for name,row in decisions.items():
         require(row.get('status')=='resolved-with-evidence' and HEX.fullmatch(row.get('evidence_sha256','')) and isinstance(row.get('rationale'),str) and len(row['rationale'].strip())>=40,'unresolved or unsupported decision: '+name)
-    require(expected_graph==derive_expected_graph(),'expected graph must equal the independent checkout-pinned derivation, not Windows-produced metadata')
+    require(expected_graph==expected_scope_graph(actual['features']),'expected graph must equal the independent checkout-pinned derivation, not Windows-produced metadata')
     component_names=set(actual['generated_notice_headings'])|{'livekit-build-wrapper','msvc-llvm-static-runtime'}|{'source-adjacent:'+x for x in actual.get('additional_notice_review_required',[])}
     dispositions=review.get('component_dispositions',{});require(set(dispositions)==component_names,'missing exact reviewed native component/source-adjacent disposition')
     for name,row in dispositions.items():
@@ -238,7 +259,7 @@ def verify_review(actual,review,expected_graph,actual_sha):
     expected_macro={('from_variants','missing root or pinned inherited license'),('from_variants_impl','missing root or pinned inherited license')}
     remaining={(b.get('package'),b.get('reason')) for b in actual['rust_inventory'].get('blockers',[])}
     require(remaining<=expected_macro,'another Rust audit blocker persists')
-    if remaining:require(remaining==expected_macro,'partial/unexpected missing macro notice set')
+    if remaining:require(remaining==expected_macro and actual['features']!='stable-client,voice-vp8-only','external legacy macro still present in final stable candidate')
     return True
 
 
@@ -264,6 +285,10 @@ def package_required_hashes(actual):
     return hashes
 
 
+def cargo_purl(identity):
+    name,version=identity.rsplit('@',1);return 'pkg:cargo/'+quote(name,safe='')+'@'+quote(version,safe='')
+
+
 def verify_stage_binding(stage,actual,review,review_support):
     files=review['package_files'];required=package_required_hashes(actual)
     require(set(files)==set(required)|ROOT_TEXT,'package extra/missing actual legal/EXE files; no arbitrary review-supplied payloads')
@@ -282,7 +307,7 @@ def verify_stage_binding(stage,actual,review,review_support):
         sbom=read_json(regular(stage,'sbom-'+role+'.cdx.json'));exe=actual['executables']['relayhush-'+role+'.exe']
         require(sbom.get('bomFormat')=='CycloneDX' and sbom.get('specVersion') in ('1.5','1.6','1.7'),'unsupported/absent actual per-binary SBOM')
         top=sbom['metadata']['component'];require(any(h.get('alg')=='SHA-256' and h.get('content')==exe['sha256'] for h in top['hashes']),'SBOM exact binary identity missing')
-        rows=sbom['components'];purls={r.get('purl') for r in rows};required_cargo={'pkg:cargo/'+x for x in actual[role+'_artifacts']['registry_ids']}
+        rows=sbom['components'];purls={r.get('purl') for r in rows};required_cargo={cargo_purl(x) for x in actual[role+'_artifacts']['registry_ids']}
         require(required_cargo<=purls,'SBOM missing actual Cargo compiler-artifact identities')
         ids={r.get('bom-ref') for r in rows}
         if role=='desktop':require({'native:'+x for x in actual['generated_notice_headings']}<=ids,'desktop SBOM missing actual native component references')
@@ -314,12 +339,79 @@ def verify_pack(stage, reviewed_files, output=None):
         print('PRIVATE_CANDIDATE_ZIP_CHECKED',sha_file(output),len(names),'files; not authorization/publication')
 
 
+def public_component_dispositions(actual,dispositions):
+    expected=set(actual['generated_notice_headings'])|{'livekit-build-wrapper','msvc-llvm-static-runtime'}|{'source-adjacent:'+x for x in actual.get('additional_notice_review_required',[])}
+    require(set(dispositions)==expected,'public proposed component disposition set differs from actual source/notice scope')
+    for name,row in dispositions.items():
+        require(set(row)=={'relationship','license','obligations'} and row['relationship'] in {'linked','generated','build-only','source-adjacent-not-linked','system-runtime'} and isinstance(row['license'],str) and row['license'].strip() and isinstance(row['obligations'],str) and row['obligations'].strip() and not re.search(r'(?i)\b(?:A?GPL|LGPL|MPL|NonCommercial|CommonsClause|proprietary)\b',row['license']),'incomplete/unapproved public component license scope: '+name)
+    return dispositions
+
+
+def build_sbom(actual,role,component_map):
+    """Fact-based candidate component inventory, explicit compiler-scope limits.
+    No invented runtime linkage or legal review; final independent disposition remains required.
+    """
+    exe=actual['executables']['relayhush-'+role+'.exe'];traces=actual[role+'_artifacts']['artifacts'];rows=[];packages={p['name']+'@'+p['version']:p for p in actual['rust_inventory']['packages']}
+    for identity in actual[role+'_artifacts']['registry_ids']:
+        p=packages[identity];roles=sorted({kind for x in traces if x['id']==identity for kind in x['kind']})
+        rows.append({'type':'library','bom-ref':'cargo:'+identity,'name':p['name'],'version':p['version'],'purl':cargo_purl(identity),'hashes':[{'alg':'SHA-256','content':p['checksum']}],'licenses':[{'license':{'name':p['license'] or 'UNREVIEWED'}}],'properties':[{'name':'relayhush:hash-kind','value':'original registry source archive SHA-256, not linked object hash'},{'name':'relayhush:compiler-artifact-kinds','value':','.join(roles)},{'name':'relayhush:scope','value':'actual compiler artifact including host/build/generated; map review determines linkage'}]})
+    work={p['name']+'@'+p['version']:p for p in actual['rust_inventory']['workspace']}
+    for identity in actual[role+'_artifacts']['workspace_ids']:
+        require(identity in work,'unexpected compiled workspace identity: '+identity);p=work[identity]
+        rows.append({'type':'library','bom-ref':'workspace:'+identity,'name':p['name'],'version':p['version'],'licenses':[{'license':{'name':'MIT' if p['name']=='from_variants' or p['name'].startswith('relayhush-') else 'requires separate patched-source review'}}],'properties':[{'name':'relayhush:source-project','value':actual['checkout']},{'name':'relayhush:scope','value':'first-party or independently reviewed patched-source compiler artifact'}]})
+    if role=='desktop':
+        for name in sorted(set(actual['generated_notice_headings'])|{'livekit-build-wrapper','msvc-llvm-static-runtime'}):
+            info=component_map[name];rows.append({'type':'library','bom-ref':'native:'+name,'name':name,'licenses':[{'license':{'name':info['license']}}],'properties':[{'name':'relayhush:source-relationship','value':info['relationship']},{'name':'relayhush:notice-obligations','value':info['obligations']}]})
+    version=next(p['version'] for p in work.values() if p['name']=='relayhush-'+role)
+    return {'bomFormat':'CycloneDX','specVersion':'1.6','version':1,'metadata':{'component':{'type':'application','name':'relayhush-'+role,'version':version,'bom-ref':'relayhush-'+role,'hashes':[{'alg':'SHA-256','content':exe['sha256']}]},'properties':[{'name':'relayhush:scope','value':'observed actual compiler/build/source component inventory; independent link and license review still required'}]},'components':rows}
+
+
+def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emit=False):
+    actual=read_json(inventory_path);review_root=inventory_path.parent.resolve();root=root.resolve();project=project.resolve();stage=stage.resolve()
+    require(not stage.exists() and not stage.is_relative_to(project),'new private external stage required')
+    require(not actual['hard_blockers'],'candidate still has hard source/graph/runtime evidence blockers: '+str(actual['hard_blockers']))
+    require(checkout_identity(project,{})==actual['checkout'] and actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES,'stage source identity/scope changed')
+    expected=expected_scope_graph(actual['features'],project);fields=('packages','workspace','cargo_lock_sha256','rust_commit','feature','target')
+    require(all(actual['rust_inventory'].get(k)==expected.get(k) for k in fields),'candidate actual Cargo scope differs from independently derived expected')
+    dispositions=public_component_dispositions(actual,read_json(disposition_path))
+    require(set(actual['executables'])==EXES and actual.get('runtime_acceptance',{}).get('executables')==actual['executables'],'same-byte runtime/EXEs missing')
+    required=package_required_hashes(actual);stage.mkdir(parents=True)
+    try:
+        for name,digest in sorted(required.items()):
+            if name in EXES:
+                relative=('cargo-target/' if name=='relayhush-desktop.exe' else 'server-cargo-target/')+TARGET+'/release/'+name;origin=regular(root,relative)
+            elif name.startswith('third-party/rust/'):
+                rel=name.removeprefix('third-party/');origin=regular(review_root/'rust-diagnostic',rel) if '/apache-election/' not in rel else None
+                if origin is None:
+                    root_notice=HERE/'notice-sources/from-variants-apache-candidate';slug=name.split('/')[2].removesuffix('-1.0.2');leaf=name.rsplit('/',1)[1]
+                    origin=root_notice/('Apache-2.0.txt' if leaf=='Apache-2.0.txt' else 'evidence.json' if leaf=='evidence.json' else Path(slug)/('.cargo_vcs_info.json' if leaf=='cargo-vcs-info.json' else leaf))
+            else:origin=regular(review_root/'notice-material',name)
+            raw=origin.read_bytes();require(sha_bytes(raw)==digest,'stage source differs from actual reviewed material '+name);copy_bytes(stage,name,raw)
+        for src,name in [('LICENSE','LICENSE'),('docs/WINDOWS-NATIVE-PREVIEW.md','WINDOWS-NATIVE-PREVIEW.md')]:copy_bytes(stage,name,checked_text(regular(project,src).read_bytes()))
+        write_json(stage/'native-components.json',{'native_notices':actual['native_notices'],'gn_target_source_inventory_sha256':actual['gn_target_source_inventory_sha256'],'active_third_party_targets':actual['active_third_party_targets'],'reviewed_components':dispositions})
+        for role in ('desktop','server'):write_json(stage/('sbom-'+role+'.cdx.json'),build_sbom(actual,role,dispositions))
+        write_json(stage/'BUILD-INFO.json',{'checkout':actual['checkout'],'features':actual['features'],'executables':actual['executables'],'sdk_archive':actual['evidence']['sdk/lib/webrtc.lib'],'inventory_sha256':sha_file(inventory_path),'scope':'private candidate stage; no legal review or publication approval implied'})
+        records={path.relative_to(stage).as_posix():file_record(path) for path in stage.rglob('*') if path.is_file()}
+        write_json(stage/'PACKAGE-MANIFEST.json',{'schema':1,'files':records});records['PACKAGE-MANIFEST.json']=file_record(stage/'PACKAGE-MANIFEST.json')
+        verify_pack(stage,records)
+    except BaseException:
+        shutil.rmtree(stage,ignore_errors=True);raise
+    print('PRIVATE_CANDIDATE_STAGE_ONLY',len(records),'files; no ZIP, approval, activation or publication')
+    if emit:
+        require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','package review manifest export only on hosted runner')
+        require(len(records)<15000,'unexpectedly excessive review manifest')
+        for name,row in sorted(records.items()):print('NATIVE_REVIEW_PACKAGE_FILE',json.dumps({'path':name,**row},sort_keys=True),flush=True)
+    return records
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
-    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
+    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--features',choices=sorted(ALLOWED_FEATURES),default='voice-vp8-only');a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
     b=sub.add_parser('verify-private-package');b.add_argument('--stage',type=Path,required=True);b.add_argument('--inventory',type=Path,required=True);b.add_argument('--review',type=Path,required=True);b.add_argument('--expected-graph',type=Path,required=True);b.add_argument('--review-support',type=Path,required=True);b.add_argument('--zip',type=Path,help='explicit local private candidate output; no upload')
+    c=sub.add_parser('prepare-private-stage');c.add_argument('--project',type=Path,required=True);c.add_argument('--build-root',type=Path,required=True);c.add_argument('--inventory',type=Path,required=True);c.add_argument('--component-dispositions',type=Path,required=True);c.add_argument('--stage',type=Path,required=True);c.add_argument('--emit-package-manifest',action='store_true')
     args=p.parse_args()
-    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary)
+    if args.command=='prepare-private-stage':prepare_private_stage(args.project,args.build_root,args.inventory,args.component_dispositions,args.stage,args.emit_package_manifest);return 0
+    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary,args.features)
     else:
         actual=read_json(args.inventory);review=read_json(args.review);verify_review(actual,review,read_json(args.expected_graph),sha_file(args.inventory));verify_stage_binding(args.stage.resolve(),actual,review,args.review_support.resolve());verify_pack(args.stage.resolve(),review['package_files'],args.zip)
 
@@ -349,8 +441,10 @@ def git_source_index(src,sources):
                 if not parent.is_relative_to(repo):break
                 if parent in visited_dirs:break
                 visited_dirs.add(parent)
-                for child in parent.iterdir():
-                    if LEGAL.match(child.name) and child.is_file():
+                paths=list(parent.iterdir())
+                for directory in [x for x in paths if x.is_dir() and not x.is_symlink() and x.name.lower() in ('license','licenses')]:paths.extend(x for x in directory.iterdir() if x.is_file())
+                for child in paths:
+                    if (LEGAL.match(child.name) or child.parent.name.lower() in ('license','licenses')) and child.is_file():
                         rel=child.relative_to(src).as_posix()
                         if rel not in additional:
                             real=regular(src,rel);raw=real.read_bytes()
@@ -361,14 +455,16 @@ def git_source_index(src,sources):
     return rows,additional,blockers
 
 
-def collect(project,root,out,gn_json,emit=False):
+def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
     """Private isolated collector: no source modification or binary package creation."""
     require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root),'fresh external diagnostic directory required')
     if emit:require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
     out.mkdir(parents=True);scratch=out/'notice-material';scratch.mkdir()
     evidence_dir=root/'evidence';sdk=root/'custom-sdk';wrapper=root/'sdk';src=wrapper/'webrtc-sys/libwebrtc/src'
-    reference=read_json(REFERENCE);actual={'status':'DIAGNOSTIC-NOT-APPROVED','target':TARGET,'features':'voice-vp8-only','rustflags':'-C target-feature=+crt-static','hard_blockers':[],'review_decisions':sorted(KNOWN_DECISIONS)}
+    reference=read_json(REFERENCE);actual={'status':'DIAGNOSTIC-NOT-APPROVED','target':TARGET,'features':features,'rustflags':'-C target-feature=+crt-static','hard_blockers':[],'review_decisions':sorted(KNOWN_DECISIONS)}
+    require(features in ALLOWED_FEATURES,'unexpected actual requested feature scope')
     blockers=actual['hard_blockers'];evidence={};actual['evidence']=evidence
+    if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime']
     required_evidence={'gclient_revinfo.stdout','patched_diff.stdout','gn_args.stdout','gn_webrtc_deps.stdout','gn_default_deps.stdout','archive_members.stdout','archive_symbols.stdout','archive_demangled_symbols.stdout','archive_undefined_symbols.stdout','relayhush-desktop.map','pe_headers.stdout','pe_dependents.stdout','pe_imports.stdout','final_evidence_screen.stdout','desktop_self_check.stdout','native_media_tests.stdout','custom_codec_capability.stdout','rustc_version.stdout',
         # A distinct distribution-review build records server and machine compiler artifacts.
         'server.map','server_headers.stdout','server_dependents.stdout','server_imports.stdout','desktop_artifacts.jsonl','server_artifacts.jsonl','package_runtime_acceptance.json','native_toolchain_provenance.json'}
@@ -431,14 +527,19 @@ def collect(project,root,out,gn_json,emit=False):
         import os
         require(os.environ.get('RUSTFLAGS')==actual['rustflags'] and not os.environ.get('CARGO_ENCODED_RUSTFLAGS') and not os.environ.get('RUSTC') and not os.environ.get('RUSTC_WRAPPER'),'unexpected native CRT/compiler flags or wrapper')
         require(Path(os.environ.get('LK_CUSTOM_WEBRTC','')).resolve()==sdk.resolve(),'native source SDK path not exact')
-        inventory.inventory(project,out/'rust-inventory.json','voice-vp8-only',out/'rust-diagnostic')
+        inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic')
         actual['rust_inventory']=read_json(out/'rust-inventory.json')
+        try:
+            expected_scope=expected_scope_graph(features,project);fields=('packages','workspace','cargo_lock_sha256','rust_commit','feature','target')
+            require(all(actual['rust_inventory'].get(k)==expected_scope.get(k) for k in fields),'actual Windows cargo graph differs from separately pinned expected scope')
+        except (ValueError,OSError,KeyError) as exc:blockers.append('independent exact graph reference: '+str(exc))
         for role in ('desktop','server'):
             trace=compiler_artifact_inventory(regular(evidence_dir,role+'_artifacts.jsonl'));write_json(out/(role+'-cargo-artifacts.json'),trace);actual[role+'_artifacts']=trace
         for role in ('desktop','server'):
             own=[r for r in actual[role+'_artifacts']['artifacts'] if r['id'].startswith('relayhush-'+role+'@') and 'bin' in r['kind']]
             require(len(own)==1,'missing unambiguous actual compiled '+role+' binary artifact')
-            require(set(own[0]['features'])==({'voice','voice-vp8-only'} if role=='desktop' else set()),'wrong actual executable compiled features: '+role)
+            desktop_features={'voice','voice-vp8-only','windows-native-renderer','portable-provenance','stable-client'} if features==FINAL_FEATURES else {'voice','voice-vp8-only'}
+            require(set(own[0]['features'])==(desktop_features if role=='desktop' else set()),'wrong actual executable compiled features: '+role)
         registry=set(actual['desktop_artifacts']['registry_ids'])|set(actual['server_artifacts']['registry_ids'])
         expected={f"{p['name']}@{p['version']}" for p in actual['rust_inventory']['packages']}
         require(registry==expected,'compiled registry IDs differ from actual normal/build Cargo resolver: '+str(sorted(registry^expected)))
@@ -465,13 +566,18 @@ def collect(project,root,out,gn_json,emit=False):
         verifier=regular(project,'scripts/verify_noffmpeg.py');combined=out/'desktop-imports-and-dependents.txt'
         combined.write_bytes(regular(evidence_dir,'pe_dependents.stdout').read_bytes()+b'\n'+regular(evidence_dir,'pe_imports.stdout').read_bytes())
         ar=verified_inspector('llvm-ar.exe');nm=verified_inspector('llvm-nm.exe');evidence['inspector-llvm-ar']=file_record(ar);evidence['inspector-llvm-nm']=file_record(nm)
-        recheck=command_bytes([sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined],cwd=project)
+        argv=[sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined]
+        if features==FINAL_FEATURES:argv+=['--cargo-artifacts',regular(evidence_dir,'desktop_artifacts.jsonl'),'--cargo-target',root/'cargo-target']
+        recheck=command_bytes(argv,cwd=project)
         require(b'SCREENING PASSED' in recheck,'independent repeated child archive/map/PE screen failed');(out/'repeated-noffmpeg-screen.txt').write_bytes(recheck)
         evidence['repeated-noffmpeg-screen']=file_record(out/'repeated-noffmpeg-screen.txt')
         actual['dlls']={}
         for role,dep,imp in [('desktop','pe_dependents.stdout','pe_imports.stdout'),('server','server_dependents.stdout','server_imports.stdout')]:
             text=regular(evidence_dir,dep).read_text(encoding='utf-8-sig')+'\n'+regular(evidence_dir,imp).read_text(encoding='utf-8-sig')
             names=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',text)));require(names,'missing actual DLL names: '+role);actual['dlls'][role]=names
+        actual['runtime_map_object_aliases']={role:runtime_map_objects(regular(evidence_dir,name).read_text(encoding='utf-8-sig')) for role,name in [('desktop','relayhush-desktop.map'),('server','server.map')]}
+        if (evidence_dir/'native_toolchain_observed.json').is_file():
+            observed=regular(evidence_dir,'native_toolchain_observed.json');actual['native_toolchain_observed']=read_json(observed);evidence['native_toolchain_observed.json']=file_record(observed)
         server_scope=regular(evidence_dir,'server.map').read_text(encoding='utf-8-sig')+'\n'+regular(evidence_dir,'server_imports.stdout').read_text(encoding='utf-8-sig')
         require(not re.search(r'(?i)(webrtc\.lib|libwebrtc|livekit[-_]|ffmpeg|openh264|avcodec|avformat|avutil|libvpx|libaom|dav1d)',server_scope),'native media linked into independently built server')
         for name in ('pe_headers.stdout','server_headers.stdout'):
@@ -481,6 +587,9 @@ def collect(project,root,out,gn_json,emit=False):
         actual['runtime_acceptance']=runtime
         toolchain=read_json(regular(evidence_dir,'native_toolchain_provenance.json'))
         require({'msvc','windows_sdk','clang','ninja','gn','rustc','static_runtime_objects','toolchain_notices'}<=set(toolchain) and all(toolchain[k] for k in ('msvc','windows_sdk','clang','ninja','gn','rustc','static_runtime_objects','toolchain_notices')),'incomplete exact actual MSVC/LLVM/static runtime identification')
+        observed=actual['runtime_map_object_aliases'];declared=toolchain['static_runtime_objects'];require(isinstance(declared,dict) and set(declared)=={'desktop','server'},'runtime object provenance requires separate desktop/server records')
+        for role,rows in declared.items():
+            actual_aliases={(r['library_alias'],r['member']) for r in observed[role]};reviewed_aliases={(r['library_alias'],r['member']) for r in rows};require(actual_aliases<=reviewed_aliases and all(HEX.fullmatch(r.get('library_sha256','')) and r.get('selected_library_identity') and r.get('official_terms_source') for r in rows),'actual runtime map aliases not reconciled to selected library bytes and terms: '+role)
         actual['native_toolchain_provenance']=toolchain;actual['native_toolchain_notices']=[]
         for row in toolchain['toolchain_notices']:
             require(isinstance(row.get('source'),str) and row['source'].startswith('https://') and isinstance(row.get('include'),bool) and HEX.fullmatch(row.get('sha256','')),'invalid actual runtime notice record')
