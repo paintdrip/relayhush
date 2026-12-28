@@ -180,6 +180,23 @@ def startup_category(data):
     return 'UNCLASSIFIED'
 
 
+def wait_private_x11(xvfb, env, root, probe=subprocess.run, clock=time.monotonic, sleep=time.sleep):
+    """The first Xlib handshake can time out while Mesa initializes the private display."""
+    deadline=clock()+30
+    while clock()<deadline:
+        if xvfb.poll() is not None:
+            raise LabError('FAIL_GUI_XVFB_STARTUP')
+        try:
+            result=probe(['xdpyinfo'],env=env,cwd=root,stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,timeout=3)
+            if result.returncode==0:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+        sleep(.25)
+    raise LabError('FAIL_GUI_XVFB_READY')
+
+
 class Gui:
     def __init__(self, role, desktop, root, env, processes):
         self.role = role
@@ -206,16 +223,7 @@ class Gui:
         self.xvfb = lab.spawn(processes, ['Xvfb', display, '-screen', '0', '1600x1000x24',
                                          '-dpi','96','-nolisten','tcp','+extension','GLX','+render','-auth',str(authority),'-noreset'],
                               self.env, self.root)
-        for _ in range(40):
-            if self.xvfb.poll() is not None:
-                raise LabError('FAIL_GUI_XVFB_STARTUP')
-            z = subprocess.run(['xdpyinfo'], env=self.env, cwd=self.root,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-            if z.returncode == 0:
-                break
-            time.sleep(.25)
-        else:
-            raise LabError('FAIL_GUI_XVFB_READY')
+        wait_private_x11(self.xvfb,self.env,self.root)
         glx = subprocess.run(['glxinfo','-B'],env=self.env,cwd=self.root,
                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
         glx_text = glx.stdout.lower()
