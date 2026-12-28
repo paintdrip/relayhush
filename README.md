@@ -170,3 +170,7 @@ Local feedback is optional: Windows uses the application’s in-memory WinMM cue
 ![Native light settings, English](docs/screenshots/ux-settings-light-en.png)
 
 [Native Russian dark login after restart](docs/screenshots/ux-restarted-dark-ru.png) · [Capture provenance](docs/screenshots/UX-2026-12-28.md).
+
+### Profile avatars / Аватары профиля
+
+Settings → Account & appearance → Profile avatar: upload or reset a local PNG. Pictures are available only to you, accepted friends and members of common private groups, except blocked relationships. No public image URL. See [limits, privacy and setup](docs/PRIVATE-AVATARS.md).

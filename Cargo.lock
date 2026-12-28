@@ -3487,6 +3487,7 @@ version = "0.1.0-alpha.3"
 dependencies = [
  "axum",
  "eframe",
+ "image",
  "relayhush-appaudio",
  "relayhush-media",
  "relayhush-platform",
@@ -3529,6 +3530,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "hmac",
+ "image",
  "rand 0.9.5",
  "rusqlite",
  "serde",

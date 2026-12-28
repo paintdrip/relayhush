@@ -1113,7 +1113,7 @@ impl VoiceUi {
             self.remote_texture = None;
         }
     }
-    pub fn settings(&mut self, ui: &mut egui::Ui) {
+    pub fn settings(&mut self, ui: &mut egui::Ui, avatars: &mut crate::avatar_ui::AvatarUi) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if VP8_ONLY_SCREEN {
             ui.label(tr(
@@ -1180,17 +1180,26 @@ impl VoiceUi {
 
             for id in s.participants {
                 let muted = s.muted_users.contains(&id);
-                if ui
-                    .button(if muted {
-                        tr_format!("Listen to participant {}", "Включить звук участника {}", id)
-                    } else {
-                        tr_format!("Mute participant {}", "Выключить звук участника {}", id)
-                    })
-                    .clicked()
-                    && !self.send(Command::Participant(id, !muted))
-                {
-                    self.stop();
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(user) = id
+                        .strip_prefix("user-")
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .filter(|v| *v > 0)
+                    {
+                        avatars.show(ui, &id, user, 28.0);
+                    }
+                    if ui
+                        .button(if muted {
+                            tr_format!("Listen to participant {}", "Включить звук участника {}", id)
+                        } else {
+                            tr_format!("Mute participant {}", "Выключить звук участника {}", id)
+                        })
+                        .clicked()
+                        && !self.send(Command::Participant(id, !muted))
+                    {
+                        self.stop();
+                    }
+                });
             }
             ui.label(tr(
                 "Input device (changing forces mute)",

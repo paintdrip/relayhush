@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod key_settings;
 mod layout;
 use layout::SettingsPage;
+mod avatar_ui;
 mod platform_ui;
 mod theme;
 use key_settings::SharedPreferences;
@@ -47,6 +48,7 @@ fn channel_reply_matches(active: Option<i64>, pending: &Option<Request>) -> bool
 
 struct App {
     worker: Worker,
+    avatars: avatar_ui::AvatarUi,
     update: update_ui::UpdateUi,
     register_mode: bool,
     updates_open: bool,
@@ -116,6 +118,7 @@ impl App {
         theme::install(&cc.egui_ctx, current.dark_theme);
         Self {
             worker,
+            avatars: avatar_ui::AvatarUi::new(cc.egui_ctx.clone()),
             update: {
                 let mut update = update_ui::UpdateUi::new(cc.egui_ctx.clone());
                 update.set_startup_check(current.check_updates_on_startup);
@@ -279,6 +282,7 @@ impl App {
         self.control.cancel();
         self.platform.stop();
         self.account = None;
+        self.avatars.clear();
         self.token = None;
         self.token_input.clear();
         self.messages.clear();
@@ -307,6 +311,9 @@ impl App {
             let pending = self.pending_request.take();
             match result {
                 Err(e) => {
+                    if e.contains("HTTP 401") || e.contains("HTTP 403") {
+                        self.avatars.invalidate();
+                    }
                     if (e.contains("HTTP 401") || e.contains("HTTP 403"))
                         && matches!(&pending, Some(Request::Messages(_)))
                     {
@@ -336,11 +343,19 @@ impl App {
                         self.token = Some(token);
                     }
                     self.token_input.clear();
+                    if let (Some(endpoint), Some(token)) =
+                        (self.endpoint.clone(), self.token.clone())
+                    {
+                        self.avatars.open(endpoint, token, a.user_id);
+                    }
                     self.account = Some(a);
                     self.updates_open = false;
                     self.start(Request::Spaces);
                 }
                 Ok(Reply::Spaces(s)) => {
+                    if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
+                        self.avatars.invalidate();
+                    }
                     self.spaces = s;
                     if let Some(id) = self.parent_space.or(self.selected)
                         && !self.spaces.iter().any(|s| s.id == id)
@@ -360,6 +375,21 @@ impl App {
                     self.select(s.id);
                 }
                 Ok(Reply::Friends(f)) => {
+                    if self
+                        .friends
+                        .friends
+                        .iter()
+                        .map(|f| f.user_id)
+                        .ne(f.friends.iter().map(|f| f.user_id))
+                        || self
+                            .friends
+                            .blocked
+                            .iter()
+                            .map(|f| f.user_id)
+                            .ne(f.blocked.iter().map(|f| f.user_id))
+                    {
+                        self.avatars.invalidate();
+                    }
                     #[cfg(feature = "voice")]
                     {
                         let revoked: Vec<_> = self
@@ -396,6 +426,7 @@ impl App {
                     self.friends = f;
                 }
                 Ok(Reply::FriendChanged) => {
+                    self.avatars.invalidate();
                     #[cfg(feature = "voice")]
                     if let Some(Request::FriendRemove(user) | Request::FriendBlock(user)) = pending
                     {
@@ -869,7 +900,7 @@ impl App {
                 .show(ui, |ui| {
                     for f in people.friends {
                         ui.horizontal_wrapped(|ui| {
-                            theme::avatar(ui, &f.name, f.user_id, 34.0);
+                            self.avatars.show(ui, &f.name, f.user_id, 34.0);
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(&f.name).strong());
                                 theme::muted(ui, &format!("#{}", f.user_id));
@@ -1030,6 +1061,8 @@ impl App {
                                 ctx.request_repaint();
                             }
                             ui.add_space(12.0);
+                            if let Some(account)=&self.account {self.avatars.settings(ui,&account.name,account.user_id);}
+                            ui.add_space(12.0);
                             ui.heading(tr("Privacy & session", "Приватность и сессия"));
                             theme::muted(ui,tr("Messages are readable by your server. End-to-end encryption is not available.","Сообщения доступны серверу. Сквозного шифрования нет."));
                             ui.checkbox(&mut self.show_session,tr("Reveal session token","Показать токен сессии"));
@@ -1047,7 +1080,7 @@ impl App {
                             #[cfg(not(feature="voice"))]
                             theme::muted(ui,tr("This build supports text only; voice devices and calls are not included.","Сборка поддерживает только текст; голосовые устройства и звонки недоступны."));
                             #[cfg(feature="voice")]
-                            {self.voice.settings(ui); self.peer.settings(ui);}
+                            {self.voice.settings(ui, &mut self.avatars); self.peer.settings(ui);}
                             ui.separator();
                             ui.heading(tr("Shortcuts", "Горячие клавиши"));
                             ui.add_enabled_ui(cfg!(feature="voice"), |ui| key_settings::key_settings(ui,&self.prefs));
@@ -1105,6 +1138,7 @@ impl eframe::App for App {
         set_language(selected_language);
         self.update.tick(ctx);
         self.results();
+        self.avatars.tick(ctx);
         if self.account.is_none() {
             self.signin_ui(ctx);
             return;
@@ -1236,7 +1270,7 @@ impl eframe::App for App {
                                 .strong(),
                             );
                         }
-                        self.peer.bar(ui);
+                        self.peer.bar(ui, &mut self.avatars);
                         if self.call_space.is_some() {
                             if ui.add(theme::danger(tr("Leave call", "Завершить звонок"), p)).clicked()
                             {
@@ -1484,7 +1518,7 @@ impl eframe::App for App {
                     ui.separator();
                     if let Some(a) = &self.account {
                         ui.horizontal(|ui| {
-                            theme::avatar(ui, &a.name, a.user_id, 36.0);
+                            self.avatars.show(ui, &a.name, a.user_id, 36.0);
                             ui.vertical(|ui| {
                                 ui.add(
                                     egui::Label::new(RichText::new(&a.name).strong()).truncate(),
@@ -1541,7 +1575,7 @@ impl eframe::App for App {
                 if self.messages.is_empty(){ui.add_space((remaining*0.15).min(70.0));ui.vertical_centered(|ui|{if self.control.busy(){ui.spinner();theme::muted(ui,tr("Loading conversation…","Загрузка переписки…"));}else{ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());theme::muted(ui,tr("Write the first message below.","Напишите первое сообщение внизу."));}});}
                 for m in &self.messages {
                     ui.horizontal_top(|ui| {
-                        theme::avatar(ui,&m.name,m.user_id,38.0);ui.vertical(|ui| {
+                        self.avatars.show(ui,&m.name,m.user_id,38.0);ui.vertical(|ui| {
                             ui.horizontal_wrapped(|ui|{ui.label(RichText::new(&m.name).strong().color(p.text));let minute=m.created_at.div_euclid(60).rem_euclid(1440);ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(11.0).color(p.muted));});
                             ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
                         });
