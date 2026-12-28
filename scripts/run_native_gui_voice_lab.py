@@ -370,6 +370,11 @@ class Gui:
         self.click_xy(*self.locate(text,stage,**kwargs))
 
     def login(self, account):
+        # Fresh alpha.3 profiles default to RU; fixture account/channel names
+        # are not language evidence. Use the actual top language control.
+        self.click_label('EN','EXPLICIT_EN_SWITCH_NOT_VISIBLE',topmost=True)
+        self.locate('Updates','EN_UPDATES_SYSTEM_LABEL_NOT_VISIBLE')
+        print('GUI_'+self.role.upper()+'_EXPLICIT_EN_AND_ENGLISH_UPDATES_VISIBLE',flush=True)
         # Coordinates from the earlier actual 1180x760 1x native UX lab.
         self.click_xy(553,288)
         self.click_xy(505,457)
@@ -377,37 +382,94 @@ class Gui:
         self.command('xdotool','type','--clearmodifiers','--file','-',text_input=account['token'])
         self.click_xy(590,507)
         self.locate(account['name'],'LOGIN_IDENTITY_NOT_VISIBLE',retries=12)
+        self.locate('Settings','EN_SETTINGS_SYSTEM_LABEL_NOT_VISIBLE',max_y=80)
         print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
         self.command('xdotool','windowsize',self.window,'1400','900')
         time.sleep(.6)
         width,height=self.dimensions()
         print(f'GUI_{self.role.upper()}_OWN_WINDOW_GEOMETRY width={width} height={height}',flush=True)
 
+    def confirm_channel_header(self):
+        for i in range(8):
+            rows=self.words(invert=i%2==0)
+            lobby=label_boxes(rows,'Lobby')
+            # Actual selected channel appears in the main content header,
+            # separately from its navigation row. No generic Voice room
+            # OCR dependency (the new central layout changed its appearance).
+            if any(x<270 for x,y in lobby) and any(x>=280 and y<=200 for x,y in lobby):
+                print('GUI_'+self.role.upper()+'_LOBBY_SIDEBAR_AND_CENTRAL_HEADER_VISIBLE',flush=True)
+                return
+            time.sleep(.25)
+        raise LabError('FAIL_GUI_'+self.role.upper()+'_VOICE_CHANNEL_CENTRAL_HEADER_NOT_VISIBLE')
+
+    def central_primary_boxes(self,rect):
+        scratch=self.root/'private-central-geometry.png'
+        try:
+            self.command('import','-window',self.window,str(scratch))
+            x0,y0,width,height=rect
+            raw=subprocess.run(['convert',str(scratch),'-crop',f'{width}x{height}+{x0}+{y0}',
+                                '+repage','-depth','8','rgb:-'],cwd=self.root,env=self.env,
+                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=True).stdout
+            if len(raw)!=width*height*3:
+                raise LabError('FAIL_GUI_CENTRAL_RGB_GEOMETRY')
+            colors=((112,232,199),(10,94,74))  # exact production theme.rs primary fills
+            points=set()
+            for i in range(width*height):
+                r,g,b=raw[3*i:3*i+3]
+                if any(abs(r-u)<=8 and abs(g-v)<=8 and abs(b-w)<=8 for u,v,w in colors):
+                    points.add(i)
+            boxes=[]
+            while points:
+                start=points.pop(); todo=[start]; count=0
+                x1=x2=start%width; y1=y2=start//width
+                while todo:
+                    p=todo.pop(); x=p%width; y=p//width
+                    count+=1
+                    x1=min(x1,x);x2=max(x2,x);y1=min(y1,y);y2=max(y2,y)
+                    for q in (([p-1] if x>0 else [])+([p+1] if x+1<width else [])+
+                              ([p-width] if y>0 else [])+([p+width] if y+1<height else [])):
+                        if q in points:
+                            points.remove(q);todo.append(q)
+                w=x2-x1+1;h=y2-y1+1
+                if 50<=w<=350 and 12<=h<=70 and count>=w*h*.28:
+                    boxes.append((x1+x0,y1+y0,w,h))
+            print(f'GUI_{self.role.upper()}_CENTRAL_PRIMARY_COLOR_GEOMETRY boxes={boxes}',flush=True)
+            return boxes
+        finally:
+            scratch.unlink(missing_ok=True)
+
     def locate_join_group(self):
-        heading=self.locate('Voice room','CENTRAL_VOICE_ROOM_HEADING_NOT_VISIBLE')
-        # The updated production source draws the genuine guarded central CTA
-        # immediately beneath this visible heading and short instruction.
-        # Only exact label in the central card is allowed; do not use old dock.
-        cx,cy=heading
-        for i in range(6):
+        width,height=self.dimensions()
+        # The exact button is in the main voice-channel card, not sidebar
+        # and not the bottom call dock. Capture only that own visible region.
+        rect=(280,180,width-280,min(height-360,500))
+        for i in range(4):
             rows=self.words(invert=i%2==0)
             full=[p for p in label_boxes(rows,'Join group call')
-                  if abs(p[0]-cx)<=300 and cy < p[1] <= cy+260]
+                  if p[0]>=rect[0] and rect[1]<=p[1]<=rect[1]+rect[3]]
             if len(full)==1:
                 print('GUI_'+self.role.upper()+'_CENTRAL_EXACT_JOIN_GROUP_CALL_VISIBLE',flush=True)
                 return full[0]
-            crop=self.crop_read((cx-340,cy+12,680,260),'Join group call',i%2==1,6 if i<2 else 11)
+            crop=self.crop_read(rect,'Join group call',i%2==1,6 if i<2 else 11)
             if len(crop)==1:
                 print('GUI_'+self.role.upper()+'_CENTRAL_EXACT_JOIN_GROUP_CALL_PRIVATE_CROP',flush=True)
                 return crop[0]
             time.sleep(.25)
-        print(f'GUI_{self.role.upper()}_CENTRAL_CTA_NOT_LOCATED heading_x={cx} heading_y={cy}',flush=True)
+        for x,y,w,h in self.central_primary_boxes(rect):
+            # Color cannot authorize a click. Read the actual exact button
+            # text inside that candidate bounding box, then and only then click.
+            for mode in (False,True):
+                boxes=self.crop_read((x,y,w,h),'Join group call',mode,7)
+                if len(boxes)==1:
+                    print('GUI_'+self.role.upper()+'_CENTRAL_EXACT_JOIN_GROUP_CALL_PRIMARY_CROP',flush=True)
+                    return boxes[0]
+        print(f'GUI_{self.role.upper()}_CENTRAL_CTA_NOT_LOCATED viewport={width}x{height}',flush=True)
         raise LabError('FAIL_GUI_'+self.role.upper()+'_CENTRAL_JOIN_GROUP_CALL_NOT_VISIBLE')
 
     def join_call(self,account,call):
         self.click_label('NightCrew','GROUP_NOT_VISIBLE')
         self.click_label('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
-        self.locate('Voice room','VOICE_CHANNEL_SELECTION_HEADING_NOT_VISIBLE')
+        self.confirm_channel_header()
         print('GUI_' + self.role.upper() + '_VOICE_CHANNEL_SELECTED',flush=True)
         # No harness call/join writes. Read real route after the actual click.
         api('GET',call+'/route',token=account['token'],expected=403)
