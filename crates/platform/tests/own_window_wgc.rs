@@ -295,8 +295,16 @@ mod native {
             .unwrap_or_else(|e| panic!("production WGC startup failed: {e}"));
         println!("WGC_PRODUCTION_SESSION_STARTED");
         wait_for_pattern(&session, size, PHASE_A, "A");
+        // The production adapter caps arrivals at 30 fps. A single GDI change
+        // must not be made inside that first-frame throttle interval; static
+        // windows may not produce further frames after the one changed frame.
+        let next_phase_at = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < next_phase_at {
+            pump();
+        }
         SECOND_PHASE.store(true, Ordering::Release);
         fixture.repaint();
+        println!("WGC_PHASE_B_FIXTURE_REPAINTED");
         wait_for_pattern(&session, size, PHASE_B, "B");
         // Recreate the same title after destroying the original. The old
         // session must terminate, rather than re-resolve by name or handle.
