@@ -259,6 +259,25 @@ def staged_source_metadata(root):
         rows.append(item)
     out['path_packages']=rows;return out
 
+def actual_g722_protocol_metadata(evidence):
+    path=evidence/'g722_protocol_metadata.json'
+    if not path.is_file():return {}
+    value=read_json(path)
+    require(set(value)=={'status','source_pins','defined','undefined'} and value['status']=='exact-passive-static-protocol-data-only' and value['source_pins']==screen.G722_PROTOCOL_SOURCE_PINS,'PUBLIC_G722_PROTOCOL_METADATA_SCHEMA')
+    expected=[{'raw':name,'member':screen.G722_PROTOCOL_DATA[name][0],'demangled':screen.G722_PROTOCOL_DATA[name][1],'origin':screen.G722_PROTOCOL_DATA[name][2]} for name in sorted(screen.G722_PROTOCOL_DATA)]
+    require(len(value['defined'])==2 and all(row.get('kind') in screen.G722_DATA_SYMBOL_KINDS for row in value['defined']) and [{k:v for k,v in row.items() if k!='kind'} for row in value['defined']]==expected,'PUBLIC_G722_PROTOCOL_DATA_PROOF_MISMATCH')
+    permitted=[{'raw':name,'member':row[0],'origin':row[1],'kind':'U'} for name,row in screen.G722_PROTOCOL_UNDEFINED.items()]
+    require(value['undefined'] in ([],permitted),'PUBLIC_G722_PROTOCOL_UNDEFINED_PROOF_MISMATCH')
+    out=dict(value,raw_evidence=file_record(path),bundle_members={})
+    if (evidence/'final_evidence_screen.stdout').is_file():
+        for line in regular(evidence/'final_evidence_screen.stdout').read_text(encoding='utf-8-sig').splitlines():
+            match=re.fullmatch(r'NOFFMPEG_G722_PROTOCOL_BUNDLE_PROVEN member=([A-Za-z0-9_.-]+) sha256=([0-9a-f]{64})',line)
+            if match:
+                require(match[1] in screen.G722_PROTOCOL_MEMBERS and match[1] not in out['bundle_members'],'PUBLIC_G722_PROTOCOL_BUNDLE_OBJECT_MISMATCH')
+                out['bundle_members'][match[1]]=match[2]
+        if out['bundle_members']:require(set(out['bundle_members'])==screen.G722_PROTOCOL_MEMBERS,'PUBLIC_G722_PROTOCOL_BUNDLE_OBJECT_SET_INCOMPLETE')
+    return out
+
 def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,source_project=None):
     actual=read_json(inventory_path);evidence=root/'evidence';review_root=inventory_path.parent
     require(actual.get('checkout')==source['commit'],'REVIEW_CANDIDATE_COMMIT_MISMATCH')
@@ -311,12 +330,12 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
       'staged_source_proof':staged_source_metadata(root),'source_pins':{'sdk':builder.SDK_SHA,'webrtc':builder.WEBRTC_SHA,'depot_tools':builder.DEPOT_SHA,'gn':builder.GN_REV,'g722_patch_sha256':builder.G722_PATCH_SHA,'deps':{relative(k):hex40(v) for k,v in builder.PINNED_DEPS.items()}},
       'rust':package_rows(actual.get('rust_inventory',{})),'cargo_artifacts':{role:cargo_artifacts(actual.get(role+'_artifacts',{})) for role in ('desktop','server')},
       'archive':native_members(root),'scoped_symbols':{name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))},
-      'codec_list_source_sha256':screen.CODEC_LIST_SOURCES,'codec_bundle_proof':bundle,'toolchain':toolchain,'map_runtime':{'desktop':actual_map_runtime(evidence/'relayhush-desktop.map'),'server':actual_map_runtime(evidence/'server.map')},
+      'codec_list_source_sha256':screen.CODEC_LIST_SOURCES,'codec_bundle_proof':bundle,'g722_protocol_metadata':actual_g722_protocol_metadata(evidence),'toolchain':toolchain,'map_runtime':{'desktop':actual_map_runtime(evidence/'relayhush-desktop.map'),'server':actual_map_runtime(evidence/'server.map')},
       'dlls':{role:[token(x,re.compile(r'[A-Za-z0-9_.-]{1,180}\.dll')) for x in bounded(values,1000)] for role,values in dlls.items()},'runtime':runtime,'private_stage_manifest':stages}
 
 def validate_public_json(path):
     raw=regular(path).read_bytes();require(0<len(raw)<=MAX_JSON and raw==json_bytes(json.loads(raw.decode('ascii'),object_pairs_hook=duplicate_free)),'PUBLIC_EVIDENCE_NOT_CANONICAL_JSON')
-    value=json.loads(raw);require(set(value)=={'schema','status','candidate','inventory_sha256','candidate_executables','raw_evidence_records','hard_blocker_count','hard_blocker_rows','review_decisions','graphs','native_reference','gn','native_notice_headings','native_notices','staged_source_proof','source_pins','rust','cargo_artifacts','archive','scoped_symbols','codec_list_source_sha256','codec_bundle_proof','toolchain','map_runtime','dlls','runtime','private_stage_manifest'},'PUBLIC_EVIDENCE_SCHEMA')
+    value=json.loads(raw);require(set(value)=={'schema','status','candidate','inventory_sha256','candidate_executables','raw_evidence_records','hard_blocker_count','hard_blocker_rows','review_decisions','graphs','native_reference','gn','native_notice_headings','native_notices','staged_source_proof','source_pins','rust','cargo_artifacts','archive','scoped_symbols','codec_list_source_sha256','codec_bundle_proof','g722_protocol_metadata','toolchain','map_runtime','dlls','runtime','private_stage_manifest'},'PUBLIC_EVIDENCE_SCHEMA')
     require(value['schema']==1 and value['status']=='public-factual-evidence-not-approval','PUBLIC_EVIDENCE_STATUS')
     # Last defense: canonical ASCII JSON cannot contain binary signature/body
     # or secret-bearing absolute Windows paths. Every row was typed above.

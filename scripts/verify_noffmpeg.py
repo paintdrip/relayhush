@@ -45,6 +45,23 @@ LOCAL_CODEC_MAP_DEMANGLED="class webrtc::CodecList __cdecl webrtc::`anonymous na
 BUNDLE_ALIAS=re.compile(r'libwebrtc_sys-[0-9a-f]{16}')
 WRTC_PACKAGE='registry+https://github.com/rust-lang/crates.io-index#webrtc-sys@0.4.2'
 
+# Two exact passive RFC 3551 protocol data markers observed in sealed
+# no-G.722 SDK run 52283761557. No implementation/factory/codec function
+# is classified: these names remain solely static RTP metadata.
+G722_PROTOCOL_DATA={
+ '??_C@_04HEGNCJCM@G722?$AA@':('webrtc_sdp.obj','"G722"','api/webrtc_sdp.cc'),
+ '?kG722CodecName@webrtc@@3QBDB':('media_constants.obj','char const *const webrtc::kG722CodecName','media/base/media_constants.cc'),
+}
+G722_PROTOCOL_UNDEFINED={'?kG722CodecName@webrtc@@3QBDB':('payload_type_picker.obj','call/payload_type_picker.cc')}
+G722_PROTOCOL_SOURCE_PINS={
+ 'api/webrtc_sdp.cc':'d36d0f09d8ff12923627e73c1df2d44494a22cedccc45b95f549383c9bb976da',
+ 'media/base/media_constants.cc':'ce12c74cfe81247ef622813b541549f19f2a8c0c94edffe0e1ccce6d402c1cd7',
+ 'media/base/media_constants.h':'d2fcd0e9afd2fe5c04295017ccdb6b647fc9f19187f19748d67564ea185aaf78',
+ 'call/payload_type_picker.cc':'6ef1ca82914d670c6c94efd9028dde8241e4a3744de8f349d3cf5a8958b15a76',
+}
+G722_PROTOCOL_MEMBERS=frozenset({row[0] for row in G722_PROTOCOL_DATA.values()}|{row[0] for row in G722_PROTOCOL_UNDEFINED.values()})
+G722_DATA_SYMBOL_KINDS={'R','V'} # read-only data or weak object, never code T/W
+
 G722_SOURCE_SHA={
  'api/audio_codecs/BUILD.gn':(
   '23498914e98652a7e22922dfec144b6e4afcf0ac58d3d937630d9c3f2b021886',
@@ -80,6 +97,49 @@ def check_graph(text):
     low=text.lower()
     for marker in ('//third_party/opus', '//third_party/libvpx', 'webrtc_vp8'):
         require(marker in low,'GN positive dependency absent: '+marker)
+
+def verify_gn_json_closure(json_text,closure_text):
+    # GN desc --all ... //:default describes one exact target, not its
+    # transitive graph. Query all generated targets, traverse only the known
+    # production root and positively match the independently generated text
+    # closure. Unused G.722 targets in the source tree are not compiled.
+    require(0<len(json_text)<=64*1024*1024,'GN full JSON size invalid')
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            require(key not in result,'duplicate GN JSON field/target');result[key]=value
+        return result
+    data=json.loads(json_text,object_pairs_hook=unique)
+    require(isinstance(data,dict) and '//:default' in data and len(data)<=12000,'GN full JSON target set invalid')
+    label_re=re.compile(r'//[A-Za-z0-9_.+@/:()=-]{1,350}')
+    def label(value):require(isinstance(value,str) and label_re.fullmatch(value) and '..' not in value.split('/'),'invalid GN target label');return value
+    visited=set();pending=['//:default']
+    while pending:
+        target=label(pending.pop())
+        if target in visited:continue
+        require(target in data and isinstance(data[target],dict),'GN full JSON missing actual dependency')
+        row=data[target];visited.add(target)
+        require(not FORBIDDEN.search(target),'GN active target contains forbidden implementation')
+        deps=row.get('deps',[])
+        require(isinstance(deps,list) and len(deps)<=12000,'GN deps shape/limit')
+        pending.extend(label(x) for x in deps)
+        for field in ('sources','public','inputs'):
+            values=row.get(field,[])
+            # GN sometimes uses public="*" for a target whose sources are
+            # already explicitly listed; never accept an arbitrary scalar.
+            if field=='public' and values=='*':continue
+            require(isinstance(values,list) and len(values)<=20000,'GN source/header/input shape/limit')
+            for path in values:
+                require(isinstance(path,str) and path.startswith('//') and len(path)<=600 and '\\' not in path and '\n' not in path and '..' not in path[2:].split('/'),'GN active input not a safe repository-relative path')
+                require(not FORBIDDEN.search(path),'GN active source/header/input contains forbidden implementation')
+    text_labels=[]
+    for line in closure_text.splitlines():
+        stripped=line.strip()
+        if not stripped:continue
+        require(stripped.startswith('//'),'unexpected GN text closure line')
+        text_labels.append(label(stripped.split()[0]))
+    require(len(text_labels)==len(set(text_labels)) and set(text_labels)==visited-{'//:default'},'GN full JSON and actual production text closure differ')
+    return visited
 
 def check_ninja(text):
     clean(text,'webrtc.ninja')
@@ -231,6 +291,64 @@ def prove_bundled_codec_member(sdk,rlib,sdk_members,bundle_members,sdk_object,bu
     require(bool(sdk_object) and sdk_object==bundle_object,'linked Rust bundle codec_vendor bytes differ from checked SDK object')
     return rlib.stem,hashlib.sha256(sdk_object).hexdigest()
 
+def verify_g722_protocol_provenance(source_root,gn_out):
+    root=source_root.resolve();out=gn_out.resolve()
+    require(source_root.is_dir() and out.is_dir() and out.is_relative_to(root),'G.722 protocol source/graph root invalid')
+    for rel,expected in G722_PROTOCOL_SOURCE_PINS.items():
+        path=root/rel;require(path.is_file() and path.resolve()==path,'G.722 protocol source missing or redirected: '+rel)
+        require(hashlib.sha256(path.read_bytes().replace(b'\r\n',b'\n')).hexdigest()==expected,'G.722 protocol source SHA mismatch: '+rel)
+    expected={row[0]:[row[2]] for row in G722_PROTOCOL_DATA.values()}
+    expected.update({row[0]:[row[1]] for row in G722_PROTOCOL_UNDEFINED.values()})
+    require(source_origin_candidates(out,root,G722_PROTOCOL_MEMBERS)==expected,'G.722 protocol metadata object/source origin absent or ambiguous')
+
+def verify_g722_metadata_demangle(raw,demangled):
+    raw_kinds=None
+    for text,human in ((raw,False),(demangled,True)):
+        kinds={key:[] for key in G722_PROTOCOL_DATA};member='<unknown>'
+        for line in text.splitlines():
+            member=nm_member(line,member);parsed=nm_symbol(line)
+            if not parsed or parsed.group(1) not in G722_DATA_SYMBOL_KINDS:continue
+            symbol=' '.join(parsed.group(2).split())
+            for key,(expected_member,expected_human,_) in G722_PROTOCOL_DATA.items():
+                if member==expected_member and symbol==(expected_human if human else key):kinds[key].append(parsed.group(1))
+        require(all(len(value)==1 for value in kinds.values()),'G.722 exact passive data symbol/demangle/member mismatch')
+        if not human:raw_kinds=kinds
+        else:require(kinds==raw_kinds,'G.722 passive raw/demangled data symbol kinds differ')
+    return frozenset(G722_PROTOCOL_DATA)
+
+def observed_g722_data_rows(raw,demangled):
+    verify_g722_metadata_demangle(raw,demangled)
+    kinds={};member='<unknown>'
+    for line in raw.splitlines():
+        member=nm_member(line,member);parsed=nm_symbol(line)
+        if parsed and parsed.group(2) in G722_PROTOCOL_DATA and member==G722_PROTOCOL_DATA[parsed.group(2)][0] and parsed.group(1) in G722_DATA_SYMBOL_KINDS:
+            kinds[parsed.group(2)]=parsed.group(1)
+    return [{'raw':name,'member':G722_PROTOCOL_DATA[name][0],'demangled':G722_PROTOCOL_DATA[name][1],'origin':G722_PROTOCOL_DATA[name][2],'kind':kinds[name]} for name in sorted(kinds)]
+
+def validate_g722_reviewed(reviewed):
+    if reviewed:require(frozenset(reviewed)==frozenset(G722_PROTOCOL_DATA),'partial or unrecognized G.722 passive protocol metadata classification')
+
+def reviewed_g722_token(symbol):
+    require(symbol in G722_PROTOCOL_DATA,'unrecognized reviewed G.722 passive data symbol')
+    return symbol.replace('G722','G_722_PROTOCOL_METADATA',1)
+
+def observed_g722_undefined(text):
+    rows=[];member='<unknown>'
+    for line in text.splitlines():
+        member=nm_member(line,member);parsed=nm_symbol(line)
+        if parsed and parsed.group(1)=='U' and parsed.group(2) in G722_PROTOCOL_UNDEFINED:
+            symbol=parsed.group(2);expected,source=G722_PROTOCOL_UNDEFINED[symbol]
+            if member==expected:rows.append({'raw':symbol,'member':member,'origin':source,'kind':'U'})
+    require(len(rows)<=1,'G.722 metadata undefined reference ambiguous')
+    return rows
+
+def prove_metadata_bundle_member(sdk_members,bundle_members,member,sdk_object,bundle_object):
+    require(member in G722_PROTOCOL_MEMBERS,'unrecognized G.722 protocol metadata bundle member')
+    for members in (sdk_members,bundle_members):
+        require(members.splitlines().count(member)==1,'G.722 protocol metadata object absent or ambiguous in actual archive: '+member)
+    require(bool(sdk_object) and sdk_object==bundle_object,'linked Rust bundle metadata object differs from checked SDK: '+member)
+    return hashlib.sha256(sdk_object).hexdigest()
+
 def validate_reviewed_set(reviewed):
     if reviewed:require(frozenset(reviewed)==frozenset(CODEC_LIST_DEMANGLED),'partial or unrecognized codec-list classification')
 
@@ -241,15 +359,22 @@ def reviewed_symbol_token(symbol):
     require(symbol in CODEC_LIST_DEMANGLED,'unrecognized reviewed symbol')
     return symbol.replace('?AVCodecList@2@','?A_V_CodecList@2@',1)
 
-def normalize_nm_evidence(text,reviewed,*,undefined=False):
-    validate_reviewed_set(reviewed)
-    if not reviewed:return text
+def normalize_nm_evidence(text,reviewed,*,undefined=False,g722_reviewed=()):
+    validate_reviewed_set(reviewed);validate_g722_reviewed(g722_reviewed)
+    if not reviewed and not g722_reviewed:return text
     member='<unknown>';normalized=[]
     for line in text.splitlines(keepends=True):
         member=nm_member(line,member);parsed=nm_symbol(line.rstrip('\r\n'))
         if parsed and parsed.group(2) in reviewed and ((undefined and parsed.group(1)=='U') or (not undefined and member=='codec_vendor.obj' and parsed.group(1) in ('T','W'))):
             symbol=parsed.group(2)
             line=line.replace(symbol,reviewed_symbol_token(symbol),1)
+        if parsed and parsed.group(2) in g722_reviewed:
+            symbol=parsed.group(2)
+            if undefined:
+                approved=parsed.group(1)=='U' and symbol in G722_PROTOCOL_UNDEFINED and member==G722_PROTOCOL_UNDEFINED[symbol][0]
+            else:
+                approved=parsed.group(1) in G722_DATA_SYMBOL_KINDS and member==G722_PROTOCOL_DATA[symbol][0]
+            if approved:line=line.replace(symbol,reviewed_g722_token(symbol),1)
         normalized.append(line)
     return ''.join(normalized)
 
@@ -269,11 +394,12 @@ def forbidden_map_findings(text):
                      'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
     return total,rows
 
-def normalize_map_evidence(text,reviewed,*,bundle_alias=None,local_reviewed=False):
-    validate_reviewed_set(reviewed)
+def normalize_map_evidence(text,reviewed,*,bundle_alias=None,local_reviewed=False,g722_reviewed=(),g722_bundle_members=()):
+    validate_reviewed_set(reviewed);validate_g722_reviewed(g722_reviewed)
+    if g722_reviewed:require(bundle_alias and frozenset(g722_bundle_members)==G722_PROTOCOL_MEMBERS,'G.722 passive map data requires exact byte-proven bundle members')
     if bundle_alias is not None:require(BUNDLE_ALIAS.fullmatch(bundle_alias),'invalid proven bundle alias')
     require(not local_reviewed or (bundle_alias and reviewed),'local map signature requires exact proven Rust bundle')
-    if not reviewed:return text
+    if not reviewed and not g722_reviewed:return text
     result=[]
     for line in text.splitlines(keepends=True):
         # MSVC /MAP's library:object identity must still name this precise
@@ -286,19 +412,22 @@ def normalize_map_evidence(text,reviewed,*,bundle_alias=None,local_reviewed=Fals
             for token in tokens:
                 if token in reviewed:line=line.replace(token,reviewed_symbol_token(token),1)
                 elif local_reviewed and token==LOCAL_CODEC_MAP_SYMBOL:line=line.replace(token,token.replace('?AVCodecList@2@','?A_V_CodecList@2@',1),1)
+        if len(objects)==1 and g722_reviewed:
+            for token in tokens:
+                if token in g722_reviewed and objects[0]==bundle_alias+':'+G722_PROTOCOL_DATA[token][0]:line=line.replace(token,reviewed_g722_token(token),1)
         result.append(line)
     return ''.join(result)
 
-def check_undefined_symbols(text,*,reviewed=()):
-    clean(normalize_nm_evidence(text,reviewed,undefined=True),'undefined external archive symbols')
+def check_undefined_symbols(text,*,reviewed=(),g722_reviewed=()):
+    clean(normalize_nm_evidence(text,reviewed,undefined=True,g722_reviewed=g722_reviewed),'undefined external archive symbols')
 
-def check_symbols(text,*,reviewed=()):
-    clean(normalize_nm_evidence(text,reviewed),'defined external archive symbols')
+def check_symbols(text,*,reviewed=(),g722_reviewed=()):
+    clean(normalize_nm_evidence(text,reviewed,g722_reviewed=g722_reviewed),'defined external archive symbols')
     low=text.lower()
     require('opus_encode' in low and ('vp8' in low and 'vpx_codec' in low),'archive symbols lack Opus/VP8 evidence')
 
-def check_map(text,*,reviewed=(),bundle_alias=None,local_reviewed=False):
-    clean(normalize_map_evidence(text,reviewed,bundle_alias=bundle_alias,local_reviewed=local_reviewed),'application link map')
+def check_map(text,*,reviewed=(),bundle_alias=None,local_reviewed=False,g722_reviewed=(),g722_bundle_members=()):
+    clean(normalize_map_evidence(text,reviewed,bundle_alias=bundle_alias,local_reviewed=local_reviewed,g722_reviewed=g722_reviewed,g722_bundle_members=g722_bundle_members),'application link map')
     if bundle_alias:
         # Positive evidence must name members of the same actually inspected SDK
         # bundle, not an unrelated line/linker diagnostic mentioning Opus/VP8.
@@ -337,6 +466,7 @@ def main():
     p.add_argument('--sdk',type=Path,required=True,help='custom Windows release artifact root')
     p.add_argument('--gn-deps',type=Path,required=True,help='fresh gn desc out //:webrtc deps --all')
     p.add_argument('--gn-default-deps',type=Path,required=True,help='fresh gn desc out //:default deps --all')
+    p.add_argument('--gn-json',type=Path,required=True,help='actual full gn desc --format=json out *; traverse default active closure')
     p.add_argument('--llvm-ar',type=Path,required=True);p.add_argument('--llvm-nm',type=Path,required=True)
     p.add_argument('--source-root',type=Path,required=True,help='exact verified and patched WebRTC source checkout')
     p.add_argument('--gn-out',type=Path,required=True,help='actual GN output tree, for unique codec_vendor object/source origin')
@@ -352,30 +482,39 @@ def main():
         require(lib.is_file() and lib.stat().st_size>1_000_000,'missing actual native archive')
         require((sdk/'include/api/peer_connection_interface.h').is_file(),'SDK headers missing')
         require((sdk/'desktop_capture.ninja').is_file(),'ABI desktop ninja missing')
-        check_args(read(sdk/'args.gn'));check_graph(read(a.gn_deps));check_graph(read(a.gn_default_deps));check_ninja(read(sdk/'webrtc.ninja'))
+        check_args(read(sdk/'args.gn'));check_graph(read(a.gn_deps));check_graph(read(a.gn_default_deps));verify_gn_json_closure(read(a.gn_json),read(a.gn_default_deps));check_ninja(read(sdk/'webrtc.ninja'))
         desktop_ninja=read(sdk/'desktop_capture.ninja');clean(desktop_ninja,'desktop_capture.ninja');require(not MACROS.search(desktop_ninja),'H264/H265 macro in desktop capture manifest')
         ar=a.llvm_ar.resolve();sdk_members=run_tool(ar,'t',lib);check_objects(sdk_members)
         verify_g722_patched_sources(a.source_root)
         verify_codec_list_provenance(a.source_root,a.gn_out)
+        verify_g722_protocol_provenance(a.source_root,a.gn_out)
         nm=a.llvm_nm.resolve()
         raw=run_tool(nm,'--defined-only','--extern-only',lib)
         human=run_tool(nm,'--defined-only','--extern-only','--demangle',lib)
         reviewed=verify_codec_list_demangle(raw,human)
-        check_symbols(raw,reviewed=reviewed)
-        check_undefined_symbols(run_tool(nm,'--undefined-only','--extern-only',lib),reviewed=reviewed)
+        g722_reviewed=verify_g722_metadata_demangle(raw,human)
+        check_symbols(raw,reviewed=reviewed,g722_reviewed=g722_reviewed)
+        undefined=run_tool(nm,'--undefined-only','--extern-only',lib)
+        observed_g722_undefined(undefined)
+        check_undefined_symbols(undefined,reviewed=reviewed,g722_reviewed=g722_reviewed)
         require(bool(a.cargo_metadata)==bool(a.staged_project),'staged WebRTC metadata/project must be paired')
         package_id=staged_webrtc_package_id(read(a.cargo_metadata),a.staged_project) if a.staged_project else WRTC_PACKAGE
         rlib=relayhush_rlib(read(a.cargo_artifacts),a.cargo_target,package_id=package_id)
         bundle_members=run_tool(ar,'t',rlib)
         alias,object_sha=prove_bundled_codec_member(lib,rlib,sdk_members,bundle_members,run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
+        g722_members={}
+        for member in sorted(G722_PROTOCOL_MEMBERS):
+            digest=prove_metadata_bundle_member(sdk_members,bundle_members,member,run_tool_bytes(ar,'p',lib,member),run_tool_bytes(ar,'p',rlib,member))
+            g722_members[member]=digest
+            print('NOFFMPEG_G722_PROTOCOL_BUNDLE_PROVEN member='+member+' sha256='+digest)
         map_text=read(a.map)
         local_reviewed=False
         if LOCAL_CODEC_MAP_SYMBOL in map_text:
             local_reviewed=verify_local_map_demangle(run_tool(nm,'--defined-only',lib),run_tool(nm,'--defined-only','--demangle',lib))
             print('NOFFMPEG_LOCAL_MAP_REVIEW '+LOCAL_CODEC_MAP_SYMBOL+' => '+LOCAL_CODEC_MAP_DEMANGLED)
-        check_map(map_text,reviewed=reviewed,bundle_alias=alias,local_reviewed=local_reviewed);check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
+        check_map(map_text,reviewed=reviewed,bundle_alias=alias,local_reviewed=local_reviewed,g722_reviewed=g722_reviewed,g722_bundle_members=g722_members);check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
         print('NOFFMPEG_MAP_BUNDLE_PROVEN alias='+alias+' unique_codec_vendor_sha256='+object_sha)
-        print('Reviewed exactly six verified external class webrtc::CodecList signatures and, if present, one verified local map-only signature in the actual byte-proven Rust bundle; all other symbols retain original forbidden guard.')
+        print('Reviewed exactly six external class webrtc::CodecList signatures, if present one exact local map-only signature, and two pinned passive G.722 static protocol data markers only (no codec implementation). All other symbols retain original forbidden guard.')
         with lib.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
         print('SCREENING PASSED: no identified FFmpeg/OpenH264 references; native license/SBOM/provenance, runtime and independent review still required.')
         print('custom_archive_sha256='+digest)

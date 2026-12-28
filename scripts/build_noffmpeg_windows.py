@@ -552,9 +552,11 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         default=r.run('gn_default_deps',[gn,'desc',out,'//:default','deps','--all'],cwd=src,seconds=120)
         verify_g722_source_files(src,post=True)
         manifests(out,graph,default);print('NOFFMPEG_GN_CLOSURES_SCREENED webrtc_sha256='+sha(graph)+' default_sha256='+sha(default)+f' webrtc_targets={len(re.findall(r"^ *//",review.read(graph),re.M))} default_targets={len(re.findall(r"^ *//",review.read(default),re.M))} opus=present vp8=present ffmpeg_openh264_g722=not_identified',flush=True)
-        gn_json=r.run('gn_default_json',[gn,'desc','--all','--format=json',out,'//:default'],cwd=src,seconds=180)
-        graph_data=json.loads(review.read(gn_json));require(isinstance(graph_data,dict) and '//:default' in graph_data,'GN_DEFAULT_JSON_ROOT_MISSING')
-        shutil.copy2(gn_json,root/'evidence/gn-default.json');print(f'NOFFMPEG_GN_JSON_TARGETS count={len(graph_data)} sha256={sha(gn_json)}',flush=True)
+        gn_json=r.run('gn_default_json',[gn,'desc','--format=json',out,'*'],cwd=src,seconds=180)
+        graph_text=review.read(gn_json)
+        active_labels=review.verify_gn_json_closure(graph_text,review.read(default))
+        graph_data=json.loads(graph_text)
+        shutil.copy2(gn_json,root/'evidence/gn-default.json');print(f'NOFFMPEG_GN_JSON_TARGETS generated_count={len(graph_data)} active_default_count={len(active_labels)} sha256={sha(gn_json)}',flush=True)
         ninja=locate(src/'third_party/ninja/ninja.exe');clangdir=src/'third_party/llvm-build/Release+Asserts/bin';clang=locate(clangdir/'clang-cl.exe')
         for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
@@ -582,13 +584,21 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         review.check_license(notice_text);print('NOFFMPEG_GENERATED_NOTICES_SCREENED',flush=True)
         verify_g722_source_files(src,post=True)
         review.verify_codec_list_provenance(src,out)
+        review.verify_g722_protocol_provenance(src,out)
+        reviewed_g722=review.verify_g722_metadata_demangle(symbol_text,review.read(demangled))
         reviewed=review.verify_codec_list_demangle(symbol_text,review.read(demangled))
         for symbol in sorted(reviewed):print('NOFFMPEG_CODEC_LIST_REVIEW '+json.dumps({'raw':symbol,'demangled':review.CODEC_LIST_DEMANGLED[symbol],'member':'codec_vendor.obj','origin':'pc/codec_vendor.cc'},sort_keys=True),flush=True)
         print('NOFFMPEG_CODEC_LIST_SOURCE_PINS '+json.dumps(review.CODEC_LIST_SOURCES,sort_keys=True),flush=True)
-        review.check_symbols(symbol_text,reviewed=reviewed)
+        review.check_symbols(symbol_text,reviewed=reviewed,g722_reviewed=reviewed_g722)
         undefined_text=review.read(undefined)
         report_symbol_blockers(out,src,undefined_text,'undefined')
-        review.check_undefined_symbols(undefined_text,reviewed=reviewed)
+        protocol_undefined=review.observed_g722_undefined(undefined_text)
+        review.check_undefined_symbols(undefined_text,reviewed=reviewed,g722_reviewed=reviewed_g722)
+        protocol={'status':'exact-passive-static-protocol-data-only','source_pins':review.G722_PROTOCOL_SOURCE_PINS,'defined':review.observed_g722_data_rows(symbol_text,review.read(demangled)),'undefined':protocol_undefined}
+        (root/'evidence/g722_protocol_metadata.json').write_text(json.dumps(protocol,sort_keys=True,indent=2)+'\n',encoding='utf-8')
+        for row in protocol['defined']:print('NOFFMPEG_G722_PROTOCOL_METADATA_REVIEW '+json.dumps(row,sort_keys=True),flush=True)
+        for row in protocol_undefined:print('NOFFMPEG_G722_PROTOCOL_UNDEFINED_REVIEW '+json.dumps(row,sort_keys=True),flush=True)
+        print('NOFFMPEG_G722_PROTOCOL_SOURCE_PINS '+json.dumps(review.G722_PROTOCOL_SOURCE_PINS,sort_keys=True),flush=True)
         print(f'NOFFMPEG_UNDEFINED_EXTERNALS_SCREENED lines={len(undefined_text.splitlines())} sha256={sha(undefined)}',flush=True)
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
@@ -622,7 +632,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         if map_count:
             print(f'NOFFMPEG_MAP_RAW_MATCHES count={map_count} reported={len(map_rows)}',flush=True)
             for row in map_rows:print('NOFFMPEG_MAP_RAW_MATCH '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
-        verify_args=[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--cargo-artifacts',root/'evidence/desktop_artifacts.jsonl','--cargo-target',target,'--map',map_path,'--imports',combined]
+        verify_args=[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--gn-json',root/'evidence/gn-default.json','--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--cargo-artifacts',root/'evidence/desktop_artifacts.jsonl','--cargo-target',target,'--map',map_path,'--imports',combined]
         if final_mode:verify_args+=['--cargo-metadata',root/'evidence/desktop_cargo_metadata.json','--staged-project',project]
         r.run('final_evidence_screen',verify_args,cwd=project,seconds=600)
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')

@@ -21,7 +21,7 @@ import final_native_review_rendezvous as rendezvous
 REPOSITORY='paintdrip/relayhush'
 FINAL_REF=builder.FINAL_REF
 FINAL_VERSION='0.2.0'
-FINAL_FEATURES={'voice','voice-vp8-only','stable-client','windows-native-renderer','portable-provenance'}
+FINAL_FEATURES={'voice','voice-vp8-only','stable-client','windows-native-renderer','portable-provenance','isolated-media-evidence'}
 EXACT_RUNTIME_CHECKS={'private-server-auth-text','actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation','windows-normal-gui-flow'}
 HEX=re.compile(r'[0-9a-f]{40}')
 

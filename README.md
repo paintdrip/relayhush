@@ -179,3 +179,5 @@ The source-only exact v0.2.0 Windows native candidate pipeline has a one-shot ho
 The exact candidate's factual G.722 reference-delta review is separate from final legal/package review. It can update only independently reviewed actual source/graph/notice pins on the same held bytes; actual media/runtime and member MSI/portable evidence remain mandatory. No binary transfer is authorized by a source review.
 
 The final source candidate requires actual MSVC linker-selected runtime input evidence and never starts raw host Windows RTC sockets without a separately verified isolation boundary. These technical facts do not authorize native redistribution or prove Windows media transport.
+
+An actual preliminary Windows no-G.722 SDK built; graph/member/generated license screens excluded the codec, but strict symbol screening held two independently reviewed passive RFC RTP metadata markers. The exact data-only/member/source and full GN closure verifier changes remain pending a new hosted dry-run. No voice binary was distributed.
