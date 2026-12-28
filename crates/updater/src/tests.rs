@@ -569,3 +569,64 @@ fn discard_rejects_replaced_ancestor_link_even_if_leaf_is_normal_directory() {
     assert!(matches!(verified.discard(), Err(UpdateError::Io)));
     assert_eq!(fs::read(archive).unwrap(), b"keep other backup");
 }
+
+#[cfg(feature = "portable-provenance")]
+#[test]
+fn publisher_download_rejects_nonportable_and_cancellation_before_network() {
+    let z = valid_zip();
+    let (mut offer, _) = fixture_offer(&z);
+    // Deliberately invalid URL would be a networking/URL error if any call escaped
+    // the explicit flavor/host/cancellation preflight.
+    let bad = Url::parse("https://invalid.invalid/never-fetch").unwrap();
+    offer.asset.url = bad.clone();
+    offer.checksums.url = bad;
+    offer.flavor = BuildFlavor::NativeVoice;
+    assert!(matches!(
+        download_publisher_verified(&offer, &AtomicBool::new(false), &mut |_| panic!(
+            "unexpected progress"
+        )),
+        Err(UpdateError::Unsupported)
+    ));
+    offer.flavor = BuildFlavor::TextPreview;
+    let result = download_publisher_verified(&offer, &AtomicBool::new(true), &mut |_| {
+        panic!("unexpected progress")
+    });
+    assert!(matches!(
+        result,
+        Err(UpdateError::Cancelled) | Err(UpdateError::Unsupported)
+    ));
+}
+
+#[cfg(feature = "portable-provenance")]
+#[test]
+fn explicit_publisher_failure_discards_integrity_stage_not_install_and_no_success() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("old.sqlite");
+    fs::write(&old, b"original database").unwrap();
+    let z = valid_zip();
+    let (offer, sum) = fixture_offer(&z);
+    for failure in [
+        UpdateError::PublisherVerification,
+        UpdateError::Cancelled,
+        UpdateError::Network,
+    ] {
+        let cancel = AtomicBool::new(false);
+        let stage = stage_verified(
+            &offer,
+            &sum,
+            Cursor::new(&z),
+            &cancel,
+            &mut |_| {},
+            Some(root.path()),
+        )
+        .unwrap();
+        let directory = stage.directory().to_path_buf();
+        assert!(!stage.signature_verified());
+        let result = provenance::finish_publisher(stage, Err(failure), &cancel, &mut |_| {
+            panic!("publisher failure cannot publish success")
+        });
+        assert!(matches!(result,Err(error) if error==failure));
+        assert!(!directory.exists());
+    }
+    assert_eq!(fs::read(old).unwrap(), b"original database");
+}

@@ -162,3 +162,6 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
 
 **Updates:** On eligible Windows x64 builds, a new compatible release appears **in the top-right corner**. Click its version for progress, cancel/retry and the official release. Native source builds never offer the text-only ZIP as a voice upgrade. [How verified download and manual rollback work](docs/UPDATER-UI.md).
+
+
+For maintainers only: [optional portable GitHub publisher verification candidate](docs/PORTABLE-PUBLISHER-VERIFIER.md) is a separately reviewed, default-disabled source feature. The currently shipped manual integrity-only update flow and native binary redistribution gate are unchanged.

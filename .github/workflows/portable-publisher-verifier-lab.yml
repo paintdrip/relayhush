@@ -1,0 +1,47 @@
+name: Portable publisher verifier proof (no upload)
+on:
+  push:
+    branches: [portable-publisher-verifier-20261228]
+permissions:
+  contents: read
+jobs:
+  portable-runtime:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo test -p relayhush-updater --locked
+      - run: cargo test -p relayhush-updater --locked --features portable-provenance
+      - run: cargo clippy -p relayhush-updater --locked --features portable-provenance --all-targets -- -D warnings
+      - run: cargo test -p relayhush-desktop --locked --features portable-provenance --bin relayhush-desktop
+      - run: cargo clippy -p relayhush-desktop --locked --features portable-provenance --all-targets -- -D warnings
+      - name: Explicit historical public TextPreview verifier (no execution of Relayhush)
+        env:
+          RELAYHUSH_PORTABLE_PUBLISHER_LAB: '1'
+        run: cargo test -p relayhush-updater --features portable-provenance --locked --lib actual_pinned_alpha2_tokenless_publisher_diagnostic -- --ignored --nocapture --test-threads=1
+  optional-pe-and-notices:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rust-docs
+      - run: cargo fetch --locked --target x86_64-pc-windows-msvc
+      - run: python -m unittest discover -s scripts -p 'test_portable_provenance_notices.py'
+      - run: ./scripts/build_portable_provenance_preview.ps1
+      # No helper or diagnostic executable/ZIP uploaded. Existing production release unchanged.
