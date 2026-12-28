@@ -129,16 +129,29 @@ public static class Program {
     Assert ($LASTEXITCODE -eq 0) 'fixture path ACL failed'
     $worker = Join-Path $FixtureRoot 'standard user test.ps1'
     Copy-Item -LiteralPath $PSCommandPath -Destination $worker
-    $cred = [pscredential]::new("$env:COMPUTERNAME\$account",$password)
     $arguments = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount $account -AsFixtureUser"
-    $stdout = Join-Path $FixtureRoot 'user.stdout.txt'
-    $stderr = Join-Path $FixtureRoot 'user.stderr.txt'
-    # The dedicated standard user cannot elevate, and no administrator credentials are supplied.
-    $p = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $cred -LoadUserProfile -WorkingDirectory $FixtureRoot -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
-    Get-Content -LiteralPath $stdout | Write-Host
-    Get-Content -LiteralPath $stderr | Write-Host
+    # Unlike PowerShell Start-Process, do not access/populate EnvironmentVariables:
+    # .NET passes a null environment block to CreateProcessWithLogonW, allowing
+    # Windows to build the actual fresh user's environment from its loaded profile.
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe", $arguments)
+    $startInfo.UserName = $account
+    $startInfo.Domain = $env:COMPUTERNAME
+    $startInfo.Password = $password
+    $startInfo.LoadUserProfile = $true
+    $startInfo.WorkingDirectory = $FixtureRoot
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($startInfo)
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (!$p.WaitForExit(240000)) { $p.Kill($true); throw 'Standard-user lifecycle timed out' }
+    $stdout = $outTask.GetAwaiter().GetResult()
+    $stderr = $errTask.GetAwaiter().GetResult()
+    Write-Host $stdout
+    Write-Host $stderr
     Assert ($p.ExitCode -eq 0) "Standard-user lifecycle failed ($($p.ExitCode))"
-    Assert ((Get-Content -LiteralPath $stdout -Raw).Contains('LIFECYCLE_FIXTURE_STANDARD_USER_PASSED')) 'Missing standard-user lifecycle success marker'
+    Assert ($stdout.Contains('LIFECYCLE_FIXTURE_STANDARD_USER_PASSED')) 'Missing standard-user lifecycle success marker'
 } finally {
     if ($created) { Remove-LocalUser -Name $account }
     # Disposable test files alone; no release upload, no personal user data.
