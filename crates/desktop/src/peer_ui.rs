@@ -63,21 +63,21 @@ impl PeerUi {
                         generation = status.consent_generation;
                         previous_ptt = p.push_to_talk;
                     }
-                    let events = poll.sample(p.hotkeys, status.state == State::Connected, |k| {
-                        relayhush_platform::key_down(k).ok()
-                    });
-                    if p.push_to_talk && events[0].pressed && !deafened {
-                        let _ = control.send(Command::Mute(false));
+                    let events = poll.sample(
+                        p.hotkeys,
+                        status.state == State::Connected && !p.hotkey_capture,
+                        |k| relayhush_platform::key_down(k).ok(),
+                    );
+                    let commands = relayhush_desktop::hotkey_commands(
+                        events,
+                        p.push_to_talk,
+                        status.muted,
+                        deafened,
+                    );
+                    if let Some(mute) = commands.microphone {
+                        let _ = control.send(Command::Mute(mute));
                     }
-                    if p.push_to_talk && events[0].released {
-                        let _ = control.send(Command::Mute(true));
-                    }
-                    if events[1].pressed {
-                        let _ = control
-                            .send(Command::Mute(p.push_to_talk || deafened || !status.muted));
-                    }
-                    if events[2].pressed {
-                        let next = !deafened;
+                    if let Some(next) = commands.deafen {
                         if control.send(Command::Deafen(next)).is_ok()
                             && let Ok(mut slot) = shared.lock()
                             && let Some((_, _, current)) = slot.as_mut()

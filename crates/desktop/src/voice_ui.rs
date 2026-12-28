@@ -167,44 +167,35 @@ impl VoiceUi {
                     last_session = session_epoch;
                     previous_ptt = p.push_to_talk;
                 }
-                let events = poll.sample(p.hotkeys, active, |key| {
+                let events = poll.sample(p.hotkeys, active && !p.hotkey_capture, |key| {
                     relayhush_platform::key_down(key).ok()
                 });
                 if let Some(g) = guard.clone() {
-                    let talk = events[0];
-                    if p.push_to_talk
-                        && !deafened
-                        && talk.pressed
-                        && let Ok(permit) = g.request_unmute()
-                        && key_tx.try_send(Command::Unmute(permit)).is_err()
-                    {
-                        key_safety.request(g.clone(), AUDIO);
-                    }
-                    if p.push_to_talk && talk.released {
-                        key_safety.request(g.clone(), AUDIO);
-                        let _ = key_tx.try_send(Command::Mute);
-                    }
-                    if events[1].pressed {
-                        if muted && !p.push_to_talk && !deafened {
+                    let commands =
+                        relayhush_desktop::hotkey_commands(events, p.push_to_talk, muted, deafened);
+                    match commands.microphone {
+                        Some(false) => {
                             if let Ok(permit) = g.request_unmute()
                                 && key_tx.try_send(Command::Unmute(permit)).is_err()
                             {
                                 key_safety.request(g.clone(), AUDIO);
                             }
-                        } else {
+                        }
+                        Some(true) => {
                             key_safety.request(g.clone(), AUDIO);
                             let _ = key_tx.try_send(Command::Mute);
                         }
+                        None => {}
                     }
-                    if events[2].pressed {
-                        if !deafened {
+                    if let Some(next) = commands.deafen {
+                        if next {
                             key_safety.request(g.clone(), AUDIO);
                         }
-                        if key_tx.try_send(Command::Deafen(!deafened)).is_err() {
+                        if key_tx.try_send(Command::Deafen(next)).is_err() {
                             key_safety.request(g.clone(), ALL);
                         }
                     }
-                    if events[3].pressed {
+                    if commands.stop_share {
                         if let Some(feed) = &screen_feed {
                             feed.stop();
                         }

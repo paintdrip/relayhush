@@ -1519,6 +1519,9 @@ impl eframe::App for App {
         if self.settings {
             self.settings_ui(ctx);
         }
+        if !self.settings || self.settings_page != SettingsPage::Voice {
+            key_settings::cancel_capture(ctx, &self.prefs);
+        }
         if self.friends_open {
             self.friends_ui(ctx);
         }
