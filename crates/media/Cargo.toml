@@ -19,6 +19,7 @@ futures-util = {version="0.3", optional=true}
 
 [features]
 default = []
+vp8-only-screen = []
 sfu = ["dep:livekit", "dep:tokio", "dep:serde", "dep:serde_json", "dep:ureq", "dep:getrandom", "dep:futures-util"]
 
 [dev-dependencies]

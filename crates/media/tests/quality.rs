@@ -1,5 +1,6 @@
 use relayhush_media::{
-    MediaHealth, QualityLevel, ScreenPlan, ScreenProfile, ScreenQualityController, TrackHealth,
+    MediaHealth, QualityLevel, ScreenEncoder, ScreenPlan, ScreenProfile, ScreenQualityController,
+    TrackHealth,
 };
 
 fn good(bps: u64) -> MediaHealth {
@@ -40,10 +41,26 @@ fn profiles_have_distinct_geometry_bitrate_and_software_ceiling() {
     assert_eq!(middle.geometry().height(), 720);
     assert_eq!(fallback.geometry(), middle.geometry());
     assert!(!fallback.hardware_preferred());
-    assert_eq!(high.geometry().height(), 1080);
-    assert!(high.hardware_preferred());
+    #[cfg(not(feature = "vp8-only-screen"))]
+    {
+        assert_eq!(high.geometry().height(), 1080);
+        assert!(high.hardware_preferred());
+        assert_eq!(
+            high.publication_encoder(true),
+            Some(ScreenEncoder::HardwareH264)
+        );
+        assert!(middle.bitrate_bps() < high.bitrate_bps());
+    }
+    #[cfg(feature = "vp8-only-screen")]
+    {
+        assert_eq!(high.geometry(), middle.geometry());
+        assert!(!high.hardware_preferred());
+        assert_eq!(
+            high.publication_encoder(true),
+            Some(ScreenEncoder::SoftwareVp8)
+        );
+    }
     assert!(small.bitrate_bps() < middle.bitrate_bps());
-    assert!(middle.bitrate_bps() < high.bitrate_bps());
 }
 
 #[test]
@@ -87,6 +104,7 @@ fn unknown_samples_do_not_fake_good_network_or_accumulate_hysteresis() {
     assert_eq!(quality.current().level(), QualityLevel::P720_30);
 }
 
+#[cfg(not(feature = "vp8-only-screen"))]
 #[test]
 fn software_encoder_observation_caps_high_profile_and_manual_low_never_upgrades() {
     let mut quality = ScreenQualityController::new(ScreenProfile::P1080_30, true);
@@ -109,5 +127,37 @@ fn software_encoder_observation_caps_high_profile_and_manual_low_never_upgrades(
     let mut low = ScreenQualityController::new(ScreenProfile::P480_15, true);
     for _ in 0..10 {
         assert!(low.observe(&good(20_000_000)).is_none());
+    }
+}
+
+#[cfg(feature = "vp8-only-screen")]
+#[test]
+fn vp8_policy_never_requests_hardware_or_upgrades_past_720_even_if_reported_available() {
+    for p in [
+        ScreenProfile::Auto,
+        ScreenProfile::P480_15,
+        ScreenProfile::P720_30,
+        ScreenProfile::P1080_30,
+    ] {
+        let plan = ScreenPlan::resolve(p, true);
+        assert!(!plan.hardware_preferred());
+        assert!(
+            plan.geometry().width() <= 1280
+                && plan.geometry().height() <= 720
+                && plan.geometry().fps() <= 30
+        );
+        assert_eq!(
+            plan.publication_encoder(true),
+            Some(ScreenEncoder::SoftwareVp8)
+        );
+        let mut controller = ScreenQualityController::new(p, true);
+        for _ in 0..20 {
+            if let Some(next) = controller.observe(&good(20_000_000)) {
+                assert!(next.level() <= QualityLevel::P720_30);
+                assert!(!next.hardware_preferred());
+                assert!(controller.commit_transition(next));
+            }
+        }
+        assert!(controller.current().level() <= QualityLevel::P720_30);
     }
 }

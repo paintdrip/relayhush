@@ -12,7 +12,8 @@ use relayhush_desktop::{
 use relayhush_media::{
     AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MediaHealth,
     MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen, ScreenPermit, ScreenPlan,
-    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VoiceSession,
+    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VP8_ONLY_SCREEN,
+    VoiceSession,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -791,6 +792,13 @@ impl VoiceUi {
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
         }
+        if VP8_ONLY_SCREEN {
+            // Old settings must not carry a hardware-only or 1080 request into this profile.
+            if self.profile == ScreenProfile::P1080_30 {
+                self.profile = ScreenProfile::P720_30;
+            }
+            self.hardware_only = false;
+        }
         ui.label(tr(
             "Transmission quality (max profile; actual adaptation uses real transport statistics)",
             "Качество передачи (максимальный профиль; адаптация по реальной статистике транспорта)",
@@ -805,21 +813,28 @@ impl VoiceUi {
                         ScreenProfile::P720_30,
                         ScreenProfile::P1080_30,
                     ] {
+                        if VP8_ONLY_SCREEN && p == ScreenProfile::P1080_30 {
+                            continue;
+                        }
                         ui.selectable_value(&mut self.profile, p, screen_profile_label(p));
                     }
                 });
-            ui.checkbox(
-                &mut self.hardware_only,
-                tr(
-                    "Require hardware-only (not available until strict encoder verified)",
-                    "Только аппаратное кодирование (недоступно до проверки строгого режима)",
-                ),
-            );
+            if !VP8_ONLY_SCREEN {
+                ui.checkbox(
+                    &mut self.hardware_only,
+                    tr(
+                        "Require hardware-only (not available until strict encoder verified)",
+                        "Только аппаратное кодирование (недоступно до проверки строгого режима)",
+                    ),
+                );
+            }
         });
         if self.hardware_only {
             ui.colored_label(Palette::get(ui).danger,tr("Strict hardware-only disabled: SDK exposes a preference, not a proof of no-fallback encoding.", "Строгий аппаратный режим недоступен: SDK позволяет указать предпочтение, но не гарантирует отсутствие программного кодирования."));
         }
-        ui.label(if s.hardware_video {
+        ui.label(if VP8_ONLY_SCREEN {
+            tr("Software VP8, up to 720p at 30 fps.", "Программный VP8: до 720p, 30 кадров/с.")
+        } else if s.hardware_video {
             tr("SDK reports hardware encoder capability; not proof of active hardware", "SDK сообщает о наличии аппаратного кодировщика; его фактическая работа не подтверждена")
         } else {
             tr("SDK hardware unavailable; software fallback capped at 720p30", "Аппаратный кодировщик SDK недоступен; программный режим ограничен 720p30")
@@ -890,7 +905,14 @@ impl VoiceUi {
                 feed.stop();
             }
         }
-        ui.small(tr("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.", "Экспериментальная обработка на CPU и программное кодирование. Для 1080p нужен доступный аппаратный кодировщик SDK; фактический кодировщик отображается отдельно. Закрытие источника или отказ в доступе останавливают трансляцию; защищённый контент может быть чёрным."));
+        if VP8_ONLY_SCREEN {
+            ui.small(tr(
+                "The stream stops if the selected source closes.",
+                "Трансляция останавливается при закрытии выбранного источника.",
+            ));
+        } else {
+            ui.small(tr("Experimental CPU conversion/software fallback. 1080p requires a usable SDK hardware backend; measured encoder shown separately. Closing/denial stops the stream; protected content may appear black.", "Экспериментальная обработка на CPU и программное кодирование. Для 1080p нужен доступный аппаратный кодировщик SDK; фактический кодировщик отображается отдельно. Закрытие источника или отказ в доступе останавливают трансляцию; защищённый контент может быть чёрным."));
+        }
         if self.appaudio.active()
             && ui
                 .button(tr(
@@ -1004,6 +1026,9 @@ impl VoiceUi {
     }
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if VP8_ONLY_SCREEN {
+            ui.label("Build screen policy: software VP8 <=720p30 requested; does not establish an FFmpeg-free SDK.");
+        }
         if s.connected {
             ui.label(tr_format!(
                 "Noise processing: {}",

@@ -411,6 +411,11 @@ impl PlatformUi {
             }
         }
         ui.separator();
+        #[cfg(feature = "voice")]
+        if relayhush_media::VP8_ONLY_SCREEN {
+            ui.label(tr("This build uses VP8. Screen preview is available without the H.264 hardware probe.", "Эта сборка использует VP8. Предпросмотр экрана доступен без проверки аппаратного H.264."));
+            return;
+        }
         ui.label(tr(
             "Media Foundation hardware H.264 probe (no encoding starts)",
             "Проверка аппаратных кодеков H.264 Media Foundation (кодирование не запускается)",

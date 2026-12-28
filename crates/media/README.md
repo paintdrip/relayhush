@@ -25,6 +25,21 @@
 
 `ScreenQualityController` uses the requested profile as a ceiling (Auto may go to 1080 only with runtime hardware and actual reported hardware encoder evidence). Consecutive bad reports degrade (two observations; severe voice loss/RTT or detected software fallback may trigger immediately), upgrade one rung after five good observations with headroom, reserve 128 kbps for audio. Unknown samples break streaks; probe at >=1-second intervals. Thresholds are policy heuristics, not measured performance promises. These are **recommendations**: on a recommendation the control/capture worker must reconfigure the **same selected target** to `plan.geometry()`, issue a new `request_screen_share()` permit to invalidate older queued frames, and call `start_screen_share_with_plan(plan, permit)`; commit `commit_transition(plan)` only after actual publication succeeds; `cancel_transition()` on failure. The pinned production SDK does not expose its publisher sender (`Room::publisher_senders` is test-only); runtime bitrate changes therefore use explicit bounded unpublish/republish, not hidden/test-only APIs. The actual capture frame limiter also uses plan fps. No automatic target widening or source switch.
 
+## Optional VP8-only screen publication policy
+
+`vp8-only-screen` limits locally published screen media to software VP8 requests and <=1280×720 at <=30 fps (1.6 Mbps ceiling). Hardware capability is ignored even if reported available; the actual publication boundary rejects a hardware-preferred or oversized plan instead of silently substituting another encoder. `ScreenQualityController` cannot upgrade above 720p30. The native `sfu` transport uses `VideoCodec::VP8` and `VideoEncoderBackend::Software` in this profile, with no H.264/hardware request path, while ordinary `sfu` retains its existing VP8/software or H264/hardware-preference mapping. The desktop feature `voice-vp8-only` enables `voice` and this policy, and disables the H.264 hardware capability probe.
+
+This is an application request policy, not measured codec negotiation or proof that the linked SDK lacks FFmpeg, H.264, H.265 or any other library. The pinned LiveKit SDK is unchanged. An independently supplied custom SDK must separately pass binary/source provenance, linked archive/map/notice inspection and actual codec/interoperability tests before any native distribution consideration. No new artifact is authorized.
+
+The pure policy can be checked without the native SDK; run feature combinations separately because `--all-features` activates the opt-in policy:
+
+```sh
+cargo test -p relayhush-media --no-default-features --locked
+cargo test -p relayhush-media --no-default-features --features vp8-only-screen --locked
+cargo test -p relayhush-media --no-default-features --features sfu --locked
+cargo test -p relayhush-media --no-default-features --features sfu,vp8-only-screen --locked
+```
+
 ## Process-scoped application audio transport
 
 The adapter provides distinct `AppAudioPermit` and `MuteHandle::request_app_audio()`, then `start_app_audio_with_permit(permit)`. It publishes real `TrackSource::ScreenshareAudio` as separate stereo NativeAudioSource with 128 kbps encoding request. The caller must enforce explicit process selection via OS process-loopback; never pass whole-desktop or mic fallback samples. Input is exactly 960 interleaved PCM16 samples per frame (48kHz, two channels, 10ms). `push_app_audio_pcm(permit, samples)` accepts one in-flight frame and uses a 20ms native buffer; concurrent frames drop, capture times out at 200ms and fails closed. Invalid frame length revokes the source. `cancel_app_audio_now()` invalidates the atomic intent; `stop_app_audio_now()` disables track and clears buffer on the control worker, then `stop_app_audio().await` removes the publication. Reconnect, authorization revoke, and disconnect stop the app-audio source and clear listening selection. App audio is independent of mic and screen generation; the desktop should stop it when the explicitly chosen process/capture closes. There is no physical or cross-network process-loopback proof in this crate.
