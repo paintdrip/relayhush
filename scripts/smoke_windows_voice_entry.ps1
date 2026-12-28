@@ -274,4 +274,4 @@ try {
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Restart failed ordinary close'}
     Write-Output "OWN_ENGLISH_RESTART_BODY_PASS diff_english=$againstEnglish diff_russian=$againstRussian"
     Write-Output 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
-} finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force; if(Test-Path -LiteralPath $fixtureStorage){Remove-Item -LiteralPath $fixtureStorage -Recurse -Force} }
+} finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force }
