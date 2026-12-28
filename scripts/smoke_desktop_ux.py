@@ -125,12 +125,13 @@ def main():
                 time.sleep(1)
 
             def capture(path):
+                assert int(command('xdotool','getwindowpid',window)) == gui.pid
                 subprocess.run(['import','-window',window,str(path)],check=True,timeout=10,env=env)
 
             scratch=profile/'ocr.png'
             enlarged=profile/'ocr-large.png'
             ocr_languages='rus+eng'
-            def words():
+            def words(psm='11'):
                 capture(scratch)
                 # Native 14-point antialiased glyphs are too small for sparse OCR at 1x.
                 level = float(command('convert',str(scratch),'-colorspace','gray','-format','%[fx:mean]','info:'))
@@ -139,42 +140,53 @@ def main():
                 if level < 0.5:
                     cmd+=['-negate']
                 command(*cmd,str(enlarged))
-                result=command('tesseract',str(enlarged),'stdout','-l',ocr_languages,'--psm','11','tsv')
+                result=command('tesseract',str(enlarged),'stdout','-l',ocr_languages,'--psm',psm,'tsv')
                 return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
 
-            def click_text(word):
-                for _ in range(12):
-                    for row in words():
+            def find_text(word):
+                for psm in ('11','6'):
+                    for row in words(psm):
                         if row['text'].casefold().strip('#+:,.') == word.casefold():
-                            x=(int(row['left'])+int(row['width'])//2)//2
-                            y=(int(row['top'])+int(row['height'])//2)//2
-                            click_xy(x,y)
-                            return
+                            return ((int(row['left'])+int(row['width'])//2)//2,
+                                    (int(row['top'])+int(row['height'])//2)//2)
+                return None
+
+            def wait_text(word):
+                for _ in range(12):
+                    xy=find_text(word)
+                    if xy:return xy
                     time.sleep(.25)
                 raise RuntimeError(f'Native UI label not found: {word}')
 
-            def assert_text(word):
-                for _ in range(10):
-                    if any(row['text'].casefold().strip('#+:,.') == word.casefold() for row in words()):
-                        return
-                    time.sleep(.3)
-                raise RuntimeError(f'Native UI did not display: {word}')
+            def click_text(word): click_xy(*wait_text(word))
+            def assert_text(word): wait_text(word)
 
             def click_xy(x,y):
+                assert int(command('xdotool','getwindowpid',window)) == gui.pid
                 command('xdotool','mousemove','--window',window,str(x),str(y),'click','1')
                 time.sleep(.65)
 
+            def switch_english(scale=1.0):
+                # Owned 1180x760 current clean capture 52271664858 measured EN x1137 y27.
+                geometry=dict(line.split('=',1) for line in command('xdotool','getwindowgeometry','--shell',window).splitlines() if '=' in line)
+                click_xy(int(geometry['WIDTH'])-round(43*scale),round(27*scale))
+
             def authenticate(scale=1.0):
-                # Exact logical coordinates of the pinned 1180x760 native login card;
-                # visually confirmed from previous actual runner capture 52243789331.
+                # Current clean sign-in capture 52271664858: RU y276, x554; EN may
+                # have one fewer subtitle line. Use the overlapping selector area.
                 command('xdotool','windowsize',window,str(round(1180*scale)),str(round(760*scale)))
-                click_xy(round(553*scale),round(288*scale))
-                click_xy(round(505*scale),round(457*scale))
-                # Session is synthetic, input is masked. Never print it.
-                command('xdotool','type','--clearmodifiers',token)
-                click_xy(round(590*scale),round(507*scale))
-                # The synthetic signed-in account label is reliably readable by OCR;
-                # mint CTA text itself is not. Previous run showed actual authenticated home.
+                click_xy(round(548*scale),round(267*scale))
+                label=find_text('SESSION')
+                y=label[1]+round(30*scale) if label else round(415*scale)
+                click_xy(round(500*scale),y)
+                # Synthetic token is never logged. Return is the native form submission.
+                result=subprocess.run(['xdotool','type','--clearmodifiers',token],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                if result.returncode:raise RuntimeError('Synthetic token entry failed')
+                command('xdotool','key','Return')
+                time.sleep(.7)
+                if not find_text('Morgan'):
+                    connect=find_text('Connect')
+                    click_xy(*(connect if connect else (round(590*scale),round(466*scale))))
                 assert_text('Morgan')
 
             def confirm_theme(path, light):
@@ -200,7 +212,7 @@ def main():
             assert_text('Обновления')
             confirm_theme(output/'ux-first-launch-ru-dark.png',False)
             # The compact native EN language switch is the rightmost control in the actual 1180px login.
-            click_text('EN')
+            switch_english()
             ocr_languages='eng'
             assert_text('Updates')
             capture(output/'ux-login-en.png')
@@ -217,7 +229,8 @@ def main():
             capture(output/'ux-chat-en.png')
             # Native sign-in/window size is pinned above. Real capture ux-chat-en.png
             # places the text editor at (302, 585)..(1158, 641); verify server receipt below.
-            click_xy(440,610)
+            editor=find_text('Write')
+            click_xy(*(editor if editor else (440,632)))
             command('xdotool','type','--clearmodifiers','Native composer smoke')
             command('xdotool','key','Return')
             for _ in range(20):
@@ -230,13 +243,18 @@ def main():
             time.sleep(.6)
             capture(output/'ux-compact-en.png')
             # The top-left native toggle geometry was verified in the prior 760×520 capture.
-            click_xy(60,27)
+            click_xy(58,22)
             command('xdotool','mousemove','--window',window,'400','300')
             time.sleep(.5)
             capture(output/'ux-compact-collapsed-en.png')
+            command('xdotool','windowsize',window,'1600','900')
+            time.sleep(.5)
+            capture(output/'ux-wide-en.png')
+            click_xy(58,22)
+            capture(output/'ux-wide-expanded-en.png')
             command('xdotool','windowsize',window,'1180','760')
             time.sleep(.5)
-            click_xy(1125,27)
+            click_text('Settings')
             command('xdotool','mousemove','--window',window,'300','100')
             time.sleep(.5)
             capture(output/'ux-settings-en.png')
@@ -249,7 +267,7 @@ def main():
             assert_text('Updates')
             confirm_theme(output/'ux-restarted-light-en.png',True)
             authenticate()
-            click_xy(1125,27)
+            click_text('Settings')
             ocr_languages='rus+eng'
             click_text('Русский')
             assert_text('Оформление')
@@ -270,7 +288,7 @@ def main():
             command('xdotool','windowsize',window,'950','650')
             time.sleep(.7)
             capture(output/'ux-login-125pct.png')
-            click_text('EN')
+            switch_english(1.25)
             ocr_languages='eng'
             authenticate(1.25)
             click_text('Night')

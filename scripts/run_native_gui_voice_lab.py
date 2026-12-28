@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import http.client
 import io
 import json
@@ -18,6 +19,7 @@ import time
 import traceback
 from pathlib import Path
 
+import gui_lab_footprint as footprint
 import run_sfu_loopback_lab as sfu
 import run_two_peer_media_lab as lab
 from run_sfu_loopback_lab import LabError
@@ -398,12 +400,20 @@ class Gui:
         self.click_label('EN','EXPLICIT_EN_SWITCH_NOT_VISIBLE',topmost=True)
         self.locate('Updates','EN_UPDATES_SYSTEM_LABEL_NOT_VISIBLE')
         print('GUI_'+self.role.upper()+'_EXPLICIT_EN_AND_ENGLISH_UPDATES_VISIBLE',flush=True)
-        # Coordinates from the earlier actual 1180x760 1x native UX lab.
-        self.click_xy(553,288)
-        self.click_xy(505,457)
-        # Synthetic bearer passed via stdin (not shell/argv/logs).
+        # Follow the actual visible native controls. Do not send a bearer
+        # unless both the login-mode label and masked token field exist inside
+        # the owned window. No fixture cookie, data file or direct API login.
+        if self.command('xdotool','getwindowpid',self.window) != str(self.proc.pid):
+            raise LabError('FAIL_GUI_LOGIN_NOT_OWN_WINDOW')
+        self.click_label('Sign in','SIGN_IN_TAB_NOT_VISIBLE',min_y=200,max_y=340,topmost=True)
+        self.locate('Server address','LOGIN_MODE_SERVER_ADDRESS_NOT_VISIBLE',min_y=270,max_y=410)
+        x,y=self.locate('Session token','MASKED_TOKEN_LABEL_NOT_VISIBLE',min_y=320,max_y=495)
+        self.click_xy(x+35,y+29)
         self.command('xdotool','type','--clearmodifiers','--file','-',text_input=account['token'])
-        self.click_xy(590,507)
+        # Selecting the named CTA avoids assuming how the platform transfers
+        # focus after Enter. Its enabled-state and actual log-in are checked by
+        # the real server's returned identity and the independent postcondition.
+        self.click_label('Connect securely','LOGIN_CTA_NOT_VISIBLE',min_y=385,max_y=550)
         self.locate(account['name'],'LOGIN_IDENTITY_NOT_VISIBLE',retries=12)
         self.locate('Settings','EN_SETTINGS_SYSTEM_LABEL_NOT_VISIBLE',max_y=80)
         print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
@@ -443,7 +453,7 @@ class Gui:
                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=True).stdout
             if len(raw)!=width*height*3:
                 raise LabError('FAIL_GUI_CENTRAL_RGB_GEOMETRY')
-            colors=((112,232,199),(10,94,74))  # exact production theme.rs primary fills
+            colors=((215,153,33),)  # same Gruvbox primary_fill in both themes
             points=set()
             for i in range(width*height):
                 r,g,b=raw[3*i:3*i+3]
@@ -473,7 +483,7 @@ class Gui:
         width,height=self.dimensions()
         # The exact button is in the main voice-channel card, not sidebar
         # and not the bottom call dock. Capture only that own visible region.
-        rect=(280,180,width-280,min(height-360,500))
+        rect=(280,88,width-280,min(height-270,600))
         for i in range(4):
             rows=self.words(invert=i%2==0)
             full=[p for p in label_boxes(rows,'Join group call')
@@ -696,8 +706,16 @@ def run(archive, desktop_json, control_json, host_inode):
                 b = Gui('b',desktop,root,envs['b'],processes)
                 if a.proc.pid == b.proc.pid:
                     raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
+                clients={'a':a.proc,'b':b.proc}
+                with desktop.open('rb') as exe:
+                    digest=hashlib.file_digest(exe,'sha256').hexdigest()
+                print('GUI_FOOTPRINT_EXECUTABLE bytes='+str(desktop.stat().st_size)+' sha256='+digest+
+                      ' method=Linux_self_utime_stime_one_core_and_smaps_rollup_Rss,debug_without_symbols,Mesa_software',flush=True)
                 for role,gui in [('a',a),('b',b)]:
                     gui.login(accounts[role])
+                time.sleep(3)
+                print('GUI_FOOTPRINT_SIGNED_IN_IDLE '+json.dumps(footprint.phase(clients),sort_keys=True),flush=True)
+                for role,gui in [('a',a),('b',b)]:
                     gui.join_call(accounts[role],call)
                 verify_call_members(call,accounts)
                 for gui in (a,b):
@@ -713,6 +731,13 @@ def run(archive, desktop_json, control_json, host_inode):
                 lab.verify_audio(pcm['a'],700,400)
                 lab.verify_audio(pcm['b'],400,700)
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
+                # No OCR/screenshots/clicks during this window. Independently
+                # re-check both remote frequencies after it, not just before.
+                measured=footprint.phase(clients)
+                pcm = lab.capture(root,envs,processes)
+                lab.verify_audio(pcm['a'],700,400)
+                lab.verify_audio(pcm['b'],400,700)
+                print('GUI_FOOTPRINT_DUPLEX_CONFIRMED '+json.dumps(measured,sort_keys=True),flush=True)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)

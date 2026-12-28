@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [media-native-gui-central-final-20261228, media-release-integration-20261228]
-    paths: ['scripts/run_native_gui_voice_lab.py', 'crates/desktop/src/main.rs', 'crates/desktop/src/voice_ui.rs', '.github/workflows/native-gui-voice-lab.yml']
+    paths: ['scripts/run_native_gui_voice_lab.py', 'scripts/gui_lab_footprint.py', 'crates/desktop/src/main.rs', 'crates/desktop/src/voice_ui.rs', '.github/workflows/native-gui-voice-lab.yml']
 permissions:
   contents: read
 jobs:
@@ -70,6 +70,7 @@ jobs:
           echo '29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  '"$RUNNER_TEMP/relayhush-lab-server.tar.gz" | sha256sum -c -
       - name: Offline lab preparation unit tests
         run: |
+          python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Build exact GUI voice executable and control server
@@ -89,7 +90,7 @@ jobs:
           # Only root sets up a new isolated network namespace. The actual lab,
           # LiveKit server and test executable run as the ordinary runner user.
           # If the runner cannot create a namespace, fail; do not use host networking.
-          timeout --signal=TERM --kill-after=20s 300s \
+          timeout --signal=TERM --kill-after=20s 420s \
             sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
               test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
               ip link set lo up

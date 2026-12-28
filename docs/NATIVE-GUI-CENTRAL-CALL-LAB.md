@@ -41,3 +41,19 @@ Earlier central-CTA candidate [52255335422](https://github.com/paintdrip/relayhu
 The next [run](https://github.com/paintdrip/relayhush/actions/runs/52258290027) verified both named private output/input device selections and initial acoustic silence, but did not observe the expected dock label after clicking mic with Settings still open. The combined test explicitly dismisses Settings via the user-facing localized control, checks the actual named virtual capture before/after every toggle and retains the original independent two-way spectral and mute acceptance.
 
 **Accepted actual GUI path**: [two-client hosted result 52266887611](https://github.com/paintdrip/relayhush/actions/runs/52266887611), later a required main release job. Both actual GUI processes obtained their own call leases. Each chose a named input/output and produced the other peer’s distinct signal, initially silent. On mute the selected source closed, only the matching remote signal stopped, and the still-active direction remained audible. Leaving invalidated both leases. The GUI’s mute toggle is identified by its exact initial label, stable owned-window position, changed visible pixels and independently open/closed virtual source, not a guessed coordinate or a synthetic click hook. The lab uses virtual Pulse and isolated networking, not a physical headset, game, or public deployment.
+
+**Resource probe and redesign regression.** The Gruvbox version finds the visible
+sign-in tab, server-address/session-token labels and connect CTA before using
+the same two real signed-in windows. The separate visual suite covers language,
+theme persistence, window scaling, chat and a wide viewport; it is not media proof.
+Between controls (no OCR or input during sampling), the Linux lab records each
+owned desktop’s resident memory from `smaps_rollup:Rss` and user+system process
+CPU ticks over 20 seconds using monotonic wall-time. RSS p95 uses nearest rank;
+CPU is percent of a **single logical CPU**, not a percent of the whole computer.
+No other process, names, private data, captures, cmdlines or environment are
+sampled. Both peer frequencies are checked immediately before **and after** the
+call sample. Each successful run prints the measured desktop size/digest and
+per-client signed-in idle / duplex JSON aggregates. Values exclude the server,
+Xorg and Pulse processes. This is a debug-without-symbols software-rendered
+virtual Linux desktop, not a shipping Windows/physical-game benchmark and not a
+Discord comparison.

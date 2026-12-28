@@ -1,0 +1,44 @@
+"""Only the two disposable desktop child processes, no private text/image sampling."""
+import math
+import os
+import time
+from pathlib import Path
+
+
+def point(pid):
+    # A Linux comm can contain spaces and ')' characters. Last ')' ends field 2.
+    root = Path('/proc') / str(int(pid))
+    data = (root / 'stat').read_text().rsplit(')', 1)[1].split()
+    ticks = int(data[11]) + int(data[12])  # utime + stime; never include children
+    rss = [line.split() for line in (root / 'smaps_rollup').read_text().splitlines()
+           if line.startswith('Rss:')]
+    if len(rss) != 1 or rss[0][2] != 'kB' or int(rss[0][1]) <= 0:
+        raise ValueError('missing process RSS')
+    return time.monotonic(), ticks, int(rss[0][1])
+
+
+def reduce_samples(rows, hz):
+    if (len(rows) < 2 or hz <= 0 or any(r[1] < 0 or r[2] <= 0 for r in rows) or
+            any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(rows, rows[1:]))):
+        raise ValueError('invalid process samples')
+    elapsed = rows[-1][0] - rows[0][0]
+    rss = sorted(r[2] / 1024 for r in rows)
+    return {'samples':len(rows), 'window_seconds':round(elapsed, 2),
+            'one_core_cpu_mean_percent':round((rows[-1][1] - rows[0][1]) / hz / elapsed * 100, 3),
+            'rss_p95_mib':round(rss[math.ceil(.95 * len(rss)) - 1], 2)}
+
+
+def phase(processes, seconds=20):
+    """Call only with the fixture's live Popen children; no machine-wide scan."""
+    if set(processes) != {'a', 'b'} or not 1 <= seconds <= 60:
+        raise ValueError('unexpected client set or sampling window')
+    rows = {role:[] for role in processes}
+    hz = os.sysconf('SC_CLK_TCK')
+    begin = time.monotonic()
+    for i in range(seconds + 1):
+        time.sleep(max(0, begin + i - time.monotonic()))
+        for role, child in processes.items():
+            if child.poll() is not None:
+                raise RuntimeError('owned desktop exited during measurement')
+            rows[role].append(point(child.pid))
+    return {role:reduce_samples(values, hz) for role, values in rows.items()}

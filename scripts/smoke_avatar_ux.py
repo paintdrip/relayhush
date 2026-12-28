@@ -89,9 +89,15 @@ def main():
                     cmd('xdotool','windowmove',self.wid,'0','0')
                     self.focus();time.sleep(.7)
                     self.click(1133,29) # explicit EN on pristine Russian sign-in
-                    self.click(553,288);self.click(505,457)
-                    cmd('xdotool','type','--clearmodifiers',account['token'])
-                    self.click(590,507)
+                    self.click(548,267) # integrated native sign-in selector
+                    label=self.find('SESSION')
+                    self.click(500,label[1]+30 if label else 415)
+                    result=subprocess.run(['xdotool','type','--clearmodifiers',account['token']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    if result.returncode:raise RuntimeError('Synthetic token entry failed')
+                    cmd('xdotool','key','Return')
+                    time.sleep(.7)
+                    if not self.find(account['name']):
+                        self.click(*(self.find('Connect') or (590,466)))
                     self.wait_word(account['name'])
                 def locate(self):
                     for wid in cmd('xdotool','search','--onlyvisible','--name','^Relayhush$').splitlines():
@@ -140,7 +146,7 @@ def main():
                     cmd('xdotool','type','--clearmodifiers',str(path))
                     self.click_word('Upload')
                 def open_settings(self):
-                    self.click(1125,27)
+                    self.click_word('Settings')
                     self.wait_word('Profile')
 
             author=Client(morgan,'author')
