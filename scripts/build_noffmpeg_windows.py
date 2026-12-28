@@ -630,6 +630,8 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         combined=root/'evidence/pe-imports-and-dependents.txt';combined.write_bytes(deps.read_bytes()+b'\n'+imports.read_bytes())
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES')
+        if final_mode:
+            r.run('gpui_linked_shaders',[sys.executable,'-B',project/'scripts/gpui_embedded_shaders.py','--target',target,'--exe',exe,'--report',root/'evidence/gpui-linked-shaders.json'],cwd=project,seconds=90)
         print('NOFFMPEG_PE_OBSERVED unscreened exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
         map_count,map_rows=review.forbidden_map_findings(review.read(map_path))

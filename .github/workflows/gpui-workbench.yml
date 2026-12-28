@@ -27,6 +27,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
+      - name: Verify the complete exact source ZIP including only reviewed GPUI screenshots
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=relayhush-0.2.0/ HEAD -o "$RUNNER_TEMP/gpui-exact-source.zip"
+          python3 scripts/release_archive_guard.py source "$RUNNER_TEMP/gpui-exact-source.zip" --prefix relayhush-0.2.0
       - name: Native Linux libraries and accessible virtual window
         if: runner.os == 'Linux'
         run: |

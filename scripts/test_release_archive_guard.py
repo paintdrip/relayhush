@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+from pathlib import Path
 import struct
 import unittest
 import warnings
@@ -44,6 +45,16 @@ class ArchiveTests(unittest.TestCase):
     def source(self, extras=()):
         with zipfile_for([('relayhush-0.1.0-alpha.3/',b''),('relayhush-0.1.0-alpha.3/Cargo.toml',b'[workspace]\n'),('relayhush-0.1.0-alpha.3/Cargo.lock',b'lock'),('relayhush-0.1.0-alpha.3/LICENSE',b'license'),('relayhush-0.1.0-alpha.3/README.md',b'readme'),('relayhush-0.1.0-alpha.3/docs/screenshots/example.png',png()),*extras]) as z:
             return guard.verify_source(z,'relayhush-0.1.0-alpha.3')
+    def test_new_gpui_showcase_accepts_only_reviewed_images_and_one_original_fixture(self):
+        root=Path(__file__).resolve().parents[1];prefix='relayhush-0.1.0-alpha.3/'
+        for name in ['conversation-ru','conversation-narrow-ru','settings-light-en','join-ru']:
+            path='docs/gpui-screens/'+name+'.png';raw=(root/path).read_bytes()
+            self.source([(prefix+path,raw)])
+            with self.assertRaises(ValueError):self.source([(prefix+path, png())])
+        cs='scripts/windows_gpui_owned_pattern.cs';raw=(root/cs).read_bytes()
+        self.source([(prefix+cs,raw)])
+        for k,r in [(cs,raw+b' '),('scripts/arbitrary.cs',raw),('docs/gpui-screens/unknown.png',png())]:
+            with self.assertRaises(ValueError):self.source([(prefix+k,r)])
     def test_source_valid(self):self.source()
     def test_exact_native_source_legal_text_and_manifest_original_are_source_only(self):
         base='relayhush-0.1.0-alpha.3/tools/native-notices/notice-sources/'

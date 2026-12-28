@@ -16,6 +16,10 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). The source workbench now includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 
+[![Actual dark GPUI room with text/voice channels](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
+
+[Light preferences, narrow layout and native 125%/150% DPI evidence](docs/gpui-screens/README.md). These are normal app windows from a private test group, not mockups; they are not screenshots of the downloadable legacy alpha.
+
 ## Which download do I need? / Что скачать?
 
 **Joining a friend’s server?** In a build that supports [private invitations](docs/INVITATIONS.md), paste the owner’s invitation, check the server, enter your name, and join. On Windows the optional [remembered login](docs/REMEMBERED-CREDENTIAL.md) keeps the token in the current Windows user’s credential store, not a settings file. A member does not need to configure the control server or type TURN passwords when the administrator has [set up the private relay](deploy/README.md#managed-personal-call-relay-administrator-only).

@@ -31,3 +31,6 @@ docs/gpui-screens/*.png -text
 # Source review compares Cargo.lock bytes across Windows/Linux.
 Cargo.lock text eol=lf
 tools/native-notices/gpui-windows-host-difference.json -text
+
+# Source ZIP admits only this exact test-window implementation.
+scripts/windows_gpui_owned_pattern.cs -text

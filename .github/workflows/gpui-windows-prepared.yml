@@ -6,6 +6,7 @@ on:
       - '.github/workflows/gpui-windows-prepared.yml'
       - 'scripts/smoke_gpui_windows.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
+      - 'scripts/gpui_embedded_shaders.py'
 permissions:
   contents: read
 jobs:
@@ -52,6 +53,12 @@ jobs:
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           Remove-Item Env:RUSTFLAGS
           cargo build --locked -p relayhush-server
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Match actual generated GPUI shaders to initialized data in the exact held PE
+        shell: pwsh
+        run: |
+          $target="$env:RUNNER_TEMP/gpui-gain/source/target"
+          python scripts/gpui_embedded_shaders.py --target $target --exe "$target/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
         shell: pwsh

@@ -30,6 +30,14 @@ SOURCE_ROOT_FILES = {'.gitattributes','.gitignore','AGENTS.md','CHANGELOG.md','D
 SOURCE_ROOT_DIRS = {'.github','crates','deploy','docs','scripts','tools'}
 SOURCE_SUFFIXES = {'.rs', '.toml', '.md', '.py', '.yml', '.yaml', '.json', '.ps1',
                    '.csv', '.lock', '.svg', '.sh', '.txt', '.html'}
+# Already inspected real private-fixture pixels from the GPUI acceptance ledger.
+GPUI_SHOWCASE_PNG = {
+    'docs/gpui-screens/conversation-narrow-ru.png': 'a4a9f6a74080babdb7bebb052d235309bf2b9fd9d26f1261bef1b046ae5c72f0',
+    'docs/gpui-screens/conversation-ru.png': 'f6be2501f59cbb09d22cdeea64786010ff2d97adaaaf775412149aad8093d94c',
+    'docs/gpui-screens/join-ru.png': 'b0b8ffcfd3eed244e5913f92ad74ff8c206abe0a86ec358386e8fc5603f814dc',
+    'docs/gpui-screens/settings-light-en.png': '135c8b7466f6cb378f3b31abd2b3299c30eb20370dadbc7d53ffee1625bd4991',
+}
+GPUI_FIXTURE_CS = '50ab5786c5f0a2866d8794bb139c6400fe5d0d950d55661da78e295707b39e92'
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.lib', '.a', '.so', '.dylib', '.obj', '.o',
                       '.rlib', '.rmeta', '.pdb', '.msi', '.sys', '.bin', '.zip',
                       '.7z', '.rar', '.tar', '.tgz', '.gz', '.bz2', '.xz', '.cab',
@@ -209,12 +217,16 @@ def verify_source(archive, prefix):
                 f'unreviewed source root: {name}')
         require(not known_forbidden(path), f'forbidden source member suffix: {name}')
         raw = read_member(archive, files, name)
-        if path.startswith('docs/screenshots/') and path.endswith('.png'):
+        if path in GPUI_SHOWCASE_PNG:
+            require(hashlib.sha256(raw).hexdigest()==GPUI_SHOWCASE_PNG[path],f'changed GPUI showcase image: {name}')
+            check_png(raw,name)
+        elif path.startswith('docs/screenshots/') and path.endswith('.png'):
             check_png(raw,name)
         else:
             suffix = PurePosixPath(path).suffix.lower()
             approved_codec_patch = path == 'tools/native-sdk/patches/no-g722-builtins.patch' and hashlib.sha256(raw).hexdigest() == '9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'
-            require(suffix in SOURCE_SUFFIXES or approved_codec_patch or path in ('.gitattributes','.gitignore','LICENSE')
+            approved_test_window = path == 'scripts/windows_gpui_owned_pattern.cs' and hashlib.sha256(raw).hexdigest()==GPUI_FIXTURE_CS
+            require(suffix in SOURCE_SUFFIXES or approved_codec_patch or approved_test_window or path in ('.gitattributes','.gitignore','LICENSE')
                     or path in ('SETUP-VOICE-WINDOWS.cmd','tools/voice-setup/Wizard.cs')
                     or path in ('tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants/Cargo.toml.orig',
                                 'tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants_impl/Cargo.toml.orig')
