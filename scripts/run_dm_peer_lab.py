@@ -125,7 +125,11 @@ def run(server, cargo_json, host_inode, uid, gid):
             os.chown(root,uid,gid)
             try:
                 env=sfu.build_env(root)|{'RELAYHUSH_BIND':f'127.0.0.1:{API_PORT}', 'RELAYHUSH_DB':str(root/'dm.sqlite')}
-                sp=unpriv_spawn(processes,[str(server)],env,root)
+                server_log=root/'application-server-private.log'
+                with server_log.open('wb') as log:
+                    sp=unpriv_spawn(processes,[str(server)],env,root,stdout=log,stderr=subprocess.STDOUT)
+                sp.rh_private_log=server_log
+                sp.rh_role='APPLICATION_SERVER'
                 deadline=time.monotonic()+15
                 while time.monotonic()<deadline:
                     if sp.poll() is not None:
@@ -145,8 +149,12 @@ def run(server, cargo_json, host_inode, uid, gid):
                     raise LabError('FAIL_DM_SERVER_READY')
                 # Production server only binds loopback. Its explicit bridge-only relay is for HTTP signaling,
                 # not media. No host route or public port is added.
-                proxy=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind={TURN_IP},reuseaddr,fork',
-                                              f'TCP4:127.0.0.1:{API_PORT}'],sfu.build_env(root),root)
+                api_proxy_log=root/'api-proxy-private.log'
+                with api_proxy_log.open('wb') as log:
+                    proxy=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind={TURN_IP},reuseaddr,fork',
+                                                  f'TCP4:127.0.0.1:{API_PORT}'],sfu.build_env(root),root,stdout=log,stderr=subprocess.STDOUT)
+                proxy.rh_private_log=api_proxy_log
+                proxy.rh_role='API_BRIDGE_PROXY'
                 turn_user='rh'+secrets.token_hex(8)
                 turn_pass=secrets.token_hex(24)
                 turn_cfg=root/'turn.conf'
@@ -156,7 +164,11 @@ def run(server, cargo_json, host_inode, uid, gid):
                                     f'no-tcp-relay\nno-multicast-peers\nno-loopback-peers\nno-tcp\n'
                                     f'pidfile={root}/turn.pid\nuserdb={root}/turn.sqlite\nlog-file={root}/turn-private.log\nsimple-log\n')
                 os.chown(turn_cfg,uid,gid)
-                tp=unpriv_spawn(processes,['turnserver','-c',str(turn_cfg)],sfu.build_env(root),root)
+                turn_log=root/'turn-stderr-private.log'
+                with turn_log.open('wb') as log:
+                    tp=unpriv_spawn(processes,['turnserver','-c',str(turn_cfg)],sfu.build_env(root),root,stdout=log,stderr=subprocess.STDOUT)
+                tp.rh_private_log=turn_log
+                tp.rh_role='TURN_SERVER'
                 time.sleep(1)
                 if tp.poll() is not None or proxy.poll() is not None:
                     raise LabError('FAIL_DM_PRIVATE_TURN_OR_SIGNAL_PROXY')
@@ -182,7 +194,11 @@ def run(server, cargo_json, host_inode, uid, gid):
                 children=[];proxies=[]
                 for r, own, other in [('a',a,b),('b',b,a)]:
                     cwd=root/r
-                    p=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'],envs[r],cwd,namespace=r)
+                    peer_proxy_log=cwd/'signal-proxy-private.log'
+                    with peer_proxy_log.open('wb') as log:
+                        p=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'],envs[r],cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
+                    p.rh_private_log=peer_proxy_log
+                    p.rh_role='PEER_PROXY_'+r.upper()
                     proxies.append(p)
                     time.sleep(0.2)
                     if p.poll() is not None:
@@ -196,6 +212,7 @@ def run(server, cargo_json, host_inode, uid, gid):
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
                                             penv,cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
                     child.rh_private_log=logpath
+                    child.rh_role='ACTUAL_WORKER_TEST_'+r.upper()
                     children.append(child)
                 active=[sp,proxy,tp,*proxies,*children]
                 try:
@@ -210,9 +227,28 @@ def run(server, cargo_json, host_inode, uid, gid):
                             'REMOTE_SDP_PARSE','REMOTE_DESCRIPTION','ANSWER_SANITIZE','CREATE_ANSWER','ANSWER_LOCAL_DESCRIPTION',
                             'REMOTE_CANDIDATE_PARSE','ADD_REMOTE_CANDIDATE','REMOTE_CANDIDATE_SANITIZE','CALLBACK_FAILED',
                             'INTENT_STOPPED','PC_TERMINAL','AUTH_SNAPSHOT_MISMATCH','PEER_AUTHORIZATION','PEER_CONNECTION_TIMEOUT')
-                    for child in children:
+                    for child in active:
+                        code=child.poll()
+                        print('DM_PROCESS_'+child.rh_role+'_RETURN_'+('RUNNING' if code is None else str(code)),flush=True)
                         with child.rh_private_log.open('rb') as log:
                             data=log.read(262144)
+                        # No raw process text is echoed: only literal known patterns are classified.
+                        for hint, category in ((b'running 1 test','RUST_TEST_STARTED'),(b'running 0 tests','RUST_TEST_EMPTY'),
+                                               (b'Check failed','NATIVE_CHECK_FAILURE'),(b'Fatal error','NATIVE_FATAL'),
+                                               (b'panicked at','RUST_PANIC'),(b'Permission denied','PERMISSION_DENIED'),
+                                               (b'Address already in use','BIND_CONFLICT'),(b'error while loading shared libraries','DYNAMIC_LINKER'),
+                                               (b'failed to execute','PROCESS_EXEC_FAILED'),(b'No such file or directory','FILE_NOT_FOUND'),
+                                               (b'write dm marker','MARKER_WRITE'),(b'dm marker','MARKER_FAILURE'),
+                                               (b'assertion failed','ASSERTION_FAILURE'),(b'Connection refused','SIGNAL_REFUSED'),
+                                               (b'set_device','NATIVE_DEVICE_OPERATION'),(b'AudioDevice','NATIVE_AUDIO_DEVICE'),
+                                               (b'PulseAudio','NATIVE_PULSE'),(b'ThreadChecker','NATIVE_THREAD_CHECK')):
+                            if hint.lower() in data.lower():
+                                print('DM_PROCESS_'+child.rh_role+'_'+category,flush=True)
+                        for milestone in ('W0_TEST_ENTERED','W1_ENV_READ','W2_WORKER_CREATED','W3_CONNECTED',
+                                          'W4_MIC_ENUMERATED','W5_MIC_SELECT_CONFIRMED','W6_MARKER_WRITTEN','STATUS_WAITING',
+                                          'STATUS_NEGOTIATING','STATUS_CONNECTED','STATUS_SFU_REQUIRED','STATUS_STOPPED','STATUS_FAILED'):
+                            if ('DM_MILESTONE_'+milestone+'\n').encode() in data:
+                                print('DM_PROCESS_'+child.rh_role+'_'+milestone,flush=True)
                         for label in labels:
                             if ('DM_LAB_STAGE_'+label+'\n').encode() in data:
                                 print('DM_DIAGNOSTIC_'+label,flush=True)
@@ -220,6 +256,15 @@ def run(server, cargo_json, host_inode, uid, gid):
                                       'DM_VIRTUAL_INPUT_UNAVAILABLE','DM_MIC_SELECT_NOT_CONFIRMED','DM_MIC_SELECT'):
                             if label.encode() in data:
                                 print('DM_TEST_DIAGNOSTIC_'+label,flush=True)
+                    turn_file=root/'turn-private.log'
+                    if turn_file.is_file():
+                        with turn_file.open('rb') as log:
+                            data=log.read(262144).lower()
+                        for hint, category in ((b'allocate','ALLOCATE_MENTION'),(b'wrong credentials','WRONG_CREDENTIALS'),
+                                               (b'cannot bind','BIND_FAILURE'),(b'cannot create','CREATE_FAILURE'),
+                                               (b'address already in use','BIND_CONFLICT'),(b'permission denied','PERMISSION_DENIED')):
+                            if hint in data:
+                                print('DM_TURN_LOG_'+category,flush=True)
                     raise
                 ra=request(call+'/route',at); rb=request(call+'/route',bt)
                 if (ra['route']!='relay' or rb['route']!='relay' or ra['route_epoch']!=rb['route_epoch']
