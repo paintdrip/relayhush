@@ -832,16 +832,6 @@ impl PeerSession {
     pub fn is_muted(&self) -> bool {
         !self.gate.can_transmit() || self.mic.as_ref().is_none_or(|t| !t.enabled())
     }
-    pub fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
-        let epoch = if deafened {
-            self.intent.request_deafen()
-        } else {
-            self.intent.advance()
-        };
-        self.set_deafened_with_epoch(deafened, epoch)?
-            .then_some(())
-            .ok_or(MediaError::NotConnected)
-    }
     pub(crate) fn set_deafened_with_epoch(
         &mut self,
         deafened: bool,
