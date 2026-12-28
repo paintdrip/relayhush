@@ -8,3 +8,9 @@ SETUP-VOICE-WINDOWS.cmd text eol=crlf
 
 # Optional publisher scope derives from exact audited portable JSON bytes; preserve LF on Windows.
 scripts/notice-scope-lock.json -text
+
+# Preserve independent native source notices and evidence used in exact candidate review.
+tools/native-notices/notice-sources/** -text
+tools/native-notices/evidence/*.json -text
+tools/native-notices/expected-native-graph-reference.json -text
+tools/native-notices/native-source-notice-reference.json -text

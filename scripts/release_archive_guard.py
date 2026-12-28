@@ -215,6 +215,9 @@ def verify_source(archive, prefix):
             suffix = PurePosixPath(path).suffix.lower()
             require(suffix in SOURCE_SUFFIXES or path in ('.gitattributes','.gitignore','LICENSE')
                     or path in ('SETUP-VOICE-WINDOWS.cmd','tools/voice-setup/Wizard.cs')
+                    or path in ('tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants/Cargo.toml.orig',
+                                'tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants_impl/Cargo.toml.orig')
+                    or path.startswith('tools/native-notices/notice-sources/') and is_notice(path.removeprefix('tools/native-notices/notice-sources/'))
                     or path.startswith('scripts/notice-sources/') and is_notice(path[len('scripts/notice-sources/'):]),
                     f'unapproved source member type: {name}')
             check_text(raw,name)

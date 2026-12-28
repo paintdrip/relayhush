@@ -45,6 +45,12 @@ class ArchiveTests(unittest.TestCase):
         with zipfile_for([('relayhush-0.1.0-alpha.3/',b''),('relayhush-0.1.0-alpha.3/Cargo.toml',b'[workspace]\n'),('relayhush-0.1.0-alpha.3/Cargo.lock',b'lock'),('relayhush-0.1.0-alpha.3/LICENSE',b'license'),('relayhush-0.1.0-alpha.3/README.md',b'readme'),('relayhush-0.1.0-alpha.3/docs/screenshots/example.png',png()),*extras]) as z:
             return guard.verify_source(z,'relayhush-0.1.0-alpha.3')
     def test_source_valid(self):self.source()
+    def test_exact_native_source_legal_text_and_manifest_original_are_source_only(self):
+        base='relayhush-0.1.0-alpha.3/tools/native-notices/notice-sources/'
+        prefix='from-variants-apache-candidate/from_variants/'
+        self.source([(base+prefix+'Cargo.toml.orig',b'[package]\nname="from_variants"\n'),(base+'vendor/approved/LICENSE',b'Permissive license text\n')])
+        for path,body in [(prefix+'other.orig',b'not reviewed'),(prefix+'Cargo.toml.orig',b'MZ'+b'\x00'*32),(prefix+'wrapper.msi',b'package')]:
+            with self.assertRaises(ValueError):self.source([(base+path,body)])
     def test_source_forbidden(self):
         for name,data in [('docs/foo.exe',b'plain text'),('docs/foo.md',pe()),('docs/foo.md',b'text\nPK\x03\x04\x00'),('docs/screenshots/bad.png',png()+pe()),('docs/foo.elf',b'\x7fELF'),('../escape.txt',b'x'),('a\\b.txt',b'x'),('con.txt',b'x'),('foo.md:evil',b'x'),('docs/foo.unknown',b'x'),('target/foo.rs',b'fn main(){}'),('docs/.git/config',b'x'),('Cargo.toml',b'[workspace]'),('cargo.toml',b'[workspace]')]:
             with self.subTest(name=name),self.assertRaises(ValueError):self.source([('relayhush-0.1.0-alpha.3/'+name,data)])

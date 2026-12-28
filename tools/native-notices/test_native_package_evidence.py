@@ -1,0 +1,65 @@
+import hashlib,json,tempfile,unittest,zipfile
+from pathlib import Path
+from html import escape
+import native_package_evidence as gate
+
+class EvidenceTests(unittest.TestCase):
+    def test_reference_observed(self):
+        ref=gate.read_json(gate.REFERENCE)
+        self.assertEqual(len(gate.headings(ref)),23)
+        self.assertIn('g722',gate.headings(ref))
+        self.assertEqual(sum(len(x['files']) for x in ref['components'].values()),45)
+        self.assertIn('UNRESOLVED',ref['components']['g722']['terms'])
+    def test_generated_matches_actual_primary_not_heading_alone(self):
+        raw=b'copyright & grant\r\n'
+        self.assertEqual(gate.render_generated({'component':[raw]}),'# component\n```\n'+escape('copyright & grant\n')+'\n```\n\n')
+        self.assertEqual(gate.notice_headings(gate.render_generated({'webrtc':[raw],'component':[raw]})),['webrtc','component'])
+        for invalid in ['# component\n# component\n','no headings','## not-heading\n']:
+            with self.assertRaises(ValueError):gate.notice_headings(invalid)
+    def test_gn_never_infer_absent_by_heading(self):
+        obj={'//:default':{'deps':['//third_party/libvpx:libvpx','//third_party/unreviewed:lib'],'sources':[]},'//third_party/libvpx:libvpx':{'deps':[],'sources':['//third_party/libvpx/codec.c']},'//third_party/unreviewed:lib':{'deps':[],'sources':['//third_party/unreviewed/src.cpp']}}
+        labels,sources,components=gate.gn_inventory(obj)
+        self.assertEqual(components,{'libvpx','unreviewed'}); self.assertIn('//third_party/unreviewed/src.cpp',sources)
+        for invalid in [{'//:default':{'deps':['//missing:target'],'sources':[]}}, {'//:default':{'deps':[],'sources':['//../escape.c']}}]:
+            with self.assertRaises(ValueError):gate.gn_inventory(invalid)
+    def test_no_arbitrary_native_pack_file(self):
+        for name in ['../evil','a\\b','tools/sdk.lib','third-party/webrtc/NOTICE.dll','third-party/XX/evil.zip','GH.EXE','third-party/CON.txt','third-party/a/../LICENSE','third-party/a/notice.txt:stream','third-party/a/.hidden']:
+            with self.subTest(name=name),self.assertRaises(ValueError):gate.package_path(name)
+        for name in ['relayhush-desktop.exe','relayhush-server.exe','third-party/native/webrtc/PATENTS','third-party/rust/abi-1.0.0/LICENSE-APACHE','native-components.json','sbom-desktop.cdx.json']:
+            gate.package_path(name)
+        for data in [b'MZ\x00\x01',b'notice\nPK\x03\x04\x00',b'\x7fELF',b'license\x00']:
+            with self.assertRaises(ValueError):gate.checked_text(data)
+    def test_no_green_from_template_or_diagnostic_blockers(self):
+        for review in [{},{'status':'independently-reviewed-exact-candidate'}]:
+            with self.assertRaises(ValueError):gate.verify_review({'hard_blockers':['unreviewed'],'review_decisions':[]},review,{},'a'*64)
+    def test_private_stage_fixture_and_swapped_bytes(self):
+        # Synthetic PE-shaped test fixture only, not a built or releasable app.
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/'stage';root.mkdir();out=Path(td)/'diagnostic.zip'
+            pe=bytearray(88);pe[:2]=b'MZ';pe[60:64]=(64).to_bytes(4,'little');pe[64:70]=b'PE\x00\x00\x64\x86'
+            for name in gate.EXES|gate.ROOT_TEXT:(root/name).write_bytes(bytes(pe)+name.encode() if name in gate.EXES else b'fixture notice text')
+            record={name:gate.file_record(root/name) for name in gate.EXES|gate.ROOT_TEXT}
+            gate.verify_pack(root,record,out)
+            with zipfile.ZipFile(out) as z:self.assertEqual(set(z.namelist()),set(record))
+            (root/'relayhush-desktop.exe').write_bytes(bytes(pe)+b'swapped')
+            with self.assertRaises(ValueError):gate.verify_pack(root,record)
+            (root/'relayhush-desktop.exe').write_bytes(bytes(pe)+b'relayhush-desktop.exe')
+            (root/'gh.exe').write_bytes(bytes(pe)+b'not permitted')
+            with self.assertRaises(ValueError):gate.verify_pack(root,record)
+    def test_derivation_rejects_wrong_lock(self):
+        from derive_expected_graph import derive
+        expected=derive();self.assertEqual(len(expected['packages']),313)
+        self.assertIn('query-only',expected['scope'])
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td);(p/'Cargo.lock').write_bytes(b'wrong graph')
+            with self.assertRaises(ValueError):derive(p)
+    def test_duplicate_json_and_artifacts(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'bad.json';p.write_text('{"a":1,"a":2}')
+            with self.assertRaises(ValueError):gate.read_json(p)
+            p.write_text(json.dumps({'reason':'compiler-artifact','package_id':'registry+https://github.com/rust-lang/crates.io-index#demo@1.2.3','target':{'kind':['lib']},'features':[]})+'\n')
+            self.assertEqual(gate.compiler_artifact_inventory(p)['registry_ids'],['demo@1.2.3'])
+            p.write_text(json.dumps({'reason':'compiler-artifact','package_id':'git+https://evil#demo@1.0.0','target':{'kind':['lib']}}))
+            with self.assertRaises(ValueError):gate.compiler_artifact_inventory(p)
+
+if __name__=='__main__':unittest.main()
