@@ -6,6 +6,7 @@ import argparse
 import hashlib
 from html import escape
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -30,6 +31,7 @@ BINARY_SUFFIX={'.exe','.dll','.lib','.a','.so','.obj','.o','.rlib','.rmeta','.pd
 MAGICS=(b'PK\x03\x04',b'PK\x05\x06',b'PK\x07\x08',b'\x7fELF',b'!<arch>\n',b'!<thin>\n',b'\x1f\x8b\x08',b'\xfd7zXZ\x00',b'7z\xbc\xaf\x27\x1c',b'Rar!\x1a\x07',b'\x00asm')
 LEGAL=re.compile(r'(?i)^(?:LICENSE|LICENCE|COPYING|NOTICE|PATENTS|AUTHORS|COPYRIGHT|README\.ijg|README\.chromium|THANKS)(?:$|[._-])')
 UNREVIEWED_CODEC_LIB=re.compile(r"(?i)(?<![a-z0-9])(?:lib)?(?:fdk[-_]?aac|faad2?|faac|x264|x265|de265|hevcdecoder|aacdecoder)(?![a-z0-9])")
+INSPECTORS={'llvm-ar.exe':'ac241b193d1954102c9282caa1fb0f2faf0331c6b3d137bc704a04b0f8763e76','llvm-nm.exe':'bda095ade0b513bdf1c60f2fba85036c98f0b72c025531061931864f4213ff7a'}
 KNOWN_DECISIONS={'rust-from-variants-apache-election','g722-cmu-rights','native-codec-patent-and-distribution-policy','msvc-llvm-static-runtime-terms','generated-and-embedded-material-completeness','actual-media-and-privacy-acceptance'}
 # No permitted G.722 rights reference or legal signoff is built into this branch.
 # A reviewed legal decision must be a separate exact-candidate record, not a string toggle.
@@ -117,6 +119,14 @@ def gn_inventory(data):
 
 def command_bytes(args,cwd=None):
     return subprocess.check_output(list(map(str,args)),cwd=cwd,stderr=subprocess.PIPE,timeout=240)
+
+
+def verified_inspector(name):
+    require(sys.platform=='win32' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','inspector host refused')
+    base=Path(os.environ['ProgramFiles'])/'LLVM/bin'
+    executable=regular(base,name);require(sha_file(executable)==INSPECTORS[name],'unreviewed LLVM inspector bytes: '+name)
+    ver=command_bytes([executable,'--version']).decode('utf-8-sig');require(re.search(r'(?i)\bLLVM version 20\.1\.8\b',ver),'unreviewed LLVM inspector version: '+name)
+    return executable
 
 
 def checkout_identity(root,cache):
@@ -354,6 +364,7 @@ def git_source_index(src,sources):
 def collect(project,root,out,gn_json,emit=False):
     """Private isolated collector: no source modification or binary package creation."""
     require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root),'fresh external diagnostic directory required')
+    if emit:require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
     out.mkdir(parents=True);scratch=out/'notice-material';scratch.mkdir()
     evidence_dir=root/'evidence';sdk=root/'custom-sdk';wrapper=root/'sdk';src=wrapper/'webrtc-sys/libwebrtc/src'
     reference=read_json(REFERENCE);actual={'status':'DIAGNOSTIC-NOT-APPROVED','target':TARGET,'features':'voice-vp8-only','rustflags':'-C target-feature=+crt-static','hard_blockers':[],'review_decisions':sorted(KNOWN_DECISIONS)}
@@ -385,11 +396,18 @@ def collect(project,root,out,gn_json,emit=False):
             path=regular(evidence_dir,name);text=path.read_text(encoding='utf-8-sig');count=len(re.findall(r'^ *//',text,re.M));actual['actual_graphs'][name]={'sha256':sha_file(path),'targets':count}
             if actual['actual_graphs'][name]!=expected:blockers.append('production GN graph differs from observed exact reference: '+name)
         actual['native_notices'],hard,actual['generated_notice_headings']=scan_native(reference,src,wrapper,sdk,scratch);blockers.extend(hard)
+        if emit:
+            print('NATIVE_REVIEW_GRAPH_SUMMARY',json.dumps(actual['actual_graphs'],sort_keys=True),flush=True)
+            print('NATIVE_REVIEW_HEADINGS',json.dumps(actual['generated_notice_headings']),flush=True)
+            for row in actual['native_notices']:print('NATIVE_REVIEW_NOTICE',json.dumps({k:v for k,v in row.items() if k in {'component','path','source','source_path','revision','sha256','size'}},sort_keys=True),flush=True)
         data=read_json(gn_json);labels,sources,components=gn_inventory(data)
         require(len(labels)==actual['actual_graphs']['gn_default_deps.stdout']['targets']+1,'GN JSON/text target count differs')
         raw_targets={line.strip().split()[0] for line in regular(evidence_dir,'gn_default_deps.stdout').read_text(encoding='utf-8-sig').splitlines() if line.strip().startswith('//')}
         require(raw_targets==labels-{'//:default'},'GN JSON and actual production target names differ')
         require(not any(UNREVIEWED_CODEC_LIB.search(label) for label in labels) and not UNREVIEWED_CODEC_LIB.search(regular(evidence_dir,'archive_members.stdout').read_text(encoding='utf-8-sig')),'unexpected unreviewed AAC/HEVC/H264 codec library references')
+        if emit:
+            require(len(labels)<5000 and len(sources)<20000,'unexpectedly excessive source evidence; keep private')
+            for label in sorted(labels):print('NATIVE_REVIEW_GN_LABEL',json.dumps(label),flush=True)
         extra=components-headings(reference)
         if extra:blockers.append('unclassified active GN third_party targets (including generator-skipped/build-only candidates): '+', '.join(sorted(extra)))
         # Source files, additional ancestor notices and generated output all remain private diagnostic evidence.
@@ -446,7 +464,7 @@ def collect(project,root,out,gn_json,emit=False):
         # custom archive/map/imports, including its narrow six class signatures.
         verifier=regular(project,'scripts/verify_noffmpeg.py');combined=out/'desktop-imports-and-dependents.txt'
         combined.write_bytes(regular(evidence_dir,'pe_dependents.stdout').read_bytes()+b'\n'+regular(evidence_dir,'pe_imports.stdout').read_bytes())
-        ar=regular(src,'third_party/llvm-build/Release+Asserts/bin/llvm-ar.exe');nm=regular(src,'third_party/llvm-build/Release+Asserts/bin/llvm-nm.exe')
+        ar=verified_inspector('llvm-ar.exe');nm=verified_inspector('llvm-nm.exe');evidence['inspector-llvm-ar']=file_record(ar);evidence['inspector-llvm-nm']=file_record(nm)
         recheck=command_bytes([sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined],cwd=project)
         require(b'SCREENING PASSED' in recheck,'independent repeated child archive/map/PE screen failed');(out/'repeated-noffmpeg-screen.txt').write_bytes(recheck)
         evidence['repeated-noffmpeg-screen']=file_record(out/'repeated-noffmpeg-screen.txt')
@@ -480,14 +498,11 @@ def collect(project,root,out,gn_json,emit=False):
         require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
         # Only public upstream paths/revisions/hashes and phase IDs. Never raw
         # source bodies, compiler messages, absolute paths or binary bytes.
-        print('NATIVE_REVIEW_GRAPH_SUMMARY',json.dumps(actual.get('actual_graphs',{}),sort_keys=True))
-        print('NATIVE_REVIEW_HEADINGS',json.dumps(actual.get('generated_notice_headings',[])))
-        for row in actual.get('native_notices',[]):print('NATIVE_REVIEW_NOTICE',json.dumps({k:v for k,v in row.items() if k in {'component','path','source','source_path','revision','sha256','size'}},sort_keys=True))
         source_index=out/'gn-target-source-inventory.json'
         if source_index.is_file():
             index=read_json(source_index);require(len(index['labels'])<5000 and len(index['sources'])<20000,'unexpectedly excessive source evidence; keep private')
-            for label in index['labels']:print('NATIVE_REVIEW_GN_LABEL',json.dumps(label))
             for row in index['sources']:print('NATIVE_REVIEW_GN_SOURCE',json.dumps(row,sort_keys=True))
+            for row in index['candidate_adjacent_notices'].values():print('NATIVE_REVIEW_ADJACENT_NOTICE',json.dumps(row,sort_keys=True))
         print('NATIVE_REVIEW_EVIDENCE_HASHES',json.dumps(evidence,sort_keys=True))
     return 1 if blockers else 0
 
