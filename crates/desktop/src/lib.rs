@@ -1,5 +1,6 @@
 //! Native client state and bounded asynchronous HTTP transport.
 pub mod i18n;
+pub mod invite_link;
 pub use i18n::{
     Language, hotkey_label, language, localized_error, localized_notice, set_language, tr,
 };
@@ -35,6 +36,10 @@ impl Endpoint {
             return Err("HTTPS is required except for loopback development servers");
         }
         Ok(Self(url))
+    }
+    /// Canonical origin suitable for display before a user confirms a private connection.
+    pub fn origin(&self) -> &str {
+        self.0.as_str().trim_end_matches('/')
     }
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.0.as_str().trim_end_matches('/'), path)

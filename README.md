@@ -14,6 +14,8 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## Which download do I need? / Что скачать?
 
+**Joining a friend’s server?** In a build that supports [private invitations](docs/INVITATIONS.md), paste the owner’s invitation, check the server, enter your name, and join. A member does not need to configure the control server.
+
 [Отчёт по-русски: что работает, как проверено и где остались ограничения](docs/ALPHA-3-REPORT-RU.md).
 
 - **Голос и демонстрация экрана:** распакуйте **source ZIP**, откройте **`SETUP-VOICE-WINDOWS.cmd`** двойным щелчком, затем **Проверить инструменты → Собрать и проверить → Открыть проверенный клиент**. [Требования и ручная альтернатива](tools/voice-setup/README.md). [Первый звонок и выбор окна, по-русски](tools/voice-setup/FIRST-CALL.md). Потребуются Rust/MSVC, PowerShell 7 и доступный обоим клиентам Relayhush-сервер. Для групп и экрана нужен LiveKit SFU, для личного звонка достаточно частного TURN. На втором компьютере `127.0.0.1` указывает на него самого, а не на ваш сервер. Микрофон и трансляция включаются отдельно по вашему действию.

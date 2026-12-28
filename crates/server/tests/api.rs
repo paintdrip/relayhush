@@ -930,3 +930,31 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
     drop(a);
     std::fs::remove_file(p).unwrap();
 }
+
+#[tokio::test]
+async fn clicking_a_private_invitation_opens_instructions_without_any_script_or_external_assets() {
+    let router = app(Settings::memory()).unwrap();
+    let r = router
+        .oneshot(
+            Request::builder()
+                .uri("/invite")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert!(r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("default-src 'none'"));
+    let s = String::from_utf8(to_bytes(r.into_body(), 8192).await.unwrap().to_vec()).unwrap();
+    assert!(
+        s.contains("Relayhush")
+            && s.contains("адресн")
+            && !s.contains("<script")
+            && !s.contains("src=")
+    );
+}

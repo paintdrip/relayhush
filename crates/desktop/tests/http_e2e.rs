@@ -101,17 +101,35 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
     .unwrap() else {
         panic!("invite")
     };
+    let owner_link = relayhush_desktop::invite_link::Invitation::from_code(&endpoint, &invite.code)
+        .unwrap()
+        .to_link();
+    let (reviewed, invitation) =
+        relayhush_desktop::invite_link::SignInDestination::parse(&owner_link)
+            .unwrap()
+            .for_new_account();
+    assert_eq!(reviewed, endpoint);
+    let code = invitation.unwrap().code_on(&reviewed).unwrap();
     let Reply::Space(joined) = request(
         &bob,
         &mut b,
-        &endpoint,
-        Request::Join(invite.code),
+        &reviewed,
+        Request::Join(code.clone()),
         Some(&bob_token),
     )
     .unwrap() else {
         panic!("join")
     };
     assert_eq!(joined.id, space.id);
+    // A replay of this same link never grants a second invitation or lease.
+    let expired = request(
+        &bob,
+        &mut b,
+        &reviewed,
+        Request::Join(code),
+        Some(&bob_token),
+    );
+    assert!(matches!(expired,Err(e) if e.contains("HTTP 409")));
     let Reply::Sent(message) = request(
         &alice,
         &mut a,

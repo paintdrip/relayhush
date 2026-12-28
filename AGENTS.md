@@ -13,6 +13,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 ## Continuing the 2026-12 native media work
 
+- One-link member onboarding: `crates/desktop/src/invite_link.rs` (origin-bound, fragment only) and `crates/server/src/invite.html` (no scripts/assets); [flow and tests](docs/INVITATIONS.md). Never forward a recovery bearer to an invite-provided host or start mic/screen on joining.
+
 - Windows source ZIP: root `SETUP-VOICE-WINDOWS.cmd` compiles the small first-party [Windows Forms](https://learn.microsoft.com/dotnet/desktop/winforms/overview/) wizard locally. Only the exact launcher and `tools/voice-setup/Wizard.cs` are exception-listed as human-readable source. The UI wraps Check/explicit Build/Verify, never auto-installs, elevates, changes policy or opens devices. The hosted `media-assisted-build` job drives the real UIAutomation buttons from the unpacked ZIP and independently re-verifies the EXE.
 - Windows first-call entry point, prerequisites, source-only build, private signaling and operating limits: [`tools/voice-setup`](tools/voice-setup/README.md) and [Russian first-call guide](tools/voice-setup/FIRST-CALL.md). Keep exact Rust/tool, SDK and license pins; build opt-in; do not attach the linked stock SDK or binaries to releases. [Upstream Rust SDK](https://github.com/livekit/rust-sdks), [LiveKit self-hosting](https://docs.livekit.io/transport/self-hosting/).
 - Original small outline icons and pending-only animations: `crates/desktop/src/icons.rs`, `motion.rs`, preserved keyboard labels/tooltips, 120ms transitions, reduced-motion stored in UI preferences. [Source/design and acceptance](docs/OUTLINE-UI.md).

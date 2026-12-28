@@ -173,6 +173,22 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         json!({"id":r.get::<_,i64>(0)?,"user_id":r.get::<_,i64>(1)?,"name":r.get::<_,String>(2)?,"text":r.get::<_,String>(3)?,"created_at":r.get::<_,i64>(4)?}),
     )
 }
+// A browser sends only /invite: the single-use fragment never reaches this handler.
+async fn invite_help() -> impl IntoResponse {
+    (
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+            ("x-content-type-options", "nosniff"),
+            (
+                "content-security-policy",
+                "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        include_str!("invite.html"),
+    )
+}
 pub fn app(settings: Settings) -> rusqlite::Result<Router> {
     let db = match settings.database {
         Some(p) => Connection::open(p)?,
@@ -199,11 +215,14 @@ pub fn app(settings: Settings) -> rusqlite::Result<Router> {
  CREATE INDEX IF NOT EXISTS signals_recipient ON signals(space,recipient,id);")?;
     // Calls/signals are intentionally ephemeral across server process restarts.
     db.execute_batch("DELETE FROM calls; DELETE FROM signals;")?;
-    Ok(Router::new().fallback(dispatch).with_state(ApiState {
-        db: Arc::new(Mutex::new(db)),
-        livekit: settings.livekit,
-        avatar_uploads: Arc::new(tokio::sync::Semaphore::new(2)),
-    }))
+    Ok(Router::new()
+        .route("/invite", axum::routing::get(invite_help))
+        .fallback(dispatch)
+        .with_state(ApiState {
+            db: Arc::new(Mutex::new(db)),
+            livekit: settings.livekit,
+            avatar_uploads: Arc::new(tokio::sync::Semaphore::new(2)),
+        }))
 }
 async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
     if avatar::handles(request.uri().path()) {

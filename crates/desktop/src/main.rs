@@ -3,10 +3,14 @@
     windows_subsystem = "windows"
 )]
 use eframe::egui::{self, RichText, Vec2};
+use relayhush_desktop::invite_link::{
+    INVALID_LINK, INVALID_OR_EXPIRED, Invitation, SignInDestination,
+};
 use relayhush_desktop::{
     Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
 };
 use std::time::{Duration, Instant};
+const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
 mod icons;
 mod motion;
 use icons::Icon;
@@ -59,6 +63,7 @@ struct App {
     dialog: Option<SpaceDialog>,
     control: Controller,
     endpoint_input: String,
+    pending_invite: Option<Invitation>,
     endpoint: Option<Endpoint>,
     name: String,
     token_input: String,
@@ -133,7 +138,8 @@ impl App {
             appearance_dirty: false,
             dialog: None,
             control: Controller::default(),
-            endpoint_input: "http://127.0.0.1:8080".into(),
+            endpoint_input: String::new(),
+            pending_invite: None,
             endpoint: None,
             name: String::new(),
             token_input: String::new(),
@@ -196,19 +202,47 @@ impl App {
             self.notice = e.into();
         }
     }
+    fn connection_input(&self) -> &str {
+        if self.endpoint_input.trim().is_empty() {
+            LOCAL_DEV_ORIGIN
+        } else {
+            self.endpoint_input.trim()
+        }
+    }
     fn login(&mut self, register: bool) {
-        match Endpoint::parse(&self.endpoint_input) {
-            Ok(e) => self.endpoint = Some(e),
+        if self.control.busy() {
+            return;
+        }
+        self.pending_invite = None;
+        let destination = match SignInDestination::parse(self.connection_input()) {
+            Ok(v) => v,
             Err(e) => {
                 self.notice = e.into();
                 return;
             }
-        }
+        };
         self.notice.clear();
         if register {
+            let (endpoint, invite) = destination.for_new_account();
+            // No existing bearer, including a failed login attempt, can accompany registration.
             self.token = None;
+            self.token_input.clear();
+            self.endpoint_input = endpoint.origin().into();
+            self.endpoint = Some(endpoint);
+            self.pending_invite = invite;
             self.start(Request::Register(self.name.trim().to_owned()));
+            if !self.control.busy() {
+                self.pending_invite = None;
+            }
         } else {
+            let endpoint = match destination.for_account_recovery() {
+                Ok(e) => e,
+                Err(e) => {
+                    self.notice = e.into();
+                    return;
+                }
+            };
+            self.endpoint = Some(endpoint);
             self.token = Some(self.token_input.trim().to_owned());
             self.start(Request::Me);
         }
@@ -289,6 +323,8 @@ impl App {
         self.avatars.clear();
         self.token = None;
         self.token_input.clear();
+        self.pending_invite = None;
+        self.join_code.clear();
         self.messages.clear();
         self.spaces.clear();
         self.channels.clear();
@@ -315,6 +351,14 @@ impl App {
             let pending = self.pending_request.take();
             match result {
                 Err(e) => {
+                    if matches!(&pending, Some(Request::Register(_) | Request::Me)) {
+                        self.pending_invite = None;
+                        self.token = None;
+                    }
+                    if matches!(&pending, Some(Request::Join(_))) && e.contains("HTTP 409") {
+                        self.notice = INVALID_OR_EXPIRED.into();
+                        continue;
+                    }
                     if e.contains("HTTP 401") || e.contains("HTTP 403") {
                         self.avatars.invalidate();
                     }
@@ -354,7 +398,17 @@ impl App {
                     }
                     self.account = Some(a);
                     self.updates_open = false;
-                    self.start(Request::Spaces);
+                    let invite = self.pending_invite.take();
+                    if let (Some(i), Some(e), Some(Request::Register(_))) =
+                        (invite, self.endpoint.as_ref(), &pending)
+                    {
+                        match i.code_on(e) {
+                            Ok(code) => self.start(Request::Join(code)),
+                            Err(err) => self.notice = err.into(),
+                        }
+                    } else {
+                        self.start(Request::Spaces);
+                    }
                 }
                 Ok(Reply::Spaces(s)) => {
                     if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
@@ -671,9 +725,12 @@ impl App {
                                 if ui.selectable_label(!self.register_mode, tr("Sign in", "Войти")).clicked() {self.register_mode=false;self.notice.clear();}
                             });
                             ui.add_space(8.0);
-                            let server_label=theme::caption(ui,tr("SERVER ADDRESS", "АДРЕС СЕРВЕРА"));
-                            ui.add(theme::field(&mut self.endpoint_input,"https://example.com")).labelled_by(server_label.id);
-                            theme::muted(ui,tr("Remote servers require HTTPS; HTTP only on loopback.","Для удалённого сервера нужен HTTPS; HTTP только локально."));
+                            let server_label=theme::caption(ui,if self.register_mode {tr("INVITATION LINK OR SERVER", "ПРИГЛАШЕНИЕ ИЛИ СЕРВЕР")} else {tr("SERVER ADDRESS", "АДРЕС СЕРВЕРА")});
+                            let hide_invitation=self.endpoint_input.contains('#');
+                            let hint=if self.register_mode {tr("Paste your friend's invitation", "Вставьте приглашение от друга")} else {tr("https://your-server", "https://ваш-сервер")};
+                            ui.add(theme::field(&mut self.endpoint_input,hint).password(hide_invitation).char_limit(2048)).labelled_by(server_label.id);
+                            let destination=SignInDestination::parse(self.connection_input());
+                            match &destination { Ok(d)=> {let origin=d.endpoint().origin(); if self.endpoint_input.trim().is_empty() {theme::muted(ui,&format!("{} {origin}",tr("Without a link: local server", "Без ссылки: локальный сервер")));} else {theme::muted(ui,&format!("{} {origin}",tr("You will connect to:", "Подключение к:")));} }, Err(e)=>{ui.colored_label(p.danger,localized_notice(e));} }
                             ui.add_space(7.0);
                             let response = if self.register_mode {
                                 let label=theme::caption(ui,tr("DISPLAY NAME","ИМЯ ПРОФИЛЯ"));
@@ -683,9 +740,9 @@ impl App {
                                 ui.add(theme::field(&mut self.token_input,tr("Paste your private token","Вставьте личный токен")).password(true)).labelled_by(label.id)
                             };
                             let busy=self.control.busy();
-                            let valid = !busy && if self.register_mode {!self.name.trim().is_empty()} else {!self.token_input.trim().is_empty()};
+                            let valid = !busy && destination.is_ok() && if self.register_mode {!self.name.trim().is_empty()} else {!self.token_input.trim().is_empty()};
                             let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
-                            let label=if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
+                            let label=if self.register_mode && matches!(&destination,Ok(SignInDestination::Invite(_))) {tr("Create account and join", "Создать аккаунт и войти")} else if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
                             let width=ui.available_width();
                             let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,icons::primary(ui,Icon::Join,label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
                             if clicked || (valid&&enter) { self.login(self.register_mode); }
@@ -780,11 +837,11 @@ impl App {
                         theme::muted(
                             ui,
                             tr(
-                                "Paste the private code from a space owner.",
-                                "Вставьте приватный код от владельца пространства.",
+                                "Paste the invitation link or code from the owner.",
+                                "Вставьте ссылку или код приглашения от владельца.",
                             ),
                         );
-                        theme::caption(ui, tr("INVITATION CODE", "КОД ПРИГЛАШЕНИЯ"));
+                        theme::caption(ui, tr("INVITATION", "ПРИГЛАШЕНИЕ"));
                         ui.add(
                             theme::field(
                                 &mut self.join_code,
@@ -792,7 +849,17 @@ impl App {
                             )
                             .password(true),
                         );
-                        Request::Join(self.join_code.trim().to_owned())
+                        let result = self
+                            .endpoint
+                            .as_ref()
+                            .ok_or(INVALID_LINK)
+                            .and_then(|e| Invitation::join_code_for(e, &self.join_code));
+                        if let Err(e) = &result
+                            && !self.join_code.trim().is_empty()
+                        {
+                            ui.colored_label(p.danger, localized_notice(e));
+                        }
+                        Request::Join(result.unwrap_or_default())
                     }
                     SpaceDialog::Channel(id) => {
                         theme::muted(ui, &self.current_name(id));
@@ -815,7 +882,7 @@ impl App {
                 let valid = !self.control.busy()
                     && match dialog {
                         SpaceDialog::Create => !self.new_space.trim().is_empty(),
-                        SpaceDialog::Join => !self.join_code.trim().is_empty(),
+                        SpaceDialog::Join => matches!(&req,Request::Join(code) if !code.is_empty()),
                         SpaceDialog::Channel(id) => {
                             channel_parent_active(self.parent_space, id)
                                 && self.info(id).is_some_and(Space::can_invite)
@@ -1683,7 +1750,8 @@ impl eframe::App for App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if invite_allowed&&ui.add_enabled(!self.control.busy(),icons::button(ui,Icon::Invite,tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}});
             });
-            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.add(icons::button(ui,Icon::Copy,tr("Copy code","Копировать код"))).clicked(){ui.ctx().copy_text(code.clone());}});});}
+            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if let Some(link)=self.endpoint.as_ref().and_then(|e|Invitation::from_code(e,code).ok()) && ui.add(icons::button(ui,Icon::Copy,tr("Copy invitation link","Скопировать приглашение"))).on_hover_text(tr("One use; valid for 24 hours. Send privately.","Действует 24 часа, на один вход. Отправьте лично.")).clicked(){ui.ctx().copy_text(link.to_link());}
+              if ui.small_button(tr("Code only","Только код")).clicked(){ui.ctx().copy_text(code.clone());}});});}
             ui.separator();
             if !messaging {
                 ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());#[cfg(feature="voice")] {

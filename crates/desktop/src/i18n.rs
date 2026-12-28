@@ -43,6 +43,18 @@ macro_rules! tr_format {
 /// Exact known notices. Unknown details remain verbatim; callers must never pass user content.
 fn russian_notice(source: &str) -> Option<String> {
     let translated = match source {
+        crate::invite_link::INVALID_LINK => {
+            "Неверное приглашение. Вставьте всю ссылку от владельца пространства"
+        }
+        crate::invite_link::WRONG_SERVER => {
+            "Это приглашение на другой сервер. Чтобы сменить сервер, выйдите из текущей сессии"
+        }
+        crate::invite_link::RECOVERY_LINK => {
+            "Для входа в существующий аккаунт введите адрес сервера, а не приглашение"
+        }
+        crate::invite_link::INVALID_OR_EXPIRED => {
+            "Срок приглашения истёк, код уже использован или неверен. Попросите владельца прислать новую ссылку"
+        }
         "Invalid server URL" => "Некорректный адрес сервера",
         "Use a server origin without credentials, path or query" => {
             "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"
