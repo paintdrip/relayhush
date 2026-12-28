@@ -171,6 +171,13 @@ $ancestor=Split-Path -Parent $out
 while(!(Test-Path -LiteralPath $ancestor)){$ancestor=Split-Path -Parent $ancestor}
 if((Get-Item -LiteralPath $ancestor).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Capture ancestor is a reparse point'}
 New-Item -ItemType Directory -Path $out | Out-Null
+# eframe 0.31.1 resolves FOLDERID_RoamingAppData via SHGetKnownFolderPath, not APPDATA env.
+# The standard hosted runner is disposable. Refuse any pre-existing app state;
+# inspect only the exact file newly produced by our signed-out child.
+$knownRoaming=[Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+$fixtureStorage=Join-Path $knownRoaming 'Relayhush'
+$fixturePreferences=Join-Path $fixtureStorage 'data/app.ron'
+if(Test-Path -LiteralPath $fixtureStorage){throw 'Refusing pre-existing native app preferences on hosted runner'}
 $proc = $null
 try {
     $psi = [Diagnostics.ProcessStartInfo]::new($exe); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; $psi.RedirectStandardError=$true; $psi.RedirectStandardOutput=$true
@@ -206,7 +213,7 @@ try {
     $changed=Changed-ClientBody $first $second
     if($changed -lt 20){
         # Inspect actual stored preferences independently before retrying.
-        $prefsFile=@(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'app.ron')
+        $prefsFile=@(Get-Item -LiteralPath $fixturePreferences -ErrorAction SilentlyContinue)
         if($prefsFile.Count -eq 1){
             $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
             if($prefText -match 'relayhush-preferences-v1' -and $prefText -match 'language\s*:\s*English'){
@@ -248,7 +255,7 @@ try {
     $renderer = $stderr.GetAwaiter().GetResult() -split "`n" | Where-Object {$_ -match '^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\s*$'} | Select-Object -First 1
     if(!$renderer){throw 'DX12 backend and real adapter type not proven by ordinary Main'}
     Write-Output $renderer.Trim()
-    $prefsFile=@(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'app.ron')
+    $prefsFile=@(Get-Item -LiteralPath $fixturePreferences -ErrorAction SilentlyContinue)
     if($prefsFile.Count -ne 1){throw 'Expected one fresh fixture preference file after ordinary close'}
     $prefText=[IO.File]::ReadAllText($prefsFile[0].FullName)
     if($prefText -notmatch 'relayhush-preferences-v1' -or $prefText -notmatch 'language\s*:\s*English'){throw 'Ordinary close did not persist actual English preference'}
@@ -267,4 +274,4 @@ try {
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Restart failed ordinary close'}
     Write-Output "OWN_ENGLISH_RESTART_BODY_PASS diff_english=$againstEnglish diff_russian=$againstRussian"
     Write-Output 'NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS (visual inspection required)'
-} finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force }
+} finally { if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit(5000)|Out-Null}; Remove-Item -LiteralPath $dir -Recurse -Force; if(Test-Path -LiteralPath $fixtureStorage){Remove-Item -LiteralPath $fixtureStorage -Recurse -Force} }
