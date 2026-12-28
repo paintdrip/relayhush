@@ -1,10 +1,11 @@
 #Requires -Version 7.2
 # Actual Rust voice desktop; hosted Windows only. All HWND/GDI access is to our own child or probe.
-param([switch]$ProbeOnly)
+param([switch]$ProbeOnly,[string]$DesktopExe,[string]$ServerExe,[string]$ExpectedDesktopSha256)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted isolated Windows fixture only' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$exe = Join-Path $root 'target/voice-assisted/x86_64-pc-windows-msvc/release/relayhush-desktop.exe'
+if (!$DesktopExe) { $DesktopExe = Join-Path $root 'target/voice-assisted/x86_64-pc-windows-msvc/release/relayhush-desktop.exe' }
+$exe=$DesktopExe
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -13,6 +14,18 @@ using System.Collections.Generic;
 public static class OwnWindow {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
+  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public uint size; public RECT monitor,work; public uint flags; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr monitor,ref MONITORINFO info);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+  public static void Fit(IntPtr h,int pid) {
+    if(!Owned(h,pid))throw new Exception("refused non-owned resize");var info=new MONITORINFO{size=(uint)Marshal.SizeOf<MONITORINFO>()};
+    if(!GetMonitorInfoW(MonitorFromWindow(h,2),ref info))throw new Exception("monitor work area unavailable");
+    var r=info.work; if(!SetWindowPos(h,IntPtr.Zero,r.L+4,r.T+4,r.R-r.L-8,r.B-r.T-8,0x0044))throw new Exception("owned window could not fit work area");
+    SetForegroundWindow(h);
+  }
+  static bool ClientOwnedAt(IntPtr h,int pid,int x,int y){var q=new POINT{X=x,Y=y};return ClientToScreen(h,ref q)&&Owned(WindowFromPoint(q),pid);}
+
   [StructLayout(LayoutKind.Sequential)] public struct PFD { public ushort size,version; public uint flags; public byte type,color,red,redshift,green,greenshift,blue,blueshift,alpha,alphashift,accum,accumred,accumgreen,accumblue,accumalpha,depth,stencil,aux,layer,reserved; public uint layerMask,visibleMask,damageMask; }
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
@@ -74,6 +87,9 @@ public static class OwnWindow {
   }
   public static int Capture(IntPtr h,int pid,string path) {
     if(!Owned(h,pid)||!IsWindowVisible(h))throw new Exception("refused non-owned capture"); RECT r; if(!GetClientRect(h,out r)||r.R<500||r.B<300)throw new Exception("client dimensions too small");
+    if(GetForegroundWindow()!=h)throw new Exception("refused occluded/nonforeground capture");
+    for(int y=1;y<r.B;y+=Math.Max(1,r.B/8))for(int x=1;x<r.R;x+=Math.Max(1,r.R/8))if(!ClientOwnedAt(h,pid,x,y))throw new Exception("refused obscured client capture");
+    if(!ClientOwnedAt(h,pid,r.R-2,r.B-2)||!ClientOwnedAt(h,pid,r.R-2,1)||!ClientOwnedAt(h,pid,1,r.B-2))throw new Exception("refused clipped client capture");
     var source=GetDC(h); IntPtr dc=IntPtr.Zero, bitmap=IntPtr.Zero, old=IntPtr.Zero, pixels=IntPtr.Zero;
     try { if(source==IntPtr.Zero)throw new Exception("own client DC unavailable");dc=CreateCompatibleDC(source);
       var info=new BMI{Size=40,Width=r.R,Height=r.B,Planes=1,BitCount=32};bitmap=CreateDIBSection(source,ref info,0,out pixels,IntPtr.Zero,0);
@@ -91,7 +107,14 @@ Write-Output "D3D11_WARP_OWN_PROBE $([OwnWindow]::Warp())"
 Write-Output "D3D12_EXPLICIT_WARP_PROBE $([OwnWindow]::Warp12())"
 if($ProbeOnly){return}
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact helper output missing' }
-$server = Join-Path (Split-Path -Parent $exe) 'relayhush-server.exe'
+if(!$ServerExe){$ServerExe=Join-Path (Split-Path -Parent $exe) 'relayhush-server.exe'}
+$server=$ServerExe
+$exe=(Resolve-Path -LiteralPath $exe).Path; $server=(Resolve-Path -LiteralPath $server).Path
+if(!$ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256){throw 'Private voice executable SHA-256 mismatch or missing expected hash'}
+$feature= & $exe --self-check | Out-String
+if($LASTEXITCODE -ne 0 -or $feature -notmatch 'native voice compiled: true'){throw 'Exact staged executable is not the native voice build'}
+Write-Output 'EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS'
+Write-Output "HOSTED_UI_SESSION id=$([Diagnostics.Process]::GetCurrentProcess().SessionId) interactive=$([Environment]::UserInteractive)"
 $dbytes = (Get-Item -LiteralPath $exe).Length; $sbytes = (Get-Item -LiteralPath $server).Length
 Write-Output "PRIVATE_WINDOWS_RELEASE_EXE_BYTES desktop=$dbytes server=$sbytes combined=$($dbytes+$sbytes) (not SDK/build-tree/installed total)"
 Add-Type -AssemblyName System.Drawing
@@ -115,6 +138,7 @@ try {
         if($proc.HasExited){$raw=$stderr.GetAwaiter().GetResult(); $category=if($raw -match '(?i)WGL|OpenGL|Glutin|pixel format|GL context'){ 'GRAPHICS_CONTEXT' }else{'UNKNOWN'}; Write-Output "NATIVE_MAIN_EXIT code=$($proc.ExitCode) category=$category"; if($category -eq 'GRAPHICS_CONTEXT'){Write-Output (($raw -split "`n" | Where-Object {$_ -match '(?i)WGL|OpenGL|Glutin|pixel format|GL context'} | Select-Object -First 3) -join "`n")}}
         throw 'Ordinary Rust voice entry did not produce visible owned HWND'
     }
+    [OwnWindow]::Fit($hwnd,$proc.Id)
     Start-Sleep -Seconds 2
     $r=[OwnWindow+RECT]::new(); [void][OwnWindow]::GetClientRect($hwnd,[ref]$r)
     Write-Output "NATIVE_MAIN_OWN_HWND client=$($r.R)x$($r.B)"
@@ -132,13 +156,14 @@ try {
     $rssSorted=@($rss|Sort-Object);$privateSorted=@($private|Sort-Object);$cpuMean=($cpu|Measure-Object -Average).Average
     Write-Output "WINDOWS_IDLE_VOICE_GUI samples=30 seconds~=30 warmup=20 logical_cpus=$cpuCount ws_p95_bytes=$($rssSorted[28]) private_p95_bytes=$($privateSorted[28]) normalized_cpu_mean_pct=$([Math]::Round($cpuMean,4)) (own process; no call, game, devices)"
     # First launch top-right language control: actual click on our foreground only. Updates is the adjacent button.
-    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-38),27); Start-Sleep -Milliseconds 700
+    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-35),27); Start-Sleep -Milliseconds 700
     $second=Join-Path $out 'windows-voice-language.png'; if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
-    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-155),27); Start-Sleep -Milliseconds 800
+    [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-140),27); Start-Sleep -Milliseconds 800
     $settings=Join-Path $out 'windows-voice-update-settings.png'; if((Capture-Png $hwnd $proc.Id $settings) -lt 24){throw 'Settings interaction did not paint'}
     if((Get-FileHash $first).Hash -eq (Get-FileHash $second).Hash -or (Get-FileHash $second).Hash -eq (Get-FileHash $settings).Hash){throw 'No visible change across owned UI interactions'}
     if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign close'}; [void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Native app failed ordinary close'}
+    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256){throw 'Native executable changed during test'}
     $renderer = $stderr.GetAwaiter().GetResult() -split "`n" | Where-Object {$_ -match '^RELAYHUSH_RENDERER_DX12 (DiscreteGpu|IntegratedGpu|VirtualGpu|Cpu|Other)\s*$'} | Select-Object -First 1
     if(!$renderer){throw 'DX12 backend and real adapter type not proven by ordinary Main'}
     Write-Output $renderer.Trim()
