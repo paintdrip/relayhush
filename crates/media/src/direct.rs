@@ -119,6 +119,8 @@ impl MicIntent {
 }
 
 pub struct PeerSession {
+    participant_mix: crate::ParticipantMix,
+    mix_applied_track: Option<String>,
     snapshot: Snapshot,
     pc: PeerConnection,
     adm: Adm,
@@ -135,11 +137,13 @@ pub struct PeerSession {
     intent: Arc<MicIntent>,
 }
 impl PeerSession {
-    pub fn new(
+    pub(crate) fn new_with_participant_mix(
         snapshot: Snapshot,
         ice_servers: Vec<IceServer>,
         deafened: bool,
+        mix: crate::ParticipantMix,
     ) -> Result<Self, MediaError> {
+        let mix = mix.checked();
         if snapshot.route() == Route::Relay
             && !ice_servers.iter().any(|x| {
                 x.urls
@@ -158,7 +162,8 @@ impl PeerSession {
         if adm.0.adm_recording_enabled() {
             return Err(MediaError::DeviceOperation);
         }
-        adm.0.set_adm_playout_enabled(!deafened);
+        adm.0
+            .set_adm_playout_enabled(!deafened && mix.effective(false, false) == 100);
         if adm.0.playout_devices() <= 0 {
             return Err(MediaError::DeviceUnavailable);
         }
@@ -211,6 +216,8 @@ impl PeerSession {
             }
         })));
         Ok(Self {
+            participant_mix: mix,
+            mix_applied_track: None,
             snapshot,
             pc,
             adm,
@@ -272,11 +279,54 @@ impl PeerSession {
             self.gate.connected();
             // Raw peer mode does not have the Room track-subscription lifecycle.
             // Native desktop playout must be running once an authorized RTC connection exists.
-            if cfg!(any(target_os = "windows", target_os = "linux")) {
+            let applied = self.apply_participant_mix()?;
+            if cfg!(any(target_os = "windows", target_os = "linux"))
+                && (applied || self.participant_mix == crate::ParticipantMix::default())
+            {
                 self.start_playout()?;
             }
+        } else if self.gate.can_receive()
+            && self.mix_applied_track.is_none()
+            && self.apply_participant_mix()?
+            && cfg!(any(target_os = "windows", target_os = "linux"))
+        {
+            self.start_playout()?;
         }
         Ok(())
+    }
+    fn apply_participant_mix(&mut self) -> Result<bool, MediaError> {
+        let gain = self
+            .participant_mix
+            .effective(false, !self.gate.can_receive());
+        let mut applied = false;
+        for receiver in self.pc.receivers() {
+            if let Some(MediaStreamTrack::Audio(track)) = receiver.track() {
+                if !crate::participant_mix::apply_remote_gain(&track, gain)
+                    || !set_track_enabled_checked(&track, gain > 0)
+                {
+                    let _ = set_track_enabled_checked(&track, false);
+                    let _ = self.stop_playout();
+                    return Err(MediaError::DeviceOperation);
+                }
+                self.mix_applied_track = Some(track.id());
+                applied = true;
+            }
+        }
+        Ok(applied)
+    }
+    pub fn set_participant_mix(&mut self, mix: crate::ParticipantMix) -> Result<(), MediaError> {
+        let mix = mix.checked();
+        if !crate::participant_gain_supported()
+            && !mix.voice_muted
+            && !matches!(mix.voice_gain, 0 | 100)
+        {
+            return Err(MediaError::DeviceUnavailable);
+        }
+        self.participant_mix = mix;
+        self.mix_applied_track = None;
+        self.apply_participant_mix()?
+            .then_some(())
+            .ok_or(MediaError::NotConnected)
     }
     /// Call once after both endpoints joined. Lower authenticated user ID offers; higher waits.
     pub async fn start(&mut self) -> Result<Option<Signal>, MediaError> {
@@ -637,21 +687,22 @@ impl PeerSession {
     pub fn set_deafened(&mut self, deafened: bool) -> Result<(), MediaError> {
         self.tick()?;
         self.gate.set_deafened(deafened);
+        self.mix_applied_track = None;
         if deafened {
-            // Both safeguards execute even if one fails. Deafen never grants mic intent.
             let silence = self.mute();
             let playout = self.stop_playout();
+            let gain = self.apply_participant_mix();
             silence.and(playout)?;
-        } else if cfg!(any(target_os = "windows", target_os = "linux"))
-            && self.connection_state() == PeerConnectionState::Connected
-        {
-            self.start_playout()?;
+            gain?;
         } else {
-            self.adm.0.set_adm_playout_enabled(true);
-        }
-        for receiver in self.pc.receivers() {
-            if let Some(track) = receiver.track() {
-                track.set_enabled(!deafened);
+            let applied = self.apply_participant_mix()?;
+            if cfg!(any(target_os = "windows", target_os = "linux"))
+                && self.connection_state() == PeerConnectionState::Connected
+                && (applied || self.participant_mix == crate::ParticipantMix::default())
+            {
+                self.start_playout()?;
+            } else if self.participant_mix == crate::ParticipantMix::default() {
+                self.adm.0.set_adm_playout_enabled(true);
             }
         }
         Ok(())

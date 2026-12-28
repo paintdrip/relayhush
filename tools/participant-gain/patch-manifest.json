@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "upstream_webrtc_commit": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+  "archives": [
+    {
+      "name": "webrtc-sys",
+      "version": "0.4.2",
+      "archive_sha256": "1b84005da1a0089470a5f3ff18b99ac1166f8feee5bd5d6e802059697befba09",
+      "url": "https://static.crates.io/crates/webrtc-sys/webrtc-sys-0.4.2.crate",
+      "license": "Apache-2.0",
+      "patches": [
+        {
+          "path": "include/livekit/audio_track.h",
+          "before_sha256": "055b5935f76f8fe6855483e7dbcaac01744128d114307b9ab61cde32f5f77e39",
+          "after_sha256": "4b37d5865ebb8221efc67ac1abb171ca44f9d5c27de76ebd9c105c6c6759b7bd",
+          "replacements": [
+            {
+              "from": "  void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;",
+              "to": "  // Relayhush: receiver-only playout gain, bounded percent; source remains SDK-owned.\n  bool set_remote_playout_gain(uint8_t percent) const;\n  void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.cpp",
+          "before_sha256": "4f3a295ba5c44132cbf3ca2e9ef730a8e86cc9d049a207547fd75df62802fed1",
+          "after_sha256": "5125ee9372b6785ea427536859f8a7d906f5908561579196743d0feb7c87dd82",
+          "replacements": [
+            {
+              "from": "#include <algorithm>",
+              "to": "#include <algorithm>\n#include <cmath>"
+            },
+            {
+              "from": "void AudioTrack::add_sink(const std::shared_ptr<NativeAudioSink>& sink) const {",
+              "to": "// Relayhush: invoke the pinned remote source API on its required signaling thread.\n// This changes only the receiver's SSRC output gain, never ADM settings/capture.\nbool AudioTrack::set_remote_playout_gain(uint8_t percent) const {\n  if (percent > 100) return false;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this, percent] {\n    auto* source = track()->GetSource();\n    if (!source || !source->remote() ||\n        track()->state() != webrtc::MediaStreamTrackInterface::kLive) return false;\n    const double gain = static_cast<double>(percent) / 100.0;\n    source->SetVolume(gain);\n    return std::abs(source->GetVolume() - gain) < 0.000001;\n  });\n}\n\nvoid AudioTrack::add_sink(const std::shared_ptr<NativeAudioSink>& sink) const {"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.rs",
+          "before_sha256": "6488af5aa1a87b31d6bcb28b6369cf407148fcb1a5d7f96527e860e42269e13f",
+          "after_sha256": "49b61fa597666d94d1d90b57752fa06485dd28ac98600a27ce1d1edc6f344612",
+          "replacements": [
+            {
+              "from": "        fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);",
+              "to": "        // Relayhush: only the native remote source accepts this bounded gain.\n        fn set_remote_playout_gain(self: &AudioTrack, percent: u8) -> bool;\n        fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "libwebrtc",
+      "version": "0.5.2",
+      "archive_sha256": "d5b5ed20500bf16a6b0574153de34bc487f5c50a54a0d8ac84d44c7e8a8f4cea",
+      "url": "https://static.crates.io/crates/libwebrtc/libwebrtc-0.5.2.crate",
+      "license": "Apache-2.0",
+      "patches": [
+        {
+          "path": "src/native/audio_track.rs",
+          "before_sha256": "eafb154dec9006e05e384900046245b1d282ae75f2eadcdcbf5d8d6d010789c5",
+          "after_sha256": "6b3f52101389c7d02e2995822b5f2eb01f5932f0b7b237b81811b783b43fa538",
+          "replacements": [
+            {
+              "from": "    pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {",
+              "to": "    // Relayhush: public safe wrapper delegates remote-only validation to C++.\n    pub fn set_remote_playout_gain(&self, percent: u8) -> bool {\n        self.sys_handle.set_remote_playout_gain(percent)\n    }\n\n    pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.rs",
+          "before_sha256": "8634a3def97f82ce902b7720cd81006f75769b5ffb2a6a34e5830b2d219efa2e",
+          "after_sha256": "aeac20690f3e4dedd187853e422fd253496618e022c957e1b7256417885242eb",
+          "replacements": [
+            {
+              "from": "    media_stream_track!();",
+              "to": "    media_stream_track!();\n\n    /// Relayhush: set only receiver-local native playout gain (0..=100%).\n    /// A local/ended track or invalid percent is rejected by the native bridge.\n    #[cfg(not(target_arch = \"wasm32\"))]\n    pub fn set_remote_playout_gain(&self, percent: u8) -> bool {\n        percent <= 100 && self.handle.set_remote_playout_gain(percent)\n    }"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

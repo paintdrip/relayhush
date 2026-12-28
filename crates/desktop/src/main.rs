@@ -1951,10 +1951,7 @@ impl eframe::App for App {
                             if self.spaces.iter().all(|s| !s.is_dm()) {
                                 theme::muted(
                                     ui,
-                                    tr(
-                                        "Open Contacts to start a private chat.",
-                                        "Откройте контакты для личного чата.",
-                                    ),
+                                    tr("Start a DM in Contacts.", "Личные чаты — в контактах."),
                                 );
                             }
                         });
@@ -2052,7 +2049,10 @@ impl eframe::App for App {
                 return;
             }
             let inline=layout::inline_composer(ui.available_width());
-            let remaining=(ui.available_height()-if inline{102.0}else{126.0}).max(40.0);
+            let row_height=ui.text_style_height(&egui::TextStyle::Body);
+            let editor_height=layout::composer_editor_height(row_height);
+            let compose_height=layout::composer_reserve(inline,row_height,ui.spacing().item_spacing.y);
+            let remaining=(ui.available_height()-compose_height).max(16.0);
             egui::ScrollArea::vertical().id_salt(("messages",id))
                 .stick_to_bottom(true).auto_shrink([false,false]).max_height(remaining)
                 .show(ui,|ui|{
@@ -2108,15 +2108,19 @@ impl eframe::App for App {
                     let clicked=if inline {
                         ui.horizontal_top(|ui|{
                             let width=(ui.available_width()-142.0).max(100.0);
-                            editor(ui,&mut self.draft,width);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                                ui.add_enabled(theme::sendable(&self.draft,self.control.busy()),
-                                    icons::primary(ui,Icon::Send,tr("Send","Отправить"),p)
-                                    .min_size(Vec2::new(124.0,36.0))).clicked()
-                            }).inner
+                            ui.allocate_ui_with_layout(Vec2::new(width,editor_height),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                egui::ScrollArea::vertical().id_salt(("composer-scroll",id)).max_height(editor_height).auto_shrink([false,true]).show(ui,|ui| {
+                                    editor(ui,&mut self.draft,(width-12.0).max(80.0));
+                                });
+                            });
+                            ui.add_enabled(theme::sendable(&self.draft,self.control.busy()),
+                                icons::primary(ui,Icon::Send,tr("Send","Отправить"),p)
+                                .min_size(Vec2::new(124.0,36.0))).clicked()
                         }).inner
                     }else{
-                        editor(ui,&mut self.draft,f32::INFINITY);
+                        egui::ScrollArea::vertical().id_salt(("composer-scroll",id)).max_height(editor_height).auto_shrink([false,true]).show(ui,|ui|{
+                            editor(ui,&mut self.draft,f32::INFINITY);
+                        });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                             ui.add_enabled(theme::sendable(&self.draft,self.control.busy()),
                                 icons::primary(ui,Icon::Send,tr("Send","Отправить"),p)

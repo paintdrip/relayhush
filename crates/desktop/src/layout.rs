@@ -14,6 +14,20 @@ pub fn content_gutter(width: f32) -> i8 {
 pub fn inline_composer(width: f32) -> bool {
     width >= 420.0
 }
+/// Reserve the actual two-row bounded editor, send action (when stacked),
+/// shortcut/error label, frame padding/stroke, and surrounding layout spacing.
+pub fn composer_editor_height(text_row_height: f32) -> f32 {
+    (2.0 * text_row_height + 8.0).max(36.0)
+}
+pub fn composer_reserve(inline: bool, text_row_height: f32, spacing: f32) -> f32 {
+    composer_editor_height(text_row_height)
+        + if inline { 0.0 } else { 34.0 + spacing }
+        + text_row_height
+        + 12.0 // frame vertical inner margin
+        + 4.0  // room for the visible focus stroke
+        + 6.0 * spacing
+        + 12.0 // final breathing room above the call strip
+}
 pub fn message_measure(width: f32) -> f32 {
     width.clamp(1.0, 720.0)
 }
@@ -47,6 +61,14 @@ mod tests {
         assert_eq!(sidebar_width(1920.0, true), 248.0);
     }
 
+    #[test]
+    fn reserve_covers_actual_frame_and_grows_with_font_size() {
+        let inline = composer_reserve(true, 17.0, 5.0);
+        assert!(inline >= 117.0);
+        assert!(composer_reserve(false, 17.0, 5.0) >= inline + 39.0);
+        assert!(composer_reserve(true, 22.0, 6.0) > inline);
+        assert_eq!(composer_editor_height(17.0), 42.0);
+    }
     #[test]
     fn leaving_screen_settings_cleans_up_only_when_needed() {
         use SettingsPage::*;
