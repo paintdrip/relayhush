@@ -153,3 +153,46 @@ local sink color/geometry checks, then different closure scenarios:
 Both cases have their own process-level endpoint monitor and resource
 observations; both must pass. Failure in the first must not prevent executing
 the independent second. No production source additions on this QA branch.
+
+
+### Actual corrected-base re-acceptance — PASS
+
+[Hosted Windows run 52280225576](https://github.com/paintdrip/relayhush/actions/runs/52280225576),
+[job 161678409070](https://github.com/paintdrip/relayhush/actions/runs/52280225576/job/161678409070),
+tested QA commit `b902406319977bc98de3455c1ea3e38d096f0261`.
+Exact external lock subset, fmt, pure color oracle (1/1), native build,
+and both independent actual integration processes (1/1 each) were green.
+Both A and the single final B repaint matched all four quadrant patches
+at exactly 512×320 before and after the raw native track; one actual WGC
+frame and one native push per phase. Local monotonic observations:
+
+| Scenario | A raw/sink ms | B raw/sink ms | Automatic Ended ms | Endpoint samples (all zero) |
+| --- | ---: | ---: | ---: | ---: |
+| Fixture exits, same-title replacement | 154/155 | 83/83 | 20 | 8 |
+| Primary HWND closes, owner + other HWND alive | 87/87 | 83/83 | 12 | 6 |
+
+In the first case, the child exited and exact primary HWND disappeared;
+the same-title replacement was visibly present but the stopped source
+delivered no replacement/stale frames. In the second, the primary HWND
+was absent while the original PID and its other own HWND were still alive
+and visible; the old session delivered no replacement/stale frames. This
+re-tests the real previously failing closure on the corrected source,
+rather than relying on a synthetic closure event or a manual stop.
+
+Own harness samples only, cumulative CPU in 100 ns units:
+
+| Scenario / phase | Private commit B | Working set B | Kernel+user CPU 100 ns |
+| --- | ---: | ---: | ---: |
+| Process exit / before fixture | 4,411,392 | 10,031,104 | 0 |
+| Process exit / A | 8,040,448 | 29,003,776 | 937,500 |
+| Process exit / B | 9,596,928 | 30,334,976 | 1,093,750 |
+| Process exit / after | 8,097,792 | 28,000,256 | 1,093,750 |
+| Owner alive / before fixture | 4,382,720 | 9,203,712 | 156,250 |
+| Owner alive / A | 7,966,720 | 28,246,016 | 625,000 |
+| Owner alive / B | 9,531,392 | 29,577,216 | 781,250 |
+| Owner alive / after | 7,929,856 | 27,193,344 | 1,406,250 |
+
+This remains an in-memory raw local native track path, not Windows
+screen publication/codec/remote decoder, physical device, WAN/TURN/P2P,
+hardware performance, or general desktop app resource acceptance.
+No native binaries, media or raw pixel artifacts were uploaded.
