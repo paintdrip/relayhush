@@ -141,3 +141,10 @@ border and increased spacing. The next iteration simplified visually crowded
 sidebar utility actions and the tiny human-icon silhouettes. That first
 run failed its settings OCR assertion, so it is not acceptance of settings,
 theme or DPI. Final verification must use the exact revised render.
+
+[Final v2 native lab PASS](https://github.com/paintdrip/relayhush/actions/runs/52291951442)
+at 1.0 and 1.25, both themes, 760/1000/1600 logical widths. The real first
+settings capture exposed horizontal layout inheritance; the corrected
+bounded vertical pane was actually rendered and checked. Both locales,
+real chat delivery, theme switch and settings-category navigation were
+verified. See [v2 screenshots and provenance](docs/screenshots/GRUVBOX-POLISH-V2.md).
