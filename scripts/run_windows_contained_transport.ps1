@@ -1,19 +1,40 @@
 # Exact consumer device-free transport evidence; no media is ever started on the host.
-param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe)
+param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
 if ((docker info --format '{{.OSType}}') -ne 'windows' -or $LASTEXITCODE) { throw 'No Windows Docker engine' }
 $DesktopExe=(Resolve-Path -LiteralPath $DesktopExe).Path; $ServerExe=(Resolve-Path -LiteralPath $ServerExe).Path; $LiveKitExe=(Resolve-Path -LiteralPath $LiveKitExe).Path
 $hashes=@{desktop=(Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash;server=(Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash;livekit=(Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash}
+foreach($expected in @($ExpectedDesktopSha256,$ExpectedServerSha256,$ExpectedLiveKitSha256)){
+    if($expected -notmatch '^[0-9a-fA-F]{64}$'){throw 'Exact held input SHA required'}
+}
+if($hashes.desktop -ine $ExpectedDesktopSha256 -or $hashes.server -ine $ExpectedServerSha256 -or $hashes.livekit -ine $ExpectedLiveKitSha256){throw 'Exact held input digest mismatch'}
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class HostCompartment { [DllImport("iphlpapi.dll")] public static extern uint GetCurrentThreadCompartmentId(); }'
 $hostCompartment=[HostCompartment]::GetCurrentThreadCompartmentId()
-$official = 'mcr.microsoft.com/windows/servercore' 
+$official = 'mcr.microsoft.com/windows/servercore'
 $tag = $official + ':ltsc2022'
 $digest = 'sha256:bd297a590b34334c6985e02727de43f3bdb9b7e4b0eed94c847321424f7f849a'
+if($ImageFamily -eq 'server-full'){
+    # Exact MCR platform manifest independently checked 2026-12-28:
+    # AMD64 Windows 10.0.20348.6019, 4,454,823,683 compressed bytes.
+    $official='mcr.microsoft.com/windows/server'
+    $digest='sha256:0258e144bdbd9cb969434d8e8f6ea602baec6eb57bef2aa05bb60edf1548fcb0'
+    $tag=$official+'@'+$digest
+    $configDigest='sha256:bd33e715113e22c112ed909930a3f973389973e1a5427e918f50889598cb3d05'
+    $dockerRoot=(docker info --format '{{.DockerRootDir}}')
+    if($LASTEXITCODE -or $dockerRoot -notmatch '^[A-Za-z]:\\'){throw 'Cannot determine actual Docker storage volume'}
+    $drive=[IO.DriveInfo]::new((Split-Path -Qualifier $dockerRoot)+'\')
+    Write-Output ("FULL_IMAGE_DOCKER_STORAGE_FREE_BYTES {0}" -f $drive.AvailableFreeSpace)
+    if($drive.AvailableFreeSpace -lt 20GB){throw 'FULL_IMAGE_INSUFFICIENT_STANDARD_RUNNER_SPACE_NO_PULL'}
+    # Only official, exact vendor image, before creating any media process.
+    docker pull --platform=windows/amd64 $tag
+    if($LASTEXITCODE){throw 'Pinned vendor image download failed; no alternate image'}
+}
 $imagejson = docker image inspect $tag
-if ($LASTEXITCODE) { throw 'Pinned runner image is not in the local cache; no network fallback' }
+if ($LASTEXITCODE) { throw 'Pinned runner image unavailable; no unpinned fallback' }
 $image = @(($imagejson -join [Environment]::NewLine | ConvertFrom-Json))[0]
-if (($image.Id -cne $digest -and ($official + '@' + $digest) -cnotin @($image.RepoDigests)) -or $image.Os -cne 'windows' -or $image.Architecture -cne 'amd64' -or $image.Id -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Cached Windows image is not the fixed published runner image; launch refused' }
+if (($image.Id -cne $digest -and ($official + '@' + $digest) -cnotin @($image.RepoDigests)) -or $image.Os -cne 'windows' -or $image.Architecture -cne 'amd64' -or $image.Id -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Windows image is not the fixed published image; launch refused' }
+if($ImageFamily -eq 'server-full' -and ($image.Id -cne $configDigest -or $image.OsVersion -cne '10.0.20348.6019')){throw 'Full vendor image config/build mismatch; launch refused'}
 
 $body = @'
 $ErrorActionPreference = 'Stop'
@@ -77,7 +98,13 @@ function Start-Own([string]$exe,[string]$arguments,[hashtable]$extra){
     $p=[Diagnostics.Process]::Start($psi);$stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync();return @{p=$p;out=$stdout;err=$stderr}
 }
 # Early loader probe: Server Core may not contain the exact consumer's imported Mfplat/Avrt DLLs.
-$check=Start-Own (Join-Path $root 'desktop.exe') '--self-check' @{}
+try{$check=Start-Own (Join-Path $root 'desktop.exe') '--self-check' @{}}
+catch{
+    $ex=$_.Exception
+    while($ex.InnerException){$ex=$ex.InnerException}
+    if($ex -is [ComponentModel.Win32Exception]){Write-Output ("EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code={0}" -f $ex.NativeErrorCode)}
+    throw 'LOADER_BLOCKED_NO_MEDIA_STARTED'
+}
 if(!$check.p.WaitForExit(12000)){ $check.p.Kill(); throw 'EXACT_DESKTOP_CONTAINER_LOADER_TIMEOUT'}
 if($check.p.ExitCode -ne 0){Write-Output ("EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit={0}" -f $check.p.ExitCode);throw 'LOADER_BLOCKED_NO_MEDIA_STARTED'}
 $printed=$check.out.GetAwaiter().GetResult()
@@ -139,14 +166,15 @@ try {
         if ($network.MemberType -eq 'NoteProperty' -and ($network.Name -cne 'none' -or $network.Value.IPAddress -or $network.Value.Gateway -or $network.Value.GlobalIPv6Address -or $network.Value.IPv6Gateway)) { throw 'Unexpected network attachment' }
     }
     foreach ($envstr in $c.Config.Env) { if ($envstr -match '^(?i:GITHUB_|ACTIONS_|RUNNER_|.*(?:TOKEN|PASSWORD|SECRET|PROXY)=)') { throw 'Runner credentials/proxy environment must not be inherited' } }
-    Write-Output 'COMPARTMENT_PREFLIGHT image=pinned no_ports=true no_mounts=true network=none isolation=process'
+    Write-Output ('COMPARTMENT_PREFLIGHT image=pinned no_ports=true no_mounts=true network=none isolation=process family='+$ImageFamily)
     $inputs=Join-Path $env:RUNNER_TEMP ('rh-exact-input-'+[Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $inputs|Out-Null
     try{Set-Content -LiteralPath (Join-Path $inputs 'run.ps1') -Value $body -Encoding UTF8;Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $inputs 'desktop.exe');Copy-Item -LiteralPath $ServerExe -Destination (Join-Path $inputs 'server.exe');Copy-Item -LiteralPath $LiveKitExe -Destination (Join-Path $inputs 'livekit.exe');docker cp $inputs ($id+':C:\rh-input');if($LASTEXITCODE){throw 'Private exact EXE copy failed'}}finally{Remove-Item -LiteralPath $inputs -Recurse -Force}
     $out = @(docker start --attach $id)
     $rc=$LASTEXITCODE
-    $out | ForEach-Object { if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
+    $out | ForEach-Object { $_=$_.Trim(); if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code=[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
     $status = docker container inspect --format '{{.State.ExitCode}}' $id
     if ($rc -ne 0 -or $LASTEXITCODE -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) { throw 'Exact contained transport gate failed: do not run media on the host' }
 } finally {
     if ($id -match '^[a-f0-9]{64}$') { docker container rm --force $id | Out-Null }
+    if((Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash -ine $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash -ine $ExpectedServerSha256 -or (Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash -ine $ExpectedLiveKitSha256){throw 'Held EXE modified during private runtime'}
 }

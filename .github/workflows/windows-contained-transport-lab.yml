@@ -38,6 +38,7 @@ jobs:
           $exe=@(Get-ChildItem "$env:RUNNER_TEMP/rh-sfu" -Recurse -Filter *.exe)
           if($exe.Count -ne 1){throw 'SFU executable ambiguous'}
           "RH_SFU_EXE=$($exe[0].FullName)" >> $env:GITHUB_ENV
+          "RH_SFU_SHA=$((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
       - name: Stage exact bridge from official source archives
         shell: pwsh
         run: |
@@ -51,9 +52,20 @@ jobs:
           Set-Location "$env:RUNNER_TEMP/rh-stage/source"
           cargo build --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --features isolated-media-evidence -p relayhush-server
           if($LASTEXITCODE){throw 'Exact native consumer compile failed'}
-      - name: Early exact consumer loader and actual isolated transport
+      - name: PE import diagnosis and pinned full Windows contained transport
+        timeout-minutes: 18
         shell: powershell
         run: |
           $b="$env:RUNNER_TEMP/rh-stage/source/target/x86_64-pc-windows-msvc/release"
-          & scripts/run_windows_contained_transport.ps1 -DesktopExe "$b/relayhush-desktop.exe" -ServerExe "$b/relayhush-server.exe" -LiveKitExe "$env:RH_SFU_EXE"
+          $desktop="$b/relayhush-desktop.exe";$server="$b/relayhush-server.exe"
+          # Read-only PE import inspection of the exact native consumer, no execution on host.
+          $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if(!$dumpbin){throw 'PE inspection unavailable'}
+          foreach($mode in @('/DEPENDENTS','/IMPORTS')){
+            $imports=@(& $dumpbin $mode $desktop)
+            if($LASTEXITCODE){throw 'PE import inspection failed'}
+            $imports | Where-Object {$_ -match '^\s*[A-Za-z0-9_.-]+\.dll\s*$'} | Sort-Object -Unique | ForEach-Object {Write-Output ("EXACT_DESKTOP_IMPORT $mode "+$_.Trim())}
+          }
+          & scripts/run_windows_contained_transport.ps1 -DesktopExe $desktop -ServerExe $server -LiveKitExe "$env:RH_SFU_EXE" -ExpectedDesktopSha256 (Get-FileHash $desktop -Algorithm SHA256).Hash -ExpectedServerSha256 (Get-FileHash $server -Algorithm SHA256).Hash -ExpectedLiveKitSha256 "$env:RH_SFU_SHA" -ImageFamily server-full
       # No binary, raw media, token, or evidence artifact upload.

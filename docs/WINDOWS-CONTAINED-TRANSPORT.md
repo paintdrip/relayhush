@@ -1,0 +1,79 @@
+# Experimental exact desktop Windows device-free transport evidence
+
+This is an isolated **source candidate lab**, not a distributable product flavor,
+ordinary GUI test, or a claim that physical Windows devices work. Its feature
+`isolated-media-evidence` is never enabled by default. The native GUI entrypoint,
+physical capture/playout, and normal network candidate policy remain unchanged.
+
+## Procedure and failure semantics
+
+The standard GitHub-hosted Windows 2022 job in
+`.github/workflows/windows-contained-transport-lab.yml` verifies official pinned
+SDK and LiveKit 1.14.1 server archive digests, stages both exact audited upstream
+Rust source archives using `scripts/prepare_participant_gain_source.py`, and
+builds the exact desktop and server privately. No executable or raw media artifact
+is published. No user system, account, microphone, speakers, screen, public
+network or external RTC service is used. Do not start the media processes on
+the Windows CI host.
+
+The first independent gate is the immutable cached Microsoft Windows Server Core
+2022 image, process isolation, Docker `--network none`, ContainerUser,
+no binds/ports/mounts, no inherited runner credentials or proxies. The actual
+private runtime checks only loopback routes/interfaces and positive TCP/UDP
+receipt. Three exact EXE hashes are verified before executing anything. The
+ordinary desktop `--self-check` must exit successfully and report native
+voice + diagnostic feature. A missing loader dependency stops this lab before
+RTC. No DLL copy or host fallback. The host/container Windows network
+compartment identifiers must be distinct; uncertain identity also stops it.
+
+The opt-in `--isolated-media-evidence <private fixture JSON>` entrypoint
+rechecks compartment identity and route/device boundary before any app request.
+Two separate copies of the same desktop bytes use the existing desktop HTTP
+worker, controller, authentication, call leases and LiveKit grants. The
+diagnostic input adapter supplies only bounded synthetic mono PCM and changing
+BGRA frames; the native LiveKit session, publication, codecs, subscription and
+receive decoders are ordinary production paths. Native PCM is read directly from
+the remote track, not from a physical output device. No synthetic connect or
+success counters. The isolated loopback candidate opt-in only applies after
+this proof; the staged upstream bridge changes the network ignore mask solely in
+these explicitly opted-in processes and retains DTLS/SRTP. Ordinary code never
+calls it.
+
+The gate requires separate actual peer identities, both directions of Opus
+packet/byte stats, frequency-selective decoded remote signal, distinct VP8
+frames received at the other process, selected local ICE pair with DTLS and
+SRTP, server lease rejection after leaving, stale local transmit rejection and
+remote silence/no new decoded frames. It does not prove device capture,
+physical devices, UI interaction, Internet/WAN, ordinary DM TURN, or a later
+build with different bytes. If any step fails, the overall runtime gate is RED.
+Only fixed, non-secret diagnostic stages and pass markers are reported.
+
+The staging bridge is a review candidate, not an already audited legal
+distribution path. Retain original source/archive hashes and exact source patch
+provenance and repeat independent native notices review before integrating.
+Reference: [Microsoft Windows container base images](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/container-base-images),
+[Microsoft network compartment API](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getcurrentthreadcompartmentid),
+[pinned LiveKit Rust SDK](https://github.com/livekit/rust-sdks/tree/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6),
+[pinned WebRTC network interface policy](https://webrtc.googlesource.com/src/+/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/rtc_base/network.h).
+
+Current initial candidate: commit `9c46112775f287a55f61ef1f54ce46e30dc83cad`, hosted run
+[52284893831](https://github.com/paintdrip/relayhush/actions/runs/52284893831).
+That job's private release compilation and no-uplink preflight passed. The exact
+native desktop loader exited -1073741515 (0xC0000135, STATUS_DLL_NOT_FOUND)
+while `mfplat.dll` and `avrt.dll` were absent from Server Core. The role
+processes and RTC never started. Overall gate RED.
+
+The second isolated candidate inspects actual PE imports using `dumpbin`
+without executing the EXE on the host. It can select the exact Microsoft full
+Windows Server 2022 AMD64 platform manifest
+`sha256:0258e144bdbd9cb969434d8e8f6ea602baec6eb57bef2aa05bb60edf1548fcb0`
+(image config `sha256:bd33e715113e22c112ed909930a3f973389973e1a5427e918f50889598cb3d05`,
+OS build 10.0.20348.6019). This image is not cached on standard GHA; do not
+attempt its 4,454,823,683-byte compressed layer download unless the actual
+Docker storage volume reports at least 20 GiB available. No unpinned image,
+paid runner, DLL transplant, host capture, or host media fallback. Microsoft
+base layers are immutable; the fixture uses ephemeral private container scratch
+with no host mounts, and verifies all three exact held EXEs before and after.
+The input digests are now mandatory explicit parameters for the final wrapper.
+
+Do not report PASS until the exact job/log confirms the runtime gate.
