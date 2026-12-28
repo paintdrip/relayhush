@@ -1,16 +1,14 @@
 #Requires -Version 7.2
 # Actual Rust voice desktop; hosted Windows only. All HWND/GDI access is to our own child or probe.
+param([switch]$ProbeOnly)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted isolated Windows fixture only' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $exe = Join-Path $root 'target/voice-assisted/x86_64-pc-windows-msvc/release/relayhush-desktop.exe'
-if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact helper output missing' }
-Add-Type -AssemblyName System.Drawing
-Add-Type -ReferencedAssemblies 'System.Drawing','System.Drawing.Common','System.Drawing.Primitives','System.Runtime','System.Runtime.InteropServices','System.Collections' -TypeDefinition @'
+Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-using System.Drawing;
-using System.Drawing.Imaging;
+using System.IO;
 using System.Collections.Generic;
 public static class OwnWindow {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
@@ -28,6 +26,13 @@ public static class OwnWindow {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
   [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h,IntPtr dc);
+  [StructLayout(LayoutKind.Sequential)] struct BMI { public uint Size; public int Width,Height; public ushort Planes,BitCount; public uint Compression,SizeImage; public int XPels,YPels; public uint ClrUsed,ClrImportant; }
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc,ref BMI bmi,uint usage,out IntPtr pixels,IntPtr section,uint offset);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+  [DllImport("gdi32.dll")] static extern bool GdiFlush();
   [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr target,int x,int y,int w,int h,IntPtr source,int sx,int sy,uint op);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint ex,string cls,string title,uint style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr inst,IntPtr data);
   [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
@@ -51,20 +56,38 @@ public static class OwnWindow {
   }
   public static string Warp() {IntPtr dev,ctx;uint level;int hr=D3D11CreateDevice(IntPtr.Zero,5,IntPtr.Zero,0,IntPtr.Zero,0,7,out dev,out level,out ctx);if(ctx!=IntPtr.Zero)Marshal.Release(ctx);if(dev!=IntPtr.Zero)Marshal.Release(dev);return "HRESULT="+hr.ToString("X8")+" FEATURE_LEVEL="+level.ToString("X");}
   public static void Click(IntPtr h,int pid,int x,int y) {
-    if(!Owned(h,pid)||!SetForegroundWindow(h)||GetForegroundWindow()!=h)throw new Exception("own foreground unavailable");
+    if(!Owned(h,pid))throw new Exception("own foreground unavailable"); if(GetForegroundWindow()!=h)SetForegroundWindow(h);if(GetForegroundWindow()!=h)throw new Exception("own foreground unavailable");
     var p=new POINT{X=x,Y=y};if(!ClientToScreen(h,ref p)||!SetCursorPos(p.X,p.Y)||!Owned(WindowFromPoint(p),pid))throw new Exception("refused non-owned click");
     mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
   }
   public static int Capture(IntPtr h,int pid,string path) {
     if(!Owned(h,pid)||!IsWindowVisible(h))throw new Exception("refused non-owned capture"); RECT r; if(!GetClientRect(h,out r)||r.R<500||r.B<300)throw new Exception("client dimensions too small");
-    using(var bitmap=new Bitmap(r.R,r.B,PixelFormat.Format32bppRgb)) { using(var g=Graphics.FromImage(bitmap)) { var dc=g.GetHdc();var source=GetDC(h);try {if(source==IntPtr.Zero||!BitBlt(dc,0,0,r.R,r.B,source,0,0,0xCC0020))throw new Exception("own client BitBlt failed");}finally{if(source!=IntPtr.Zero)ReleaseDC(h,source);g.ReleaseHdc(dc);}}
-      var colors=new HashSet<int>();for(int y=0;y<r.B;y+=5)for(int x=0;x<r.R;x+=5)colors.Add(bitmap.GetPixel(x,y).ToArgb());bitmap.Save(path,ImageFormat.Png);return colors.Count;
-    }
+    var source=GetDC(h); IntPtr dc=IntPtr.Zero, bitmap=IntPtr.Zero, old=IntPtr.Zero, pixels=IntPtr.Zero;
+    try { if(source==IntPtr.Zero)throw new Exception("own client DC unavailable");dc=CreateCompatibleDC(source);
+      var info=new BMI{Size=40,Width=r.R,Height=r.B,Planes=1,BitCount=32};bitmap=CreateDIBSection(source,ref info,0,out pixels,IntPtr.Zero,0);
+      if(dc==IntPtr.Zero||bitmap==IntPtr.Zero||pixels==IntPtr.Zero)throw new Exception("own client DIB unavailable");old=SelectObject(dc,bitmap);
+      if(old==IntPtr.Zero||!BitBlt(dc,0,0,r.R,r.B,source,0,0,0xCC0020)||!GdiFlush())throw new Exception("own client BitBlt failed");
+      byte[] raw=new byte[checked(r.R*r.B*4)];Marshal.Copy(pixels,raw,0,raw.Length);var colors=new HashSet<int>();for(int y=0;y<r.B;y+=5)for(int x=0;x<r.R;x+=5){int j=(y*r.R+x)*4;colors.Add(raw[j]|raw[j+1]<<8|raw[j+2]<<16);}
+      if(colors.Count>=24){using(var w=new BinaryWriter(File.Create(path))){w.Write((ushort)0x4D42);w.Write(54+raw.Length);w.Write(0);w.Write(54);w.Write(40);w.Write(r.R);w.Write(r.B);w.Write((ushort)1);w.Write((ushort)32);w.Write(0);w.Write(raw.Length);w.Write(0);w.Write(0);w.Write(0);w.Write(0);w.Write(raw);}}
+      return colors.Count;
+    } finally {if(old!=IntPtr.Zero)SelectObject(dc,old);if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);if(dc!=IntPtr.Zero)DeleteDC(dc);if(source!=IntPtr.Zero)ReleaseDC(h,source);}
   }
 }
 '@
 Write-Output "WGL_OWN_PROBE $([OwnWindow]::Wgl())"
 Write-Output "D3D11_WARP_OWN_PROBE $([OwnWindow]::Warp())"
+if($ProbeOnly){return}
+if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact helper output missing' }
+$server = Join-Path (Split-Path -Parent $exe) 'relayhush-server.exe'
+$dbytes = (Get-Item -LiteralPath $exe).Length; $sbytes = (Get-Item -LiteralPath $server).Length
+Write-Output "PRIVATE_WINDOWS_RELEASE_EXE_BYTES desktop=$dbytes server=$sbytes combined=$($dbytes+$sbytes) (not SDK/build-tree/installed total)"
+Add-Type -AssemblyName System.Drawing
+function Capture-Png([IntPtr]$h,[int]$ownerPid,[string]$path){
+    $bmp=$path+'.bmp';$colors=[OwnWindow]::Capture($h,$ownerPid,$bmp)
+    if($colors -ge 24){try{$img=[System.Drawing.Bitmap]::new($bmp);try{$img.Save($path,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$img.Dispose()}}finally{Remove-Item -LiteralPath $bmp -Force}}
+    return $colors
+}
+
 $dir = Join-Path $env:RUNNER_TEMP ('rh-native-entry-' + [Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $dir | Out-Null
 $out = Join-Path $root 'entry-captures'; New-Item -ItemType Directory -Path $out | Out-Null
@@ -82,12 +105,24 @@ try {
     Start-Sleep -Seconds 2
     $r=[OwnWindow+RECT]::new(); [void][OwnWindow]::GetClientRect($hwnd,[ref]$r)
     Write-Output "NATIVE_MAIN_OWN_HWND client=$($r.R)x$($r.B)"
-    $first=Join-Path $out 'windows-voice-first.png'; $colors=[OwnWindow]::Capture($hwnd,$proc.Id,$first); if($colors -lt 24){Remove-Item -LiteralPath $first; throw "Own client did not show sufficient painted pixels: $colors"}
+    $first=Join-Path $out 'windows-voice-first.png'; $colors=(Capture-Png $hwnd $proc.Id $first); if($colors -lt 24){throw "Own client did not show sufficient painted pixels: $colors"}
+    # Bounded idle-only process measurements; do not sample if renderer never launched.
+    Start-Sleep -Seconds 20
+    $cpuCount = [Environment]::ProcessorCount; $rss=@();$private=@();$cpu=@()
+    $proc.Refresh(); $lastCpu=$proc.TotalProcessorTime.TotalSeconds; $watch=[Diagnostics.Stopwatch]::StartNew(); $lastTime=$watch.Elapsed.TotalSeconds
+    for($i=0;$i -lt 30;$i++){
+        Start-Sleep -Seconds 1; $proc.Refresh(); if($proc.HasExited){throw 'GUI exited during idle measurement'}
+        $now=$watch.Elapsed.TotalSeconds; $ticks=$proc.TotalProcessorTime.TotalSeconds
+        $rss+=($proc.WorkingSet64); $private+=($proc.PrivateMemorySize64); $cpu+=(100*($ticks-$lastCpu)/($now-$lastTime)/$cpuCount)
+        $lastTime=$now; $lastCpu=$ticks
+    }
+    $rssSorted=@($rss|Sort-Object);$privateSorted=@($private|Sort-Object);$cpuMean=($cpu|Measure-Object -Average).Average
+    Write-Output "WINDOWS_IDLE_VOICE_GUI samples=30 seconds~=30 warmup=20 logical_cpus=$cpuCount ws_p95_bytes=$($rssSorted[28]) private_p95_bytes=$($privateSorted[28]) normalized_cpu_mean_pct=$([Math]::Round($cpuMean,4)) (own process; no call, game, devices)"
     # First launch top-right language control: actual click on our foreground only. Updates is the adjacent button.
     [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-38),27); Start-Sleep -Milliseconds 700
-    $second=Join-Path $out 'windows-voice-language.png'; if([OwnWindow]::Capture($hwnd,$proc.Id,$second) -lt 24){throw 'Language interaction did not paint'}
+    $second=Join-Path $out 'windows-voice-language.png'; if((Capture-Png $hwnd $proc.Id $second) -lt 24){throw 'Language interaction did not paint'}
     [OwnWindow]::Click($hwnd,$proc.Id,[int]($r.R-155),27); Start-Sleep -Milliseconds 800
-    $settings=Join-Path $out 'windows-voice-update-settings.png'; if([OwnWindow]::Capture($hwnd,$proc.Id,$settings) -lt 24){throw 'Settings interaction did not paint'}
+    $settings=Join-Path $out 'windows-voice-update-settings.png'; if((Capture-Png $hwnd $proc.Id $settings) -lt 24){throw 'Settings interaction did not paint'}
     if((Get-FileHash $first).Hash -eq (Get-FileHash $second).Hash -or (Get-FileHash $second).Hash -eq (Get-FileHash $settings).Hash){throw 'No visible change across owned UI interactions'}
     if(![OwnWindow]::Owned($hwnd,$proc.Id)){throw 'Refused foreign close'}; [void][OwnWindow]::PostMessage($hwnd,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
     if(!$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0){throw 'Native app failed ordinary close'}
