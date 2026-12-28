@@ -169,7 +169,7 @@ def forbidden_symbol_findings(text):
         parsed=re.fullmatch(r'\s*(?:[0-9A-Fa-f]+\s+)?[A-Za-z?]\s+(\S+)\s*',line)
         raw=parsed.group(1) if parsed else stripped
         safe=raw if parsed and re.fullmatch(r'[A-Za-z0-9_?$@.<>:+~,-]{1,400}',raw) else '<redacted>'
-        rows.append({'member':member,'identifier':safe,
+        rows.append({'member':member,'identifier':safe,'symbol_kind':nm_symbol(line).group(1) if nm_symbol(line) else '?',
                      'identifier_sha256':hashlib.sha256(raw.encode('utf-8')).hexdigest(),
                      'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
     return total,rows

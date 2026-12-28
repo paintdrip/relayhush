@@ -188,6 +188,7 @@ def scoped_symbols(path,scope):
             item['object']=row['object'] if row['object']=='<unknown>' else token(row['object'],re.compile(r'[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\.obj'));item['line_sha256']=hex64(row['line_sha256'])
         else:
             item['member']=row['member'] if row['member'] in ('<redacted>','<unknown>') else token(row['member']);item['identifier_sha256']=hex64(row['identifier_sha256'])
+            if 'symbol_kind' in row:item['symbol_kind']=token(row['symbol_kind'],re.compile(r'[A-Za-z?]'))
         clean.append(item)
     return {'raw':file_record(path),'lines':len(text.splitlines()),'forbidden_match_count':total,'scoped_rows':clean}
 

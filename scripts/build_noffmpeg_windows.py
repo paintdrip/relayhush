@@ -20,6 +20,7 @@ AUDIT_SHA='3446e4fe0f0c2202c38475dd146b11f84e83769b'
 SDK_URL='https://github.com/livekit/rust-sdks.git'
 DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
 FINAL_REF='refs/heads/media-native-final-20261228'
+PRELIMINARY_REF='refs/heads/media-native-preliminary-20261228-r3'
 FINAL_FEATURE_ARGS='stable-client,voice-vp8-only'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
 PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
@@ -34,8 +35,9 @@ def sha(path):
 
 def gib(path):return shutil.disk_usage(path).free//(1024**3)
 
-def scope(env,platform,*,final_mode=False):
-    branch=FINAL_REF if final_mode else 'refs/heads/media-native-sdk-20261228'
+def scope(env,platform,*,final_mode=False,preliminary_mode=False):
+    require(not (final_mode and preliminary_mode),'MUTUALLY_EXCLUSIVE_NATIVE_BUILD_SCOPE')
+    branch=FINAL_REF if final_mode else PRELIMINARY_REF if preliminary_mode else 'refs/heads/media-native-sdk-20261228'
     require(platform=='win32' and all(env.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':branch,'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}.items()),'HOST_OR_RUN_SCOPE_REFUSED')
 
 def clean_env(env):
@@ -501,9 +503,9 @@ def manifests(out,graph,default):
     review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
     desk=review.read(locate(out/'obj/modules/desktop_capture/desktop_capture.ninja'));review.clean(desk,'desktop_capture.ninja');review.require(not review.MACROS.search(desk),'desktop macro')
 
-def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
+def main(*,final_mode=False,preliminary_mode=False,absolute_deadline=None,staged_project=None):
     try:
-        scope(os.environ,sys.platform,final_mode=final_mode);source_project=Path(os.environ['GITHUB_WORKSPACE']).resolve();temp=Path(os.environ['RUNNER_TEMP']).resolve()
+        scope(os.environ,sys.platform,final_mode=final_mode,preliminary_mode=preliminary_mode);source_project=Path(os.environ['GITHUB_WORKSPACE']).resolve();temp=Path(os.environ['RUNNER_TEMP']).resolve()
         project=staged_project.resolve() if staged_project is not None else source_project
         require(not final_mode or (staged_project is not None and project.is_dir() and project!=source_project and project.is_relative_to(source_project.parent)),'FINAL_STAGED_PARTICIPANT_SOURCE_REQUIRED')
         require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
@@ -561,11 +563,11 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
             if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
-        protoc_limit=min(15*60,r.end-time.monotonic()-55*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
+        protoc_limit=min(15*60,r.end-time.monotonic()-(12 if preliminary_mode else 55)*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
         r.run('ninja_protoc',[ninja,'-C',out,'-j','4','protoc.exe'],cwd=src,seconds=protoc_limit)
         protoc=locate(out/'protoc.exe');actual_protoc_epoch=check_protoc_pe_timestamp(protoc,build_timestamp)
         print(f'NOFFMPEG_PROTOC_PE_TIMESTAMP epoch={actual_protoc_epoch} sha256={sha(protoc)}',flush=True)
-        limit=min(120*60,r.end-time.monotonic()-35*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
+        limit=min(120*60,r.end-time.monotonic()-(12 if preliminary_mode else 35)*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
         r.run('generate_licenses',[py,src/'tools_webrtc/libs/generate_licenses.py','--target',':default',out,out],cwd=src,seconds=300)
         (artifact/'lib').mkdir(parents=True);(artifact/'include').mkdir()
         for source,dest in [(out/'obj/webrtc.lib',artifact/'lib/webrtc.lib'),(out/'args.gn',artifact/'args.gn'),(out/'obj/webrtc.ninja',artifact/'webrtc.ninja'),(out/'obj/modules/desktop_capture/desktop_capture.ninja',artifact/'desktop_capture.ninja'),(out/'LICENSE.md',artifact/'LICENSE.md')]:shutil.copy2(locate(source),dest)
@@ -601,6 +603,9 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         print('NOFFMPEG_G722_PROTOCOL_SOURCE_PINS '+json.dumps(review.G722_PROTOCOL_SOURCE_PINS,sort_keys=True),flush=True)
         print(f'NOFFMPEG_UNDEFINED_EXTERNALS_SCREENED lines={len(undefined_text.splitlines())} sha256={sha(undefined)}',flush=True)
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
+        if preliminary_mode:
+            print('NOFFMPEG_PRELIMINARY_SDK_ARCHIVE_SCREENED_ONLY; no Rust link, desktop, RTC, legal approval or binary distribution',flush=True)
+            return 0
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
