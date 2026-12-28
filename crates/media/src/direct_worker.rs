@@ -18,6 +18,8 @@ pub enum Command {
     Consent(bool, u64),
     Mute(bool),
     Deafen(bool),
+    UserMute(bool, Status),
+    UserDeafen(bool, Status),
     Stop,
 }
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -33,6 +35,7 @@ pub enum State {
 pub struct Status {
     pub state: State,
     pub muted: bool,
+    pub deafened: bool,
     pub direct: bool,
     pub peer_id: Option<i64>,
     pub consent_generation: Option<u64>,
@@ -77,7 +80,13 @@ impl PeerControl {
         }
         let epoch = self.intent.advance();
         self.commands.try_send((command, epoch)).map_err(|_| {
-            if matches!(command, Command::Mute(true) | Command::Deafen(true)) {
+            if matches!(
+                command,
+                Command::Mute(true)
+                    | Command::Deafen(true)
+                    | Command::UserMute(true, _)
+                    | Command::UserDeafen(true, _)
+            ) {
                 self.intent.stop()
             }
             "peer command unavailable"
@@ -108,6 +117,19 @@ impl Worker {
         user: i64,
         space: i64,
         ice: Vec<IceServer>,
+    ) -> Result<Self, &'static str> {
+        Self::spawn_with_feedback(origin, token, user, space, ice, |_, _| {})
+    }
+
+    /// The callback receives only successful explicit local control changes;
+    /// absent on connection/reconnect, ordinary commands (PTT), failure or teardown.
+    pub fn spawn_with_feedback(
+        origin: &str,
+        token: String,
+        user: i64,
+        space: i64,
+        ice: Vec<IceServer>,
+        feedback: impl Fn(Status, Status) + Send + 'static,
     ) -> Result<Self, &'static str> {
         let origin = validate_origin(origin)?;
         if token.is_empty() || token.chars().any(char::is_whitespace) || user <= 0 || space <= 0 {
@@ -141,7 +163,7 @@ impl Worker {
                     (origin, token, user, space, ice),
                     recv,
                     worker_intent.clone(),
-                    &status_send,
+                    (&status_send, &feedback),
                     device_recv,
                     &devices_status,
                     (playout_recv, &playout_status),
@@ -154,6 +176,7 @@ impl Worker {
                 let _ = status_send.try_send(Status {
                     state: terminal,
                     muted: true,
+                    deafened: false,
                     direct: false,
                     peer_id: None,
                     consent_generation: None,
@@ -289,16 +312,49 @@ impl Http {
         Ok(())
     }
 }
+fn same_peer_generation(observed: Status, generation: Option<u64>) -> bool {
+    observed.state == State::Connected
+        && generation.is_some()
+        && observed.consent_generation == generation
+}
+
+fn peer_feedback_change(
+    observed: Status,
+    before: Option<Status>,
+    after: Status,
+    deafen: bool,
+) -> bool {
+    let Some(before) = before else { return false };
+    if !same_peer_generation(observed, before.consent_generation)
+        || before.state != State::Connected
+        || after.state != State::Connected
+        || observed.peer_id != before.peer_id
+        || before.peer_id != after.peer_id
+        || before.consent_generation != after.consent_generation
+    {
+        return false;
+    }
+    if deafen {
+        observed.deafened == before.deafened && before.deafened != after.deafened
+    } else {
+        observed.muted == before.muted
+            && before.muted != after.muted
+            && before.deafened == after.deafened
+            && !after.deafened
+    }
+}
+
 fn run(
     config: (String, String, i64, i64, Vec<IceServer>),
     commands: Receiver<(Command, u64)>,
     intent: Arc<MicIntent>,
-    status: &SyncSender<Status>,
+    feedback_sink: (&SyncSender<Status>, &dyn Fn(Status, Status)),
     device_commands: Receiver<String>,
     devices_status: &SyncSender<RecordingDevices>,
     playout: (Receiver<String>, &SyncSender<PlayoutDevices>),
 ) -> Result<State, ()> {
     let (origin, token, user, space, ice) = config;
+    let (status, feedback) = feedback_sink;
     let (playout_commands, playout_status) = playout;
     let agent = ureq::Agent::new_with_config(
         ureq::config::Config::builder()
@@ -334,6 +390,7 @@ fn run(
         let mut selected_playout: Option<String> = None;
         let mut cursor = 0;
         let mut last_status = None;
+        let mut effective_status: Option<Status> = None;
         let mut deadline = Instant::now();
         loop {
             if intent.stopped() {
@@ -392,11 +449,21 @@ fn run(
                             .iter()
                             .any(|m| m.user_id == user && m.direct);
                     }
-                    Ok((Command::Mute(m), epoch)) => {
+                    Ok((command @ (Command::Mute(_) | Command::UserMute(_, _)), epoch)) => {
+                        let (m, observed) = match command {
+                            Command::Mute(m) => (m, None),
+                            Command::UserMute(m, observed) => (m, Some(observed)),
+                            _ => unreachable!(),
+                        };
                         if let Some(s) = &mut session {
-                            if m {
-                                s.set_muted(true).map_err(|_| ())?
-                            } else if intent.current(epoch) {
+                            let current = observed
+                                .is_none_or(|o| same_peer_generation(o, generation.displayed()));
+                            let connected = s.connection_state() == PeerConnectionState::Connected;
+                            let before = effective_status;
+                            let success = if m {
+                                s.set_muted(true).map_err(|_| ())?;
+                                true
+                            } else if current && intent.current(epoch) {
                                 // Do not open microphone on an earlier route snapshot.
                                 let current = http.route()?;
                                 s.check_authorization(current.snapshot(user, consent).as_ref())
@@ -404,14 +471,66 @@ fn run(
                                 if current.lease != initial_lease || !intent.authorize() {
                                     return Err(());
                                 }
-                                let _ = s.unmute_with_epoch(epoch);
+                                s.unmute_with_epoch(epoch).is_ok()
+                            } else {
+                                false
+                            };
+                            if let Some(original) = before {
+                                let mut after = original;
+                                after.muted = s.is_muted();
+                                after.deafened = deafened;
+                                if success
+                                    && current
+                                    && connected
+                                    && !intent.stopped()
+                                    && s.connection_state() == PeerConnectionState::Connected
+                                    && after.muted == m
+                                    && observed.is_some_and(|o| {
+                                        peer_feedback_change(o, before, after, false)
+                                    })
+                                {
+                                    feedback(original, after);
+                                }
+                                effective_status = Some(after);
                             }
                         }
                     }
-                    Ok((Command::Deafen(d), _)) => {
-                        deafened = d;
-                        if let Some(s) = &mut session {
-                            s.set_deafened(d).map_err(|_| ())?
+                    Ok((command @ (Command::Deafen(_) | Command::UserDeafen(_, _)), _)) => {
+                        let (d, observed) = match command {
+                            Command::Deafen(d) => (d, None),
+                            Command::UserDeafen(d, observed) => (d, Some(observed)),
+                            _ => unreachable!(),
+                        };
+                        let current = observed
+                            .is_none_or(|o| same_peer_generation(o, generation.displayed()));
+                        // A stale request may silence, but cannot undo deafen or announce anything.
+                        if d || current {
+                            if let Some(s) = &mut session {
+                                let before = effective_status;
+                                let connected =
+                                    s.connection_state() == PeerConnectionState::Connected;
+                                s.set_deafened(d).map_err(|_| ())?;
+                                deafened = d;
+                                if let Some(original) = before {
+                                    let mut after = original;
+                                    after.deafened = deafened;
+                                    after.muted = s.is_muted();
+                                    if current
+                                        && connected
+                                        && !intent.stopped()
+                                        && s.connection_state() == PeerConnectionState::Connected
+                                        && (!d || after.muted)
+                                        && observed.is_some_and(|o| {
+                                            peer_feedback_change(o, before, after, true)
+                                        })
+                                    {
+                                        feedback(original, after);
+                                    }
+                                    effective_status = Some(after);
+                                }
+                            } else {
+                                deafened = d;
+                            }
                         }
                     }
                     Err(mpsc::TryRecvError::Disconnected) => return Ok(State::Stopped),
@@ -547,10 +666,12 @@ fn run(
                     _ => State::Negotiating,
                 },
                 muted: session.as_ref().is_none_or(|s| s.is_muted()),
+                deafened,
                 direct: route.route == "direct" && session.is_some(),
                 peer_id: session.as_ref().map(|s| s.recipient()),
                 consent_generation: generation.displayed(),
             };
+            effective_status = Some(new);
             if last_status != Some(new) && status.try_send(new).is_ok() {
                 last_status = Some(new)
             }
@@ -565,6 +686,45 @@ fn run(
 #[cfg(test)]
 mod control_tests {
     use super::*;
+    #[test]
+    fn only_confirmed_current_peer_toggle_is_feedback() {
+        let before = Status {
+            state: State::Connected,
+            muted: false,
+            deafened: false,
+            direct: false,
+            peer_id: Some(3),
+            consent_generation: Some(9),
+        };
+        let muted = Status {
+            muted: true,
+            ..before
+        };
+        let deafened = Status {
+            deafened: true,
+            ..muted
+        };
+        assert!(peer_feedback_change(before, Some(before), muted, false));
+        assert!(peer_feedback_change(before, Some(before), deafened, true));
+        assert!(!peer_feedback_change(before, Some(muted), muted, false));
+        assert!(!peer_feedback_change(before, Some(before), deafened, false));
+        assert!(!peer_feedback_change(
+            before,
+            Some(deafened),
+            deafened,
+            true
+        ));
+        assert!(!peer_feedback_change(
+            before,
+            Some(Status {
+                consent_generation: Some(10),
+                ..before
+            }),
+            muted,
+            false
+        ));
+        assert!(!peer_feedback_change(before, None, muted, false));
+    }
     #[test]
     fn cloned_control_invalidates_queued_unmute_without_render() {
         let (commands, rx) = mpsc::sync_channel(2);

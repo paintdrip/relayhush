@@ -13,7 +13,8 @@ class AuthenticatedCallPublication(unittest.TestCase):
         publish = main.split('  publish-alpha:', 1)[1]
         needs = re.search(r'^    needs: \[([^\]]+)\]', publish, re.M).group(1).split(', ')
         for gate, path in [('verify-authorized-group', 'authorized-two-peer-media-lab.yml'),
-                           ('verify-personal-relay', 'dm-peer-media-lab.yml')]:
+                           ('verify-personal-relay', 'dm-peer-media-lab.yml'),
+                           ('verify-global-hotkeys', 'native-hotkeys-lab.yml')]:
             with self.subTest(gate=gate):
                 self.assertIn(gate, needs)
                 self.assertRegex(main, rf'(?m)^  {gate}:\n    if: [^\n]*refs/heads/main[^\n]*\n    uses: \./\.github/workflows/{re.escape(path)}$')

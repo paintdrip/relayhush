@@ -431,14 +431,71 @@ pub const HOTKEY_CHOICES: &[(u16, &str)] = &[
     (0x05, "Mouse X1"),
     (0x06, "Mouse X2"),
 ];
+/// A virtual key and only its explicitly assigned modifier keys. A letter
+/// without a modifier is rejected, to avoid normal typing acting as a hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyChord {
+    pub key: u16,
+    modifiers: u8,
+}
+impl HotkeyChord {
+    const CTRL: u8 = 1;
+    const SHIFT: u8 = 2;
+    const ALT: u8 = 4;
+    pub const fn new(key: u16, ctrl: bool, shift: bool, alt: bool) -> Self {
+        Self {
+            key,
+            modifiers: ((ctrl as u8) * Self::CTRL)
+                | ((shift as u8) * Self::SHIFT)
+                | ((alt as u8) * Self::ALT),
+        }
+    }
+    fn valid(self) -> bool {
+        self.modifiers & !7 == 0
+            && (HOTKEY_CHOICES.iter().any(|(key, _)| *key == self.key)
+                || (self.modifiers != 0 && (b'A' as u16..=b'Z' as u16).contains(&self.key)))
+    }
+    fn modifier_keys(self) -> impl Iterator<Item = u16> {
+        [(Self::CTRL, 0x11), (Self::SHIFT, 0x10), (Self::ALT, 0x12)]
+            .into_iter()
+            .filter_map(move |(bit, key)| (self.modifiers & bit != 0).then_some(key))
+    }
+    pub fn display(self) -> String {
+        let mut result = String::new();
+        for (bit, label) in [
+            (Self::CTRL, "Ctrl+"),
+            (Self::SHIFT, "Shift+"),
+            (Self::ALT, "Alt+"),
+        ] {
+            if self.modifiers & bit != 0 {
+                result.push_str(label);
+            }
+        }
+        if let Some((_, name)) = HOTKEY_CHOICES.iter().find(|(k, _)| *k == self.key) {
+            result.push_str(hotkey_label(name));
+        } else if (b'A' as u16..=b'Z' as u16).contains(&self.key) {
+            result.push(char::from(self.key as u8));
+        }
+        result
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyError {
+    Invalid,
+    Conflict(HotkeyAction),
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HotkeyBindings {
+    // Preserve the exact old v1 fields; old preferences have no modifier masks.
     keys: [u16; 4],
+    #[serde(default)]
+    modifiers: [u8; 4],
 }
 impl Default for HotkeyBindings {
     fn default() -> Self {
         Self {
             keys: [0x77, 0x78, 0x79, 0x7a],
+            modifiers: [0; 4],
         }
     }
 }
@@ -446,29 +503,56 @@ impl HotkeyBindings {
     pub fn key(self, action: HotkeyAction) -> u16 {
         self.keys[action.idx()]
     }
-    pub fn set(&mut self, action: HotkeyAction, key: u16) -> bool {
-        if !HOTKEY_CHOICES.iter().any(|(k, _)| *k == key)
-            || self
-                .keys
-                .iter()
-                .enumerate()
-                .any(|(i, k)| i != action.idx() && *k == key)
-        {
-            return false;
-        }
-        self.keys[action.idx()] = key;
-        true
-    }
-    pub fn valid(self) -> bool {
-        self.keys.iter().enumerate().all(|(i, k)| {
-            HOTKEY_CHOICES.iter().any(|(allowed, _)| allowed == k) && !self.keys[..i].contains(k)
+    pub fn chord(self, action: HotkeyAction) -> Option<HotkeyChord> {
+        let index = action.idx();
+        (self.keys[index] != 0).then_some(HotkeyChord {
+            key: self.keys[index],
+            modifiers: self.modifiers[index],
         })
     }
-    pub fn name(self, action: HotkeyAction) -> &'static str {
-        HOTKEY_CHOICES
-            .iter()
-            .find(|(k, _)| *k == self.key(action))
-            .map_or("Unknown", |(_, name)| name)
+    pub fn assign(
+        &mut self,
+        action: HotkeyAction,
+        chord: Option<HotkeyChord>,
+    ) -> Result<(), HotkeyError> {
+        if let Some(chord) = chord {
+            if !chord.valid() {
+                return Err(HotkeyError::Invalid);
+            }
+            // Never poll unassigned modifier keys to distinguish overlapping
+            // chords. A primary key may belong to exactly one action.
+            if let Some(conflict) = HotkeyAction::ALL
+                .into_iter()
+                .find(|other| *other != action && self.key(*other) == chord.key)
+            {
+                return Err(HotkeyError::Conflict(conflict));
+            }
+            self.keys[action.idx()] = chord.key;
+            self.modifiers[action.idx()] = chord.modifiers;
+        } else {
+            self.keys[action.idx()] = 0;
+            self.modifiers[action.idx()] = 0;
+        }
+        Ok(())
+    }
+    pub fn set(&mut self, action: HotkeyAction, key: u16) -> bool {
+        self.assign(action, Some(HotkeyChord::new(key, false, false, false)))
+            .is_ok()
+    }
+    pub fn valid(self) -> bool {
+        HotkeyAction::ALL.into_iter().all(|action| {
+            let i = action.idx();
+            match self.chord(action) {
+                None => self.modifiers[i] == 0,
+                Some(chord) => chord.valid() && !self.keys[..i].contains(&chord.key),
+            }
+        })
+    }
+    pub fn display(self, action: HotkeyAction) -> String {
+        self.chord(action).map_or_else(
+            || tr("Unassigned", "Не назначено").to_owned(),
+            HotkeyChord::display,
+        )
     }
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -484,15 +568,24 @@ pub struct KeyEdge {
 }
 impl KeyEdge {
     pub fn update(&mut self, down: bool, available: bool) -> KeySample {
+        self.update_chord(down, down, available)
+    }
+    fn update_chord(&mut self, primary_down: bool, chord_down: bool, available: bool) -> KeySample {
         let was = self.held;
         if !available {
             self.armed = false;
             self.held = false;
-        } else if !down {
+        } else if !primary_down {
             self.armed = true;
             self.held = false;
-        } else if self.armed {
+        } else if self.held {
+            if !chord_down {
+                self.held = false;
+                self.armed = false;
+            }
+        } else if self.armed && chord_down {
             self.held = true;
+            self.armed = false;
         }
         KeySample {
             pressed: self.held && !was,
@@ -508,6 +601,10 @@ pub struct Preferences {
     pub language: Language,
     pub check_updates_on_startup: bool,
     pub hotkeys: HotkeyBindings,
+    /// Transient capture mode; never persisted and never enables a shortcut.
+    #[serde(skip)]
+    pub hotkey_capture: bool,
+    pub call_feedback_sounds: bool,
     pub push_to_talk: bool,
     pub dark_theme: bool,
     pub hud_enabled: bool,
@@ -521,6 +618,8 @@ impl Default for Preferences {
             language: Language::default(),
             check_updates_on_startup: true,
             hotkeys: HotkeyBindings::default(),
+            hotkey_capture: false,
+            call_feedback_sounds: true,
             push_to_talk: false,
             dark_theme: true,
             hud_enabled: false,
@@ -556,15 +655,67 @@ impl HotkeyPoller {
         let changed = self.previous.is_some_and(|previous| previous != bindings);
         self.previous = Some(bindings);
         std::array::from_fn(|i| {
-            let key = bindings.key(HotkeyAction::ALL[i]);
-            let down = if available && !changed {
-                get(key)
-            } else {
-                None
+            let chord = bindings.chord(HotkeyAction::ALL[i]);
+            let (primary, down) = match chord.filter(|_| available && !changed && bindings.valid())
+            {
+                Some(chord) => match get(chord.key) {
+                    Some(true) => {
+                        // Only query configured modifier keys, only while the
+                        // assigned primary is down. No arbitrary key scans.
+                        let mut all = Some(true);
+                        for modifier in chord.modifier_keys() {
+                            all = match (all, get(modifier)) {
+                                (Some(a), Some(b)) => Some(a && b),
+                                _ => None,
+                            };
+                        }
+                        (Some(true), all)
+                    }
+                    Some(false) => (Some(false), Some(false)),
+                    None => (None, None),
+                },
+                None => (None, None),
             };
-            self.edges[i].update(down.unwrap_or(false), down.is_some())
+            self.edges[i].update_chord(
+                primary.unwrap_or(false),
+                down.unwrap_or(false),
+                primary.is_some() && down.is_some(),
+            )
         })
     }
+}
+
+/// Shared command semantics for both SFU and direct peer UI workers.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyCommands {
+    pub microphone: Option<bool>, // true = mute
+    pub user_microphone: bool,    // processed explicit mute toggle, not PTT/safety
+    pub deafen: Option<bool>,
+    pub stop_share: bool,
+}
+pub fn hotkey_commands(
+    events: [KeySample; 4],
+    ptt: bool,
+    muted: bool,
+    deafened: bool,
+) -> HotkeyCommands {
+    let mut result = HotkeyCommands {
+        stop_share: events[3].pressed,
+        ..Default::default()
+    };
+    // Deafen takes precedence over any coincident microphone action. Exiting
+    // deafen does not unmute; the next deliberate mic action is independent.
+    if events[2].pressed {
+        result.deafen = Some(!deafened);
+    } else if ptt && events[0].released {
+        result.microphone = Some(true);
+    } else if events[1].pressed {
+        result.microphone = Some(ptt || deafened || !muted);
+        result.user_microphone = true;
+    } else if ptt && events[0].pressed && !deafened {
+        result.microphone = Some(false);
+    }
+    result
 }
 
 /// Fit only the already-authorized BGRA frame into a bounded encoder canvas.

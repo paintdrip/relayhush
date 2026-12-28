@@ -498,6 +498,27 @@ impl App {
         }
     }
     #[cfg(feature = "voice")]
+    fn group_call_button(&mut self, ui: &mut egui::Ui, id: i64) {
+        let eligible = self.call_space.is_none()
+            && !self.peer.active()
+            && !self.control.busy()
+            && self.can_call(id)
+            && self.info(id).is_some_and(|s| !s.is_dm());
+        if ui
+            .add_enabled(
+                eligible,
+                theme::primary(tr("Join group call", "Групповой звонок"), Palette::get(ui)),
+            )
+            .on_hover_text(tr(
+                "Join this room with the microphone initially muted.",
+                "Войти в эту комнату с выключенным микрофоном.",
+            ))
+            .clicked()
+        {
+            self.begin_call(id);
+        }
+    }
+    #[cfg(feature = "voice")]
     fn begin_call(&mut self, id: i64) {
         if self.call_space.is_none() && !self.peer.active() {
             self.call_label = self.current_name(id);
@@ -1225,17 +1246,7 @@ impl eframe::App for App {
                             && let Some(id) = self.selected
                             && self.can_call(id)
                         {
-                            if ui
-                                .add_enabled(
-                                    !self.control.busy()
-                                        && self.info(id).is_some_and(|s| !s.is_dm()),
-                                    theme::primary(tr("Join group call", "Групповой звонок"), p),
-                                )
-                                .on_hover_text(tr("SFU · server-relayed group voice", "SFU · голос через сервер"))
-                                .clicked()
-                            {
-                                self.begin_call(id);
-                            }
+                            self.group_call_button(ui, id);
                             if ui
                                 .add_enabled(
                                     !self.control.busy(),
@@ -1510,7 +1521,17 @@ impl eframe::App for App {
             if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.button(tr("Copy code","Копировать код")).clicked(){ui.ctx().copy_text(code.clone());}});});}
             ui.separator();
             if !messaging {
-                ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());#[cfg(feature="voice")] theme::muted(ui,tr("Choose a group or private call below. Your microphone starts muted; text belongs in a text channel.","Выберите групповой или личный звонок внизу. Микрофон изначально выключен; переписка доступна в текстовом канале."));#[cfg(not(feature="voice"))] theme::muted(ui,tr("Voice calls are unavailable in this text-only build.","Голосовые звонки недоступны в текстовой сборке."));});return;
+                ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());#[cfg(feature="voice")] {
+                    if self.call_space == Some(id) {
+                        theme::muted(ui,tr("You joined this room. Microphone and screen sharing controls are in the call bar.", "Вы в этой комнате. Микрофон и показ экрана находятся на панели звонка."));
+                    } else if self.call_space.is_none() && !self.peer.active() {
+                        theme::muted(ui,tr("Join with your microphone muted. You can turn it on when you're ready.", "Вы войдёте с выключенным микрофоном и сможете включить его, когда будете готовы."));
+                        ui.add_space(12.0);
+                        self.group_call_button(ui,id);
+                    } else {
+                        theme::muted(ui,tr("Another call is active. Leave it before joining this room.", "У вас уже идёт звонок. Завершите его, чтобы войти в эту комнату."));
+                    }
+                }#[cfg(not(feature="voice"))] theme::muted(ui,tr("Voice calls are unavailable in this text-only build.","Голосовые звонки недоступны в текстовой сборке."));});return;
             }
             let remaining=(ui.available_height()-120.0).max(40.0);
             egui::ScrollArea::vertical().id_salt(("messages",id)).stick_to_bottom(true).auto_shrink([false,false]).max_height(remaining).show(ui,|ui|{
@@ -1551,6 +1572,9 @@ impl eframe::App for App {
         }
         if self.settings {
             self.settings_ui(ctx);
+        }
+        if !self.settings || self.settings_page != SettingsPage::Voice {
+            key_settings::cancel_capture(ctx, &self.prefs);
         }
         if self.friends_open {
             self.friends_ui(ctx);

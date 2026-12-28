@@ -15,6 +15,7 @@ use relayhush_media::{
     ScreenPermit, ScreenPlan, ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit,
     VP8_ONLY_SCREEN, VoiceSession,
 };
+use relayhush_platform::call_cues::{CallCues, CallState, Confirmation};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -34,7 +35,9 @@ enum Command {
     Connect(String, String, u64),
     Unmute(UnmutePermit),
     Mute,
-    Deafen(bool),
+    UserMute(CallState, u64),
+    UserUnmute(UnmutePermit, CallState, u64),
+    UserDeafen(bool, CallState, u64),
     Input(String),
     Output(String),
     Share(ScreenFeed, ScreenProfile, bool, ScreenPermit),
@@ -110,6 +113,12 @@ pub struct VoiceUi {
 }
 impl VoiceUi {
     pub fn new(ctx: egui::Context, prefs: SharedPreferences) -> Self {
+        CallCues::new().set_enabled(
+            prefs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .call_feedback_sounds,
+        );
         let (tx, mut rx) = mpsc::channel(8);
         let state = Arc::new(Mutex::new(State {
             muted: true,
@@ -167,44 +176,44 @@ impl VoiceUi {
                     last_session = session_epoch;
                     previous_ptt = p.push_to_talk;
                 }
-                let events = poll.sample(p.hotkeys, active, |key| {
+                let events = poll.sample(p.hotkeys, active && !p.hotkey_capture, |key| {
                     relayhush_platform::key_down(key).ok()
                 });
                 if let Some(g) = guard.clone() {
-                    let talk = events[0];
-                    if p.push_to_talk
-                        && !deafened
-                        && talk.pressed
-                        && let Ok(permit) = g.request_unmute()
-                        && key_tx.try_send(Command::Unmute(permit)).is_err()
-                    {
-                        key_safety.request(g.clone(), AUDIO);
-                    }
-                    if p.push_to_talk && talk.released {
-                        key_safety.request(g.clone(), AUDIO);
-                        let _ = key_tx.try_send(Command::Mute);
-                    }
-                    if events[1].pressed {
-                        if muted && !p.push_to_talk && !deafened {
-                            if let Ok(permit) = g.request_unmute()
-                                && key_tx.try_send(Command::Unmute(permit)).is_err()
-                            {
+                    let commands =
+                        relayhush_desktop::hotkey_commands(events, p.push_to_talk, muted, deafened);
+                    let before = CallState { muted, deafened };
+                    if let Some(mute) = commands.microphone {
+                        if mute {
+                            key_safety.request(g.clone(), AUDIO);
+                            let command = match (commands.user_microphone, session_epoch) {
+                                (true, Some(id)) => Command::UserMute(before, id),
+                                _ => Command::Mute,
+                            };
+                            let _ = key_tx.try_send(command);
+                        } else if let Ok(permit) = g.request_unmute() {
+                            let command = match (commands.user_microphone, session_epoch) {
+                                (true, Some(id)) => Command::UserUnmute(permit, before, id),
+                                _ => Command::Unmute(permit),
+                            };
+                            if key_tx.try_send(command).is_err() {
                                 key_safety.request(g.clone(), AUDIO);
                             }
-                        } else {
-                            key_safety.request(g.clone(), AUDIO);
-                            let _ = key_tx.try_send(Command::Mute);
                         }
                     }
-                    if events[2].pressed {
-                        if !deafened {
+                    if let Some(next) = commands.deafen {
+                        if next {
                             key_safety.request(g.clone(), AUDIO);
                         }
-                        if key_tx.try_send(Command::Deafen(!deafened)).is_err() {
+                        let command = match session_epoch {
+                            Some(id) => Command::UserDeafen(next, before, id),
+                            None => Command::Deafen(next),
+                        };
+                        if key_tx.try_send(command).is_err() {
                             key_safety.request(g.clone(), ALL);
                         }
                     }
-                    if events[3].pressed {
+                    if commands.stop_share {
                         if let Some(feed) = &screen_feed {
                             feed.stop();
                         }
@@ -266,6 +275,7 @@ impl VoiceUi {
                 std::thread::sleep(Duration::from_millis(250));
             }
         });
+        let cue_prefs = prefs.clone();
         std::thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -275,6 +285,8 @@ impl VoiceUi {
             };
             runtime.block_on(async move {
                 let mut session: Option<(VoiceSession, u64)> = None;
+                let mut confirmation = Confirmation::default();
+                let cues = CallCues::new();
                 let mut share:Option<ActiveShare>=None;
                 let mut app_audio:Option<(AppAudioSession,AppAudioPermit,bool)>=None;
                 let mut last_health=Instant::now();
@@ -316,7 +328,8 @@ impl VoiceUi {
                         {
                             Ok(c) => c,
                             Err(_) => {
-                                if let Some((s, _)) = &mut session {
+                                if let Some((s, id)) = &mut session {
+                                    confirmation.observe(*id, CallState { muted: s.is_muted(), deafened: s.is_deafened() });
                                     let mut share_error=None;
                                     let mut ended=false;
                                     if last_health.elapsed()>=Duration::from_secs(2){last_health=Instant::now();let health=s.media_health().await;{let mut q=shared.lock().unwrap_or_else(|e|e.into_inner());q.health=health.clone();}if let Some(active)=&mut share && active.started {
@@ -488,7 +501,43 @@ impl VoiceUi {
                                 let r = match other {
                                     Command::Unmute(p) => s.unmute_with_permit(p).await,
                                     Command::Mute => s.set_muted(true).await,
-                                    Command::Deafen(on) => s.set_deafened(on).await,
+                                    Command::UserMute(before, requested) => {
+                                        let current = requested == *id && s.is_connected();
+                                        let r = s.set_muted(true).await;
+                                        let after = CallState { muted: s.is_muted(), deafened: s.is_deafened() };
+                                        if !before.muted && after.muted && before.deafened == after.deafened && confirmation.complete(*id, before, after,
+                                            r.is_ok(), current && epochs.current(*id) && s.is_connected()).is_some() {
+                                            let enabled = cue_prefs.lock().unwrap_or_else(|e| e.into_inner()).call_feedback_sounds;
+                                            cues.confirmed_change(enabled, before, after);
+                                        }
+                                        r
+                                    }
+                                    Command::UserUnmute(permit, before, requested) => {
+                                        let current = requested == *id && s.is_connected();
+                                        let r = if current { s.unmute_with_permit(permit).await } else {
+                                            Err(relayhush_media::MediaError::MicrophoneBlocked)
+                                        };
+                                        let after = CallState { muted: s.is_muted(), deafened: s.is_deafened() };
+                                        if before.muted && !after.muted && before.deafened == after.deafened && confirmation.complete(*id, before, after,
+                                            r.is_ok(), current && epochs.current(*id) && s.is_connected()).is_some() {
+                                            let enabled = cue_prefs.lock().unwrap_or_else(|e| e.into_inner()).call_feedback_sounds;
+                                            cues.confirmed_change(enabled, before, after);
+                                        }
+                                        r
+                                    }
+                                    Command::UserDeafen(on, before, requested) => {
+                                        let current = requested == *id && s.is_connected();
+                                        let r = if on || current { s.set_deafened(on).await } else {
+                                            Err(relayhush_media::MediaError::NotConnected)
+                                        };
+                                        let after = CallState { muted: s.is_muted(), deafened: s.is_deafened() };
+                                        if before.deafened != on && after.deafened == on && (!on || after.muted) && confirmation.complete(*id, before, after,
+                                            r.is_ok(), current && epochs.current(*id) && s.is_connected()).is_some() {
+                                            let enabled = cue_prefs.lock().unwrap_or_else(|e| e.into_inner()).call_feedback_sounds;
+                                            cues.confirmed_change(enabled, before, after);
+                                        }
+                                        r
+                                    },
                                     Command::Input(id) => s.select_recording_device(&id).await,
                                     Command::Output(id) => s.select_playout_device(&id),
                                     Command::Share(feed,profile,require_hardware,permit)=>{if let Some(old)=share.take(){old.feed.stop();}let hw=s.hardware_video_available();if require_hardware{feed.stop();Err(relayhush_media::MediaError::ScreenUnavailable)}else{share=Some(ActiveShare{feed,permit,controller:ScreenQualityController::new(profile,hw),started:false,require_hardware,frames:LatestScreenFrame::default()});Ok(())}},
@@ -553,6 +602,7 @@ impl VoiceUi {
                         q.connected = epochs.current(*id) && s.is_connected();
                         q.muted = s.is_muted();
                         q.deafened = s.is_deafened();
+                        confirmation.observe(*id, CallState { muted: q.muted, deafened: q.deafened });
                     } else {
                         q.connected = false;
                         q.muted = true;
@@ -646,16 +696,52 @@ impl VoiceUi {
         }
         self.send(Command::Mute);
     }
-    fn unmute(&mut self) {
-        let permit = self
-            .state
-            .lock()
-            .ok()
-            .and_then(|s| s.guard.as_ref().and_then(|g| g.request_unmute().ok()));
-        if let Some(p) = permit
-            && !self.send(Command::Unmute(p))
+    fn user_toggle_mic(&mut self) {
+        let command = self.state.lock().ok().and_then(|mut s| {
+            let id = s.session_epoch?;
+            if !s.connected || s.deafened {
+                return None;
+            }
+            let before = CallState {
+                muted: s.muted,
+                deafened: s.deafened,
+            };
+            let g = s.guard.clone()?;
+            if s.muted {
+                let permit = g.request_unmute().ok()?;
+                Some(Command::UserUnmute(permit, before, id))
+            } else {
+                self.safety.request(g, AUDIO);
+                s.muted = true;
+                Some(Command::UserMute(before, id))
+            }
+        });
+        if let Some(command) = command
+            && !self.send(command)
         {
             self.mute();
+        }
+    }
+    fn user_toggle_deafen(&mut self) {
+        let command = self.state.lock().ok().and_then(|mut s| {
+            let id = s.session_epoch?;
+            if !s.connected {
+                return None;
+            }
+            let before = CallState {
+                muted: s.muted,
+                deafened: s.deafened,
+            };
+            if !s.deafened {
+                self.safety.request(s.guard.clone()?, AUDIO);
+                s.muted = true;
+            }
+            Some(Command::UserDeafen(!s.deafened, before, id))
+        });
+        if let Some(command) = command
+            && !self.send(command)
+        {
+            self.stop();
         }
     }
     pub fn is_sharing_requested(&self) -> bool {
@@ -726,11 +812,7 @@ impl VoiceUi {
                     })
                     .clicked()
             {
-                if s.muted {
-                    self.unmute();
-                } else {
-                    self.mute();
-                }
+                self.user_toggle_mic();
             }
             if ui
                 .button(if s.deafened {
@@ -740,12 +822,7 @@ impl VoiceUi {
                 })
                 .clicked()
             {
-                if !s.deafened {
-                    self.mute();
-                }
-                if !self.send(Command::Deafen(!s.deafened)) {
-                    self.stop();
-                }
+                self.user_toggle_deafen();
             }
         }
         if let Some(e) = s.error {
