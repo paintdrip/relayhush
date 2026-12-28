@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
 mod icons;
 mod motion;
+#[cfg(all(windows, feature = "windows-native-renderer"))]
+mod windows_renderer;
 use icons::Icon;
 mod key_settings;
 mod layout;
@@ -2056,12 +2058,28 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([760., 520.])
             .with_title("Relayhush"),
         vsync: true,
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
+    };
+    #[cfg(all(windows, feature = "windows-native-renderer"))]
+    let options = {
+        let mut options = options;
+        windows_renderer::configure(&mut options);
+        options
     };
     eframe::run_native(
         "Relayhush",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            #[cfg(all(windows, feature = "windows-native-renderer"))]
+            if let Some(state) = &cc.wgpu_render_state {
+                eprintln!(
+                    "RELAYHUSH_RENDERER_DX12 {:?}",
+                    state.adapter.get_info().device_type
+                );
+            }
+            Ok(Box::new(App::new(cc)))
+        }),
     )
 }
 

@@ -113,3 +113,13 @@ The [experimental clean native SDK](tools/native-sdk/README.md) removes bundled 
 Current workspace member version 0.2.0 is a **candidate version**, not itself proof of a release. Tag only after the [acceptance checklist](docs/superpowers/plans/2026-12-28-v020-release.md); the alpha publisher is intentionally disabled.
 
 Windows client deliverables are derived only from an independently approved complete stage. The MSI and portable package have distinct member update markers and contain no control server. Never use fixture success to certify the real native program. See [installer gate](docs/WINDOWS-USER-INSTALLER.md).
+
+- Stable member target `relayhush-desktop/stable-client` opts into Windows
+  DX12/FXC via `windows-native-renderer`, while the historical text preview
+  remains unchanged. Recheck installed/direct permissions and package hashes
+  against the final renderer, not a prior stock SDK fixture. See the [native
+  renderer original source-notice audit](docs/NATIVE-RENDERER-DEPENDENCY-REVIEW.md),
+  [renderer policy](docs/WINDOWS-DX12-RENDERER.md), and [actual hosted
+  Windows resource methodology](docs/benchmarks/WINDOWS-NATIVE-IDLE-2026-12-28.md).
+  The privately derived notice stage does not transfer rights to different
+  candidate outputs, sources or compiler flags.

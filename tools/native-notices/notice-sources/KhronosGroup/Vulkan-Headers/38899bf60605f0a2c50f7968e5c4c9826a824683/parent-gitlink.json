@@ -1,0 +1,6 @@
+{
+  "path": "generator/Vulkan-Headers",
+  "mode": "160000",
+  "type": "commit",
+  "sha": "38899bf60605f0a2c50f7968e5c4c9826a824683"
+}

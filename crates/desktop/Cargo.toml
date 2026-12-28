@@ -19,6 +19,9 @@ relayhush-appaudio = {path="../appaudio",optional=true}
 relayhush-media = {path = "../media", default-features = false, optional = true}
 tokio = {version = "1",features = ["rt", "sync", "macros", "time"],optional = true}
 
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "=24.0.5", default-features = false, features = ["dx12"], optional = true }
+
 [dev-dependencies]
 relayhush-server = {path = "../server"}
 axum = "0.8"
@@ -26,7 +29,8 @@ tokio = {version = "1",features = ["rt", "net"]}
 
 [features]
 default = []
-stable-client = ["voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]
+windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
+stable-client = ["voice-vp8-only", "windows-native-renderer", "portable-provenance", "relayhush-updater/stable-member-package"]
 portable-provenance = ["relayhush-updater/portable-provenance"]
 voice-vp8-only = ["voice", "relayhush-media/vp8-only-screen"]
 voice = ["dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio","relayhush-platform/local-call-cues"]

@@ -26,14 +26,14 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 The active desktop design is a flat [Gruvbox workbench](DESIGN.md); screenshots below are identified by their actual tested revision.
 
-![Current Relayhush desktop chatting in a private channel](docs/screenshots/alpha3-outline-chat.png)
+![Настоящий Relayhush: переписка в закрытом канале, тёмная тема Gruvbox](docs/screenshots/gruvbox-chat-ru.png)
 
-Actual native desktop against an isolated server, not a design mockup. [Subtle icons, reduced-motion option and real loading states](docs/OUTLINE-UI.md). [Private avatar: real upload, display on a second desktop and reset](docs/PRIVATE-AVATARS.md). The [eight screenshots with verification details](docs/screenshots/UX-2026-12-28.md) include controls before sign-in, contacts, settings in Russian, 760×520 compact mode and a login at 125% scale. Only fictional fixtures appear in these captures.
+[Actual Gruvbox source, screenshots and verified invitation/chat evidence](docs/screenshots/GRUVBOX-NATIVE-2026-12-28.md), not a design mockup. [Subtle icons, reduced-motion option and real loading states](docs/OUTLINE-UI.md). [Private avatar: real upload, display on a second desktop and reset](docs/PRIVATE-AVATARS.md). The [eight screenshots with verification details](docs/screenshots/UX-2026-12-28.md) include controls before sign-in, contacts, settings in Russian, 760×520 compact mode and a login at 125% scale. Only fictional fixtures appear in these captures.
 
 <details>
 <summary>Настройки и темы · загрузка переписки · компактное окно</summary>
 
-![Светлая тема, выбор языка, сокращение анимации и аватар](docs/screenshots/alpha3-outline-settings-light.png)
+![Настоящий Relayhush: настройки и светлая тема Gruvbox](docs/screenshots/gruvbox-appearance-light.png)
 
 ![Загрузка истории в канале на реальном клиенте](docs/screenshots/alpha3-outline-loading.png)
 
@@ -187,3 +187,8 @@ The next release target is **v0.2.0**. Merging development work does not publish
 [Private native SDK source/codec evidence](tools/native-sdk/README.md) explains why an unreviewed archive is not offered as a finished member download.
 
 [Windows MSI/portable delivery and verification](docs/WINDOWS-USER-INSTALLER.md): client-only per-account installation, data-preserving rollback, ordinary-user portable option. Evidence uses harmless fixture payloads; the published media build remains gated.
+
+Maintainers: the candidate member binary enables the [Windows DX12 rendering
+path](docs/WINDOWS-DX12-RENDERER.md). The [separate native dependency
+review](docs/NATIVE-RENDERER-DEPENDENCY-REVIEW.md) is not proof of standalone
+distribution rights for a future, as-yet unbuilt executable.
