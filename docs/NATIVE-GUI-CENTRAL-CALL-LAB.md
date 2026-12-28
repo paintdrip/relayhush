@@ -1,0 +1,35 @@
+# Native egui central Call GUI QA
+
+This isolated branch begins at `3545e499f1a15861779e707ad15838ae6e2cad1b`.
+It tests the actual production central **Join group call** control added by
+the integration owner, not a harness-generated button or backend call action.
+The [earlier GUI QA](https://github.com/paintdrip/relayhush/blob/media-native-gui-evidence-20261228/docs/NATIVE-GUI-VOICE-LAB.md)
+proved two actual native windows, login and voice-room selection, but did
+not locate a safe call CTA. Native window startup required explicit XKB X11
+runtime and verified software GLX; reuse those known prerequisites.
+
+Exact Cargo compiler artifact paths, actual two independent native egui
+apps, private Xauthority Xvfb with no TCP listeners, distinct virtual
+PulseAudio endpoints, verified local SFU and control server in the established
+no-uplink TEST-NET namespace. API setup creates only fictional accounts,
+group/invite/channel. For each client, token is typed into actual GUI,
+private group/channel selected, central voice-room heading located and
+**exact** visible central call control read from that private image region.
+Before click, read-only route must return 403. After click it must show
+the real SFU route and expected authenticated participant. No harness
+`call/join`, `call/token`, or any other control lease mutations. The real GUI
+performs its own call API sequence.
+
+The exact native input/output controls and Unmute/Mute/Leave are driven by
+GUI actions. Private crop OCR is allowed only on these own fixture windows.
+All screenshots deleted immediately; no raw OCR, logs, bearer/JWT, audio,
+full pixels or native artifacts uploaded. Verify initial silence,
+remote 400/700Hz spectra distinguish peer from local signal, muting one
+side silences only that peer's outgoing audio, and real lease removal on
+GUI leave. Stop all processes and delete temporary data. Only an observed
+`NATIVE_GUI_VOICE_PASS` is a full pass. Lower-level native media evidence
+does not substitute for this GUI test.
+
+This is Linux virtual X11 and PulseAudio with same-host isolated SFU,
+not physical devices, Windows app GUI, WAN/TURN, direct DM or screen
+share proof. No integration/production edit or release.
