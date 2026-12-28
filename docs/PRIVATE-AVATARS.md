@@ -131,3 +131,4 @@ References: [Microsoft Common Item Dialog](https://learn.microsoft.com/en-us/win
 An authenticated HTTP 401 on a current-generation avatar request invalidates the signed-in desktop session and stops its calls/capture. A 403 for one person's picture only declines that picture. Delayed responses of a former session cannot expire the next account.
 
 The desktop also distinguishes an expired authorization from an inaccessible individual avatar. The real HTTP 401/403 fixture exercises both reads and owner changes; a previous login generation must never expire a later account.
+ If the app loses read access to its displayed message room (403/404), it drops the cached thread, draft and selection even when the same response also terminates that room’s call. Denials for a different room do not clear the visible chat.

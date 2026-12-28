@@ -1,8 +1,8 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
 use crate::{
-    AppAudioIntent, AppAudioPermit, IntentSignal, MediaError, MediaHealth, ScreenEncoder,
-    ScreenGeometry, ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
-    validate_credentials,
+    AppAudioIntent, AppAudioListenPermit, AppAudioListenStop, AppAudioPermit, IntentSignal,
+    MediaError, MediaHealth, ScreenEncoder, ScreenGeometry, ScreenIntent, ScreenPermit, ScreenPlan,
+    ScreenProfile, UnmutePermit, VoiceGate, validate_credentials,
 };
 use crate::{ParticipantMix, validate_app_audio_pcm};
 use futures_util::StreamExt;
@@ -54,6 +54,7 @@ struct Signals {
     screen: IntentSignal,
     viewing: IntentSignal,
     app_audio: IntentSignal,
+    receiving_app_audio: IntentSignal,
     revoked: AtomicBool,
 }
 impl Signals {
@@ -63,6 +64,7 @@ impl Signals {
         self.screen.cancel();
         self.viewing.cancel();
         self.app_audio.cancel();
+        self.receiving_app_audio.cancel();
     }
     fn revoked(&self) -> bool {
         self.revoked.load(Ordering::SeqCst)
@@ -77,7 +79,7 @@ struct State {
     screen_intent: ScreenIntent,
     app_audio: Option<AppAudioState>,
     app_audio_intent: AppAudioIntent,
-    listening_app_audio: Option<TrackSid>,
+    listening_app_audio: Option<(TrackSid, AppAudioListenPermit)>,
     receiving_screen: Option<(TrackSid, ScreenPermit)>,
     participant_mix: std::collections::HashMap<ParticipantIdentity, ParticipantMix>,
 }
@@ -175,12 +177,17 @@ fn apply_subscription(
     };
     if let Some(stream) = audio_kind {
         let gain = mix.effective(stream, !state.gate.can_receive() || state.signals.revoked());
-        let selected = !stream
-            || state
-                .listening_app_audio
-                .as_ref()
-                .is_some_and(|sid| sid == &publication.sid());
-        if gain == 0 || !selected {
+        let selected = || {
+            !stream
+                || state
+                    .listening_app_audio
+                    .as_ref()
+                    .is_some_and(|(sid, permit)| {
+                        sid == &publication.sid()
+                            && state.signals.receiving_app_audio.accepts(permit.0)
+                    })
+        };
+        if gain == 0 || !selected() {
             if let Some(RemoteTrack::Audio(track)) = publication.track() {
                 track.disable();
                 let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
@@ -196,11 +203,25 @@ fn apply_subscription(
                 publication.set_enabled(false);
                 return false;
             }
+            if selected() && !state.signals.revoked() {
+                publication.set_subscribed(true);
+                if selected() && !state.signals.revoked() {
+                    publication.set_enabled(true);
+                    track.enable();
+                }
+            }
+            // Cancel during native dispatch cannot leave the old receiver audible.
+            if !selected() || state.signals.revoked() {
+                track.disable();
+                let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
+                publication.set_enabled(false);
+                publication.set_subscribed(false);
+            }
+        } else if selected() && !state.signals.revoked() {
             publication.set_subscribed(true);
-            publication.set_enabled(true);
-            track.enable();
-        } else {
-            publication.set_subscribed(true);
+            if !selected() || state.signals.revoked() {
+                publication.set_subscribed(false);
+            }
         }
         return true;
     }
@@ -222,6 +243,38 @@ fn apply_subscription(
         publication.set_subscribed(false);
     }
     true
+}
+/// Local receiver-only cleanup. The SDK's `set_subscribed(false)` removes the
+/// local track synchronously and requests remote forwarding cancellation; the
+/// receipt proves local disable/undesired subscription, not a server ACK.
+fn disable_selected_app_audio(room: &Room, sid: &TrackSid) -> Result<(), MediaError> {
+    for participant in room.remote_participants().into_values() {
+        for publication in participant.track_publications().into_values() {
+            if publication.sid() != *sid
+                || publication.kind() != TrackKind::Audio
+                || publication.source() != TrackSource::ScreenshareAudio
+            {
+                continue;
+            }
+            let track = match publication.track() {
+                Some(RemoteTrack::Audio(track)) => Some(track),
+                _ => None,
+            };
+            if let Some(track) = &track {
+                track.disable();
+                let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
+            }
+            publication.set_enabled(false);
+            publication.set_subscribed(false);
+            return (!publication.is_desired()
+                && !publication.is_enabled()
+                && track.as_ref().is_none_or(|t| !t.is_enabled()))
+            .then_some(())
+            .ok_or(MediaError::DeviceOperation);
+        }
+    }
+    // Already-unpublished source has no receiver to disable.
+    Ok(())
 }
 fn sync_subscriptions(room: &Room, state: &State) {
     for (identity, participant) in room.remote_participants() {
@@ -423,6 +476,39 @@ impl MuteHandle {
             .stop_app_audio();
         Ok(())
     }
+    /// Issue only from a new explicit user action; no SDK locks in the UI.
+    pub fn request_app_audio_listening(&self) -> Result<AppAudioListenPermit, MediaError> {
+        if self.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        let permit = AppAudioListenPermit::fresh();
+        self.signals.receiving_app_audio.publish(permit.0);
+        if self.signals.revoked() {
+            return Err(MediaError::NotConnected);
+        }
+        Ok(permit)
+    }
+    /// Cancel immediately without native work on the rendering callback.
+    pub fn cancel_app_audio_listening_now(&self) -> AppAudioListenStop {
+        let stop = AppAudioListenStop::fresh();
+        self.signals.receiving_app_audio.publish(stop.0);
+        stop
+    }
+    /// Receipt-bound native cleanup, safe on an independent safety worker even
+    /// while the normal RTC command worker is stalled in an unrelated publish.
+    pub fn stop_app_audio_listening_now(&self, stop: AppAudioListenStop) -> Result<(), MediaError> {
+        let (Some(state), Some(room)) = (self.state.upgrade(), self.room.upgrade()) else {
+            return Ok(());
+        };
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((sid, permit)) = state.listening_app_audio.as_ref()
+            && stop.cancels(*permit)
+        {
+            disable_selected_app_audio(&room, sid)?;
+            state.listening_app_audio = None;
+        }
+        Ok(())
+    }
     /// Permanently revoke this session's authorization. Safe for the UI/watchdog thread.
     pub fn cancel_all_now(&self) {
         self.signals.cancel_all();
@@ -552,6 +638,7 @@ impl VoiceSession {
                     state.gate.disconnected();
                     state.stop_screen();
                     state.stop_app_audio();
+                    state.signals.receiving_app_audio.cancel();
                     state.listening_app_audio = None;
                     state.receiving_screen = None;
                     let _ = state.silence(&event_audio);
@@ -571,10 +658,23 @@ impl VoiceSession {
                     } => {
                         let _ = apply_subscription(&publication, &participant.identity(), &state);
                     }
+                    RoomEvent::TrackUnpublished { publication, .. } => {
+                        if let Some((sid, permit)) = state.listening_app_audio.as_ref()
+                            && *sid == publication.sid()
+                        {
+                            // A later explicit request must not be revoked by an old track's event.
+                            state
+                                .signals
+                                .receiving_app_audio
+                                .cancel_if_current(permit.0);
+                            state.listening_app_audio = None;
+                        }
+                    }
                     RoomEvent::Reconnecting => {
                         state.gate.disconnected();
                         state.stop_screen();
                         state.stop_app_audio();
+                        state.signals.receiving_app_audio.cancel();
                         state.listening_app_audio = None;
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
@@ -586,6 +686,7 @@ impl VoiceSession {
                         state.gate.connected();
                         state.stop_screen();
                         state.stop_app_audio();
+                        state.signals.receiving_app_audio.cancel();
                         state.listening_app_audio = None;
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
@@ -597,6 +698,7 @@ impl VoiceSession {
                         state.gate.disconnected();
                         state.stop_screen();
                         state.stop_app_audio();
+                        state.signals.receiving_app_audio.cancel();
                         state.listening_app_audio = None;
                         state.signals.viewing.cancel();
                         state.signals.microphone.cancel();
@@ -612,6 +714,7 @@ impl VoiceSession {
             state.gate.disconnected();
             state.stop_screen();
             state.stop_app_audio();
+            state.signals.receiving_app_audio.cancel();
             state.listening_app_audio = None;
             state.signals.viewing.cancel();
             state.signals.microphone.cancel();
@@ -1430,47 +1533,86 @@ impl VoiceSession {
         }
         list
     }
-    /// Listen to one explicitly chosen shared application track, separate from microphone subscriptions.
+    /// Current authorized selected remote app audio (not proof of physical sound).
+    pub fn listening_app_audio(&self) -> Option<String> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .listening_app_audio
+            .as_ref()
+            .filter(|(_, permit)| {
+                state.signals.receiving_app_audio.accepts(permit.0) && !state.signals.revoked()
+            })
+            .map(|(sid, _)| sid.as_str().to_string())
+    }
+    /// Apply a previously requested explicit receiver consent. Rejected if a
+    /// stop/reconnect/new selection superseded it before or during activation.
+    pub fn set_app_audio_listening_with_permit(
+        &mut self,
+        track_sid: &str,
+        permit: AppAudioListenPermit,
+    ) -> Result<(), MediaError> {
+        let (identity, publication) = self
+            .room
+            .remote_participants()
+            .into_iter()
+            .find_map(|(identity, participant)| {
+                participant
+                    .track_publications()
+                    .into_values()
+                    .find(|publication| {
+                        publication.kind() == TrackKind::Audio
+                            && publication.source() == TrackSource::ScreenshareAudio
+                            && publication.sid().as_str() == track_sid
+                    })
+                    .map(|p| (identity, p))
+            })
+            .ok_or(MediaError::AppAudioUnavailable)?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.signals.revoked() || !state.signals.receiving_app_audio.accepts(permit.0) {
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        if let Some((old, _)) = state.listening_app_audio.as_ref()
+            && *old != publication.sid()
+        {
+            disable_selected_app_audio(&self.room, old)?;
+        }
+        state.listening_app_audio = Some((publication.sid(), permit));
+        let applied = apply_subscription(&publication, &identity, &state);
+        if !applied
+            || !state.signals.receiving_app_audio.accepts(permit.0)
+            || state.signals.revoked()
+        {
+            disable_selected_app_audio(&self.room, &publication.sid())?;
+            state.listening_app_audio = None;
+            return Err(MediaError::AppAudioUnavailable);
+        }
+        Ok(())
+    }
+    /// Compatibility for synchronous callers; queued UI activation must pass
+    /// its separately issued permit and receiver stop uses the safety worker.
     pub fn set_app_audio_listening(
         &mut self,
         track_sid: &str,
         enabled: bool,
     ) -> Result<(), MediaError> {
-        let selected = if enabled {
-            Some(
-                self.room
-                    .remote_participants()
-                    .values()
-                    .find_map(|participant| {
-                        participant
-                            .track_publications()
-                            .into_values()
-                            .find(|publication| {
-                                publication.kind() == TrackKind::Audio
-                                    && publication.source() == TrackSource::ScreenshareAudio
-                                    && publication.sid().as_str() == track_sid
-                            })
-                            .map(|p| p.sid())
-                    })
-                    .ok_or(MediaError::AppAudioUnavailable)?,
-            )
+        let guard = self.mute_handle();
+        if enabled {
+            let permit = guard.request_app_audio_listening()?;
+            self.set_app_audio_listening_with_permit(track_sid, permit)
         } else {
-            None
-        };
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.signals.revoked() {
-            return Err(MediaError::NotConnected);
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((sid, permit)) = state.listening_app_audio.as_ref()
+                && sid.as_str() == track_sid
+            {
+                state
+                    .signals
+                    .receiving_app_audio
+                    .cancel_if_current(permit.0);
+                disable_selected_app_audio(&self.room, sid)?;
+                state.listening_app_audio = None;
+            }
+            Ok(())
         }
-        if enabled
-            || state
-                .listening_app_audio
-                .as_ref()
-                .is_some_and(|sid| sid.as_str() == track_sid)
-        {
-            state.listening_app_audio = selected;
-        }
-        sync_subscriptions(&self.room, &state);
-        Ok(())
     }
     pub async fn disconnect(mut self) -> Result<(), MediaError> {
         // Authorization and every local source/subscription stop BEFORE any network await.

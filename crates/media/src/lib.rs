@@ -25,6 +25,12 @@ impl IntentSignal {
     fn accepts(&self, epoch: u64) -> bool {
         self.0.load(Ordering::SeqCst) == epoch
     }
+    fn cancel_if_current(&self, epoch: u64) {
+        let next = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let _ = self
+            .0
+            .compare_exchange(epoch, next, Ordering::SeqCst, Ordering::SeqCst);
+    }
 }
 
 /// Opaque user-intent ticket, revoked whenever a newer operation or disconnect occurs.
@@ -198,6 +204,27 @@ impl AppAudioIntent {
         self.current == Some(permit)
     }
 }
+/// Unique receive-only application-audio activation. Never authorizes capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAudioListenPermit(u64);
+#[cfg(any(feature = "sfu", test))]
+impl AppAudioListenPermit {
+    fn fresh() -> Self {
+        Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+}
+/// Receipt for a receive-only stop. Native cleanup may affect only an older selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAudioListenStop(u64);
+#[cfg(any(feature = "sfu", test))]
+impl AppAudioListenStop {
+    fn fresh() -> Self {
+        Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+    fn cancels(self, permit: AppAudioListenPermit) -> bool {
+        permit.0 < self.0
+    }
+}
 /// Exactly 10 ms of 48kHz interleaved stereo signed PCM, separate from microphone.
 pub fn validate_app_audio_pcm(samples: &[i16]) -> Result<(), MediaError> {
     if samples.len() == 960 {
@@ -259,6 +286,34 @@ pub use sfu::{
 #[cfg(test)]
 mod intent_tests {
     use super::*;
+    #[test]
+    fn receiver_stream_stop_is_monotonic_and_independent() {
+        let receiving = IntentSignal::default();
+        let mic = IntentSignal::default();
+        let outgoing = IntentSignal::default();
+        let video = IntentSignal::default();
+        let m = ScreenPermit::fresh().0;
+        let o = ScreenPermit::fresh().0;
+        let v = ScreenPermit::fresh().0;
+        mic.publish(m);
+        outgoing.publish(o);
+        video.publish(v);
+        let pending = AppAudioListenPermit::fresh();
+        receiving.publish(pending.0);
+        let stop = AppAudioListenStop::fresh();
+        receiving.publish(stop.0);
+        receiving.publish(pending.0);
+        assert!(!receiving.accepts(pending.0));
+        assert!(stop.cancels(pending));
+        let later = AppAudioListenPermit::fresh();
+        receiving.publish(later.0);
+        receiving.publish(stop.0);
+        assert!(receiving.accepts(later.0));
+        receiving.cancel_if_current(pending.0);
+        assert!(receiving.accepts(later.0));
+        assert!(!stop.cancels(later));
+        assert!(mic.accepts(m) && outgoing.accepts(o) && video.accepts(v));
+    }
     #[test]
     fn lock_free_cancel_cannot_be_overwritten_by_stale_queued_intent() {
         let signal = IntentSignal::default();

@@ -151,6 +151,58 @@ async fn production_participant_mix_peer() {
                 }
             }
             mark(dir, &format!("{role}-{phase}"));
+            if phase == "both-gain" {
+                // Receiver-only safety stop executes on another native control thread.
+                // B's old delayed activation must not resurrect; C's receiver and both
+                // microphone spectra remain independent during this test phase.
+                wait(dir, "receiver-cancel").await;
+                let stop = if role == "b" {
+                    let guard = session.mute_handle();
+                    let queued = guard
+                        .request_app_audio_listening()
+                        .expect("pending explicit listen");
+                    let receipt = guard.cancel_app_audio_listening_now();
+                    let safety_guard = guard.clone();
+                    let (done, ack) = std::sync::mpsc::sync_channel(1);
+                    let started = std::time::Instant::now();
+                    std::thread::spawn(move || {
+                        let _ = done.send(safety_guard.stop_app_audio_listening_now(receipt));
+                    });
+                    ack.recv_timeout(Duration::from_secs(2))
+                        .expect("independent native safety receipt")
+                        .expect("actual local mute/unsubscribe");
+                    println!(
+                        "RECEIVER_LOCAL_STOP_ACK_MS {}",
+                        started.elapsed().as_millis()
+                    );
+                    assert!(
+                        session
+                            .set_app_audio_listening_with_permit(&old, queued)
+                            .is_err(),
+                        "stale queued activation must reject"
+                    );
+                    assert!(session.listening_app_audio().is_none());
+                    Some(receipt)
+                } else {
+                    None
+                };
+                mark(dir, &format!("{role}-receiver-cancel"));
+                wait(dir, "receiver-reselect").await;
+                if let Some(receipt) = stop {
+                    let guard = session.mute_handle();
+                    let fresh = guard
+                        .request_app_audio_listening()
+                        .expect("new explicit consent");
+                    session
+                        .set_app_audio_listening_with_permit(&old, fresh)
+                        .expect("new selected stream");
+                    guard
+                        .stop_app_audio_listening_now(receipt)
+                        .expect("old cleanup must not mute newer selection");
+                    assert_eq!(session.listening_app_audio().as_deref(), Some(old.as_str()));
+                }
+                mark(dir, &format!("{role}-receiver-reselect"));
+            }
         }
         wait(dir, "a-stream-stopped").await;
         mark(dir, &format!("{role}-stream-stopped"));

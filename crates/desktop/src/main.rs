@@ -53,6 +53,14 @@ enum SpaceDialog {
     Channel(i64),
 }
 
+fn denied_current_messages(
+    request: Option<&Request>,
+    status: Option<u16>,
+    selected: Option<i64>,
+) -> bool {
+    matches!(status, Some(403 | 404))
+        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room))
+}
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
     active == Some(expected)
 }
@@ -505,6 +513,17 @@ impl App {
                     let active_room = self.call_space;
                     #[cfg(not(feature = "voice"))]
                     let active_room = None;
+                    // This may coincide with losing the active call. Clear a
+                    // denied displayed message thread before either short-circuit,
+                    // never a different thread the user has just opened.
+                    if denied_current_messages(pending.as_ref(), e.status(), self.selected) {
+                        self.messages.clear();
+                        self.draft.clear();
+                        self.selected = None;
+                        self.parent_space = None;
+                        self.channels.clear();
+                        self.invite = None;
+                    }
                     match e.auth_disposition(pending.as_ref(), self.token.is_some(), active_room) {
                         AuthDisposition::Session => {
                             self.credential_rejected();
@@ -512,7 +531,10 @@ impl App {
                         }
                         AuthDisposition::Call => {
                             #[cfg(feature = "voice")]
-                            self.clear_group_call(false);
+                            {
+                                self.clear_group_call(false);
+                                self.platform.stop_capture();
+                            }
                             self.avatars.invalidate();
                             self.notice = e.to_string();
                             continue;
@@ -536,16 +558,6 @@ impl App {
                     }
                     if matches!(e.status(), Some(401 | 403)) {
                         self.avatars.invalidate();
-                    }
-                    if matches!(e.status(), Some(401 | 403))
-                        && matches!(&pending, Some(Request::Messages(_)))
-                    {
-                        self.messages.clear();
-                        self.draft.clear();
-                        self.selected = None;
-                        self.parent_space = None;
-                        self.channels.clear();
-                        self.invite = None;
                     }
                     #[cfg(feature = "voice")]
                     if matches!(
@@ -2354,6 +2366,37 @@ mod main_ui_tests {
         assert_eq!(app.notice, "Your sign-in expired. Sign in again.");
         stop.send(()).unwrap();
         host.join().unwrap();
+    }
+    #[test]
+    fn only_a_currently_displayed_unavailable_message_room_discards_its_private_contents() {
+        let sel = Some(4);
+        for code in [403, 404] {
+            assert!(denied_current_messages(
+                Some(&Request::Messages(4)),
+                Some(code),
+                sel
+            ));
+            assert!(!denied_current_messages(
+                Some(&Request::Messages(9)),
+                Some(code),
+                sel
+            ));
+            assert!(!denied_current_messages(
+                Some(&Request::CallMembers(4)),
+                Some(code),
+                sel
+            ));
+        }
+        assert!(!denied_current_messages(
+            Some(&Request::Messages(4)),
+            Some(503),
+            sel
+        ));
+        assert!(!denied_current_messages(
+            Some(&Request::Messages(4)),
+            Some(403),
+            None
+        ));
     }
     #[test]
     fn channel_reply_and_dialog_do_not_cross_parent_switch() {

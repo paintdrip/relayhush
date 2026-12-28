@@ -165,6 +165,68 @@ pub enum StreamAudio {
     /// The source exists, but the listener has not explicitly opted to receive it.
     Available,
     Listening,
+    Starting,
+    Stopping,
+    StopFailed,
+    Busy,
+}
+
+/// One native consent/cancellation affordance shared by the popup and screen/audition panel.
+#[cfg(any(test, feature = "voice"))]
+pub fn stream_action_button(ui: &mut egui::Ui, status: StreamAudio) -> Option<bool> {
+    use crate::theme;
+    match status {
+        StreamAudio::Available => ui
+            .button(tr("Listen to stream sound", "Слушать звук трансляции"))
+            .clicked()
+            .then_some(true),
+        StreamAudio::Listening => ui
+            .button(tr(
+                "Stop listening to stream sound",
+                "Остановить прослушивание трансляции",
+            ))
+            .clicked()
+            .then_some(false),
+        StreamAudio::Starting => {
+            theme::muted(
+                ui,
+                tr("Starting stream sound…", "Подключение звука трансляции…"),
+            );
+            ui.button(tr("Cancel stream listening", "Отменить прослушивание"))
+                .clicked()
+                .then_some(false)
+        }
+        StreamAudio::Stopping => {
+            theme::muted(
+                ui,
+                tr("Stopping stream sound…", "Остановка звука трансляции…"),
+            );
+            None
+        }
+        StreamAudio::StopFailed => {
+            ui.colored_label(
+                theme::Palette::get(ui).danger,
+                tr(
+                    "Stream stop not confirmed",
+                    "Остановка звука не подтверждена",
+                ),
+            );
+            ui.button(tr("Retry stop", "Повторить остановку"))
+                .clicked()
+                .then_some(false)
+        }
+        StreamAudio::Busy => {
+            theme::muted(
+                ui,
+                tr(
+                    "Another stream action is pending.",
+                    "Ожидается действие с другой трансляцией.",
+                ),
+            );
+            None
+        }
+        StreamAudio::Absent => None,
+    }
 }
 
 /// Native widget data is derived only from actual authorized roster snapshots.
@@ -297,31 +359,21 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<MixerIntent> {
                         &mut dragging,
                         &mut commit,
                     );
-                    let listening = view.stream == StreamAudio::Listening;
-                    if ui
-                        .button(if listening {
-                            tr(
-                                "Stop listening to stream sound",
-                                "Остановить прослушивание трансляции",
-                            )
-                        } else {
-                            tr("Listen to stream sound", "Слушать звук трансляции")
-                        })
-                        .clicked()
-                    {
-                        requested.listen = Some(!listening);
-                    }
-                    if !listening {
-                        theme::muted(
-                            ui,
-                            tr(
-                                "Changing volume does not start listening.",
-                                "Изменение громкости не включает прослушивание.",
-                            ),
-                        );
-                    }
                 }
             });
+            // A pending gain worker command must NEVER disable the receiver stop.
+            if view.stream != StreamAudio::Absent {
+                requested.listen = stream_action_button(ui, view.stream);
+                if view.stream == StreamAudio::Available {
+                    theme::muted(
+                        ui,
+                        tr(
+                            "Changing volume does not start listening.",
+                            "Изменение громкости не включает прослушивание.",
+                        ),
+                    );
+                }
+            }
             if !view.gain_supported {
                 theme::muted(
                     ui,
@@ -505,6 +557,10 @@ mod tests {
                 (2, StreamAudio::Absent),
                 (3, StreamAudio::Available),
                 (4, StreamAudio::Listening),
+                (5, StreamAudio::Starting),
+                (6, StreamAudio::Stopping),
+                (7, StreamAudio::StopFailed),
+                (8, StreamAudio::Busy),
             ] {
                 let popup = ui.make_persistent_id(("participant-mix", remote));
                 ui.memory_mut(|m| m.open_popup(popup));

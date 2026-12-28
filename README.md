@@ -81,6 +81,8 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 
 **Stable member updates (candidate):** a packaged Windows client checks only its own installation type (MSI or portable). An available newer version appears in the top-right corner. Download and cancel are explicit; the app verifies GitHub SHA-256 metadata, its checksum manifest, and ZIP contents or native Windows Installer identity. Optional independent publisher verification is a separate consent step. Manual final installation is deliberate; no process silently replaces files. A developer voice binary without its packaging marker does not offer a member update. [Details and current verification limits](docs/superpowers/plans/2026-12-28-stable-updates.md).
 
+**Receiver-only stop (candidate):** cancelling reception of a selected screen-share audio lane does not have to wait behind a source/device/publish command. The UI distinguishes stopping from the actual local track-disabled receipt. It is not a server unsubscribe ACK or a guarantee about physical endpoint buffers. [Source contract and test](docs/RECEIVER-STREAM-STOP.md).
+
 ## Preliminary footprint
 
 **Two actual Linux GUI voice clients:** [measured duplex and idle, method and caveats](docs/benchmarks/LINUX-NATIVE-DUPLEX-2026-12-28.md).
