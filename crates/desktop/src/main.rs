@@ -1016,6 +1016,12 @@ impl App {
     fn settings_ui(&mut self, ctx: &egui::Context) {
         let mut open = self.settings;
         let previous = self.settings_page;
+        let binding = self
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkey_capture;
+        let mut close_clicked = false;
         egui::Window::new(tr("Settings", "Настройки"))
             .id(egui::Id::new("settings-window"))
             .open(&mut open)
@@ -1036,6 +1042,8 @@ impl App {
                             self.settings_page = page;
                         }
                     }
+                    close_clicked=ui.small_button(tr("Close settings","Закрыть настройки"))
+                        .on_hover_text(tr("Return to the app (Esc)","Вернуться в приложение (Esc)")).clicked();
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
@@ -1110,6 +1118,15 @@ impl App {
                         }
                     });
             });
+        let (escape, focused) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+        if layout::dismiss_settings(
+            close_clicked,
+            escape,
+            binding,
+            focused && self.dialog.is_none() && !self.friends_open,
+        ) {
+            open = false;
+        }
         if layout::capture_cleanup_required(previous, self.settings_page, open) {
             self.hide_media_settings();
         }

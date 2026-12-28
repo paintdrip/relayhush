@@ -87,3 +87,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Personal TURN acceptance proof: [production server + two production Worker processes, explicit device-open, measured real remote mute/deafen/revoke](https://github.com/paintdrip/relayhush/actions/runs/52254257399). Pin these conditions when updating SDK or authorization.
 
 - Release-gate local control feedback through the dedicated isolated Linux Pulse sink; require four distinct reference matches and silence when disabled. This is separate from network voice and the still-unverified physical Windows output. [Evidence, backend invariants and test commands](docs/LOCAL-CALL-CUES.md).
+
+- A settings dismissal uses the normal capture-cleanup flow. Esc must not steal a keyboard rebinding cancel. The [native-GUI call lab](docs/NATIVE-GUI-CENTRAL-CALL-LAB.md) drives two actual windows, checks server leases and measures private endpoints separately. Do not equate clicking Join or a muted label with duplex sound.

@@ -16,6 +16,12 @@ pub enum SettingsPage {
     Updates,
 }
 
+/// The explicit button always closes. Esc belongs to a focused top-level settings
+/// window only; a rebinding widget must receive its own cancel key first.
+pub fn dismiss_settings(clicked: bool, escape: bool, binding: bool, foreground: bool) -> bool {
+    clicked || (escape && !binding && foreground)
+}
+
 pub fn capture_cleanup_required(previous: SettingsPage, current: SettingsPage, open: bool) -> bool {
     !open || (previous == SettingsPage::Screen && current != SettingsPage::Screen)
 }
@@ -40,6 +46,15 @@ mod tests {
         assert!(!capture_cleanup_required(Voice, Screen, true));
         assert!(!capture_cleanup_required(Voice, Updates, true));
         assert!(capture_cleanup_required(Account, Account, false));
+    }
+
+    #[test]
+    fn closing_settings_is_explicit_and_never_steals_a_key_binding_cancel() {
+        assert!(dismiss_settings(false, true, false, true));
+        assert!(dismiss_settings(true, false, true, false));
+        assert!(!dismiss_settings(false, true, true, true));
+        assert!(!dismiss_settings(false, true, false, false));
+        assert!(!dismiss_settings(false, false, false, true));
     }
 
     #[test]
