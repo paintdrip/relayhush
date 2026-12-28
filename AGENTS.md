@@ -28,6 +28,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 - Optional remembered Windows sign-in: `crates/platform/src/credentials.rs` and `crates/desktop/src/session_store.rs`; only the last consented canonical origin goes to eframe preferences. Never auto-send on paste/startup, and never send a recovery token to a link-supplied new origin. [Behavior and evidence](docs/REMEMBERED-CREDENTIAL.md).
 
+- Exact Windows consumer transport: [no-uplink procedure and approved full-image fingerprint](docs/WINDOWS-CONTAINED-TRANSPORT.md), [pinned LiveKit upstream](https://github.com/livekit/livekit/releases/tag/v1.14.1), [Microsoft container images](https://learn.microsoft.com/virtualization/windowscontainers/manage-containers/container-base-images). Only the explicit isolated mode uses device-free fixtures; the ordinary GUI always constructs platform audio. The private final runtime gate verifies the very same held desktop/server PE hashes, explicit native codec packet/decoded output/revocation evidence, independent GUI and auth checks. A historical green run cannot substitute for final bytes.
+
 ## Commands
 `cargo fmt --all -- --check`; `cargo test --workspace --locked`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo build --workspace --release --locked` (as crates become members). See README for the actual implemented commands and feature flags. Commit lockfile; no hardcoded production secrets.
 

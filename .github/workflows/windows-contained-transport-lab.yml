@@ -1,0 +1,71 @@
+name: Exact Windows contained device-free transport evidence
+on:
+  push:
+    branches: [windows-contained-transport-20261228]
+permissions:
+  contents: read
+jobs:
+  exact-windows-compartment:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt
+          targets: x86_64-pc-windows-msvc
+      - name: Fetch and verify official pinned private lab inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sdk="$env:RUNNER_TEMP/rh-sdk.zip"
+          $sfu="$env:RUNNER_TEMP/rh-sfu.zip"
+          Invoke-WebRequest 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-x64-release.zip' -OutFile $sdk
+          if((Get-FileHash $sdk -Algorithm SHA256).Hash -ine '464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c'){throw 'SDK digest mismatch'}
+          Expand-Archive $sdk -DestinationPath "$env:RUNNER_TEMP/rh-sdk"
+          $lib=@(Get-ChildItem "$env:RUNNER_TEMP/rh-sdk" -Recurse -Filter webrtc.lib)
+          if($lib.Count -ne 1){throw 'SDK library ambiguous'}
+          "LK_CUSTOM_WEBRTC=$($lib[0].Directory.Parent.FullName)" >> $env:GITHUB_ENV
+          Invoke-WebRequest 'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_windows_amd64.zip' -OutFile $sfu
+          if((Get-FileHash $sfu -Algorithm SHA256).Hash -ine 'e97e314cde8907ed0a99aebca43f569f9e1ddb0a04e995c37bd04c4acf202734'){throw 'SFU digest mismatch'}
+          Expand-Archive $sfu -DestinationPath "$env:RUNNER_TEMP/rh-sfu"
+          $exe=@(Get-ChildItem "$env:RUNNER_TEMP/rh-sfu" -Recurse -Filter *.exe)
+          if($exe.Count -ne 1){throw 'SFU executable ambiguous'}
+          "RH_SFU_EXE=$($exe[0].FullName)" >> $env:GITHUB_ENV
+          "RH_SFU_SHA=$((Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
+      - name: Stage exact bridge from official source archives
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if($LASTEXITCODE){throw 'Rust format'}
+          python scripts/prepare_participant_gain_source.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/rh-stage" --source-commit "$env:GITHUB_SHA"
+          if($LASTEXITCODE){throw 'Bridge staging'}
+      - name: Build exact desktop and server EXEs privately
+        shell: pwsh
+        run: |
+          Set-Location "$env:RUNNER_TEMP/rh-stage/source"
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --features isolated-media-evidence -p relayhush-server
+          if($LASTEXITCODE){throw 'Exact native consumer compile failed'}
+      - name: PE import diagnosis and pinned full Windows contained transport
+        timeout-minutes: 18
+        shell: powershell
+        run: |
+          $b="$env:RUNNER_TEMP/rh-stage/source/target/x86_64-pc-windows-msvc/release"
+          $desktop="$b/relayhush-desktop.exe";$server="$b/relayhush-server.exe"
+          # Read-only PE import inspection of the exact native consumer, no execution on host.
+          $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if(!$dumpbin){throw 'PE inspection unavailable'}
+          foreach($mode in @('/DEPENDENTS','/IMPORTS')){
+            $imports=@(& $dumpbin $mode $desktop)
+            if($LASTEXITCODE){throw 'PE import inspection failed'}
+            $imports | Where-Object {$_ -match '^\s*[A-Za-z0-9_.-]+\.dll\s*$'} | Sort-Object -Unique | ForEach-Object {Write-Output ("EXACT_DESKTOP_IMPORT $mode "+$_.Trim())}
+          }
+          & scripts/run_windows_contained_transport.ps1 -DesktopExe $desktop -ServerExe $server -LiveKitExe "$env:RH_SFU_EXE" -ExpectedDesktopSha256 (Get-FileHash $desktop -Algorithm SHA256).Hash -ExpectedServerSha256 (Get-FileHash $server -Algorithm SHA256).Hash -ExpectedLiveKitSha256 "$env:RH_SFU_SHA" -ImageFamily server-full
+      # No binary, raw media, token, or evidence artifact upload.

@@ -45,6 +45,47 @@
               "to": "        // Relayhush: only the native remote source accepts this bounded gain.\n        fn set_remote_playout_gain(self: &AudioTrack, percent: u8) -> bool;\n        fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);"
             }
           ]
+        },
+        {
+          "path": "include/livekit/peer_connection_factory.h",
+          "before_sha256": "6e9187ac239132dea9c479df6233fe0b0d966ae93cdd39c3a214c91dd3e389eb",
+          "after_sha256": "79014b6524e9558a5629645e85f2c5ca1a8709d74d354001dc3ffc6e0a9173c1",
+          "replacements": [
+            {
+              "from": "std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();",
+              "to": "// Relayhush: explicit isolated evidence process only, before any factory creation.\nvoid enable_diagnostic_loopback_candidates();\nstd::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.rs",
+          "before_sha256": "70d3a9cec1a11b9b41ef8da73415d0656fa0201940069ba113a7962c7db45a23",
+          "after_sha256": "ef659a8af01f208e96d288df42c0848d0eb852440d825ce461c9ad3a15b7d045",
+          "replacements": [
+            {
+              "from": "        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;",
+              "to": "        // Relayhush: called only after independent local no-uplink proof.\n        fn enable_diagnostic_loopback_candidates();\n        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.cpp",
+          "before_sha256": "b85af7cbf7c0baf4e463e661a4dc455d8f5435d2d7f76d53d1dbb432a100a110",
+          "after_sha256": "53a1ad05d02ca78d4d79a4029d9d5a629745a71495bf210f71780874764d48cd",
+          "replacements": [
+            {
+              "from": "#include <memory>",
+              "to": "#include <memory>\n#include <atomic>"
+            },
+            {
+              "from": "namespace livekit_ffi {",
+              "to": "namespace livekit_ffi {\n\n// Relayhush: off for all ordinary factory construction. The standalone, verified\n// no-uplink evidence process can opt in before LiveKit creates its own factory.\nstatic std::atomic<bool> diagnostic_loopback_candidates{false};\nvoid enable_diagnostic_loopback_candidates() {\n  diagnostic_loopback_candidates.store(true, std::memory_order_release);\n}"
+            },
+            {
+              "from": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n}",
+              "to": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n  if (diagnostic_loopback_candidates.load(std::memory_order_acquire)) {\n    // Keep default DTLS/SRTP security; include loopback candidates only in an\n    // externally and internally verified loopback-only process compartment.\n    webrtc::PeerConnectionFactoryInterface::Options options;\n    options.network_ignore_mask = 0;\n    rtc_runtime_->signaling_thread()->BlockingCall([&] {\n      peer_factory_->SetOptions(options);\n    });\n  }\n}"
+            }
+          ]
         }
       ]
     },
@@ -74,6 +115,17 @@
             {
               "from": "    media_stream_track!();",
               "to": "    media_stream_track!();\n\n    /// Relayhush: set only receiver-local native playout gain (0..=100%).\n    /// A local/ended track or invalid percent is rejected by the native bridge.\n    #[cfg(not(target_arch = \"wasm32\"))]\n    pub fn set_remote_playout_gain(&self, percent: u8) -> bool {\n        percent <= 100 && self.handle.set_remote_playout_gain(percent)\n    }"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.rs",
+          "before_sha256": "ca35361670635ac49e6d5a6ebb045d6db13f21f0f57a6434825adea7ee750e1f",
+          "after_sha256": "e2dae49ba2521f853644bc2860a5bc6c2ca6aa084fba8c7b0e6add4d1cd3d427",
+          "replacements": [
+            {
+              "from": "pub mod native {",
+              "to": "pub mod native {\n    /// Relayhush: opt in before any factory creation only in a verified isolated\n    /// loopback-only evidence process; ordinary calls never invoke this function.\n    pub fn enable_diagnostic_loopback_candidates() {\n        webrtc_sys::peer_connection_factory::ffi::enable_diagnostic_loopback_candidates();\n    }\n"
             }
           ]
         }

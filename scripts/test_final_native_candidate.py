@@ -26,7 +26,7 @@ class FinalContractTests(unittest.TestCase):
                 return '\n'.join(map(json.dumps,[{'reason':'compiler-artifact','target':{'name':'relayhush-'+role,'kind':['bin']},'package_id':'path+file:///project/crates/'+role+'#relayhush-'+role+'@0.2.0','features':list(features),'executable':str(path),'fresh':False},{'reason':'build-finished','success':True}]))
             check_compiled_artifact(trace('desktop',desktop,FINAL_FEATURES),desktop,'desktop',FINAL_FEATURES)
             check_compiled_artifact(trace('server',server,set()),server,'server',set())
-            for bad in [trace('desktop',desktop,{'voice','voice-vp8-only'}),trace('desktop',desktop,FINAL_FEATURES).replace('"fresh": false','"fresh": true'),trace('desktop',server,FINAL_FEATURES),trace('desktop',desktop,FINAL_FEATURES).replace('@0.2.0','@0.1.0'),trace('desktop',desktop,FINAL_FEATURES).replace('"success": true','"success": false')]:
+            for bad in [trace('desktop',desktop,{'voice','voice-vp8-only'}),trace('desktop',desktop,FINAL_FEATURES-{'isolated-media-evidence'}),trace('desktop',desktop,FINAL_FEATURES).replace('"fresh": false','"fresh": true'),trace('desktop',server,FINAL_FEATURES),trace('desktop',desktop,FINAL_FEATURES).replace('@0.2.0','@0.1.0'),trace('desktop',desktop,FINAL_FEATURES).replace('"success": true','"success": false')]:
                 with self.assertRaises(FinalError):check_compiled_artifact(bad,desktop,'desktop',FINAL_FEATURES)
             pins=executable_records(desktop,server);desktop.write_bytes(b'changed')
             with self.assertRaises(FinalError):require_same_bytes(pins,desktop,server)

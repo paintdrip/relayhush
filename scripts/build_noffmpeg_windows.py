@@ -107,10 +107,11 @@ def check_final_self_check(text):
         'Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.',
         'Subscriber-local voice/stream gain compiled: true',
         'Windows native DX12 renderer compiled: true',
+        'isolated media evidence compiled: true',
     )
     lines=[line.strip() for line in text.splitlines()]
     require(all(lines.count(marker)==1 for marker in expected),'FINAL_EXACT_BUILD_CAPABILITY_MARKER_MISSING')
-    require(sum(line.startswith('Relayhush ') for line in lines)==1 and sum(line.startswith('Subscriber-local voice/stream gain compiled:') for line in lines)==1 and sum(line.startswith('Windows native DX12 renderer compiled:') for line in lines)==1 and sum(line.startswith('Screen policy:') for line in lines)==1,'FINAL_BUILD_CAPABILITY_MARKER_AMBIGUOUS')
+    require(sum(line.startswith('Relayhush ') for line in lines)==1 and sum(line.startswith('Subscriber-local voice/stream gain compiled:') for line in lines)==1 and sum(line.startswith('Windows native DX12 renderer compiled:') for line in lines)==1 and sum(line.startswith('isolated media evidence compiled:') for line in lines)==1 and sum(line.startswith('Screen policy:') for line in lines)==1,'FINAL_BUILD_CAPABILITY_MARKER_AMBIGUOUS')
 
 def locate(path):require(path.is_file(),'REQUIRED_FILE_MISSING_'+path.name);return path
 

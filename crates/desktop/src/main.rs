@@ -12,6 +12,8 @@ use relayhush_desktop::{
 use std::time::{Duration, Instant};
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
 mod icons;
+#[cfg(feature = "isolated-media-evidence")]
+mod isolated_media_evidence;
 mod motion;
 #[cfg(all(windows, feature = "windows-native-renderer"))]
 mod windows_renderer;
@@ -2215,6 +2217,23 @@ impl eframe::App for App {
     }
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(feature = "isolated-media-evidence")]
+    {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        if args
+            .first()
+            .is_some_and(|arg| arg == "--isolated-media-evidence")
+        {
+            match isolated_media_evidence::run(&args[1..]) {
+                Ok(()) => return Ok(()),
+                Err(stage) => {
+                    eprintln!("EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED {stage}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
     if std::env::args()
         .skip(1)
         .any(|arg| arg == "--self-check" || arg == "--version")
@@ -2237,6 +2256,8 @@ fn main() -> eframe::Result<()> {
                 feature = "windows-native-renderer"
             ))
         );
+        #[cfg(feature = "isolated-media-evidence")]
+        println!("isolated media evidence compiled: true");
         #[cfg(all(
             feature = "portable-provenance",
             not(feature = "voice"),

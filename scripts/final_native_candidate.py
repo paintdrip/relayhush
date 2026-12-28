@@ -17,11 +17,12 @@ from urllib.request import build_opener, ProxyHandler, Request
 
 import build_noffmpeg_windows as builder
 import final_native_review_rendezvous as rendezvous
+from final_windows_media_evidence import run_exact_contained_media
 
 REPOSITORY='paintdrip/relayhush'
 FINAL_REF=builder.FINAL_REF
 FINAL_VERSION='0.2.0'
-FINAL_FEATURES={'voice','voice-vp8-only','stable-client','windows-native-renderer','portable-provenance'}
+FINAL_FEATURES={'voice','voice-vp8-only','stable-client','windows-native-renderer','portable-provenance','isolated-media-evidence'}
 EXACT_RUNTIME_CHECKS={'private-server-auth-text','actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation','windows-normal-gui-flow'}
 HEX=re.compile(r'[0-9a-f]{40}')
 
@@ -390,9 +391,13 @@ def main():
                 try:checks['private-server-auth-text']=auth_text_smoke(desktop,server,root,pins)
                 except (FinalError,builder.BuildError,OSError,TimeoutError,subprocess.SubprocessError,KeyError,ValueError):checks['private-server-auth-text']={'status':'failed','evidence':'exact candidate private auth/text smoke failed'}
             else:checks['private-server-auth-text']={'status':'blocked','evidence':'native build/verification failed; did not run candidate executables'}
-            checks['actual-opus-audio-duplex']={'status':'blocked','evidence':'raw Windows RTC not executed without verified network isolation; exact desktop-binary media proof unavailable'}
-            checks['actual-vp8-screen-evidence']={'status':'blocked','evidence':'exact candidate Windows decoded screen media proof unavailable'}
-            checks['privacy-revocation']={'status':'blocked','evidence':'exact candidate Windows media privacy/revocation proof unavailable'}
+            if code==0 and exact_features:
+                # The subordinate verifier rechecks the held binaries, image, isolation and actual
+                # independently decoded media. A previous diagnostic run is not accepted.
+                checks.update(run_exact_contained_media(project,root,desktop,server,pins,end))
+            else:
+                for key in ('actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation'):
+                    checks[key]={'status':'blocked','evidence':'native compiler/identity gate failed; did not run candidate executables'}
             checks['windows-normal-gui-flow']=run_private_gui(project,root,desktop,server,pins,end) if code==0 and exact_features else {'status':'blocked','evidence':'native build/verification failed'}
             require_same_bytes(pins,desktop,server)
             write_json(evidence/'package_runtime_acceptance.json',runtime_acceptance(pins,checks))

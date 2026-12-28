@@ -600,7 +600,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         for role in ('desktop','server'):
             own=[r for r in actual[role+'_artifacts']['artifacts'] if r['id'].startswith('relayhush-'+role+'@') and 'bin' in r['kind']]
             require(len(own)==1,'missing unambiguous actual compiled '+role+' binary artifact')
-            desktop_features={'voice','voice-vp8-only','windows-native-renderer','portable-provenance','stable-client'} if features==FINAL_FEATURES else {'voice','voice-vp8-only'}
+            desktop_features={'voice','voice-vp8-only','windows-native-renderer','portable-provenance','stable-client','isolated-media-evidence'} if features==FINAL_FEATURES else {'voice','voice-vp8-only'}
             require(set(own[0]['features'])==(desktop_features if role=='desktop' else set()),'wrong actual executable compiled features: '+role)
         registry=set(actual['desktop_artifacts']['registry_ids'])|set(actual['server_artifacts']['registry_ids'])
         expected={f"{p['name']}@{p['version']}" for p in actual['rust_inventory']['packages']}

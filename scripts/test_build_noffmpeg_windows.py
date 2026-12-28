@@ -125,12 +125,12 @@ class BuildPreparationTests(unittest.TestCase):
                          ['10.0.0.7','127.0.0.1','172.31.0.8','192.168.1.3'])
         with self.assertRaisesRegex(BuildError,'CANDIDATE_IPV4_INVENTORY_INVALID'):local_candidate_ips('10.0.0.7\nunexpected output')
     def test_exact_final_self_check_rejects_missing_false_or_duplicate_flavor_markers(self):
-        lines=['Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed','Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true']
+        lines=['Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed','Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true','isolated media evidence compiled: true']
         check_final_self_check('\r\n'.join(lines))
         for index in range(len(lines)):
             with self.assertRaises(BuildError):check_final_self_check('\n'.join(line for i,line in enumerate(lines) if i!=index))
             with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines+[lines[index]]))
-        for marker in ('native voice compiled: true','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true'):
+        for marker in ('native voice compiled: true','Subscriber-local voice/stream gain compiled: true','Windows native DX12 renderer compiled: true','isolated media evidence compiled: true'):
             with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace(marker,marker.replace('true','false')))
         with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace('0.2.0','0.1.0'))
     def test_exact_msvc_link_input_rsp_rejects_nonabsolute_unc_unquoted_and_binary(self):
