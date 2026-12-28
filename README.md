@@ -79,6 +79,8 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | Windows x64 update discovery / verified download | Alpha channel, exact compatible ZIP, explicit confirmation, cancellation and staging; unsigned artifacts require manual installation |
 | End-to-end encryption, signed automatic installation and production hardening | Not implemented / verified |
 
+**Stable member updates (candidate):** a packaged Windows client checks only its own installation type (MSI or portable). An available newer version appears in the top-right corner. Download and cancel are explicit; the app verifies GitHub SHA-256 metadata, its checksum manifest, and ZIP contents or native Windows Installer identity. Optional independent publisher verification is a separate consent step. Manual final installation is deliberate; no process silently replaces files. A developer voice binary without its packaging marker does not offer a member update. [Details and current verification limits](docs/superpowers/plans/2026-12-28-stable-updates.md).
+
 ## Preliminary footprint
 
 **Alpha.2:** real native voice-feature Linux GUI, isolated local text-only scenarios, actual 1080×700 viewport, 60s warmup and 60 one-second samples. No microphone, stream, call, game or external updater check was active.

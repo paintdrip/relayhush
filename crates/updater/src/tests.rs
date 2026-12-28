@@ -630,3 +630,109 @@ fn explicit_publisher_failure_discards_integrity_stage_not_install_and_no_succes
     }
     assert_eq!(fs::read(old).unwrap(), b"original database");
 }
+
+#[test]
+fn stable_client_offers_require_the_packaged_flavor_and_a_new_numeric_release() {
+    fn stable(version: &str, file: &str, pre: bool) -> serde_json::Value {
+        let tag = format!("v{version}");
+        let bytes = b"fixture";
+        let sum = format!("{}  {file}\n", digest_hex(bytes));
+        json!({"tag_name":tag,"draft":false,"prerelease":pre,"html_url":format!("{ROOT}/tag/{tag}"),"assets":[asset(&tag,file,bytes),asset(&tag,"SHA256SUMS.txt",sum.as_bytes())]})
+    }
+    let msi = BuildFlavor::StableInstaller;
+    let zip = BuildFlavor::StablePortable;
+    for (flavor, other, ext) in [(msi, zip, "msi"), (zip, msi, "zip")] {
+        let name = format!("relayhush-0.2.11-windows-x64-client.{ext}");
+        let r = stable("0.2.11", &name, false);
+        let select = |data: &serde_json::Value, f, chan| {
+            select_offer(&serde_json::to_vec(data).unwrap(), "0.2.9", f, chan).unwrap()
+        };
+        assert_eq!(
+            select(&json!([r]), flavor, Channel::Stable)
+                .unwrap()
+                .asset_name(),
+            name
+        );
+        assert!(select(&json!([r]), other, Channel::Stable).is_none());
+        assert!(select(&json!([r]), flavor, Channel::Alpha).is_none());
+        let mut draft = r.clone();
+        draft["draft"] = json!(true);
+        assert!(
+            select(
+                &json!([
+                    draft,
+                    stable("0.2.11", &name, true),
+                    stable("0.2.9", &name, false),
+                    stable("0.2.12-alpha.1", &name, false),
+                    stable("0.2.12+meta", &name, false)
+                ]),
+                flavor,
+                Channel::Stable
+            )
+            .is_none()
+        );
+        let mixed = stable(
+            "0.2.13",
+            "relayhush-0.2.13-windows-x64-text-preview.zip",
+            false,
+        );
+        assert!(select(&json!([mixed]), flavor, Channel::Stable).is_none());
+    }
+    assert_eq!(
+        BuildFlavor::from_installation_marker(b"relayhush-windows-x64-portable-v1\n"),
+        Some(zip)
+    );
+    assert_eq!(
+        BuildFlavor::from_installation_marker(b"relayhush-windows-x64-msi-v1\n"),
+        Some(msi)
+    );
+    for wrong in [
+        &b""[..],
+        b"relayhush-windows-x64-msi-v1\n extra",
+        b"msi",
+        b"RELATIVE/FILE",
+    ] {
+        assert_eq!(BuildFlavor::from_installation_marker(wrong), None);
+    }
+    assert!(matches!(
+        select_offer(b"[]", "0.1.0-alpha.3", msi, Channel::Stable),
+        Err(UpdateError::InvalidVersion)
+    ));
+}
+
+#[test]
+fn stable_portable_rejects_an_admin_server_a_wrong_install_marker_or_missing_notices() {
+    let mut entries = vec![
+        ("relayhush-desktop.exe", pe(0x8664)),
+        ("LICENSE", b"MIT".to_vec()),
+        ("WINDOWS-NATIVE-PREVIEW.md", b"fixture".to_vec()),
+        ("BUILD-INFO.json", b"{}".to_vec()),
+        ("sbom-desktop.cdx.json", b"{}".to_vec()),
+        ("native-components.json", b"{}".to_vec()),
+        ("PACKAGE-MANIFEST.json", b"{}".to_vec()),
+        ("CANDIDATE-PACKAGE-MANIFEST.json", b"{}".to_vec()),
+        (
+            "relayhush-installation.txt",
+            b"relayhush-windows-x64-portable-v1\n".to_vec(),
+        ),
+        ("third-party/native/NOTICE", b"notice".to_vec()),
+        ("third-party/rust/fixture/LICENSE", b"notice".to_vec()),
+        ("third-party/rust-toolchain/LICENSE", b"notice".to_vec()),
+    ];
+    let check = |files: &[(&str, Vec<u8>)]| {
+        validate_archive(
+            Cursor::new(zip_with(files)),
+            BuildFlavor::StablePortable,
+            &AtomicBool::new(false),
+        )
+    };
+    assert!(check(&entries).is_ok());
+    entries.push(("relayhush-server.exe", pe(0x8664)));
+    assert!(check(&entries).is_err());
+    entries.pop();
+    entries[8].1 = b"relayhush-windows-x64-msi-v1\n".to_vec();
+    assert!(check(&entries).is_err());
+    entries[8].1 = b"relayhush-windows-x64-portable-v1\n".to_vec();
+    entries.pop();
+    assert!(check(&entries).is_err());
+}

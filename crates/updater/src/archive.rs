@@ -251,7 +251,20 @@ fn forbidden_payload(name: &str) -> bool {
             | "rar"
     ) || lower.contains(".so.")
 }
+const STABLE_DOCS: &[&str] = &[
+    "LICENSE",
+    "WINDOWS-NATIVE-PREVIEW.md",
+    "native-components.json",
+    "sbom-desktop.cdx.json",
+    "BUILD-INFO.json",
+    "PACKAGE-MANIFEST.json",
+    "CANDIDATE-PACKAGE-MANIFEST.json",
+    "relayhush-installation.txt",
+];
 fn known_root(name: &str, flavor: BuildFlavor) -> bool {
+    if flavor == BuildFlavor::StablePortable {
+        return STABLE_DOCS.contains(&name);
+    }
     matches!(
         name,
         "LICENSE"
@@ -261,6 +274,7 @@ fn known_root(name: &str, flavor: BuildFlavor) -> bool {
     ) || match flavor {
         BuildFlavor::TextPreview => name == "WINDOWS-TEXT-PREVIEW.md",
         BuildFlavor::NativeVoice => name == "WINDOWS-NATIVE-VOICE.md",
+        BuildFlavor::StablePortable | BuildFlavor::StableInstaller => false,
     }
 }
 fn pe_x64(b: &[u8], file_len: u64) -> bool {
@@ -341,6 +355,9 @@ pub(super) fn validate_archive<R: Read + Seek>(
     cancel: &AtomicBool,
 ) -> Result<(), UpdateError> {
     check_cancel(cancel)?;
+    if flavor == BuildFlavor::StableInstaller {
+        return unsafe_archive();
+    }
     let count = envelope(&mut reader)?;
     let mut z = zip::ZipArchive::new(reader).map_err(|_| UpdateError::UnsafeArchive)?;
     if z.len() != count || z.has_duplicate_names() || z.offset() != 0 {
@@ -352,6 +369,8 @@ pub(super) fn validate_archive<R: Read + Seek>(
     let mut nodes = HashMap::<String, (String, bool)>::new();
     let mut executables = HashSet::new();
     let mut total = 0u64;
+    let mut stable_roots = HashSet::new();
+    let mut stable_notice_sections = HashSet::new();
     let mut local_headers = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         check_cancel(cancel)?;
@@ -416,6 +435,27 @@ pub(super) fn validate_archive<R: Read + Seek>(
         let exe = !dir
             && parts.len() == 1
             && matches!(parts[0], "relayhush-desktop.exe" | "relayhush-server.exe");
+        if flavor == BuildFlavor::StablePortable {
+            if exe && parts[0] != "relayhush-desktop.exe" {
+                return unsafe_archive();
+            }
+            if !dir && parts.len() == 1 {
+                stable_roots.insert(parts[0].to_owned());
+            }
+            if parts.len() > 1 {
+                if parts[0] != "third-party"
+                    || !["rust", "native", "rust-toolchain"].contains(&parts[1])
+                {
+                    return unsafe_archive();
+                }
+                if !dir {
+                    if parts.len() < 3 {
+                        return unsafe_archive();
+                    }
+                    stable_notice_sections.insert(parts[1].to_owned());
+                }
+            }
+        }
         if dir {
             if parts[0] != "third-party" || entry.size() != 0 {
                 return unsafe_archive();
@@ -439,7 +479,16 @@ pub(super) fn validate_archive<R: Read + Seek>(
         let mut prefix = Vec::new();
         let mut actual = 0u64;
         let mut buf = [0u8; 64 * 1024];
-        let capture = if exe { MAX_PREFIX } else { 16 };
+        let marker = flavor == BuildFlavor::StablePortable
+            && !dir
+            && parts.as_slice() == ["relayhush-installation.txt"];
+        let capture = if exe {
+            MAX_PREFIX
+        } else if marker {
+            64
+        } else {
+            16
+        };
         loop {
             check_cancel(cancel)?;
             let n = entry
@@ -457,6 +506,12 @@ pub(super) fn validate_archive<R: Read + Seek>(
             let keep = (capture - prefix.len()).min(n);
             prefix.extend_from_slice(&buf[..keep]);
         }
+        if marker
+            && (actual != prefix.len() as u64
+                || BuildFlavor::from_installation_marker(&prefix) != Some(flavor))
+        {
+            return unsafe_archive();
+        }
         if actual != size {
             return unsafe_archive();
         }
@@ -469,7 +524,14 @@ pub(super) fn validate_archive<R: Read + Seek>(
             return unsafe_archive();
         }
     }
-    if executables.len() != 2 {
+    if flavor == BuildFlavor::StablePortable {
+        if executables.len() != 1
+            || !STABLE_DOCS.iter().all(|v| stable_roots.contains(*v))
+            || stable_notice_sections.len() != 3
+        {
+            return unsafe_archive();
+        }
+    } else if executables.len() != 2 {
         return unsafe_archive();
     }
     let mut r = z.into_inner();

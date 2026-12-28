@@ -84,15 +84,51 @@ fn verified_actions(_signature_verified: bool) -> [Operation; 2] {
     [Operation::OpenFolder, Operation::Discard]
 }
 
-fn flavor() -> BuildFlavor {
-    if cfg!(feature = "voice") {
-        BuildFlavor::NativeVoice
-    } else {
-        BuildFlavor::TextPreview
+fn flavor() -> Option<BuildFlavor> {
+    #[cfg(feature = "stable-client")]
+    {
+        // Read once. This marker only chooses the appropriate *independently verified*
+        // official artifact. It is not a signature, and its absence disables updates.
+        static MARKER: std::sync::OnceLock<Option<BuildFlavor>> = std::sync::OnceLock::new();
+        *MARKER.get_or_init(|| {
+            use std::io::Read;
+            let file = std::env::current_exe()
+                .ok()?
+                .parent()?
+                .join("relayhush-installation.txt");
+            let inspected = std::fs::symlink_metadata(&file).ok()?;
+            if !inspected.is_file() || inspected.file_type().is_symlink() || inspected.len() > 64 {
+                return None;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if inspected.file_attributes() & 0x400 != 0 {
+                    return None;
+                }
+            }
+            let mut raw = Vec::new();
+            std::fs::File::open(file)
+                .ok()?
+                .take(65)
+                .read_to_end(&mut raw)
+                .ok()?;
+            BuildFlavor::from_installation_marker(&raw)
+        })
+    }
+    #[cfg(not(feature = "stable-client"))]
+    {
+        // Historical text previews keep their own update channel; private development
+        // voice binaries must not be silently offered an unrelated product.
+        if cfg!(feature = "voice") {
+            None
+        } else {
+            Some(BuildFlavor::TextPreview)
+        }
     }
 }
 fn supported() -> bool {
-    cfg!(all(target_os = "windows", target_arch = "x86_64"))
+    cfg!(all(target_os = "windows", target_arch = "x86_64")) && flavor().is_some()
 }
 
 #[derive(Copy, Clone)]
@@ -463,7 +499,11 @@ impl UpdateUi {
         ui.label(format!(
             "{} · {} · {}",
             CURRENT_VERSION,
-            tr("Alpha channel", "Канал альфа-версий"),
+            match flavor().map(BuildFlavor::channel) {
+                Some(Channel::Stable) => tr("Stable channel", "Стабильный канал"),
+                Some(Channel::Alpha) => tr("Alpha channel", "Канал альфа-версий"),
+                None => tr("Development build", "Разработческая сборка"),
+            },
             if cfg!(feature = "voice") {
                 tr("Native voice build", "Сборка с голосом")
             } else {
@@ -476,8 +516,8 @@ impl UpdateUi {
         ));
         if !supported() {
             ui.weak(tr(
-                "Automatic update checks and package downloads are available only for Windows x64. On other systems, build the matching source manually.",
-                "Проверка обновлений и загрузка пакетов доступны только для Windows x64. В других системах соберите подходящую версию из исходного кода.",
+                "No automatic updates for this build. Packaged Windows x64 clients use only their own update channel.",
+                "Для этой сборки нет автоматического канала обновлений. Готовые Windows x64 клиенты получают только пакеты своего типа.",
             ));
             return;
         }
@@ -562,23 +602,30 @@ impl UpdateUi {
             if let Some(verified) = &self.verified {
                 ui.label(format!(
                     "{} {}",
-                    tr("Verified archive:", "Проверенный архив:"),
+                    tr("Verified package:", "Проверенный пакет:"),
                     verified.version()
                 ));
                 ui.small(verified.archive_path().display().to_string());
                 ui.small(if verified.signature_verified() {
-                    tr("GitHub publisher provenance was independently verified for this held archive and its signed checksums. This is not Authenticode. Installation is manual only.", "Происхождение архива GitHub и подписанные контрольные суммы проверены независимо. Это не Authenticode. Установка только вручную.")
+                    tr("GitHub publisher provenance was independently verified for this held package and its signed checksums. This is not Authenticode. Installation is manual only.", "Происхождение пакета GitHub и подписанные контрольные суммы проверены независимо. Это не Authenticode. Установка только вручную.")
                 } else {
-                    tr("SHA-256 and archive checks passed. This app has not verified a publisher signature or GitHub provenance. The checksum is not proof of authenticity.", "Проверки SHA-256 и архива пройдены. Приложение не проверяло подпись издателя или происхождение сборки GitHub. Контрольная сумма не подтверждает подлинность.")
+                    tr("SHA-256 and package checks passed. This app has not verified a publisher signature or GitHub provenance. The checksum is not proof of authenticity.", "Проверки SHA-256 и пакета пройдены. Приложение не проверяло подпись издателя или происхождение сборки GitHub. Контрольная сумма не подтверждает подлинность.")
                 });
                 if let Some(commit) = verified.publisher_commit() {
                     ui.monospace(format!("GitHub commit: {commit}"));
                 }
             }
-            ui.small(tr(
+            if let Some(BuildFlavor::StableInstaller | BuildFlavor::StablePortable) = flavor() {
+                ui.small(match flavor(){
+                   Some(BuildFlavor::StableInstaller)=>tr("Open the download folder, close Relayhush, then open the checked Windows installer. It updates this account only. The client never disables system policy or forces a restart.","Откройте папку загрузки, закройте Relayhush и откройте проверенный установщик Windows. Он обновляет приложение только для этой учётной записи, не отключая системные ограничения и не перезагружая компьютер принудительно."),
+                   _=>tr("Close Relayhush and extract the complete ZIP into a new folder. Your profile is stored separately. Keep the previous folder until you have opened the new client.","Закройте Relayhush и распакуйте весь ZIP в новую папку. Настройки хранятся отдельно. Оставьте прежнюю папку до первого успешного запуска.")
+                });
+            } else {
+                ui.small(tr(
                 "Manual installation only: close the app and local Relayhush server. Back up the current installation, relayhush.sqlite (or the file set by RELAYHUSH_DB, plus any -wal/-shm files) and %APPDATA%\\Relayhush\\data\\app.ron if present. Extract into a new folder and retain the license/notices. To keep your local chat data, copy the backed-up database into that folder or set RELAYHUSH_DB to a separate restored copy before starting the server. If the upgrade fails, stop both apps, retain the new data separately, restore the backup and start the old version. Run the new version yourself only if you trust the release. Nothing is launched or replaced automatically.",
                 "Только ручная установка: закройте приложение и локальный сервер Relayhush. Сохраните резервную копию текущей установки, relayhush.sqlite (или файла из RELAYHUSH_DB вместе с имеющимися -wal/-shm файлами) и %APPDATA%\\Relayhush\\data\\app.ron, если он существует. Распакуйте архив в новую папку, сохранив лицензии и уведомления. Для сохранения локальных чатов скопируйте туда резервную базу или укажите RELAYHUSH_DB на её отдельную восстановленную копию перед запуском сервера. При сбое закройте оба приложения, сохраните новые данные отдельно, восстановите резервную копию и запустите старую версию. Запускайте новую версию самостоятельно только если доверяете релизу. Автоматического запуска или замены файлов нет.",
             ));
+            }
             let actions = verified_actions(
                 self.verified
                     .as_ref()
@@ -591,7 +638,7 @@ impl UpdateUi {
                             tr("Open download folder", "Открыть папку загрузки")
                         }
                         Operation::Discard => {
-                            tr("Remove downloaded archive", "Удалить скачанный архив")
+                            tr("Remove downloaded package", "Удалить скачанный пакет")
                         }
                         _ => continue,
                     };
@@ -765,7 +812,7 @@ impl UpdateUi {
         let offer = self
             .offer
             .as_ref()
-            .filter(|o| o.flavor() == flavor())
+            .filter(|o| Some(o.flavor()) == flavor())
             .map(|o| o.version());
         let (phase, version) = corner_state(
             supported(),
@@ -798,8 +845,11 @@ impl Drop for UpdateUi {
 }
 
 fn check_job(cancel: &AtomicBool, _: &mut dyn FnMut(Progress)) -> Completion {
+    let Some(flavor) = flavor() else {
+        return Completion::Checked(Ok(None));
+    };
     Completion::Checked(
-        check_for_update_cancellable(CURRENT_VERSION, flavor(), Channel::Alpha, cancel)
+        check_for_update_cancellable(CURRENT_VERSION, flavor, flavor.channel(), cancel)
             .map(|offer| offer.map(Arc::new))
             .map_err(|error| error.to_string()),
     )

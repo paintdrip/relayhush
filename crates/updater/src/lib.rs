@@ -3,6 +3,8 @@
 mod archive;
 #[cfg(feature = "portable-provenance")]
 mod provenance;
+#[cfg(all(windows, feature = "stable-member-package"))]
+mod stable_msi;
 use archive::validate_archive;
 #[cfg(feature = "portable-provenance")]
 pub use provenance::download_publisher_verified;
@@ -30,18 +32,44 @@ const ROOT: &str = "https://github.com/paintdrip/relayhush/releases";
 pub enum BuildFlavor {
     TextPreview,
     NativeVoice,
+    StablePortable,
+    StableInstaller,
 }
 impl BuildFlavor {
+    pub fn from_installation_marker(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"relayhush-windows-x64-portable-v1\n" => Some(Self::StablePortable),
+            b"relayhush-windows-x64-msi-v1\n" => Some(Self::StableInstaller),
+            _ => None,
+        }
+    }
+    pub fn channel(self) -> Channel {
+        if matches!(self, Self::StablePortable | Self::StableInstaller) {
+            Channel::Stable
+        } else {
+            Channel::Alpha
+        }
+    }
+    fn asset_name(self, version: &Version) -> String {
+        if self == Self::StableInstaller {
+            format!("relayhush-{version}-windows-x64-client.msi")
+        } else {
+            format!("relayhush-{version}-windows-x64-{}.zip", self.suffix())
+        }
+    }
+
     fn suffix(self) -> &'static str {
         match self {
             Self::TextPreview => "text-preview",
             Self::NativeVoice => "native-voice",
+            Self::StablePortable | Self::StableInstaller => "client",
         }
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Alpha,
+    Stable,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateError {
@@ -328,25 +356,35 @@ fn select_offer(
         return Err(UpdateError::TooLarge);
     }
     let current = Version::parse(current).map_err(|_| UpdateError::InvalidVersion)?;
+    if channel != flavor.channel() {
+        return Ok(None);
+    }
+    if channel == Channel::Stable && (!current.pre.is_empty() || !current.build.is_empty()) {
+        return Err(UpdateError::InvalidVersion);
+    }
     let releases: Vec<Release> =
         serde_json::from_slice(bytes).map_err(|_| UpdateError::InvalidMetadata)?;
     let mut candidates = Vec::new();
     let mut tags = HashSet::new();
     for r in releases {
-        if r.draft || !r.prerelease {
+        if r.draft || r.prerelease != (channel == Channel::Alpha) {
             continue;
         }
         let Some(raw) = r.tag_name.strip_prefix('v') else {
             continue;
         };
         let Ok(v) = Version::parse(raw) else { continue };
-        if channel != Channel::Alpha || !alpha(&v) || v <= current || v.to_string() != raw {
+        let eligible = match channel {
+            Channel::Alpha => alpha(&v),
+            Channel::Stable => v.pre.is_empty() && v.build.is_empty(),
+        };
+        if !eligible || v <= current || v.to_string() != raw {
             continue;
         }
         if !tags.insert(r.tag_name.clone()) {
             return Err(UpdateError::InvalidMetadata);
         }
-        let name = format!("relayhush-{v}-windows-x64-{}.zip", flavor.suffix());
+        let name = flavor.asset_name(&v);
         if r.assets.iter().any(|a| a.name.eq_ignore_ascii_case(&name)) {
             candidates.push((v, r, name));
         }
@@ -682,7 +720,37 @@ fn stage_verified(
     file.sync_all().map_err(|_| UpdateError::Io)?;
     file.seek(SeekFrom::Start(0)).map_err(|_| UpdateError::Io)?;
     progress(Progress::ValidatingArchive);
-    validate_archive(file, offer.flavor, cancel)?;
+    // A real MSI is inspected read-only via the native OS API, never installed here.
+    // Reopen the private staged file read-only before the OS reader accesses its path.
+    drop(file);
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(1).custom_flags(0x0020_0000);
+    }
+    let mut pinned = opts.open(&path).map_err(|_| UpdateError::Io)?;
+    let meta = pinned.metadata().map_err(|_| UpdateError::Io)?;
+    if !meta.is_file() || redirected_file(&meta) || meta.len() != offer.size_bytes() {
+        return Err(UpdateError::Integrity);
+    }
+    let mut rehash = Sha256::new();
+    loop {
+        check_cancel(cancel)?;
+        let count = pinned.read(&mut buf).map_err(|_| UpdateError::Io)?;
+        if count == 0 {
+            break;
+        }
+        rehash.update(&buf[..count]);
+    }
+    if format!("{:x}", rehash.finalize()) != offer.asset.digest {
+        return Err(UpdateError::Integrity);
+    }
+    pinned
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| UpdateError::Io)?;
+    validate_download(&mut pinned, &path, offer, cancel)?;
     check_cancel(cancel)?;
     let directory = temp.keep();
     progress(Progress::Complete);
@@ -694,5 +762,26 @@ fn stage_verified(
         publisher: None,
     })
 }
+fn validate_download(
+    file: &mut std::fs::File,
+    path: &Path,
+    offer: &Offer,
+    cancel: &AtomicBool,
+) -> Result<(), UpdateError> {
+    check_cancel(cancel)?;
+    if offer.flavor == BuildFlavor::StableInstaller {
+        #[cfg(all(windows, feature = "stable-member-package"))]
+        {
+            return stable_msi::verify(path, offer.version());
+        }
+        #[cfg(not(all(windows, feature = "stable-member-package")))]
+        {
+            let _ = path;
+            return Err(UpdateError::Unsupported);
+        }
+    }
+    validate_archive(file, offer.flavor, cancel)
+}
+
 #[cfg(test)]
 mod tests;

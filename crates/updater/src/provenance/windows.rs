@@ -2,7 +2,7 @@
 use super::{ProvenanceProgress, PublisherVerified, policy::*};
 use crate::{
     Offer, UpdateError, agent, check_cancel, digest_hex, fetch, ordinary_directory_path,
-    read_small, redirected_file, safe_https, validate_archive, verify_checksums,
+    read_small, redirected_file, safe_https, validate_download, verify_checksums,
 };
 use sha2::{Digest, Sha256};
 use std::os::windows::{
@@ -753,7 +753,7 @@ fn verify(
     )?;
     io_err(out.sync_all())?;
     drop(out);
-    validate_archive(&mut held, offer.flavor(), cancel)?;
+    validate_download(&mut held, path, offer, cancel)?;
     io_err(held.seek(SeekFrom::Start(0)))?;
     let mut copy = held_read(&private_zip)?;
     held_hash(
@@ -990,7 +990,7 @@ fn verify(
         deadline,
         None,
     )?;
-    validate_archive(&mut held, offer.flavor(), cancel)?;
+    validate_download(&mut held, path, offer, cancel)?;
     io_err(held.seek(SeekFrom::Start(0)))?;
     bounded(cancel, deadline)?;
     drop(_manifest_bundle_guard);

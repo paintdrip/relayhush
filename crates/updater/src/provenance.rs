@@ -45,14 +45,18 @@ impl PublisherVerified {
 
 /// Opt-in by calling this separate public operation, only after explicit user
 /// consent to downloading and running a ~15 MB pinned official GitHub helper.
-/// No default-download code calls this. It accepts portable text preview only,
+/// No default-download code calls this. It accepts official packaged clients only,
 /// checks exact held ZIP/checksum bytes, and never extracts or executes that ZIP.
 pub fn download_publisher_verified(
     offer: &Offer,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<VerifiedDownload, UpdateError> {
-    if offer.flavor() != BuildFlavor::TextPreview || !crate::platform_supported() {
+    if !matches!(
+        offer.flavor(),
+        BuildFlavor::TextPreview | BuildFlavor::StablePortable | BuildFlavor::StableInstaller
+    ) || !crate::platform_supported()
+    {
         return Err(UpdateError::Unsupported);
     }
     crate::check_cancel(cancel)?;

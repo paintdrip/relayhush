@@ -5,7 +5,15 @@ use relayhush_desktop::tr;
 use relayhush_updater::{BuildFlavor, Offer};
 
 fn eligible(windows_x64: bool, flavor: Option<BuildFlavor>) -> bool {
-    windows_x64 && flavor == Some(BuildFlavor::TextPreview)
+    windows_x64
+        && matches!(
+            flavor,
+            Some(
+                BuildFlavor::TextPreview
+                    | BuildFlavor::StablePortable
+                    | BuildFlavor::StableInstaller
+            )
+        )
 }
 pub(super) fn available(offer: Option<&Offer>) -> bool {
     eligible(
@@ -38,6 +46,8 @@ mod tests {
         assert!(eligible(true, Some(BuildFlavor::TextPreview)));
         assert!(!eligible(false, Some(BuildFlavor::TextPreview)));
         assert!(!eligible(true, Some(BuildFlavor::NativeVoice)));
+        assert!(eligible(true, Some(BuildFlavor::StablePortable)));
+        assert!(eligible(true, Some(BuildFlavor::StableInstaller)));
         assert!(!eligible(true, None));
     }
 }

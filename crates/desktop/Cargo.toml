@@ -26,6 +26,7 @@ tokio = {version = "1",features = ["rt", "net"]}
 
 [features]
 default = []
+stable-client = ["voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]
 portable-provenance = ["relayhush-updater/portable-provenance"]
 voice-vp8-only = ["voice", "relayhush-media/vp8-only-screen"]
 voice = ["dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio","relayhush-platform/local-call-cues"]
