@@ -2,7 +2,10 @@
 
 In Settings → Account & appearance → Profile avatar (Настройки → Аккаунт и
 оформление → Аватар профиля), drag a local PNG into the profile controls or
-paste its full local path. Click **Upload avatar / Загрузить аватар**.
+paste its full local path. On Windows, **Choose file… / Выбрать файл…**
+opens the native system PNG file dialog and fills the selected path; nothing is
+uploaded by the dialog itself, and cancellation leaves the previous selection
+and avatar unchanged. Click **Upload avatar / Загрузить аватар**.
 **Remove avatar / Удалить аватар** restores initials. In this alpha, JPEG,
 SVG, remote image URLs and other file types are intentionally unsupported.
 Use a PNG up to 2 MiB, at most 2048 × 2048 pixels; the server center-crops
@@ -104,3 +107,23 @@ profile before upload and pre-chat home. [Exact original artifact
 18035163189](https://github.com/paintdrip/relayhush/actions/runs/52259379199/artifacts/18035163189)
 SHA-256 `0d6fdcbb3dc1d1ae7d19f115347bdd9a3351cffedcbacee13ff10199bb9b8f2a`.
 No real faces or personal files were used.
+
+## Windows native picker
+
+The Windows picker uses the already pinned windows-rs 0.62.2 Common Item
+Dialog (`IFileOpenDialog`), a single PNG filter, an existing filesystem path,
+no recent-document addition, and the no-current-directory-change option.
+It verifies the parent HWND belongs to the running application, runs on a
+dedicated STA COM worker and returns only a selected path to the current
+session. No shell command, third-party file-picker package, automatic upload
+or logging of selected paths is involved. The regular path/drag-and-drop
+fallback remains available if the dialog cannot open; Linux keeps that fallback.
+
+The isolated Windows CI test opens the real system dialog with a unique
+synthetic title, interacts only with a verified test-owned HWND/control and
+checks cancel and selection of a synthetic file. It captures no user desktop or
+screenshots. The same job runs the existing exact PE import and notice audit;
+normal release packaging remains its own gate.
+
+References: [Microsoft Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog),
+[windows-rs 0.62.2 IFileOpenDialog](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/UI/Shell/struct.IFileOpenDialog.html).
