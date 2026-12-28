@@ -199,7 +199,7 @@ pub fn nav_row(ui: &mut egui::Ui, text: &str, active: bool, p: Palette) -> egui:
             } else {
                 Stroke::NONE
             })
-            .min_size(Vec2::new(ui.available_width(), 34.0))
+            .min_size(Vec2::new(ui.available_width(), 30.0))
             .corner_radius(8)
             .truncate(),
     )
