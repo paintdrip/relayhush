@@ -10,6 +10,7 @@ import secrets
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -62,6 +63,73 @@ def verify_relay_signals(events, sender, expected_kind):
         raise LabError('FAIL_DM_RELAY_SIGNAL_EVIDENCE_INCOMPLETE')
 
 
+class PriorityMonitor:
+    """Pre-open and continuously drain both actual private Pulse monitors.
+
+    Device/startup and process teardown must not consume the 2s production HTTP
+    deadline. Exactly 48k mono S16 samples per role are collected only after
+    the priority command, and the final bytes are checked *before* teardown.
+    """
+    SAMPLE_BYTES=48_000*2
+    def __init__(self,root,envs,processes):
+        self.root=root;self.envs=envs;self.processes=processes
+        self.readers={};self.threads=[];self.ready=set();self.failed=set()
+        self.buffers={r:bytearray() for r in envs};self.collecting=False
+        self.lock=threading.Lock()
+    def __enter__(self):
+        try:
+            for role,env in self.envs.items():
+                proc=lab.spawn(self.processes,['pacat','--record','--raw','--rate=48000',
+                               '--channels=1','--format=s16le','--device=out.monitor',
+                               '--latency-msec=30'],env,self.root/role,stdout=subprocess.PIPE)
+                self.readers[role]=proc
+                thread=threading.Thread(target=self.read,args=(role,proc),daemon=True)
+                self.threads.append(thread);thread.start()
+            end=time.monotonic()+5
+            while time.monotonic()<end:
+                with self.lock:
+                    if self.failed:break
+                    if self.ready==set(self.envs):return self
+                time.sleep(.01)
+            raise LabError('FAIL_DM_PRIORITY_MONITOR_STARTUP')
+        except BaseException:
+            self.__exit__(None,None,None);raise
+    def read(self,role,proc):
+        try:
+            while True:
+                data=os.read(proc.stdout.fileno(),4096)
+                if not data:break
+                with self.lock:
+                    self.ready.add(role)
+                    if self.collecting:
+                        out=self.buffers[role]
+                        out.extend(data[:max(0,self.SAMPLE_BYTES-len(out))])
+        except OSError:pass
+        finally:
+            with self.lock:self.failed.add(role)
+    def capture(self,deadline,markers):
+        with self.lock:
+            self.collecting=True
+        while time.monotonic()<deadline:
+            with self.lock:
+                if self.failed:raise LabError('FAIL_DM_PRIORITY_MONITOR_EOF')
+                if all(len(buf)==self.SAMPLE_BYTES for buf in self.buffers.values()):
+                    if ((markers/'a-route-released').is_file() or (markers/'a-deafened').is_file()
+                            or (markers/'a-deafen-feedback').is_file()):
+                        raise LabError('FAIL_DM_HTTP_PAUSE_EXPIRED_BEFORE_PROOF')
+                    self.collecting=False
+                    return {role:bytes(buf) for role,buf in self.buffers.items()}
+            if (markers/'a-route-released').is_file():
+                raise LabError('FAIL_DM_HTTP_RESPONSE_RELEASED_DURING_CAPTURE')
+            time.sleep(.005)
+        raise LabError('FAIL_DM_HTTP_PAUSE_EXPIRED_BEFORE_PCM_COMPLETE')
+    def __exit__(self,*_):
+        for proc in self.readers.values():
+            sfu.terminate_group(proc)
+            if proc in self.processes:self.processes.remove(proc)
+        for thread in self.threads:thread.join(timeout=3)
+        for proc in self.readers.values():proc.stdout.close()
+
 def require_mic_capture_state(root, envs, expected_active):
     # The only allowed active hardware-like capture stream in this isolated fixture is the
     # explicitly selected virtual remapped 'mic' source. Module remaps read monitor sources,
@@ -112,7 +180,7 @@ def request(path, token=None, body=None, expected=200):
         c.close()
 
 
-def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
+def run(server, cargo_json, host_inode, uid, gid, participant_mix=False, priority_deafen=False):
     group.validate_topology(host_inode)
     if uid <= 0 or gid <= 0 or not server.is_file() or not os.access(server, os.X_OK):
         raise LabError('FAIL_DM_NONROOT_OR_SERVER_BINARY')
@@ -210,7 +278,10 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                     cwd=root/r
                     peer_proxy_log=cwd/'signal-proxy-private.log'
                     with peer_proxy_log.open('wb') as log:
-                        p=unpriv_spawn(processes,['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'],envs[r],cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
+                        cmd=(['/usr/bin/python3',str(Path(__file__).with_name('dm_route_delay_proxy.py').resolve()),'--markers',str(markers)]
+                             if priority_deafen and r=='a' else
+                             ['socat',f'TCP4-LISTEN:{API_PORT},bind=127.0.0.1,reuseaddr,fork',f'TCP4:{TURN_IP}:{API_PORT}'])
+                        p=unpriv_spawn(processes,cmd,envs[r],cwd,stdout=log,stderr=subprocess.STDOUT,namespace=r)
                     p.rh_private_log=peer_proxy_log
                     p.rh_role='PEER_PROXY_'+r.upper()
                     proxies.append(p)
@@ -221,6 +292,7 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
                                   'RH_LAB_MARKERS':str(markers)}
                     if participant_mix:penv['RH_LAB_PARTICIPANT_MIX']='1'
+                    if priority_deafen:penv['RH_LAB_PRIORITY_DEAFEN']='1'
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
@@ -326,14 +398,43 @@ def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_MUTE_AND_REACTIVATION_VERIFIED',flush=True)
-                lab.mark(markers,'dm-reactivation-verified')
+                if priority_deafen:
+                    # Pre-open both readers while duplex remains audible, so
+                    # process creation/teardown cannot use the HTTP hold time.
+                    with PriorityMonitor(root,envs,processes) as monitor:
+                        lab.mark(markers,'hold-a-route')
+                        lab.wait_markers(markers,['a-route-paused'],active,'DM_ROUTE_PAUSED')
+                        started=time.monotonic()
+                        lab.mark(markers,'dm-reactivation-verified')
+                        lab.wait_markers(markers,['a-deafen-queued'],active,'DM_PRIORITY_DEAFEN_QUEUED')
+                        time.sleep(.20)
+                        try:
+                            require_mic_capture_state(root,envs,{'b'})
+                            pcm=monitor.capture(started+1.80,markers)
+                            # The full actual one-second PCM cell for both
+                            # roles completed while the HTTP response and
+                            # worker acknowledgment were still withheld.
+                            elapsed=(time.monotonic()-started)*1000
+                        finally:
+                            lab.mark(markers,'release-a-route')
+                        # Analyze the completed private bytes after release;
+                        # they were sampled and sealed before it.
+                        lab.verify_audio(pcm['a'],700,400,True)
+                        lab.verify_audio(pcm['b'],400,700,True)
+                        print('DM_PRIORITY_DEAFEN_REAL_DUPLEX_SILENCE_AND_MIC_STOP_BEFORE_HTTP_RESPONSE_PASS '
+                              f'full_pcm_cell_completed_ms={elapsed:.0f}',flush=True)
+                else:
+                    lab.mark(markers,'dm-reactivation-verified')
                 lab.wait_markers(markers,['a-deafened'],active,'DM_DEAFEN')
+                if priority_deafen:
+                    lab.wait_markers(markers,['a-deafen-feedback','a-route-released'],active,'DM_PRIORITY_DEAFEN_FEEDBACK')
                 time.sleep(2)
                 require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400,True);lab.verify_audio(pcm['b'],400,700,True)
                 lab.mark(markers,'dm-deafen-verified')
                 lab.wait_markers(markers,['a-undeafen-requested'],active,'DM_UNDEAFEN')
+                if priority_deafen:lab.wait_markers(markers,['a-undeafen-feedback'],active,'DM_UNDEAFEN_FEEDBACK')
                 time.sleep(2)
                 require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
@@ -379,9 +480,10 @@ def main():
     parser.add_argument('--uid',type=int,required=True)
     parser.add_argument('--gid',type=int,required=True)
     parser.add_argument('--participant-mix',action='store_true')
+    parser.add_argument('--priority-deafen',action='store_true')
     args=parser.parse_args()
     try:
-        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid,args.participant_mix)
+        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid,args.participant_mix,args.priority_deafen)
     except LabError as e:
         print(str(e),flush=True);return 1
     except (OSError,ValueError,KeyError,subprocess.SubprocessError,http.client.HTTPException):

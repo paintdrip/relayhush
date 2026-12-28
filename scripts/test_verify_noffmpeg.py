@@ -9,6 +9,20 @@ class EvidenceTests(unittest.TestCase):
         for name,value in [('rtc_use_h264','true'),('rtc_use_h265','true'),('rtc_include_opus','false')]:
             with self.assertRaises(ReviewError):check_args(valid.replace(name+' = '+EXPECTED[name],name+' = '+value))
         with self.assertRaises(ReviewError):check_args(valid+'\nrtc_use_h264 = false')
+    def test_full_gn_json_traverses_only_exact_production_closure(self):
+        import json
+        opus='//third_party/opus:opus';vp8='//modules/video_coding:webrtc_vp8';vpx='//third_party/libvpx:libvpx'
+        data={'//:default':{'type':'group','deps':[opus,vp8]},opus:{'type':'static_library','deps':[],'sources':['//third_party/opus/src/audio.c']},vp8:{'type':'source_set','deps':[vpx],'sources':['//modules/video_coding/vp8.cc']},vpx:{'type':'static_library','deps':[]},'//api/audio_codecs/g722:unused':{'type':'source_set','sources':['//api/audio_codecs/g722/decoder.cc']}}
+        text='\n'.join([opus,vp8,vpx])
+        self.assertEqual(verify_gn_json_closure(json.dumps(data),text),{'//:default',opus,vp8,vpx})
+        for wrong in [text+'\n//x:extra',text.replace(vpx,''),text+'\n'+opus]:
+            with self.assertRaises(ReviewError):verify_gn_json_closure(json.dumps(data),wrong)
+        missing={k:v for k,v in data.items() if k!=vpx}
+        with self.assertRaises(ReviewError):verify_gn_json_closure(json.dumps(missing),text)
+        for attribute in ('sources','public','inputs'):
+            bad={**data,vp8:{**data[vp8],attribute:['//api/audio_codecs/g722/decoder.h']}}
+            with self.assertRaises(ReviewError):verify_gn_json_closure(json.dumps(bad),text)
+        with self.assertRaises(ReviewError):verify_gn_json_closure('{"//:default":{},"//:default":{}}',text)
     def test_positive_and_negative_evidence(self):
         graph='//third_party/opus:opus\n//third_party/libvpx:libvpx\n//modules/video_coding:webrtc_vp8\n//api/video_codecs:video_encoder_factory_template_open_h264_adapter'
         check_graph(graph)
@@ -127,6 +141,41 @@ class EvidenceTests(unittest.TestCase):
             for change in ({'source':'registry+https://github.com/rust-lang/crates.io-index'},{'manifest_path':str(project/'wrong/Cargo.toml')},{'id':'path+'+project.as_uri()+'#webrtc-sys@0.4.2'},{'version':'0.4.3'}):
                 with self.assertRaises(ReviewError):staged_webrtc_package_id(json.dumps({'packages':[dict(package,**change)]}),project)
             with self.assertRaises(ReviewError):staged_webrtc_package_id(json.dumps({'packages':[package,package]}),project)
+    def test_exact_g722_passive_protocol_data_not_codec_implementation(self):
+        names={"??_C@_04HEGNCJCM@G722?$AA@":("webrtc_sdp.obj",'"G722"'),"?kG722CodecName@webrtc@@3QBDB":("media_constants.obj","char const *const webrtc::kG722CodecName")}
+        raw='\n'.join(member+':\n00000000 R '+name for name,(member,_) in names.items())+'\nopus.obj:\n00000000 T opus_encode\nvp8.obj:\n00000000 T vpx_codec_vp8\n'
+        human='\n'.join(member+':\n00000000 R '+meaning for _,(member,meaning) in names.items())
+        proof=verify_g722_metadata_demangle(raw,human)
+        self.assertEqual(proof,frozenset(names))
+        with self.assertRaises(ReviewError):check_symbols(raw)
+        check_symbols(raw,g722_reviewed=proof)
+        for bad in (raw.replace('webrtc_sdp.obj','unrelated.obj'),raw.replace(' R ',' T ',1),raw+'\nwebrtc_sdp.obj:\n00000000 R '+next(iter(names))):
+            with self.assertRaises(ReviewError):verify_g722_metadata_demangle(bad,human)
+        with self.assertRaises(ReviewError):verify_g722_metadata_demangle(raw,human.replace('"G722"','G722Encoder'))
+        for bad in ('WebRtcG722_Encode','g722_decode','G722_init','?G722Factory@webrtc@@','?kG722CodecName@webrtc@@3QBDBSuffix'):
+            with self.assertRaises(ReviewError):check_symbols(raw+'\nwebrtc_sdp.obj:\n00000000 T '+bad,g722_reviewed=proof)
+        const='?kG722CodecName@webrtc@@3QBDB'
+        undefined='payload_type_picker.obj:\n                 U '+const
+        check_undefined_symbols(undefined,g722_reviewed=proof)
+        for bad in (undefined.replace('payload_type_picker.obj','unrelated.obj'),undefined.replace(const,'G722_Encode'),undefined+'\nother.obj:\n                 U '+const):
+            with self.assertRaises(ReviewError):check_undefined_symbols(bad,g722_reviewed=proof)
+        alias='libwebrtc_sys-2322f81b7f1ebc34';members={'webrtc_sdp.obj','media_constants.obj','payload_type_picker.obj'}
+        map_text=f' 0001:00000000 {next(iter(names))} 0000000000000000 f {alias}:webrtc_sdp.obj\n 0001:00000001 {const} 0000000000000001 f {alias}:media_constants.obj\n 0001:00000002 opus_encode 0000000000000002 f {alias}:opus.obj\n 0001:00000003 vpx_codec_vp8 0000000000000003 f {alias}:vp8.obj\n'
+        check_map(map_text,g722_reviewed=proof,bundle_alias=alias,g722_bundle_members=members)
+        for bad in (map_text.replace(alias+':webrtc_sdp.obj','otherlib:webrtc_sdp.obj'),map_text.replace(alias+':media_constants.obj',alias+':other.obj'),map_text+' G722_Encode',map_text.replace(const,const+'Suffix')):
+            with self.assertRaises(ReviewError):check_map(bad,g722_reviewed=proof,bundle_alias=alias,g722_bundle_members=members)
+        with self.assertRaises(ReviewError):check_map(map_text,g722_reviewed=proof,bundle_alias=alias,g722_bundle_members={'webrtc_sdp.obj'})
+        with self.assertRaises(ReviewError):check_map(map_text,g722_reviewed=proof,bundle_alias=alias)
+    def test_exact_g722_metadata_bundle_byte_proof_and_source_pin_negative(self):
+        import tempfile
+        good=b'actual checked passive metadata COFF member'
+        member='webrtc_sdp.obj';members='webrtc_sdp.obj\nmedia_constants.obj\npayload_type_picker.obj\n'
+        self.assertEqual(prove_metadata_bundle_member(members,members,member,good,good),hashlib.sha256(good).hexdigest())
+        for wrong in [(members,members,member,good,b'other bytes'),(members,members+member+'\n',member,good,good),(members,members,'codec_vendor.obj',good,good)]:
+            with self.assertRaises(ReviewError):prove_metadata_bundle_member(*wrong)
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();out=root/'out';out.mkdir();(root/'api').mkdir();(root/'api/webrtc_sdp.cc').write_text('unreviewed')
+            with self.assertRaisesRegex(ReviewError,'G.722 protocol source SHA'):verify_g722_protocol_provenance(root,out)
     def test_codec_list_provenance_refuses_unreviewed_source_file(self):
         import tempfile
         with tempfile.TemporaryDirectory() as name:

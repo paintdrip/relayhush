@@ -4,6 +4,23 @@ from html import escape
 import native_package_evidence as gate
 
 class EvidenceTests(unittest.TestCase):
+    def test_verified_gn_path_bound_to_exact_regular_file_and_digest(self):
+        with tempfile.TemporaryDirectory() as td:
+            evidence=Path(td)/'evidence';evidence.mkdir();gn=evidence/'gn-default.json';gn.write_text('{"//:default":{}}')
+            record=gate.file_record(gn)
+            self.assertEqual(gate.verified_gn_path(evidence,gn,record),gn)
+            self.assertEqual(gate.gn_repeat_args(evidence,gn,{'gn-json':record}),['--gn-json',gn])
+            with self.assertRaisesRegex(ValueError,'closure not verified'):gate.gn_repeat_args(evidence,gn,{})
+            alternate=Path(td)/'substitute.json';alternate.write_bytes(gn.read_bytes())
+            with self.assertRaisesRegex(ValueError,'exact build evidence path'):gate.verified_gn_path(evidence,alternate,record)
+            gn.write_text('{"//:default":{"deps":[]}}')
+            with self.assertRaisesRegex(ValueError,'changed after independent'):gate.verified_gn_path(evidence,gn,record)
+    def test_emission_checks_host_before_creating_output(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td,patch.dict(gate.os.environ,{},clear=True):
+            root=Path(td);out=root/'out'
+            with self.assertRaisesRegex(ValueError,'hosted runner'):gate.collect(root/'source',root/'build',out,root/'missing.json',emit=True)
+            self.assertFalse(out.exists())
     def test_reference_observed(self):
         ref=gate.read_json(gate.REFERENCE)
         self.assertEqual(len(gate.headings(ref)),23)

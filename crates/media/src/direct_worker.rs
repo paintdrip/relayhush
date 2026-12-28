@@ -95,7 +95,14 @@ impl PeerControl {
         if self.intent.stopped() {
             return Err("peer call stopped");
         }
-        let epoch = self.intent.advance();
+        let epoch = if matches!(
+            command,
+            Command::Deafen(true) | Command::UserDeafen(true, _)
+        ) {
+            self.intent.request_deafen()
+        } else {
+            self.intent.advance()
+        };
         self.commands.try_send((command, epoch)).map_err(|_| {
             if matches!(
                 command,
@@ -185,7 +192,7 @@ impl Worker {
         let worker_intent = intent.clone();
         let guard_intent = intent.clone();
         std::thread::Builder::new()
-            .name("relayhush-mic-guard".into())
+            .name("relayhush-peer-safety".into())
             .spawn(move || {
                 while !guard_intent.stopped() {
                     guard_intent.silence_if_stale();
@@ -193,7 +200,7 @@ impl Worker {
                 }
                 guard_intent.silence_if_stale();
             })
-            .map_err(|_| "could not start microphone guard")?;
+            .map_err(|_| "could not start peer safety guard")?;
         std::thread::Builder::new()
             .name("relayhush-peer".into())
             .spawn(move || {
@@ -590,8 +597,10 @@ fn run(
                             _ => unreachable!(),
                         };
                         if let Some(s) = &mut session {
-                            let current = observed
-                                .is_none_or(|o| same_peer_generation(o, generation.displayed()));
+                            let current = observed.is_none_or(|o| {
+                                same_peer_generation(o, generation.displayed())
+                                    && o.peer_id == Some(s.recipient())
+                            });
                             let connected = s.connection_state() == PeerConnectionState::Connected;
                             let before = effective_status;
                             let success = if m {
@@ -635,8 +644,10 @@ fn run(
                             Command::UserDeafen(d, observed) => (d, Some(observed)),
                             _ => unreachable!(),
                         };
-                        let current = observed
-                            .is_none_or(|o| same_peer_generation(o, generation.displayed()));
+                        let current = observed.is_none_or(|o| {
+                            same_peer_generation(o, generation.displayed())
+                                && o.peer_id == session.as_ref().map(PeerSession::recipient)
+                        });
                         // A stale request may silence, but cannot undo deafen or announce anything.
                         if d || current {
                             if let Some(s) = &mut session {
@@ -661,7 +672,9 @@ fn run(
                                 if !permitted {
                                     continue;
                                 }
-                                s.set_deafened(d).map_err(|_| ())?;
+                                if !s.set_deafened_with_epoch(d, epoch).map_err(|_| ())? {
+                                    continue;
+                                }
                                 deafened = d;
                                 if let Some(original) = before {
                                     let mut after = original;
@@ -750,10 +763,14 @@ fn run(
                     .filter(|(peer, _)| *peer == snapshot.peer())
                     .map(|(_, mix)| mix)
                     .unwrap_or_default();
-                let mut s =
-                    PeerSession::new_with_participant_mix(snapshot, session_ice, deafened, mix)
-                        .map_err(|_| ())?
-                        .with_intent(intent.clone());
+                let mut s = PeerSession::new_with_participant_mix(
+                    snapshot,
+                    session_ice,
+                    deafened,
+                    mix,
+                    intent.clone(),
+                )
+                .map_err(|_| ())?;
                 if let Some(id) = selected_recording.as_ref() {
                     s.select_recording_device(id).map_err(|_| ())?;
                 }
@@ -918,6 +935,47 @@ mod control_tests {
         assert!(!intent.current(permit));
         drop(hotkey);
         assert!(!intent.stopped());
+    }
+    #[test]
+    fn user_deafen_latches_before_queued_worker_and_late_restore_does_not_clear() {
+        let (commands, rx) = mpsc::sync_channel(4);
+        let intent = Arc::new(MicIntent::default());
+        let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
+        let c = PeerControl {
+            commands,
+            device_commands,
+            playout_commands,
+            intent: intent.clone(),
+        };
+        let observed = Status {
+            state: State::Connected,
+            muted: false,
+            deafened: false,
+            direct: false,
+            peer_id: Some(9),
+            consent_generation: Some(8),
+        };
+        c.send(Command::UserMute(false, observed)).unwrap();
+        let (_, old_mic) = rx.try_recv().unwrap();
+        assert!(intent.current(old_mic));
+        c.send(Command::UserDeafen(true, observed)).unwrap();
+        assert!(intent.priority_blocked(), "before consuming the command");
+        assert!(!intent.current(old_mic));
+        c.send(Command::UserDeafen(false, observed)).unwrap();
+        assert!(
+            intent.priority_blocked(),
+            "queueing restore is not authorization"
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap().0,
+            Command::UserDeafen(true, _)
+        ));
+        assert!(matches!(
+            rx.try_recv().unwrap().0,
+            Command::UserDeafen(false, _)
+        ));
+        assert!(intent.priority_blocked());
     }
     #[test]
     fn safety_command_on_full_queue_stops_call_and_stop_never_waits() {

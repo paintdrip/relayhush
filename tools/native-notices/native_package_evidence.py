@@ -80,6 +80,20 @@ def regular(root,name):
     return path
 
 
+def verified_gn_path(evidence_dir,supplied,expected=None):
+    """Only the runner's fixed evidence file, never a caller-selected substitute."""
+    path=regular(evidence_dir,'gn-default.json')
+    require(Path(supplied)==path,'GN JSON must be exact build evidence path')
+    require(0<path.stat().st_size<=64*1024*1024,'GN JSON bytes outside review bound')
+    if expected is not None:require(file_record(path)==expected,'GN JSON changed after independent re-query')
+    return path
+
+
+def gn_repeat_args(evidence_dir,supplied,evidence):
+    require('gn-json' in evidence,'independent GN re-query/source closure not verified')
+    return ['--gn-json',verified_gn_path(evidence_dir,supplied,evidence['gn-json'])]
+
+
 def headings(reference):return {name for name,c in reference['components'].items() if any(f['generator_primary'] for f in c['files'])}
 def notice_headings(text):
     found=re.findall(r'^# ([A-Za-z0-9_.-]+)\s*$',text,re.M)
@@ -545,8 +559,12 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
             require(file_record(regular(sdk,sdk_name))==file_record(regular(src,source_name)),'SDK copy differs from exact freshly built source output: '+sdk_name)
         gn_choices=['buildtools/win/gn/gn.exe','buildtools/win/gn.exe'];gn=next((regular(src,x) for x in gn_choices if (src/x).is_file()),None)
         require(gn is not None and sha_file(gn)=='154197d2da4217a7b1f607b5ec81981dc7e7a2b2257a7d6eba75fe1fb8075b07','unreviewed actual GN executable')
+        gn_json=verified_gn_path(evidence_dir,gn_json)
+        gn_sealed=file_record(gn_json)
         gn_actual=command_bytes([gn,'desc','--format=json',src/'out-rh-nf','*'],cwd=src)
+        require(0<len(gn_actual)<=64*1024*1024,'independent GN query exceeds review bound')
         require(json.loads(gn_actual,object_pairs_hook=no_duplicates)==read_json(gn_json),'supplied GN JSON does not match independently repeated actual GN query')
+        verified_gn_path(evidence_dir,gn_json,gn_sealed)
         actual['actual_graphs']={}
         for name,expected in reference['observed_graphs'].items():
             path=regular(evidence_dir,name);text=path.read_text(encoding='utf-8-sig');count=len(re.findall(r'^ *//',text,re.M));actual['actual_graphs'][name]={'sha256':sha_file(path),'targets':count}
@@ -580,13 +598,13 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         for name in additional_only:
             row=additional[name];raw=regular(src,name).read_bytes();actual['native_notices'].append({'component':'source-adjacent','source_path':name,'revision':row['revision'],**copy_bytes(scratch,'third-party/native/source-adjacent/'+name,raw)})
         actual['review_decisions'].append('gn-target-source-and-adjacent-notices-completeness')
-        evidence['gn-json']=file_record(gn_json)
+        verified_gn_path(evidence_dir,gn_json,gn_sealed)
+        evidence['gn-json']=gn_sealed
     except (OSError,ValueError,subprocess.SubprocessError,KeyError) as exc:blockers.append(str(exc))
     # True Windows host and actual rustc commit; query-only host models never approved.
     try:
         rust_version=command_bytes(['rustc','-Vv']).decode();actual['host']=re.search(r'^host: (.+)$',rust_version,re.M).group(1)
         require(sys.platform=='win32' and actual['host']==TARGET,'actual Windows x64 compiler required (not model)')
-        import os
         require(os.environ.get('RUSTFLAGS')==actual['rustflags'] and not os.environ.get('CARGO_ENCODED_RUSTFLAGS') and not os.environ.get('RUSTC') and not os.environ.get('RUSTC_WRAPPER'),'unexpected native CRT/compiler flags or wrapper')
         require(Path(os.environ.get('LK_CUSTOM_WEBRTC','')).resolve()==sdk.resolve(),'native source SDK path not exact')
         inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic',source,proof)
@@ -630,10 +648,11 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         verifier=regular(source,'scripts/verify_noffmpeg.py');combined=out/'desktop-imports-and-dependents.txt'
         combined.write_bytes(regular(evidence_dir,'pe_dependents.stdout').read_bytes()+b'\n'+regular(evidence_dir,'pe_imports.stdout').read_bytes())
         ar=verified_inspector('llvm-ar.exe');nm=verified_inspector('llvm-nm.exe');evidence['inspector-llvm-ar']=file_record(ar);evidence['inspector-llvm-nm']=file_record(nm)
-        argv=[sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined]
+        argv=[sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),*gn_repeat_args(evidence_dir,gn_json,evidence),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined]
         if features==FINAL_FEATURES:argv+=['--cargo-artifacts',regular(evidence_dir,'desktop_artifacts.jsonl'),'--cargo-target',root/'cargo-target']
         if proof:argv+=['--cargo-metadata',regular(evidence_dir,'desktop_cargo_metadata.json'),'--staged-project',project]
         recheck=command_bytes(argv,cwd=source)
+        verified_gn_path(evidence_dir,gn_json,evidence['gn-json'])
         require(b'SCREENING PASSED' in recheck,'independent repeated child archive/map/PE screen failed');(out/'repeated-noffmpeg-screen.txt').write_bytes(recheck)
         evidence['repeated-noffmpeg-screen']=file_record(out/'repeated-noffmpeg-screen.txt')
         actual['dlls']={}
@@ -670,7 +689,6 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
     print('NATIVE_DISTRIBUTION_DIAGNOSTIC',len(blockers),'hard evidence blockers;',len(actual['review_decisions']),'independent decisions required; no ZIP or release')
     for item in blockers:print('BLOCKER',item[:260])
     if emit:
-        import os
         require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
         # Only public upstream paths/revisions/hashes and phase IDs. Never raw
         # source bodies, compiler messages, absolute paths or binary bytes.

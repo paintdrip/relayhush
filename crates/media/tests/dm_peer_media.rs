@@ -89,6 +89,23 @@ fn production_dm_worker() {
     }
     milestone("W1_ENV_READ");
     let mix_lab = std::env::var("RH_LAB_PARTICIPANT_MIX").is_ok_and(|value| value == "1");
+    let priority_lab = std::env::var("RH_LAB_PRIORITY_DEAFEN").is_ok_and(|value| value == "1");
+    let callback_dir = dir.to_path_buf();
+    let callback_role = role.clone();
+    let feedback = move |before: Status, after: Status| {
+        if priority_lab && callback_role == "a" && before.deafened != after.deafened {
+            let name = if after.deafened {
+                "a-deafen-feedback"
+            } else {
+                "a-undeafen-feedback"
+            };
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(callback_dir.join(name))
+                .expect("exactly one confirmed local feedback");
+        }
+    };
     let worker = if mix_lab {
         assert!(relayhush_media::participant_gain_supported());
         let initial = (role == "a").then_some((
@@ -98,9 +115,9 @@ fn production_dm_worker() {
                 ..ParticipantMix::default()
             },
         ));
-        Worker::spawn_with_feedback_and_mix(&origin, token, user, space, vec![], |_, _| {}, initial)
+        Worker::spawn_with_feedback_and_mix(&origin, token, user, space, vec![], feedback, initial)
     } else {
-        Worker::spawn(&origin, token, user, space, vec![])
+        Worker::spawn_with_feedback(&origin, token, user, space, vec![], feedback)
     }
     .expect("DM_WORKER_SPAWN");
     milestone("W2_WORKER_CREATED");
@@ -216,19 +233,32 @@ fn production_dm_worker() {
         mark(dir, "a-reactivated");
     }
     wait(dir, "dm-reactivation-verified");
+    let mut deafen_status = None;
     if role == "a" {
-        worker
-            .send(Command::Deafen(true))
-            .expect("DM_DEAFEN_COMMAND");
-        let muted = status(&worker, |s| s.state == State::Connected && s.muted, false);
+        let command = if priority_lab {
+            Command::UserDeafen(true, active)
+        } else {
+            Command::Deafen(true)
+        };
+        worker.send(command).expect("DM_DEAFEN_COMMAND");
+        mark(dir, "a-deafen-queued");
+        let muted = status(
+            &worker,
+            |s| s.state == State::Connected && s.muted && s.deafened,
+            false,
+        );
         assert!(!muted.direct);
+        deafen_status = Some(muted);
         mark(dir, "a-deafened");
     }
     wait(dir, "dm-deafen-verified");
     if role == "a" {
-        worker
-            .send(Command::Deafen(false))
-            .expect("DM_UNDEAFEN_COMMAND");
+        let command = if priority_lab {
+            Command::UserDeafen(false, deafen_status.expect("confirmed deafen status"))
+        } else {
+            Command::Deafen(false)
+        };
+        worker.send(command).expect("DM_UNDEAFEN_COMMAND");
         mark(dir, "a-undeafen-requested");
     }
     wait(dir, "dm-undeafen-verified");
