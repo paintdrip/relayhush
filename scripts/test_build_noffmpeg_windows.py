@@ -116,7 +116,7 @@ class BuildPreparationTests(unittest.TestCase):
             self.assertEqual(origins,{'candidate.obj':['modules/a.cc','modules/b.cc']})
     def test_g722_pinned_patch_rejects_modified_patch_and_source(self):
         with tempfile.TemporaryDirectory() as name:
-            root=Path(name);patch=root/'no-g722-builtins.patch';patch.write_bytes(b'changed or unreviewed patch')
+            root=Path(name).resolve();patch=root/'no-g722-builtins.patch';patch.write_bytes(b'changed or unreviewed patch')
             with self.assertRaisesRegex(BuildError,'G722_PATCH_HASH'):verified_g722_patch_bytes(patch)
             source=root/'api/audio_codecs/BUILD.gn';source.parent.mkdir(parents=True);source.write_text('unreviewed')
             with self.assertRaisesRegex(BuildError,'G722_SOURCE_PRE_HASH'):verify_g722_source_files(root,post=False)

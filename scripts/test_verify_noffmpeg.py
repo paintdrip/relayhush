@@ -75,6 +75,40 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ReviewError):check_map(good_map+'libavcodec.lib',reviewed=proof)
         with self.assertRaises(ReviewError):check_imports('avcodec-61.dll')
         with self.assertRaises(ReviewError):check_license('# webrtc\n# opus\n# libvpx\n# ffmpeg')
+    def test_map_bundled_rlib_requires_exact_cargo_identity_unique_byte_equal_member_and_local_demangle(self):
+        import json,tempfile
+        raw="?MatchCodecPreference@?A0x74333B74@webrtc@@YA?AVCodecList@2@AEBV?$vector@URtpCodecCapability@webrtc@@V?$allocator@URtpCodecCapability@webrtc@@@std@@@std@@AEBV32@1@Z"
+        human="class webrtc::CodecList __cdecl webrtc::`anonymous namespace'::MatchCodecPreference(class std::vector<struct webrtc::RtpCodecCapability, class std::allocator<struct webrtc::RtpCodecCapability>> const &, class webrtc::CodecList const &, class webrtc::CodecList const &)"
+        local_raw='codec_vendor.obj:\n00000000 t '+raw
+        local_human='codec_vendor.obj:\n00000000 t '+human
+        verify_local_map_demangle(local_raw,local_human)
+        for invalid in [local_raw.replace('codec_vendor.obj','wrong.obj'),local_raw.replace(' t ',' T '),local_raw+'\n00000000 t '+raw]:
+            with self.assertRaises(ReviewError):verify_local_map_demangle(invalid,local_human)
+        with self.assertRaises(ReviewError):verify_local_map_demangle(local_raw,local_human.replace('webrtc::CodecList','FFmpeg::AVCodecList',1))
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();deps=root/'x86_64-pc-windows-msvc/release/deps';deps.mkdir(parents=True)
+            rlib=deps/'libwebrtc_sys-2322f81b7f1ebc34.rlib';rlib.write_bytes(b'rlib')
+            sdk=root/'webrtc.lib';sdk.write_bytes(b'sdk')
+            obj={'reason':'compiler-artifact','package_id':'registry+https://github.com/rust-lang/crates.io-index#webrtc-sys@0.4.2','target':{'name':'webrtc_sys','kind':['lib']},'filenames':[str(rlib)],'fresh':False}
+            trace=json.dumps(obj)+'\n'+json.dumps({'reason':'build-finished','success':True})
+            self.assertEqual(relayhush_rlib(trace,root),rlib)
+            for bad in [trace.replace('webrtc-sys@0.4.2','webrtc-sys@0.4.3'),trace.replace('"fresh": false','"fresh": true'),trace+'\n'+json.dumps(obj),trace.replace(str(rlib),str(root/'wrong.rlib'))]:
+                with self.assertRaises(ReviewError):relayhush_rlib(bad,root)
+            member_list='codec_vendor.obj\nopus.obj\nvp8.obj\n'
+            good=b'actual object bytes'
+            alias,member_sha=prove_bundled_codec_member(sdk,rlib,member_list,member_list,good,good)
+            self.assertEqual(alias,rlib.stem)
+            self.assertEqual(member_sha,hashlib.sha256(good).hexdigest())
+            for left,right,lbytes,rbytes in [(member_list,member_list+'codec_vendor.obj\n',good,good),(member_list.replace('codec_vendor.obj','wrong.obj'),member_list,good,good),(member_list,member_list,good,b'other object'),(member_list,member_list,b'',b'')]:
+                with self.assertRaises(ReviewError):prove_bundled_codec_member(sdk,rlib,left,right,lbytes,rbytes)
+            proof=frozenset(CODEC_LIST_DEMANGLED)
+            external=next(iter(proof))
+            good_map=f' 0001:00000000 {external} 0000000000000000 f {alias}:codec_vendor.obj\n 0001:00000001 {raw} 0000000000000001 f {alias}:codec_vendor.obj\n 0001:00000002 opus_encode 0000000000000002 f {alias}:opus.obj\n 0001:00000003 vpx_codec_vp8 0000000000000003 f {alias}:vp8.obj\n'
+            check_map(good_map,reviewed=proof,bundle_alias=alias,local_reviewed=True)
+            for bad in [good_map.replace(alias+':codec_vendor.obj','otherlib:codec_vendor.obj'),good_map.replace(alias+':codec_vendor.obj',alias+':other.obj'),good_map.replace(raw,raw+'Suffix'),good_map+'av_malloc',good_map+'G722_Decode',good_map.replace(alias+':opus.obj','otherlib:opus.obj')]:
+                with self.assertRaises(ReviewError):check_map(bad,reviewed=proof,bundle_alias=alias,local_reviewed=True)
+            with self.assertRaises(ReviewError):check_map(good_map,reviewed=proof,bundle_alias=alias,local_reviewed=False)
+            with self.assertRaises(ReviewError):check_map(good_map,reviewed=proof,bundle_alias=alias+'wrong',local_reviewed=True)
     def test_codec_list_provenance_refuses_unreviewed_source_file(self):
         import tempfile
         with tempfile.TemporaryDirectory() as name:

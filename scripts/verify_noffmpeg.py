@@ -2,6 +2,7 @@
 """Fail-closed evidence screening; never grants release or licensing clearance."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -34,6 +35,13 @@ CODEC_LIST_SOURCES = {
  'media/base/codec_list.h':'eee749c177715123c22d9198c21e325f3e1083f61b25a933e39349bfae415f7b',
  'media/base/codec_list.cc':'a6ba9b18215288d049487bad5357fefcd82413126940ebe2ab1d094a6ab42262',
 }
+
+# Exact local map-only symbol observed in 52263028578. Source pin
+# pc/codec_vendor.cc (lines 552–555), Microsoft demangle confirmed independently.
+LOCAL_CODEC_MAP_SYMBOL="?MatchCodecPreference@?A0x74333B74@webrtc@@YA?AVCodecList@2@AEBV?$vector@URtpCodecCapability@webrtc@@V?$allocator@URtpCodecCapability@webrtc@@@std@@@std@@AEBV32@1@Z"
+LOCAL_CODEC_MAP_DEMANGLED="class webrtc::CodecList __cdecl webrtc::`anonymous namespace'::MatchCodecPreference(class std::vector<struct webrtc::RtpCodecCapability, class std::allocator<struct webrtc::RtpCodecCapability>> const &, class webrtc::CodecList const &, class webrtc::CodecList const &)"
+BUNDLE_ALIAS=re.compile(r'libwebrtc_sys-[0-9a-f]{16}')
+WRTC_PACKAGE='registry+https://github.com/rust-lang/crates.io-index#webrtc-sys@0.4.2'
 
 G722_SOURCE_SHA={
  'api/audio_codecs/BUILD.gn':(
@@ -170,6 +178,46 @@ def verify_codec_list_demangle(raw,demangled):
         require(all(count==1 for count in counts.values()),'codec-list demangle or exact defined member mismatch')
     return frozenset(CODEC_LIST_DEMANGLED)
 
+def verify_local_map_demangle(raw,demangled):
+    for text,expected in ((raw,LOCAL_CODEC_MAP_SYMBOL),(demangled,LOCAL_CODEC_MAP_DEMANGLED)):
+        found=0;member='<unknown>'
+        for line in text.splitlines():
+            member=nm_member(line,member);parsed=nm_symbol(line)
+            if member=='codec_vendor.obj' and parsed and parsed.group(1)=='t' and ' '.join(parsed.group(2).split())==expected:found+=1
+        require(found==1,'exact local codec-list map symbol absent or ambiguous in actual COFF member and demangle')
+    return True
+
+def relayhush_rlib(trace,cargo_target):
+    # Cargo's exact compiler-artifact message identifies the real bundled Rust
+    # archive. No guessed suffix or generic libwebrtc_sys wildcard is authorized.
+    target=cargo_target.resolve()/'x86_64-pc-windows-msvc/release/deps'
+    require(target.is_dir() and target.resolve()==target,'fresh release deps root absent or redirected')
+    paths=[];finished=0
+    for line in trace.splitlines():
+        try:item=json.loads(line)
+        except (ValueError,TypeError):raise ReviewError('malformed Cargo JSON build trace')
+        require(isinstance(item,dict),'malformed Cargo JSON build record')
+        if item.get('reason')=='build-finished':
+            require(item.get('success') is True,'Cargo build not successful');finished+=1
+        if item.get('reason')!='compiler-artifact' or item.get('package_id')!=WRTC_PACKAGE:continue
+        kind=item.get('target',{})
+        if kind.get('name')!='webrtc_sys' or 'lib' not in kind.get('kind',[]):continue
+        require(item.get('fresh') is False,'fresh webrtc-sys compilation was not observed')
+        for filename in item.get('filenames',[]):
+            path=Path(filename)
+            if path.suffix=='.rlib':
+                require(path.is_file() and path.resolve()==path and path.parent==target and BUNDLE_ALIAS.fullmatch(path.stem),'unreviewed or redirected webrtc-sys release artifact')
+                paths.append(path)
+    require(finished==1 and len(paths)==1,'exactly one successful webrtc-sys release artifact required')
+    return paths[0]
+
+def prove_bundled_codec_member(sdk,rlib,sdk_members,bundle_members,sdk_object,bundle_object):
+    require(sdk.is_file() and rlib.is_file() and BUNDLE_ALIAS.fullmatch(rlib.stem),'invalid SDK/bundle artifact')
+    for members in (sdk_members,bundle_members):
+        require(members.splitlines().count('codec_vendor.obj')==1,'codec_vendor.obj absent or ambiguous in actual archive')
+    require(bool(sdk_object) and sdk_object==bundle_object,'linked Rust bundle codec_vendor bytes differ from checked SDK object')
+    return rlib.stem,hashlib.sha256(sdk_object).hexdigest()
+
 def validate_reviewed_set(reviewed):
     if reviewed:require(frozenset(reviewed)==frozenset(CODEC_LIST_DEMANGLED),'partial or unrecognized codec-list classification')
 
@@ -208,17 +256,23 @@ def forbidden_map_findings(text):
                      'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
     return total,rows
 
-def normalize_map_evidence(text,reviewed):
+def normalize_map_evidence(text,reviewed,*,bundle_alias=None,local_reviewed=False):
     validate_reviewed_set(reviewed)
+    if bundle_alias is not None:require(BUNDLE_ALIAS.fullmatch(bundle_alias),'invalid proven bundle alias')
+    require(not local_reviewed or (bundle_alias and reviewed),'local map signature requires exact proven Rust bundle')
     if not reviewed:return text
     result=[]
     for line in text.splitlines(keepends=True):
         # MSVC /MAP's library:object identity must still name this precise
         # library and object. An identically named symbol from a different
         # object or library is not reviewed.
-        if re.search(r'(?i)(?:^|\s)webrtc(?:\.lib)?:codec_vendor\.obj(?:\s|$)',line):
-            for token in line.split():
+        tokens=line.split()
+        allowed={bundle_alias+':codec_vendor.obj'} if bundle_alias else {'webrtc:codec_vendor.obj','webrtc.lib:codec_vendor.obj'}
+        objects=[token for token in tokens if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}:[A-Za-z0-9_.-]{1,160}\.obj',token)]
+        if len(objects)==1 and objects[0] in allowed:
+            for token in tokens:
                 if token in reviewed:line=line.replace(token,reviewed_symbol_token(token),1)
+                elif local_reviewed and token==LOCAL_CODEC_MAP_SYMBOL:line=line.replace(token,token.replace('?AVCodecList@2@','?A_V_CodecList@2@',1),1)
         result.append(line)
     return ''.join(result)
 
@@ -230,11 +284,21 @@ def check_symbols(text,*,reviewed=()):
     low=text.lower()
     require('opus_encode' in low and ('vp8' in low and 'vpx_codec' in low),'archive symbols lack Opus/VP8 evidence')
 
-def check_map(text,*,reviewed=()):
-    clean(normalize_map_evidence(text,reviewed),'application link map')
-    low=text.lower()
-    require('webrtc.lib' in low,'linked WebRTC archive not identified in final map')
-    require('opus' in low and ('vp8' in low or 'vpx_codec' in low),'map lacks linked Opus/VP8 object evidence')
+def check_map(text,*,reviewed=(),bundle_alias=None,local_reviewed=False):
+    clean(normalize_map_evidence(text,reviewed,bundle_alias=bundle_alias,local_reviewed=local_reviewed),'application link map')
+    if bundle_alias:
+        # Positive evidence must name members of the same actually inspected SDK
+        # bundle, not an unrelated line/linker diagnostic mentioning Opus/VP8.
+        members=[]
+        for line in text.splitlines():
+            for token in line.split():
+                match=re.fullmatch(re.escape(bundle_alias)+r':([A-Za-z0-9_.-]+\.obj)',token)
+                if match:members.append(match.group(1).lower())
+        require(any('opus' in name for name in members) and any('vp8' in name or 'vpx' in name for name in members),'map lacks linked Opus/VP8 evidence within proven native bundle')
+    else:
+        low=text.lower()
+        require('webrtc.lib' in low,'linked WebRTC archive not identified in final map')
+        require('opus' in low and ('vp8' in low or 'vpx_codec' in low),'map lacks linked Opus/VP8 object evidence')
 
 def check_imports(text):
     clean(text,'PE imports')
@@ -248,10 +312,12 @@ def check_license(text):
 
 def read(path): return path.read_text(encoding='utf-8-sig',errors='strict')
 
-def run_tool(tool,*args):
+def run_tool_bytes(tool,*args):
     p=subprocess.run([str(tool),*map(str,args)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=240)
     require(not p.stderr.strip(),'inspector diagnostics: refusing partial archive or symbol inventory')
-    return p.stdout.decode('utf-8',errors='strict')
+    return p.stdout
+
+def run_tool(tool,*args):return run_tool_bytes(tool,*args).decode('utf-8',errors='strict')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -261,6 +327,8 @@ def main():
     p.add_argument('--llvm-ar',type=Path,required=True);p.add_argument('--llvm-nm',type=Path,required=True)
     p.add_argument('--source-root',type=Path,required=True,help='exact verified and patched WebRTC source checkout')
     p.add_argument('--gn-out',type=Path,required=True,help='actual GN output tree, for unique codec_vendor object/source origin')
+    p.add_argument('--cargo-artifacts',type=Path,required=True,help='actual fresh optimized desktop Cargo compiler-artifact JSON')
+    p.add_argument('--cargo-target',type=Path,required=True,help='actual fresh native desktop Cargo target root')
     p.add_argument('--map',type=Path,required=True,help='actual MSVC final app release linker map')
     p.add_argument('--imports',type=Path,required=True,help='actual dumpbin /IMPORTS and /DEPENDENTS output')
     a=p.parse_args()
@@ -271,7 +339,7 @@ def main():
         require((sdk/'desktop_capture.ninja').is_file(),'ABI desktop ninja missing')
         check_args(read(sdk/'args.gn'));check_graph(read(a.gn_deps));check_graph(read(a.gn_default_deps));check_ninja(read(sdk/'webrtc.ninja'))
         desktop_ninja=read(sdk/'desktop_capture.ninja');clean(desktop_ninja,'desktop_capture.ninja');require(not MACROS.search(desktop_ninja),'H264/H265 macro in desktop capture manifest')
-        check_objects(run_tool(a.llvm_ar.resolve(),'t',lib))
+        ar=a.llvm_ar.resolve();sdk_members=run_tool(ar,'t',lib);check_objects(sdk_members)
         verify_g722_patched_sources(a.source_root)
         verify_codec_list_provenance(a.source_root,a.gn_out)
         nm=a.llvm_nm.resolve()
@@ -280,8 +348,17 @@ def main():
         reviewed=verify_codec_list_demangle(raw,human)
         check_symbols(raw,reviewed=reviewed)
         check_undefined_symbols(run_tool(nm,'--undefined-only','--extern-only',lib),reviewed=reviewed)
-        check_map(read(a.map),reviewed=reviewed);check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
-        print('Reviewed exactly six verified class webrtc::CodecList signatures; all other defined/undefined/map symbols retain original forbidden guard.')
+        rlib=relayhush_rlib(read(a.cargo_artifacts),a.cargo_target)
+        bundle_members=run_tool(ar,'t',rlib)
+        alias,object_sha=prove_bundled_codec_member(lib,rlib,sdk_members,bundle_members,run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
+        map_text=read(a.map)
+        local_reviewed=False
+        if LOCAL_CODEC_MAP_SYMBOL in map_text:
+            local_reviewed=verify_local_map_demangle(run_tool(nm,'--defined-only',lib),run_tool(nm,'--defined-only','--demangle',lib))
+            print('NOFFMPEG_LOCAL_MAP_REVIEW '+LOCAL_CODEC_MAP_SYMBOL+' => '+LOCAL_CODEC_MAP_DEMANGLED)
+        check_map(map_text,reviewed=reviewed,bundle_alias=alias,local_reviewed=local_reviewed);check_imports(read(a.imports));check_license(read(sdk/'LICENSE.md'))
+        print('NOFFMPEG_MAP_BUNDLE_PROVEN alias='+alias+' unique_codec_vendor_sha256='+object_sha)
+        print('Reviewed exactly six verified external class webrtc::CodecList signatures and, if present, one verified local map-only signature in the actual byte-proven Rust bundle; all other symbols retain original forbidden guard.')
         with lib.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
         print('SCREENING PASSED: no identified FFmpeg/OpenH264 references; native license/SBOM/provenance, runtime and independent review still required.')
         print('custom_archive_sha256='+digest)

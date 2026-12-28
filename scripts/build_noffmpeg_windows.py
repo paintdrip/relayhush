@@ -510,7 +510,7 @@ def main():
         if map_count:
             print(f'NOFFMPEG_MAP_RAW_MATCHES count={map_count} reported={len(map_rows)}',flush=True)
             for row in map_rows:print('NOFFMPEG_MAP_RAW_MATCH '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
-        r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
+        r.run('final_evidence_screen',[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--cargo-artifacts',root/'evidence/desktop_artifacts.jsonl','--cargo-target',target,'--map',map_path,'--imports',combined],cwd=project,seconds=600)
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
