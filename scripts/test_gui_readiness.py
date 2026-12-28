@@ -9,6 +9,18 @@ class Display(unittest.TestCase):
         s=(workflows/'ci.yml').read_text(); deps=s.split('  publish-alpha:',1)[1].split('needs: [',1)[1].split(']',1)[0].split(', ')
         for gate,wf in [('verify-native-call-ui','native-gui-voice-lab.yml'),('verify-opt-in-credential','remembered-credential-lab.yml'),('verify-avatar-picker','avatar-picker-select-lab.yml')]:
             self.assertIn(gate,deps);self.assertIn('workflow_call:',(workflows/wf).read_text());self.assertIn('uses: ./.github/workflows/'+wf,s.split('  '+gate+':',1)[1].split('  verify-',1)[0]);
+    def test_exact_device_must_be_inside_input_or_output_section_not_a_repeated_word(self):
+        r=(300,100,600,500)
+        h={'in':[(390,155)],'out':[(395,290)]}
+        both=[(425,190),(425,320)]
+        self.assertEqual(gui.named_device_in_section(both,h,'in',r),[(425,190)])
+        self.assertEqual(gui.named_device_in_section(both,h,'out',r),[(425,320)])
+        self.assertEqual(gui.named_device_in_section(both,{'in':[],'out':[]},'out',r),[])
+        self.assertEqual(gui.named_device_in_section([(420,180),(420,205)],h,'in',r),[(420,180),(420,205)])
+    def test_fresh_authenticated_leases_required_for_every_participant(self):
+        self.assertTrue(gui.distinct_renewed_leases({'a':'old1','b':'old2'},{'a':'new1','b':'new2'}))
+        for bad in ({'a':'old1','b':'new2'},{'a':'new','b':'new'},{'a':'new'},{'a':'','b':'new'},{'a':'old2','b':'new'}):
+            self.assertFalse(gui.distinct_renewed_leases({'a':'old1','b':'old2'},bad))
     def test_private_ocr_truncated_tsv_rows_have_no_label_and_do_not_hide_valid_control(self):
         rows=[{'text':None},{'text':'Mute','left':'10','top':'20','width':'40','height':'20','block_num':'1','par_num':'1','line_num':'1'}]
         self.assertEqual(gui.label_boxes(rows,'Mute'),[(15,15)])

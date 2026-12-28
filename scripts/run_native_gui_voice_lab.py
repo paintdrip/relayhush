@@ -47,7 +47,9 @@ def exact_binary(path, name):
     return result
 
 
-def api(method, path, body=None, token=None, expected=200):
+def api(method, path, body=None, token=None, expected=200, *, allow_missing_route=False):
+    if allow_missing_route and not (method=='GET' and token and re.fullmatch(r'/api/spaces/[1-9][0-9]*/call/route',path)):
+        raise LabError('FAIL_GUI_OPTIONAL_STATUS_OUTSIDE_OWN_ROUTE')
     con = http.client.HTTPConnection('127.0.0.1', 8080, timeout=3.0)
     headers = {'Content-Type': 'application/json'}
     if token is not None:
@@ -55,6 +57,8 @@ def api(method, path, body=None, token=None, expected=200):
     try:
         con.request(method, path, json.dumps(body) if body is not None else None, headers)
         res = con.getresponse()
+        if allow_missing_route and res.status==403:
+            return None
         if res.status != expected:
             raise LabError('FAIL_GUI_CONTROL_HTTP_' + str(res.status) + '_EXPECTED_' + str(expected))
         data = res.read(65537)
@@ -156,6 +160,24 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
     return list(dict.fromkeys(result))
 
 
+def named_device_in_section(points, headers, role, rect):
+    """Only a visible row below its own section label may authorize selection."""
+    x,y,w,h=rect
+    valid=[p for p in headers[role] if x<=p[0]<x+w and y<=p[1]<y+h]
+    if len(valid)!=1:return []
+    floor=valid[0][1]+5
+    ceilings=[p[1] for p in headers['out'] if x<=p[0]<x+w and floor<p[1]<y+h] if role=='in' else []
+    ceiling=min(ceilings+[y+h])
+    return list(dict.fromkeys(p for p in points if x<=p[0]<x+w and floor<p[1]<ceiling))
+
+
+def distinct_renewed_leases(before,after):
+    if set(before)!=set(after) or not before:return False
+    old,new=set(before.values()),set(after.values())
+    return bool(all(isinstance(x,str) and x for x in old|new) and
+                len(old)==len(before) and len(new)==len(after) and not old.intersection(new))
+
+
 def verify_gui_endpoint_names(env):
     # start_pulse already proves that the only devices are our private fixtures.
     for plural,name,want in [('sources','mic','Juniper'),('sinks','out','Cobalt')]:
@@ -164,7 +186,10 @@ def verify_gui_endpoint_names(env):
         rows=[r for r in json.loads(reply.stdout) if r.get('name')==name]
         if len(rows)!=1 or rows[0].get('description')!=want:
             raise LabError('FAIL_GUI_PRIVATE_NAMED_ENDPOINT')
-    print('GUI_PRIVATE_FIXTURE_DISPLAY_NAMES_CONFIRMED',flush=True)
+    for action, expected in [('get-default-sink','altfeed'),('get-default-source','alt')]:
+        result=subprocess.run(['/usr/bin/pactl',action],env=env,check=True,capture_output=True,timeout=3,text=True)
+        if result.stdout.strip()!=expected:raise LabError('FAIL_GUI_DECOY_DEFAULT_ENDPOINT')
+    print('GUI_PRIVATE_FIXTURE_DISPLAY_NAMES_CONFIRMED_NONDEFAULT_TARGETS',flush=True)
 
 
 def startup_category(data):
@@ -538,6 +563,9 @@ class Gui:
         lobby=self.locate('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
         if not (0 < lobby[0] < 280):raise LabError('FAIL_GUI_'+self.role.upper()+'_LOBBY_NOT_IN_NAVIGATION')
         self.click_xy(*lobby)
+        self.join_selected_room(account,call)
+
+    def join_selected_room(self,account,call):
         self.command('xdotool','mousemove','--window',self.window,'600','80')
         self.central_join_point=None
         self.confirm_channel_header()
@@ -579,7 +607,9 @@ class Gui:
             rect=(x,y,min(600,width-x),min(560,height-y-30))
             for i in range(13):
                 rows=self.words(invert=i%2==0)
-                choices=[pt for pt in label_boxes(rows,label) if x<=pt[0]<x+rect[2] and y<=pt[1]<y+rect[3]]
+                headers={k:label_boxes(rows,name) for k,name in [('in','Input device'),('out','Output device')]}
+                kind='in' if label=='Juniper' else 'out'
+                choices=named_device_in_section(label_boxes(rows,label),headers,kind,rect)
                 # Both the default alias and a monitor can include a device name.
                 # A clean standalone button starts along the native device-button column;
                 # crop the left side to exclude unrelated outer panes. The remote waveform
@@ -588,7 +618,10 @@ class Gui:
                     found=choices[0];break
                 section_height=rect[3]
                 for mode in (False,True):
-                    candidates=self.crop_read(rect,label,mode,11)
+                    scoped_headers=dict(headers)
+                    for key,name in [('in','Input device'),('out','Output device')]:
+                        if not scoped_headers[key]:scoped_headers[key]=self.crop_read(rect,name,mode,11)
+                    candidates=named_device_in_section(self.crop_read(rect,label,mode,11),scoped_headers,kind,rect)
                     if len(candidates)==1:
                         found=candidates[0];break
                 if found is not None:break
@@ -602,7 +635,7 @@ class Gui:
                              str(min(width-10,x+210)),str(min(height-30,y+section_height//2)),'click','5')
                 time.sleep(.25)
             if found is None:
-                found=self.locate(label,stage,retries=2)
+                raise LabError('FAIL_GUI_'+self.role.upper()+'_'+stage+'_IN_NAMED_SECTION')
             self.click_xy(*found)
         print('GUI_' + self.role.upper() + '_EXPLICIT_MIC_AND_OUT_CLICKED',flush=True)
         # Exit the actual settings overlay through its labelled, focusable action.
@@ -614,8 +647,9 @@ class Gui:
         else: raise LabError('FAIL_GUI_SETTINGS_SURFACE_DID_NOT_CLOSE')
         print('GUI_'+self.role.upper()+'_CLOSED_AUDIO_SETTINGS_RETURNED_TO_ACTIVE_CALL',flush=True)
 
-    def verify_named_capture(self, expected):
-        for _ in range(30):
+    def verify_named_capture(self, expected, *, timeout=5):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
             def pa(what):
                 report=subprocess.run(['/usr/bin/pactl','-f','json','list',what],env=self.env,
                                       check=True,capture_output=True,timeout=3)
@@ -671,11 +705,25 @@ class Gui:
 
 def verify_call_members(call, accounts):
     want = {account['user_id'] for account in accounts.values()}
-    for account in accounts.values():
+    snapshots={}
+    for role,account in accounts.items():
         route = api('GET',call+'/route',token=account['token'])
+        snapshots[role]=route['lease']
         if route['route'] != 'sfu' or {m['user_id'] for m in route['members']} != want:
             raise LabError('FAIL_GUI_CONTROL_CALL_MEMBERS')
+    if not all(isinstance(s,str) and s for s in snapshots.values()) or len(set(snapshots.values()))!=len(accounts):
+        raise LabError('FAIL_GUI_DISTINCT_ACTIVE_LEASES')
     print('GUI_CONTROL_REAL_SFU_LEASES_BOTH_PARTICIPANTS',flush=True)
+    return snapshots
+
+
+def wait_revoked(call,accounts):
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        if all(api('GET',call+'/route',token=a['token'],allow_missing_route=True) is None for a in accounts.values()):return
+        time.sleep(.2)
+    raise LabError('FAIL_GUI_CONTROL_LEAVE_NOT_OBSERVED')
+
 
 
 def run(archive, desktop_json, control_json, host_inode):
@@ -726,8 +774,8 @@ def run(archive, desktop_json, control_json, host_inode):
                 envs = {role:lab.start_pulse(root,role,processes,gui_names=True) for role in ('a','b')}
                 for env in envs.values(): verify_gui_endpoint_names(env)
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
-                lab.tone(root,'a',envs['a'],processes,400)
-                lab.tone(root,'b',envs['b'],processes,700)
+                lab.tone(root,'a',envs['a'],processes,400,seconds=560)
+                lab.tone(root,'b',envs['b'],processes,700,seconds=560)
                 a = Gui('a',desktop,root,envs['a'],processes)
                 b = Gui('b',desktop,root,envs['b'],processes)
                 if a.proc.pid == b.proc.pid:
@@ -743,7 +791,7 @@ def run(archive, desktop_json, control_json, host_inode):
                 print('GUI_FOOTPRINT_SIGNED_IN_IDLE '+json.dumps(footprint.phase(clients),sort_keys=True),flush=True)
                 for role,gui in [('a',a),('b',b)]:
                     gui.join_call(accounts[role],call)
-                verify_call_members(call,accounts)
+                first_leases=verify_call_members(call,accounts)
                 for gui in (a,b):
                     gui.select_input_output()
                 a.verify_named_capture(False); b.verify_named_capture(False)
@@ -770,17 +818,50 @@ def run(archive, desktop_json, control_json, host_inode):
                 lab.verify_audio(pcm['a'],700,400)
                 lab.verify_audio(pcm['b'],400,700,True)
                 print('GUI_REAL_MUTE_REMOTE_AUDIO_STOP_VERIFIED',flush=True)
+                # Real transport loss with the original authenticated GUI PIDs alive:
+                # kill only the specific isolated vendor child we created, never an
+                # arbitrary PID/service/host listener. Control plane remains running.
+                sfu.terminate_group(server_proc)
+                processes.remove(server_proc)  # never target an exited/reused process group again
+                if server_proc.poll() is None or ctrl.poll() is not None:
+                    raise LabError('FAIL_GUI_OWN_SFU_STOP_OR_CONTROL_LOSS')
+                for gui in (a,b):gui.verify_named_capture(False,timeout=35)
+                quiet=lab.capture(root,envs,processes)
+                lab.verify_audio(quiet['a'],700,400,True)
+                lab.verify_audio(quiet['b'],400,700,True)
+                # If consent/lease still exists user deliberately leaves the failed
+                # call. Do not promise transparent reconnection or resurrect it.
+                for role,gui in [('a',a),('b',b)]:
+                    if api('GET',call+'/route',token=accounts[role]['token'],allow_missing_route=True) is not None:
+                        gui.leave()
+                wait_revoked(call,accounts)
+                print('GUI_REAL_TRANSPORT_LOSS_BOTH_SILENT_AUTHENTICATED_CLIENTS_ALIVE',flush=True)
+                server_proc=lab.spawn(processes,sfu.server_command(server,config,keys,ports,'testnet'),
+                                      sfu.build_env(root),root)
+                sfu.wait_ready(server_proc,ports.signal)
+                for role,gui in [('a',a),('b',b)]:
+                    gui.join_selected_room(accounts[role],call)
+                later=verify_call_members(call,accounts)
+                if not distinct_renewed_leases(first_leases,later):
+                    raise LabError('FAIL_GUI_STALE_OR_REUSED_REJOIN_LEASE')
+                # No capture is reopened or remembered automatically. Device
+                # selection in the fresh native session may reset, so choose the
+                # two same known non-default devices with explicit user actions.
+                for gui in (a,b):
+                    gui.verify_named_capture(False)
+                    gui.select_input_output()
+                    gui.verify_named_capture(False)
+                quiet=lab.capture(root,envs,processes)
+                lab.verify_audio(quiet['a'],700,400,True)
+                lab.verify_audio(quiet['b'],400,700,True)
+                a.unmute();b.unmute()
+                time.sleep(2)
+                pcm=lab.capture(root,envs,processes)
+                lab.verify_audio(pcm['a'],700,400)
+                lab.verify_audio(pcm['b'],400,700)
+                print('GUI_REAL_REJOIN_NEW_LEASES_NEW_CONSENT_RECIPROCAL_AUDIO_SAME_CLIENTS',flush=True)
                 a.leave();b.leave()
-                deadline = time.monotonic()+15
-                while time.monotonic()<deadline:
-                    try:
-                        for account in accounts.values():
-                            api('GET',call+'/route',token=account['token'],expected=403)
-                        break
-                    except LabError:
-                        time.sleep(.2)
-                else:
-                    raise LabError('FAIL_GUI_CONTROL_LEAVE_NOT_OBSERVED')
+                wait_revoked(call,accounts)
                 print('GUI_REAL_LEAVE_LEASES_REVOKED',flush=True)
             finally:
                 for sig in previous:

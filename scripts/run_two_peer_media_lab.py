@@ -107,7 +107,7 @@ def start_pulse(root, role, processes, *, gui_names=False):
     if gui_names:
         # Only fixed first-party virtual fixture module descriptions change; the actual
         # source/sink IDs, private Unix routing and non-GUI test defaults remain intact.
-        conf.write_text(conf.read_text().replace('device.description=RH_LAB_MIC\n','device.description=Juniper\n').replace('device.description=RH_LAB_OUT\n','device.description=Cobalt\n'))
+        conf.write_text(conf.read_text().replace('set-default-sink out\nset-default-source mic\n','set-default-sink altfeed\nset-default-source alt\n').replace('device.description=RH_LAB_MIC\n','device.description=Juniper\n').replace('device.description=RH_LAB_OUT\n','device.description=Cobalt\n'))
     client_conf = parent / 'client.conf'
     client_conf.write_text('autospawn = no\n')
     env['PULSE_CLIENTCONFIG'] = str(client_conf)
@@ -133,14 +133,16 @@ def start_pulse(root, role, processes, *, gui_names=False):
     raise LabError('FAIL_VIRTUAL_PULSE_READY')
 
 
-def tone(root, role, env, processes, freq):
+def tone(root, role, env, processes, freq, seconds=230):
+    if type(seconds) is not int or not 1 <= seconds <= 600:
+        raise LabError('FAIL_TONE_DURATION')
     parent = root / role
     path = parent / 'tone.raw'
     # Generated synthetic stimulus only, amplitude modulation avoids purely static source.
     cell = array.array('h', (int(8000 * (0.75 + 0.25 * math.sin(2*math.pi*5*i/SAMPLE_RATE))
                                  * math.sin(2*math.pi*freq*i/SAMPLE_RATE)) for i in range(SAMPLE_RATE)))
     with path.open('wb') as out:
-        for _ in range(230):
+        for _ in range(seconds):
             out.write(cell.tobytes())
     with path.open('rb') as inp:
         return spawn(processes, ['pacat', '--playback', '--raw', '--rate=48000', '--channels=1',

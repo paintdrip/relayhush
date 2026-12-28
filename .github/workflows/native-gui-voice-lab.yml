@@ -71,6 +71,7 @@ jobs:
       - name: Offline lab preparation unit tests
         run: |
           python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_readiness.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Build exact GUI voice executable and control server
@@ -90,7 +91,7 @@ jobs:
           # Only root sets up a new isolated network namespace. The actual lab,
           # LiveKit server and test executable run as the ordinary runner user.
           # If the runner cannot create a namespace, fail; do not use host networking.
-          timeout --signal=TERM --kill-after=20s 420s \
+          timeout --signal=TERM --kill-after=20s 600s \
             sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
               test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
               ip link set lo up

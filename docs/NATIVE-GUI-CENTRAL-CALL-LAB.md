@@ -57,3 +57,5 @@ per-client signed-in idle / duplex JSON aggregates. Values exclude the server,
 Xorg and Pulse processes. This is a debug-without-symbols software-rendered
 virtual Linux desktop, not a shipping Windows/physical-game benchmark and not a
 Discord comparison.
+
+The current runner uses distinct, *non-default* named Pulse endpoints: the system defaults are intentionally silent alternatives. Both device controls must be selected inside their correctly labeled native settings sections; both real remote frequencies, microphone open/close, and initially silent output are independently measured. The recovery gate then stops **only the owned isolated SFU child**, not the control server, requires actual capture/output to stop, and explicitly rejoins the same room from the two surviving authenticated clients. Fresh leases and additional explicit activation before two-way sound are required. No raw bearer, raw OCR, screenshots or sound recordings leave this process. A written gate is not proof: only a corresponding passing hosted run qualifies.
