@@ -91,7 +91,7 @@ def main():
             if b.width<=0 or b.height<=0: raise RuntimeError('Control has no visible hit target: '+label)
             sp.run(['xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
         def paste(label, value):
-            click(label,'text')
+            click(label,'entry')
             cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
             sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)

@@ -40,10 +40,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           timeout 150s dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24 -nolisten tcp' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
-      - name: Start and close the ordinary Windows GPUI window
+      - name: Verify the ordinary Windows GPUI window, invitation, chat and clean close
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe
+        run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
       - name: Retain only sanitized window images from this run
         if: runner.os == 'Linux' && success()
         uses: actions/upload-artifact@v4
