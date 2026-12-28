@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Capture the real text desktop, synthetic identities only, in a disposable X11 session."""
+from pathlib import Path
+import argparse
+import csv
+import io
+import json
+import os
+import subprocess
+import tempfile
+import time
+from urllib.request import build_opener, ProxyHandler, Request
+from urllib.error import URLError
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--desktop', required=True, type=Path)
+    p.add_argument('--server', required=True, type=Path)
+    p.add_argument('--output', required=True, type=Path)
+    args = p.parse_args()
+    desktop, server, output = (x.resolve() for x in (args.desktop, args.server, args.output))
+    output.mkdir(parents=True, exist_ok=True)
+    assert 'native voice compiled: false' in subprocess.check_output([desktop, '--self-check'], text=True)
+    opener = build_opener(ProxyHandler({}))
+
+    def api(path, body=None, token=None):
+        data = None if body is None else json.dumps(body).encode()
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        with opener.open(Request('http://127.0.0.1:8080' + path, data=data, headers=headers), timeout=3) as response:
+            return json.load(response)
+
+    with tempfile.TemporaryDirectory(prefix='relayhush-ux-') as tmp:
+        profile = Path(tmp)
+        env = {k:v for k,v in os.environ.items() if not k.startswith('RELAYHUSH_')}
+        env.update(XDG_DATA_HOME=str(profile/'data'), XDG_CONFIG_HOME=str(profile/'config'),
+                   RELAYHUSH_BIND='127.0.0.1:8080', RELAYHUSH_DB=str(profile/'test.sqlite'),
+                   LIBGL_ALWAYS_SOFTWARE='1', WINIT_X11_SCALE_FACTOR='1')
+        env.pop('WAYLAND_DISPLAY', None)
+        server_process = subprocess.Popen([server], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        gui = None
+        try:
+            for i in range(60):
+                try:
+                    assert api('/health')['status'] == 'ok'
+                    break
+                except (URLError, TimeoutError, ConnectionError):
+                    if server_process.poll() is not None or i == 59:
+                        raise
+                    time.sleep(.25)
+            people = [api('/api/register', {'name': name}) for name in ['Morgan', 'Jules', 'Riley']]
+            morgan, jules, riley = people
+            token = morgan['token']
+            group = api('/api/spaces', {'name':'Night Crew'}, token)['id']
+            base = f'/api/spaces/{group}'
+            for person in people[1:]:
+                invite = api(base+'/invite', {}, token)['code']
+                api('/api/join', {'code':invite}, person['token'])
+                api('/api/friends/request', {'user_id':person['user_id']}, token)
+                api('/api/friends/respond', {'user_id':morgan['user_id'], 'accept':True}, person['token'])
+                api('/api/dms/'+str(person['user_id']), {}, token)
+            channels = {}
+            for name, kind in [('general','text'),('game-plan','text'),('voice lobby','voice'),('raid night','voice')]:
+                channels[name] = api(base+'/channels', {'name':name,'kind':kind}, token)['id']
+            chat = f"/api/spaces/{channels['general']}/messages"
+            for person, text in [(morgan,'Welcome to Night Crew! Let’s play co-op tonight.'),(jules,'Sounds good. I have the map ready.'),(riley,'I’ll join the voice lobby at 20:30.'),(morgan,'Use game-plan for loadouts and notes.')]:
+                api(chat, {'text':text}, person['token'])
+
+            def command(*parts):
+                return subprocess.check_output(parts, text=True, timeout=15, env=env).strip()
+
+            def locate_window():
+                for _ in range(40):
+                    try:
+                        ids=command('xdotool','search','--onlyvisible','--name','^Relayhush$').splitlines()
+                        if ids:
+                            return ids[-1]
+                    except subprocess.CalledProcessError:
+                        pass
+                    if gui.poll() is not None:
+                        raise RuntimeError('Native desktop process exited')
+                    time.sleep(.25)
+                raise RuntimeError('Native X11 window not found')
+
+            def start_gui(scale='1'):
+                nonlocal gui, window
+                env['WINIT_X11_SCALE_FACTOR']=scale
+                gui=subprocess.Popen([desktop], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                window=locate_window()
+                command('xdotool','windowmove',window,'0','0')
+                command('xdotool','windowfocus',window)
+                time.sleep(1)
+
+            def capture(path):
+                subprocess.run(['import','-window',window,str(path)],check=True,timeout=10,env=env)
+
+            scratch=profile/'ocr.png'
+            def words():
+                capture(scratch)
+                result=command('tesseract',str(scratch),'stdout','--psm','11','tsv')
+                return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
+
+            def click_text(word):
+                for _ in range(12):
+                    for row in words():
+                        if row['text'].casefold().strip('#+:,.') == word.casefold():
+                            x=int(row['left'])+int(row['width'])//2
+                            y=int(row['top'])+int(row['height'])//2
+                            command('xdotool','mousemove','--window',window,str(x),str(y),'click','1')
+                            time.sleep(.65)
+                            return
+                    time.sleep(.25)
+                raise RuntimeError(f'Native UI label not found: {word}')
+
+            def assert_text(word):
+                for _ in range(10):
+                    if any(row['text'].casefold().strip('#+:,.') == word.casefold() for row in words()):
+                        return
+                    time.sleep(.3)
+                raise RuntimeError(f'Native UI did not display: {word}')
+
+            def authenticate():
+                click_text('Sign')
+                click_text('Paste')
+                # Session is synthetic, input is masked. Never print it.
+                command('xdotool','type','--clearmodifiers',token)
+                command('xdotool','key','Return')
+                assert_text('Contacts')
+
+            window=None
+            start_gui()
+            capture(output/'ux-login-en.png')
+            authenticate()
+            capture(output/'ux-home-en.png')
+            click_text('Night')
+            click_text('general')
+            assert_text('Welcome')
+            capture(output/'ux-chat-en.png')
+            click_text('Write')
+            command('xdotool','type','--clearmodifiers','Native composer smoke')
+            command('xdotool','key','Return')
+            for _ in range(20):
+                if any(m['text']=='Native composer smoke' for m in api(chat, token=token)):
+                    break
+                time.sleep(.25)
+            else:
+                raise RuntimeError('Native composer message did not reach isolated server')
+            command('xdotool','windowsize',window,'760','520')
+            time.sleep(.6)
+            capture(output/'ux-compact-en.png')
+            click_text('Hide')
+            assert_text('Show')
+            capture(output/'ux-compact-collapsed-en.png')
+            command('xdotool','windowsize',window,'1180','760')
+            click_text('Settings')
+            assert_text('Account')
+            capture(output/'ux-settings-en.png')
+            click_text('RU')
+            capture(output/'ux-settings-ru.png')
+            print('Actual text desktop sign-in, group/channel navigation, composer network round trip, 760x520 compact, collapsed menu, settings and RU switch exercised.')
+            # New independent native logical scale profile. Runtime DPI is set by winit.
+            gui.terminate(); gui.wait(timeout=10); gui=None
+            env['XDG_DATA_HOME']=str(profile/'dpi-data');env['XDG_CONFIG_HOME']=str(profile/'dpi-config')
+            start_gui('1.25')
+            command('xdotool','windowsize',window,'950','650')
+            time.sleep(.7)
+            capture(output/'ux-login-125pct.png')
+            print('Actual native login captured with WINIT_X11_SCALE_FACTOR=1.25; this is Linux virtual DPI, not Windows DPI acceptance.')
+        finally:
+            for process in [gui, server_process]:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill(); process.wait(timeout=5)
+
+
+if __name__ == '__main__':
+    main()

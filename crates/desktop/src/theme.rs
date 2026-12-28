@@ -19,16 +19,16 @@ impl Palette {
     pub fn from_dark(dark: bool) -> Self {
         if dark {
             Self {
-                bg: rgb(17, 21, 24),
-                rail: rgb(12, 16, 19),
-                panel: rgb(24, 30, 34),
-                raised: rgb(33, 41, 46),
-                border: rgb(57, 68, 73),
-                text: rgb(234, 241, 240),
-                muted: rgb(156, 174, 175),
-                accent: rgb(111, 229, 191),
+                bg: rgb(19, 24, 34),
+                rail: rgb(14, 18, 27),
+                panel: rgb(25, 32, 46),
+                raised: rgb(36, 45, 62),
+                border: rgb(61, 75, 96),
+                text: rgb(238, 243, 250),
+                muted: rgb(167, 181, 201),
+                accent: rgb(112, 232, 199),
                 accent_text: rgb(11, 31, 25),
-                selected: rgb(32, 64, 58),
+                selected: rgb(31, 69, 70),
                 danger: rgb(255, 154, 149),
             }
         } else {
@@ -40,7 +40,7 @@ impl Palette {
                 border: rgb(190, 205, 202),
                 text: rgb(25, 41, 40),
                 muted: rgb(77, 102, 98),
-                accent: rgb(15, 115, 91),
+                accent: rgb(10, 94, 74),
                 accent_text: Color32::WHITE,
                 selected: rgb(201, 232, 222),
                 danger: rgb(173, 46, 46),
@@ -98,8 +98,8 @@ pub fn install(ctx: &egui::Context, dark: bool) {
     v.widgets.active.weak_bg_fill = p.selected;
     v.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     style.visuals = v;
-    style.spacing.item_spacing = Vec2::new(8.0, 9.0);
-    style.spacing.button_padding = Vec2::new(12.0, 9.0);
+    style.spacing.item_spacing = Vec2::new(8.0, 7.0);
+    style.spacing.button_padding = Vec2::new(12.0, 7.0);
     style.spacing.interact_size.y = 34.0;
     style.spacing.indent = 14.0;
     style
@@ -190,9 +190,25 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
         if ui.visuals().dark_mode { c } else { p.text },
     );
 }
-pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), egui::Sense::hover());
-    ui.painter().circle_filled(r.center(), 3.5, color);
+pub fn nav_row(ui: &mut egui::Ui, text: &str, active: bool, p: Palette) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(if active { p.accent } else { p.text }))
+            .fill(if active { p.selected } else { p.panel })
+            .stroke(if active {
+                Stroke::new(1.0_f32, p.accent)
+            } else {
+                Stroke::NONE
+            })
+            .min_size(Vec2::new(ui.available_width(), 34.0))
+            .corner_radius(8)
+            .truncate(),
+    )
+    .on_hover_text(text)
+}
+pub fn danger(text: &str, p: Palette) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(p.danger).strong())
+        .stroke(Stroke::new(1.0_f32, p.danger))
+        .fill(p.raised)
 }
 pub fn mark(ui: &mut egui::Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
@@ -255,6 +271,9 @@ mod tests {
             let p = super::Palette::from_dark(dark);
             assert!(ratio(p.text, p.bg) >= 4.5);
             assert!(ratio(p.muted, p.panel) >= 4.5);
+            assert!(ratio(p.text, p.raised) >= 4.5);
+            assert!(ratio(p.accent, p.selected) >= 4.5);
+            assert!(ratio(p.danger, p.raised) >= 4.5);
             assert!(ratio(p.accent_text, p.accent) >= 4.5);
         }
     }
