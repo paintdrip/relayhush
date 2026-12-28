@@ -1,7 +1,8 @@
 name: Desktop UX lab
 on:
   push:
-    branches: [desktop-ux-media-20261228]
+    branches: [desktop-ux-media-20261228, media-release-integration-20261228]
+    paths: [crates/desktop/src/main.rs, crates/desktop/src/i18n.rs, crates/desktop/src/theme.rs, scripts/smoke_desktop_ux.py, .github/workflows/desktop-ux-lab.yml]
 permissions:
   contents: read
 jobs:
@@ -18,7 +19,7 @@ jobs:
         with:
           toolchain: 1.101.0
           components: rustfmt, clippy
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev xvfb xauth xdotool imagemagick tesseract-ocr libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-rus libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

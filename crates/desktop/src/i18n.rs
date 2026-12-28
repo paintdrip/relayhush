@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Language {
-    #[default]
     English = 0,
+    #[default]
     Russian = 1,
 }
 
-static LANGUAGE: AtomicU8 = AtomicU8::new(Language::English as u8);
+static LANGUAGE: AtomicU8 = AtomicU8::new(Language::Russian as u8);
 
 pub fn set_language(value: Language) {
     LANGUAGE.store(value as u8, Ordering::Relaxed);

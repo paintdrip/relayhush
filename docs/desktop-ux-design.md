@@ -13,3 +13,14 @@ Approaches considered: cosmetic recolor (insufficient because the initials rail 
 References for pinned egui 0.31.1: [SidePanel](https://docs.rs/egui/0.31.1/egui/containers/panel/struct.SidePanel.html), [ScrollArea](https://docs.rs/egui/0.31.1/egui/containers/scroll_area/struct.ScrollArea.html), [Button](https://docs.rs/egui/0.31.1/egui/widgets/button/struct.Button.html), [eframe NativeOptions](https://docs.rs/eframe/0.31.1/eframe/struct.NativeOptions.html).
 
 Implementation plan: test responsive layout policy and palette contrast; implement navigation and call actions in main.rs and layout tokens in theme.rs; make focused settings tabs and contacts; run formatting, workspace tests/lint and isolated native Xvfb capture. Record limitations separately.
+
+
+### Appearance preferences
+Only a fresh profile or an older one without a saved language starts in Russian.
+Existing explicit English/Russian and light/dark settings are preserved. In Settings
+→ Account & appearance the languages are shown by their own names (English / Русский)
+and both Light and Dark are explicit choices. They apply immediately to windows,
+dialogs, text and controls and are flushed into the non-secret native preferences.
+The login has the compact language switch for users who cannot read the default.
+Tests cover serializer migration, both palettes, identity-independent restart and
+minimum 4.5:1 normal text contrast. See [eframe persistence](https://docs.rs/eframe/0.31.1/eframe/trait.Storage.html).

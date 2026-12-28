@@ -716,11 +716,25 @@ mod localization_preference_tests {
     }
 
     #[test]
-    fn legacy_preferences_gain_english_and_enabled_update_check() {
+    fn new_profiles_use_russian_and_saved_english_light_is_unchanged() {
+        assert_eq!(Preferences::default().language, Language::Russian);
+        for (language, dark) in [(Language::English, false), (Language::Russian, true)] {
+            let from_disk = serde_json::json!({"language":language,"dark_theme":dark});
+            let pref: Preferences = serde_json::from_value(from_disk).unwrap();
+            assert_eq!(pref.language, language);
+            assert_eq!(pref.dark_theme, dark);
+            let restored: Preferences =
+                serde_json::from_slice(&serde_json::to_vec(&pref).unwrap()).unwrap();
+            assert_eq!((restored.language, restored.dark_theme), (language, dark));
+        }
+    }
+
+    #[test]
+    fn missing_language_defaults_to_russian_without_overwriting_other_choices() {
         let old = serde_json::json!({"dark_theme":false,"hud_x":42,"push_to_talk":true});
         let prefs: Preferences = serde_json::from_value(old).unwrap();
         let persisted = serde_json::to_value(prefs).unwrap();
-        assert_eq!(persisted["language"], "English");
+        assert_eq!(persisted["language"], "Russian");
         assert_eq!(persisted["check_updates_on_startup"], true);
         assert_eq!(persisted["dark_theme"], false);
         assert_eq!(persisted["hud_x"], 42);

@@ -50,6 +50,7 @@ struct App {
     update: update_ui::UpdateUi,
     register_mode: bool,
     updates_open: bool,
+    appearance_dirty: bool,
     dialog: Option<SpaceDialog>,
     control: Controller,
     endpoint_input: String,
@@ -122,6 +123,7 @@ impl App {
             },
             register_mode: true,
             updates_open: false,
+            appearance_dirty: false,
             dialog: None,
             control: Controller::default(),
             endpoint_input: "http://127.0.0.1:8080".into(),
@@ -518,16 +520,22 @@ impl App {
             }
         }
     }
-    fn language_ui(&mut self, ui: &mut egui::Ui) {
+    fn language_ui(&mut self, ui: &mut egui::Ui, compact: bool) {
         let current = language();
         let selected = if ui
-            .selectable_label(current == Language::English, "EN")
+            .selectable_label(
+                current == Language::English,
+                if compact { "EN" } else { "English" },
+            )
             .on_hover_text("English")
             .clicked()
         {
             Some(Language::English)
         } else if ui
-            .selectable_label(current == Language::Russian, "RU")
+            .selectable_label(
+                current == Language::Russian,
+                if compact { "RU" } else { "Русский" },
+            )
             .on_hover_text("Русский")
             .clicked()
         {
@@ -535,7 +543,10 @@ impl App {
         } else {
             None
         };
-        if let Some(selected) = selected {
+        if let Some(selected) = selected
+            && selected != current
+        {
+            self.appearance_dirty = true;
             self.prefs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -556,7 +567,7 @@ impl App {
                     theme::mark(ui, 28.0);
                     ui.label(RichText::new("Relayhush").size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.language_ui(ui);
+                        self.language_ui(ui, true);
                         if ui.button(tr("Updates", "Обновления")).clicked() {
                             self.updates_open = true;
                         }
@@ -978,14 +989,21 @@ impl App {
                     .show(ui, |ui| match self.settings_page {
                         SettingsPage::Account => {
                             ui.heading(tr("Your appearance", "Оформление"));
-                            self.language_ui(ui);
-                            {
-                                let mut prefs=self.prefs.lock().unwrap_or_else(|e|e.into_inner());
-                                let mut dark=prefs.dark_theme;
-                                if ui.checkbox(&mut dark,tr("Dark theme","Тёмная тема")).changed(){
-                                    prefs.dark_theme=dark;
-                                    theme::install(ctx,dark);
-                                }
+                            ui.label(tr("Language", "Язык"));
+                            ui.horizontal_wrapped(|ui| self.language_ui(ui, false));
+                            ui.add_space(8.0);
+                            ui.label(tr("Theme", "Тема"));
+                            let current_dark=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).dark_theme;
+                            let mut dark=current_dark;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.selectable_value(&mut dark, true, tr("Dark", "Тёмная"));
+                                ui.selectable_value(&mut dark, false, tr("Light", "Светлая"));
+                            });
+                            if dark != current_dark {
+                                self.prefs.lock().unwrap_or_else(|e|e.into_inner()).dark_theme=dark;
+                                self.appearance_dirty = true;
+                                theme::install(ctx,dark);
+                                ctx.request_repaint();
                             }
                             ui.add_space(12.0);
                             ui.heading(tr("Privacy & session", "Приватность и сессия"));
@@ -1047,7 +1065,14 @@ impl eframe::App for App {
             eframe::set_value(storage, "relayhush-preferences-v1", &*p);
         }
     }
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.appearance_dirty {
+            if let Some(storage) = frame.storage_mut() {
+                self.save(storage);
+                storage.flush();
+            }
+            self.appearance_dirty = false;
+        }
         let selected_language = self
             .prefs
             .lock()

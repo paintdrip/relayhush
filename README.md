@@ -38,7 +38,7 @@ Actual native desktop against an isolated server, not a design mockup. The [eigh
 
 ## Download the development alpha
 
-**[v0.1.0-alpha.3: source-built native media](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.3)**. Select the correct archive:
+Open the [official Releases page](https://github.com/paintdrip/relayhush/releases). Only select the following **v0.1.0-alpha.3** assets once that tag is visible there; a development branch can be ahead of publication. Select the correct archive:
 
 - [Source ZIP for voice and screen sharing](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-source.zip). Follow the [Windows build](tools/voice-setup/README.md) and [two-PC first call](tools/voice-setup/FIRST-CALL.md); this is not a precompiled client.
 - [Windows x64, text chat only](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip). Portable desktop and server, redesigned interface, no voice SDK and no remote screen sharing. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).

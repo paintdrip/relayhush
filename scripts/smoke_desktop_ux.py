@@ -76,8 +76,9 @@ def main():
                 for _ in range(40):
                     try:
                         ids=command('xdotool','search','--onlyvisible','--name','^Relayhush$').splitlines()
-                        if ids:
-                            return ids[-1]
+                        for wid in reversed(ids):
+                            if int(command('xdotool','getwindowpid',wid)) == gui.pid:
+                                return wid
                     except subprocess.CalledProcessError:
                         pass
                     if gui.poll() is not None:
@@ -103,8 +104,13 @@ def main():
             def words():
                 capture(scratch)
                 # Native 14-point antialiased glyphs are too small for sparse OCR at 1x.
-                command('convert',str(scratch),'-resize','200%','-colorspace','gray','-negate',str(enlarged))
-                result=command('tesseract',str(enlarged),'stdout','--psm','11','tsv')
+                level = float(command('convert',str(scratch),'-colorspace','gray','-format','%[fx:mean]','info:'))
+                # Preserve dark letters on light screenshots; invert only the dark theme.
+                cmd=['convert',str(scratch),'-resize','200%','-colorspace','gray']
+                if level < 0.5:
+                    cmd+=['-negate']
+                command(*cmd,str(enlarged))
+                result=command('tesseract',str(enlarged),'stdout','-l','eng+rus','--psm','11','tsv')
                 return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
 
             def click_text(word):
@@ -116,7 +122,6 @@ def main():
                             click_xy(x,y)
                             return
                     time.sleep(.25)
-                capture(output/f'ux-debug-missing-{word}.png')
                 raise RuntimeError(f'Native UI label not found: {word}')
 
             def assert_text(word):
@@ -124,7 +129,6 @@ def main():
                     if any(row['text'].casefold().strip('#+:,.') == word.casefold() for row in words()):
                         return
                     time.sleep(.3)
-                capture(output/f'ux-debug-assert-{word}.png')
                 raise RuntimeError(f'Native UI did not display: {word}')
 
             def click_xy(x,y):
@@ -144,8 +148,31 @@ def main():
                 # mint CTA text itself is not. Previous run showed actual authenticated home.
                 assert_text('Morgan')
 
+            def confirm_theme(path, light):
+                capture(path)
+                level=float(command('convert', str(path), '-colorspace','gray','-format','%[fx:mean]','info:'))
+                if not (level > 0.62 if light else level < 0.40):
+                    raise RuntimeError('Actual native palette mismatch at '+path.name)
+
+            def restart_same_profile():
+                nonlocal gui, window
+                # Appearance writes are initiated in-app only after explicit user interaction.
+                # This fixture deliberately performs no writes to the app's preferences file.
+                time.sleep(2)
+                if int(command('xdotool','getwindowpid',window)) != gui.pid:
+                    raise RuntimeError('Refused to terminate a window not owned by the synthetic fixture')
+                gui.terminate(); gui.wait(timeout=10); gui=None
+                start_gui()
+                command('xdotool','windowsize',window,'1180','760')
+                time.sleep(.8)
+
             window=None
             start_gui()
+            assert_text('Обновления')
+            confirm_theme(output/'ux-first-launch-ru-dark.png',False)
+            # The compact native EN language switch is the rightmost control in the actual 1180px login.
+            click_text('EN')
+            assert_text('Updates')
             capture(output/'ux-login-en.png')
             authenticate()
             capture(output/'ux-home-en.png')
@@ -176,14 +203,25 @@ def main():
             command('xdotool','mousemove','--window',window,'300','100')
             time.sleep(.5)
             capture(output/'ux-settings-en.png')
-            localization_error=None
-            try:
-                click_text('RU')
-                command('xdotool','mousemove','--window',window,'300','100')
-                time.sleep(.5)
-                capture(output/'ux-settings-ru.png')
-            except RuntimeError as err:
-                localization_error=str(err)
+            click_text('Light')
+            assert_text('Privacy')
+            confirm_theme(output/'ux-settings-light-en.png',True)
+            restart_same_profile()
+            assert_text('Updates')
+            confirm_theme(output/'ux-restarted-light-en.png',True)
+            authenticate()
+            click_xy(1125,27)
+            click_text('Русский')
+            assert_text('Оформление')
+            click_text('Тёмная')
+            assert_text('Приватность')
+            command('xdotool','mousemove','--window',window,'300','100')
+            time.sleep(.6)
+            confirm_theme(output/'ux-settings-ru.png',False)
+            restart_same_profile()
+            assert_text('Обновления')
+            confirm_theme(output/'ux-restarted-dark-ru.png',False)
+            print('NATIVE_APPEARANCE_PASS: pristine RU dark, explicit EN light survives process restart, reselected RU dark survives independent restart. Both actual settings palettes captured.')
             print('Actual text desktop sign-in, group/channel navigation, composer server round trip, compact layout and native settings captures produced; screenshots must be visually inspected.')
             # New independent native logical scale profile. Runtime DPI is set by winit.
             gui.terminate(); gui.wait(timeout=10); gui=None
@@ -193,8 +231,6 @@ def main():
             time.sleep(.7)
             capture(output/'ux-login-125pct.png')
             print('Actual native login captured with WINIT_X11_SCALE_FACTOR=1.25; this is Linux virtual DPI, not Windows DPI acceptance.')
-            if localization_error:
-                raise RuntimeError('Language switch could not be driven automatically: '+localization_error)
         finally:
             for process in [gui, server_process]:
                 if process is not None and process.poll() is None:
