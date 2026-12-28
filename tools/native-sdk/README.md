@@ -11,3 +11,190 @@ The upstream [notice generator](https://github.com/webrtc-sdk/webrtc/blob/a6e444
 separately calls its pinned depot gn.py with the existing Python interpreter;
 its target, graph and notice checks remain mandatory. No PATH GN, external
 stock library, binary upload or distribution fallback.
+
+
+## Archive inspectors are separate from the pinned compiler
+
+[Hosted run 52245847287](https://github.com/paintdrip/relayhush/actions/runs/52245847287)
+completed pinned source and dependency checks, four SDK patches, DEPS-pinned GN
+generation and both production closures (1242/1243 targets, Opus/VP8 present;
+no identified FFmpeg/OpenH264 targets). It stopped before compilation because
+Chromium's minimal toolchain lacked `llvm-ar.exe`. No library, EXE, notices or
+runtime success from that run.
+
+The exact [Windows-2022 runner image manifest 20261213.394.1](https://github.com/actions/runner-images/blob/win22/20261213.394/images/windows/Windows2022-Readme.md)
+lists LLVM 20.1.8. The image's [LLVM installation recipe](https://github.com/actions/runner-images/blob/win22/20261213.394/images/windows/scripts/build/Install-LLVM.ps1)
+installs that version; the LLVM source documents [COFF archiving](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/tools/llvm-ar/llvm-ar.cpp)
+and [symbol listing](https://llvm.org/docs/CommandGuide/llvm-nm.html).
+Use only that image-installed pair at canonical `Program Files/LLVM/bin`.
+Require actual AMD64 PE headers, exact version output and record each SHA-256;
+fail before remote checkout if either is absent, redirected, or wrong version.
+No tool found through PATH, VS fallback, downloading arbitrary unpinned tools,
+or substitution for DEPS-pinned Chromium compiler, linker, GN or ninja.
+
+Before expensive source sync, the actual tools must build two **synthetic**
+AMD64 COFF test archives and enumerate both members, show the expected defined
+external symbols while excluding static/undefined symbols, and detect the
+deliberately forbidden `av_malloc` symbol in the second archive. The synthetic
+COFF fixture is not shipped or used for compilation. Any inspector diagnostic
+output, even with zero exit code, rejects partial evidence. The two executable
+hashes must remain unchanged before/after real archive/final PE screening.
+
+Local independent tests passed 16/17 (one optional original-stock-artifact test
+skipped), including actual diagnostic stderr refusal and COFF structure.
+Available GNU `ar` and `nm` independently read the generated AMD64 COFF fixture
+and its defined external symbols. Hosted LLVM fixture execution and the full
+new build are still required; an older inspector failing to understand any
+actual archive member is a hard failure, never an exception to screening.
+No uploads, no general license or patent clearance, no physical-media claim.
+
+
+## Sealed inspector result and the negative linker timestamp
+
+[Hosted run 52247863477](https://github.com/paintdrip/relayhush/actions/runs/52247863477)
+actually verified both x64 image tools, LLVM 20.1.8, and positive/negative
+COFF fixture. Recorded inspector SHA-256:
+
+- llvm-ar: `ac241b193d1954102c9282caa1fb0f2faf0331c6b3d137bc704a04b0f8763e76`
+- llvm-nm: `bda095ade0b513bdf1c60f2fba85036c98f0b72c025531061931864f4213ff7a`
+
+The two pinned GN closures were identical to the previous run. Actual pinned
+Chromium clang reported 23.0.0git (20b6ec66967ac2a8f932863c1abf251e5b17a843).
+Ninja reached C++ compilation and failed on the host `protoc.exe` link:
+`lld-link: error: invalid timestamp: -2142000. Expected 32-bit integer`.
+No custom archive/desktop/license result from that run.
+
+The exact [DEPS-pinned build repo](https://github.com/webrtc-sdk/build/tree/d2fe8a958bfecec159f7a478ba487e41dd635a13)
+uses [lastchange.py](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/util/lastchange.py)
+(default filter `^Change-Id:`, fallback empty stamp), then
+[compute_build_timestamp.py](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/compute_build_timestamp.py)
+reads generated `LASTCHANGE.committime`. The latter quantizes default builds
+to the most recent monthly first Sunday at 05:00 UTC. From epoch zero this
+produces **exactly -2142000**, independently reproduced locally. The checked
+[WebRTC fork pin](https://github.com/livekit/libwebrtc/commit/a6e44487fb2a1bf9d6e741fe25cb21d21d478215)
+is a fork GitHub commit without the default Chromium Change-Id footer.
+An isolated synthetic Git test with no footer confirmed the default filter
+returns no revision and explicit all-commit filter returns exact HEAD.
+
+The correction executes the exact official pin's lastchange.py with its
+documented `--source-dir`, `--filter=.*`, `--revision-id-only` and
+`--output` parameters after independently verifying HEAD and committer epoch
+from Git. The generated pair, explicitly untracked under the
+[pinned ignore rules](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/.gitignore),
+is regenerated and validated for exact hash, year and epoch. The actual
+upstream timestamp program must output the independently reproduced value, in
+unsigned 32-bit range. No arbitrary wall clock, source edits, disabled
+reproducibility or substituted toolchain. GN's actual
+[linker configuration](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/config/win/BUILD.gn)
+uses this value in /TIMESTAMP; all generated manifest timestamp flags must
+match, and generated revision bytes must remain unchanged.
+The exact failed protoc.exe target is built first and its actual AMD64 PE
+timestamp must match before the complete :default build continues.
+
+Local isolated tests: 20 passed, 1 optional original-stock-artifact check
+skipped. A synthetic real Git commit lacking the footer reproduced empty
+default filter and exact HEAD recovery; independent date computation
+reproduced the exact -2142000 error. The hosted corrected result is still
+required. Native SDK/EXE redistribution remains blocked.
+
+
+## Sealed timestamp/build result, symbol gate remains closed
+
+[Hosted run 52250253650](https://github.com/paintdrip/relayhush/actions/runs/52250253650)
+confirmed the exact diagnosis: previous generated committime was **0**,
+verified Git committer epoch was **1796133633**, and official source-derived
+build epoch was **1793509200**. All 56 generated linker flags matched.
+Actual rebuilt `protoc.exe` PE timestamp matched that epoch (SHA-256
+`30f3c84c1bf1ec03000f8b1197984a8d95c7831e963251b40c151d9382659a0c`).
+Full C++ `:default` Ninja build passed in 1236 seconds, native notice
+generation passed, SDK headers copied, real member and external symbol
+inventory commands completed. The archive member-name guard passed;
+the external symbol guard **rejected** the candidate. Original build logs
+lack exact matching identifiers, so there is no evidence for a specific
+false-positive or an exception. No desktop linked, no artifact uploaded.
+
+The next isolated run adds bounded diagnostics **only**, without changing
+the forbidden expression or `check_symbols` behavior. It records unscreened
+archive and generated notice hashes and actual inventory line counts;
+logs at most 24 matching lines with exact public mangled identifiers (if
+safely shaped), their SHA-256, safe member basenames and possible in-tree
+Ninja source origins (clearly ambiguous if multiple, never treated as proof).
+Independent member and generated notice checks still run, and the original
+forbidden-symbol guard still blocks the candidate before Rust linking.
+No raw logs, source contents, arbitrary absolute paths, account secrets
+or binaries are published. Local guard/diagnostic tests: 22 passed, 1
+optional original-stock-artifact check skipped.
+
+
+## Sealed archive review: six MSVC return-type names, not an AVCodec library
+
+[Hosted run 52256404059](https://github.com/paintdrip/relayhush/actions/runs/52256404059)
+again completed the full native build and actual source timestamp checks:
+80,596,666 bytes, 2,973 COFF members, 151,433 defined external symbol lines,
+archive SHA-256 `f7d6fbc5dfe30be50d43b467fe7a1d46278802b98b5c00e2b4dd9a405c1b3975`.
+Generated LICENSE.md SHA-256
+`b20f90fa07f82ffc6287fc1869bbe2d3e3c4ac4aa869465c7505de8e571e28d6`.
+The original member-name and generated notice guards passed. Notice headings:
+webrtc, abseil-cpp, boringssl, compiler-rt, dav1d, fft, fiat, g711, g722,
+libaom, libjpeg_turbo, libsrtp, libvpx, libyuv, nasm, ooura, opus, perfetto,
+pffft, protobuf, rnnoise, spl_sqrt_floor, zlib. The original symbol guard
+rejected exactly six lines, all in `codec_vendor.obj`, with one actual
+generated Ninja source origin: `pc/codec_vendor.cc`.
+
+Official exact pinned [codec_vendor implementation](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/pc/codec_vendor.cc#L1331-L1435)
+and [header](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/pc/codec_vendor.h#L98-L116)
+define the six methods returning `webrtc::CodecList`; the
+[actual class definition](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/media/base/codec_list.h#L20-L90)
+contains WebRTC's vector of Codec. Independently fetched exact source SHA-256:
+
+- pc/codec_vendor.cc: `194626db1f51f1333276cb27140fd9a171dc97d18ff48e2b57ec1370c090d621`
+- pc/codec_vendor.h: `b2ac8df98e9faecc18227d0ec7d20d69b28ca4896a9333d1276ef21d3b9c9dea`
+- media/base/codec_list.h: `eee749c177715123c22d9198c21e325f3e1083f61b25a933e39349bfae415f7b`
+- media/base/codec_list.cc: `a6ba9b18215288d049487bad5357fefcd82413126940ebe2ab1d094a6ab42262`
+
+The installed independent LLVM 19 Microsoft demangler decoded each exact raw
+identifier to `class webrtc::CodecList __cdecl webrtc::CodecVendor::...`:
+GetAudioCodecsForAnswer, GetAudioCodecsForOffer, GetVideoCodecsForAnswer,
+GetVideoCodecsForOffer, audio_sendrecv_codecs, video_sendrecv_codecs. This
+matches the exact pinned implementation and [Microsoft's documented decorated
+C++ names](https://learn.microsoft.com/en-us/cpp/build/reference/decorated-names)
+including return types. LLVM 20.1.8
+[`llvm-nm --demangle` uses its real Microsoft demangler](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Demangle/Demangle.cpp);
+the new hosted gate requires every actual raw and corresponding exact
+demangled signature once in the known object, four exact independently pinned
+source hashes (only checkout LF/CRLF normalization), and a unique generated
+Ninja object/source origin. No wildcard AVCodec, FFmpeg or OpenH264 exemption.
+
+Only the exact observed return-type encoding inside those six fully matched
+symbols is classified as WebRTC's C++ class. An extra raw name, different
+member, invalid demangle or source change still fails. Defined symbol and
+new independent undefined-external scans remain mandatory; the exact known
+undefined references can be classified only after their actual definitions
+have passed review. The final PE map must match the exact same symbol token
+and webrtc:codec_vendor.obj library/object identity. Original graph, manifest,
+member, real forbidden symbol, PE import and generated notice expression remain
+unchanged. The final verifier now requires actual `--source-root` and
+`--gn-out` alongside archive/graph/map/import evidence so it redoes the
+classification itself. Actual legal approval still separately requires
+complete final dependency/SBOM/notices/patents/provenance and runtime review.
+Local tests: 25 passed, one optional stock fixture skipped, plus actual LLVM
+19 demangle of all six exact names. Hosted LLVM20, Rust link, final PE,
+local native runtime tests and codec capability gate are not yet passed.
+
+
+## Source-only no-G.722 candidate (additional strict legal gate)
+
+The stock archive has FFmpeg and cannot be distributed. A separately built candidate can also include G.722, whose original CMU contribution notice needs independent clearance; the Underwood public-domain statement covers his own contributions, not automatically the CMU code. Relayhush's required voice codec is Opus, so remove G.722 from the **compiled native upstream factory registration** rather than just hiding it in the GUI. The isolated candidate applies `patches/no-g722-builtins.patch` (SHA-256 `9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e`) after the four original upstream patches and checks exact pinned source hashes before and after the patch. The three edited upstream files are libwebrtc's [factory GN](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio_codecs/BUILD.gn), [encoder](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio_codecs/builtin_audio_encoder_factory.cc) and [decoder](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio_codecs/builtin_audio_decoder_factory.cc). Opus and other existing reviewed codecs remain registered. All old FFmpeg/H26x checks remain; the G.722 implementation must be absent in actual GN dependency closures, Ninja graphs, archive members, defined and undefined external symbols, final PE map/imports, generated license headings, and native sender **and** receiver codec capability lists.
+
+The candidate also requires device-free real duplex compressed Opus RTP over two same-process fresh native PeerConnections: actual private same-host ICE candidates, two different synthetic PCM tones decoded by the opposite peers, audio/opus-correlated inbound/outbound stats, no STUN/TURN service or platform ADM. This does not establish app authorization, internet connectivity, real Windows microphones, screen-capture hardware, or distribution approval. The ignored test is solely for this exact hosted branch. See [pinned Rust SDK peer connection API](https://docs.rs/libwebrtc/0.5.2/libwebrtc/peer_connection/struct.PeerConnection.html). Python source/negative guard regressions passed locally (28 passed, one optional stock fixture skipped); Rust formatting/parse checked; the actual Windows build and RTP test are pending until the hosted run seals.
+
+The fresh linked candidate retains full actual [GN JSON](https://gn.googlesource.com/gn/%2B/HEAD/docs/reference.md), Cargo compiler-artifact streams for independent desktop/server release links, server PE/map and all existing native evidence in private hosted scratch. It runs the exact independent source audit commit `3446e4fe0f0c2202c38475dd146b11f84e83769b`, emits bounded public upstream paths/revisions/hashes only, and reports diagnostic evidence blockers. This does not authorize distribution; the audit's earlier graph/notice hashes intentionally differ and require independent review. No native binary or archive is uploaded, no release occurs, and no existing stock-only distributor guard is relaxed.
+
+
+### Sealed Windows link and exact Rust bundle follow-up
+
+Hosted run [52263028578](https://github.com/paintdrip/relayhush/actions/runs/52263028578) (7d9d640d65d02ea5a44f738d8af9b71272f5965e, still including G.722) built the exact 80,596,666-byte C++ archive (SHA-256 f7d6fbc5dfe30be50d43b467fe7a1d46278802b98b5c00e2b4dd9a405c1b3975; 2,973 members; 151,433 defined and 52,331 undefined external lines). Both actual defined and undefined archive screens passed with the six exact MSVC class return symbols. The fresh actual Windows x64 release desktop also linked (37,014,528 bytes, SHA-256 d9de4693658107d62f484c4b7276e59d0b60499f02f608a5d8385075071ac7af), but map screening correctly rejected five hits. Four exact already-reviewed class signatures and one exact anonymous namespace MatchCodecPreference local return-type symbol were identified in the actual libwebrtc_sys-2322f81b7f1ebc34:codec_vendor.obj context, not the SDK archive's original file name. Pinned upstream [pc/codec_vendor.cc](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/pc/codec_vendor.cc#L552-L555), SHA-256 194626db1f51f1333276cb27140fd9a171dc97d18ff48e2b57ec1370c090d621, defines the exact three-argument function returning webrtc::CodecList; independent LLVM 19 Microsoft demangler confirmed the full exact anonymous namespace signature (status 0).
+
+Do not match arbitrary libwebrtc_sys map objects or arbitrary AVCodec names. The updated final screen requires actual fresh successful [Cargo compiler-artifact JSON](https://doc.rust-lang.org/cargo/reference/external-tools.html#artifact-messages), the exact locked webrtc-sys@0.4.2 release rlib, one unique codec_vendor.obj in each actual archive and byte-identical object content from llvm-ar p. [Rust static-library bundling](https://doc.rust-lang.org/rustc/command-line-arguments.html) explains why the map names the Rust archive. The additional exact map-only local symbol requires actual llvm-nm --defined-only raw+Microsoft-demangled symbol evidence in that precise source/member; no general local-symbol or AVCodec prefix exemption. The original defined/undefined external guards, map/import and G.722 guards remain active. Actual same-bundle Opus and VP8 object linkage is required. The exact final screen now also needs --cargo-artifacts <root>/evidence/desktop_artifacts.jsonl --cargo-target <root>/cargo-target.
+
+No-G.722 hosted run [52268088413](https://github.com/paintdrip/relayhush/actions/runs/52268088413) sealed **before native compilation**: a Windows short/noncanonical temporary path in the negative patch test caused G722_PATCH_PATH_REFUSED instead of expected hash rejection. The fixture now resolves its temporary path before writing files (production path/hash checks unchanged). Actual no-G.722 native results remain unverified. Local regression suite after both fixes: 29 passed, 1 optional stock fixture skipped. This is a source-only correction with no workflow change and no additional hosted run. The next verification must rebuild the exact frozen final application revision and custom SDK together on the isolated hosted runner, with current independent notice/runtime review; the old PE and archive are not distributable.

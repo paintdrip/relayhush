@@ -51,6 +51,13 @@ class ArchiveTests(unittest.TestCase):
         self.source([(base+prefix+'Cargo.toml.orig',b'[package]\nname="from_variants"\n'),(base+'vendor/approved/LICENSE',b'Permissive license text\n')])
         for path,body in [(prefix+'other.orig',b'not reviewed'),(prefix+'Cargo.toml.orig',b'MZ'+b'\x00'*32),(prefix+'wrapper.msi',b'package')]:
             with self.assertRaises(ValueError):self.source([(base+path,body)])
+    def test_specific_design_document_and_reviewed_codec_patch(self):
+        prefix='relayhush-0.1.0-alpha.3/'
+        patch='tools/native-sdk/patches/no-g722-builtins.patch'
+        raw=(guard.Path(guard.__file__).resolve().parents[1]/patch).read_bytes()
+        self.source([(prefix+'DESIGN.md', b'# Native design'),(prefix+patch,raw)])
+        for name,value in [('OTHER.md',b'text'),('tools/native-sdk/patches/other.patch',raw),(patch,raw+b'x'),(patch,pe())]:
+            with self.subTest(name=name),self.assertRaises(ValueError):self.source([(prefix+name,value)])
     def test_source_forbidden(self):
         for name,data in [('docs/foo.exe',b'plain text'),('docs/foo.md',pe()),('docs/foo.md',b'text\nPK\x03\x04\x00'),('docs/screenshots/bad.png',png()+pe()),('docs/foo.elf',b'\x7fELF'),('../escape.txt',b'x'),('a\\b.txt',b'x'),('con.txt',b'x'),('foo.md:evil',b'x'),('docs/foo.unknown',b'x'),('target/foo.rs',b'fn main(){}'),('docs/.git/config',b'x'),('Cargo.toml',b'[workspace]'),('cargo.toml',b'[workspace]')]:
             with self.subTest(name=name),self.assertRaises(ValueError):self.source([('relayhush-0.1.0-alpha.3/'+name,data)])

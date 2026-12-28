@@ -58,6 +58,13 @@ fn custom_sdk_raw_vp8_and_opus_without_h26x() {
             .any(|c| c.mime_type.eq_ignore_ascii_case("audio/opus")),
         "Opus audio receiver required"
     );
+    assert!(
+        send.iter()
+            .chain(receive.iter())
+            .all(|codec| !codec.mime_type.eq_ignore_ascii_case("audio/g722")),
+        "G.722 sender or receiver still advertised"
+    );
+    println!("NOFFMPEG_CANDIDATE_G722_NOT_ADVERTISED");
     println!(
         "NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED (raw VP8 software/auto encoder, VP8 decoder, Opus sender/receiver; no raw H264/H265; pre-encoded passthrough not assessed)"
     );

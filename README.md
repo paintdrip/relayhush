@@ -183,3 +183,5 @@ In Settings, **Close settings** (or Esc outside key rebinding) returns to the ac
 The next release target is **v0.2.0**. Merging development work does not publish an alpha. The [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) examines exact linked output, upstream notices and the approved Windows dependency scope. Its presence does **not** make a candidate publicly redistributable or ready to download. No stock voice SDK is published.
 
 [Text relay/Credential Manager notice verification](docs/WINDOWS-TEXT-TURN-NOTICE-REVIEW.md) is independent of the native renderer/voice distribution gate.
+
+[Private native SDK source/codec evidence](tools/native-sdk/README.md) explains why an unreviewed archive is not offered as a finished member download.

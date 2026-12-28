@@ -42,6 +42,88 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertEqual(gn_revision('2394 (3357c4f51b1a)'), '3357c4f51b1a')
         for wrong in ('2394','2394 (123456789abc)','git_revision:3357c4f51b1a foo'):
             with self.assertRaisesRegex(BuildError,'GN_VERSION_PIN_MISMATCH'):gn_revision(wrong)
+    def test_inspectors_require_reviewed_program_files_pair_not_path_or_chromium(self):
+        import struct
+        with tempfile.TemporaryDirectory() as name:
+            program=Path(name); bin=program/'LLVM/bin';bin.mkdir(parents=True)
+            data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,60,64);data[64:68]=b'PE\0\0';struct.pack_into('<H',data,68,0x8664)
+            (program/'llvm-ar.exe').write_bytes(data)
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_MISSING'):inspector_paths(program)
+            ar=bin/'llvm-ar.exe';nm=bin/'llvm-nm.exe';ar.write_bytes(data);nm.write_bytes(data)
+            self.assertEqual(inspector_paths(program),(ar.resolve(),nm.resolve()))
+            struct.pack_into('<H',data,68,0xaa64);nm.write_bytes(data)
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_NOT_X64_PE'):inspector_paths(program)
+    def test_inspector_version_matches_reviewed_image(self):
+        self.assertEqual(llvm_inspector_version('LLVM (http://llvm.org/):\n  LLVM version 20.1.8\n  Optimized build.\n'),'20.1.8')
+        for wrong in ('LLVM version 20.1.9','LLVM version 20.1.8-dev','bogus version 20.1.8','LLVM version 20.1.80'):
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_VERSION_MISMATCH'):llvm_inspector_version(wrong)
+    def test_coff_probe_is_real_x64_symbol_table_not_a_string_scan(self):
+        import struct
+        payload=coff_probe_object([('opus_encode',1,2),('vpx_codec_rh',1,2),('probe_local',1,3),('probe_undefined',0,2)])
+        machine,sections,_,offset,count,_,_=struct.unpack_from('<HHIIIHH',payload)
+        self.assertEqual((machine,sections,count),(0x8664,1,4))
+        strings=payload[offset+18*count:]
+        self.assertEqual(struct.unpack_from('<I',strings)[0],len(strings))
+        observed=[]
+        for i in range(count):
+            zero,long_offset,value,section,kind,storage,aux=struct.unpack_from('<IIIhHBB',payload,offset+18*i)
+            self.assertEqual((zero,value,aux),(0,0,0))
+            symbol=strings[long_offset:].split(b'\0',1)[0].decode('ascii')
+            observed.append((symbol,section,storage))
+        self.assertEqual(observed,[('opus_encode',1,2),('vpx_codec_rh',1,2),('probe_local',1,3),('probe_undefined',0,2)])
+    def test_inspector_diagnostics_fail_closed_even_when_exit_zero(self):
+        with self.assertRaisesRegex(review.ReviewError,'inspector diagnostics'):
+            review.run_tool(Path(sys.executable),'-c','import sys; print("opus_encode"); print("unknown member",file=sys.stderr)')
+    def test_zero_commit_timestamp_reproduces_exact_lld_error_and_source_clock_is_pinned(self):
+        self.assertEqual(chromium_monthly_timestamp(0),-2142000)
+        # Chromium documented example 2016-02-08 05:00 -> Feb 7 05:00 UTC.
+        stamp=int(datetime.datetime(2016,2,8,5,tzinfo=datetime.timezone.utc).timestamp())
+        expected=int(datetime.datetime(2016,2,7,5,tzinfo=datetime.timezone.utc).timestamp())
+        self.assertEqual(chromium_monthly_timestamp(stamp),expected)
+        self.assertEqual(pinned_commit_clock(f'{WEBRTC_SHA} {stamp}\n'),stamp)
+        for wrong in (f'{WEBRTC_SHA} 0',f'{WEBRTC_SHA} -1',f'{WEBRTC_SHA} 4294967296',f'{"0"*40} {stamp}',f'{WEBRTC_SHA} {stamp} extra'):
+            with self.assertRaisesRegex(BuildError,'SOURCE_COMMIT_CLOCK_INVALID'):pinned_commit_clock(wrong)
+    def test_generated_lastchange_requires_source_revision_year_and_exact_epoch(self):
+        stamp=1778518470;valid=f'LASTCHANGE={WEBRTC_SHA}\nLASTCHANGE_YEAR=2026\n'
+        verify_lastchange_contents(valid,str(stamp),stamp)
+        for revision,clock in ((valid,'0'),(valid,str(stamp+1)),(valid.replace('2026','1970'),str(stamp)),(valid.replace(WEBRTC_SHA,'0'*40),str(stamp))):
+            with self.assertRaisesRegex(BuildError,'LASTCHANGE_'):verify_lastchange_contents(revision,clock,stamp)
+        self.assertNotIn('BASE_COMMIT_HASH',clean_env({'BASE_COMMIT_HASH':'wrong','BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+        self.assertNotIn('BASE_COMMIT_SUBMISSION_MS',clean_env({'BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+    def test_generated_link_timestamp_must_match_source_quantization_before_ninja(self):
+        with tempfile.TemporaryDirectory() as name:
+            out=Path(name);ninja=out/'protoc.ninja';ninja.write_text('ldflags = /TIMESTAMP:1770000000 /OPT:REF')
+            self.assertEqual(check_generated_link_timestamps(out,1770000000),1)
+            for value in ('-2142000','4294967296','1770000001','abc'):
+                ninja.write_text('ldflags = /TIMESTAMP:'+value+' /OPT:REF')
+                with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+            ninja.write_text('ldflags = /OPT:REF')
+            with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+    def test_protoc_actual_pe_header_must_have_exact_timestamp(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)/'protoc.exe';data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,60,64);data[64:68]=b'PE\0\0';struct.pack_into('<HHI',data,68,0x8664,1,1770000000);path.write_bytes(data)
+            self.assertEqual(check_protoc_pe_timestamp(path,1770000000),1770000000)
+            for bad in (0,1770000001,0xffffffff):
+                struct.pack_into('<I',data,72,bad);path.write_bytes(data)
+                with self.assertRaisesRegex(BuildError,'PROTOC_PE_TIMESTAMP'):check_protoc_pe_timestamp(path,1770000000)
+    def test_symbol_origin_candidates_are_only_real_sources_inside_pinned_tree(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);src=root/'src';out=src/'out';out.mkdir(parents=True)
+            (src/'modules').mkdir();(src/'modules/a.cc').write_text('public source A');(src/'modules/b.cc').write_text('public source B')
+            (root/'private.cc').write_text('outside tree')
+            (out/'objects.ninja').write_text('build obj/a/candidate.obj: cxx ../modules/a.cc\nbuild obj/b/candidate.obj: cxx ../modules/b.cc\nbuild obj/x/candidate.obj: cxx ../../private.cc\nbuild obj/other.obj: cxx ../modules/b.cc\n')
+            origins=source_origin_candidates(out,src,{'candidate.obj'})
+            self.assertEqual(origins,{'candidate.obj':['modules/a.cc','modules/b.cc']})
+    def test_g722_pinned_patch_rejects_modified_patch_and_source(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();patch=root/'no-g722-builtins.patch';patch.write_bytes(b'changed or unreviewed patch')
+            with self.assertRaisesRegex(BuildError,'G722_PATCH_HASH'):verified_g722_patch_bytes(patch)
+            source=root/'api/audio_codecs/BUILD.gn';source.parent.mkdir(parents=True);source.write_text('unreviewed')
+            with self.assertRaisesRegex(BuildError,'G722_SOURCE_PRE_HASH'):verify_g722_source_files(root,post=False)
+    def test_candidate_ice_address_inventory_is_private_and_never_uses_external_network(self):
+        self.assertEqual(local_candidate_ips('10.0.0.7\n172.31.0.8\n192.168.1.3\n8.8.8.8\n169.254.1.2\n10.0.0.7\n'),
+                         ['10.0.0.7','127.0.0.1','172.31.0.8','192.168.1.3'])
+        with self.assertRaisesRegex(BuildError,'CANDIDATE_IPV4_INVENTORY_INVALID'):local_candidate_ips('10.0.0.7\nunexpected output')
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)

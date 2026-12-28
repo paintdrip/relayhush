@@ -1,0 +1,59 @@
+diff --git a/api/audio_codecs/BUILD.gn b/api/audio_codecs/BUILD.gn
+--- a/api/audio_codecs/BUILD.gn
++++ b/api/audio_codecs/BUILD.gn
+@@ -63,7 +63,6 @@
+     "..:scoped_refptr",
+     "L16:audio_decoder_L16",
+     "g711:audio_decoder_g711",
+-    "g722:audio_decoder_g722",
+   ]
+   defines = []
+   if (rtc_include_opus) {
+@@ -90,7 +89,6 @@
+     "..:scoped_refptr",
+     "L16:audio_encoder_L16",
+     "g711:audio_encoder_g711",
+-    "g722:audio_encoder_g722",
+   ]
+   defines = []
+   if (rtc_include_opus) {
+diff --git a/api/audio_codecs/builtin_audio_decoder_factory.cc b/api/audio_codecs/builtin_audio_decoder_factory.cc
+--- a/api/audio_codecs/builtin_audio_decoder_factory.cc
++++ b/api/audio_codecs/builtin_audio_decoder_factory.cc
+@@ -22,7 +22,6 @@
+ #include "api/audio_codecs/audio_decoder_factory_template.h"
+ #include "api/audio_codecs/audio_format.h"
+ #include "api/audio_codecs/g711/audio_decoder_g711.h"
+-#include "api/audio_codecs/g722/audio_decoder_g722.h"
+ #include "api/scoped_refptr.h"
+ #if WEBRTC_USE_BUILTIN_OPUS
+ #include "api/audio_codecs/opus/audio_decoder_multi_channel_opus.h"
+@@ -60,7 +59,7 @@
+       AudioDecoderOpus, NotAdvertised<AudioDecoderMultiChannelOpus>,
+ #endif
+ 
+-      AudioDecoderG722, AudioDecoderG711, NotAdvertised<AudioDecoderL16>>();
++      AudioDecoderG711, NotAdvertised<AudioDecoderL16>>();
+ }
+ 
+ }  // namespace webrtc
+diff --git a/api/audio_codecs/builtin_audio_encoder_factory.cc b/api/audio_codecs/builtin_audio_encoder_factory.cc
+--- a/api/audio_codecs/builtin_audio_encoder_factory.cc
++++ b/api/audio_codecs/builtin_audio_encoder_factory.cc
+@@ -22,7 +22,6 @@
+ #include "api/audio_codecs/audio_encoder_factory_template.h"
+ #include "api/audio_codecs/audio_format.h"
+ #include "api/audio_codecs/g711/audio_encoder_g711.h"
+-#include "api/audio_codecs/g722/audio_encoder_g722.h"
+ #include "api/field_trials_view.h"
+ #include "api/scoped_refptr.h"
+ #if WEBRTC_USE_BUILTIN_OPUS
+@@ -67,7 +66,7 @@
+       AudioEncoderOpus, NotAdvertised<AudioEncoderMultiChannelOpus>,
+ #endif
+ 
+-      AudioEncoderG722, AudioEncoderG711, NotAdvertised<AudioEncoderL16>>();
++      AudioEncoderG711, NotAdvertised<AudioEncoderL16>>();
+ }
+ 
+ }  // namespace webrtc

@@ -25,7 +25,7 @@ TEXT_ROOTS = ('LICENSE', 'WINDOWS-TEXT-PREVIEW.md',
               'relayhush-desktop.reviewed-dlls.txt', 'relayhush-server.reviewed-dlls.txt')
 NOTICE_INDEX = 'third-party/crate-notice-index.json'
 RUST_COPYRIGHTS = {'COPYRIGHT.html', 'COPYRIGHT-library.html'}
-SOURCE_ROOT_FILES = {'.gitattributes','.gitignore','AGENTS.md','CHANGELOG.md',
+SOURCE_ROOT_FILES = {'.gitattributes','.gitignore','AGENTS.md','CHANGELOG.md','DESIGN.md',
                      'Cargo.lock','Cargo.toml','LICENSE','README.md','SETUP-VOICE-WINDOWS.cmd'}
 SOURCE_ROOT_DIRS = {'.github','crates','deploy','docs','scripts','tools'}
 SOURCE_SUFFIXES = {'.rs', '.toml', '.md', '.py', '.yml', '.yaml', '.json', '.ps1',
@@ -213,7 +213,8 @@ def verify_source(archive, prefix):
             check_png(raw,name)
         else:
             suffix = PurePosixPath(path).suffix.lower()
-            require(suffix in SOURCE_SUFFIXES or path in ('.gitattributes','.gitignore','LICENSE')
+            approved_codec_patch = path == 'tools/native-sdk/patches/no-g722-builtins.patch' and hashlib.sha256(raw).hexdigest() == '9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'
+            require(suffix in SOURCE_SUFFIXES or approved_codec_patch or path in ('.gitattributes','.gitignore','LICENSE')
                     or path in ('SETUP-VOICE-WINDOWS.cmd','tools/voice-setup/Wizard.cs')
                     or path in ('tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants/Cargo.toml.orig',
                                 'tools/native-notices/notice-sources/from-variants-apache-candidate/from_variants_impl/Cargo.toml.orig')
