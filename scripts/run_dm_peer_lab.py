@@ -112,7 +112,7 @@ def request(path, token=None, body=None, expected=200):
         c.close()
 
 
-def run(server, cargo_json, host_inode, uid, gid):
+def run(server, cargo_json, host_inode, uid, gid, participant_mix=False):
     group.validate_topology(host_inode)
     if uid <= 0 or gid <= 0 or not server.is_file() or not os.access(server, os.X_OK):
         raise LabError('FAIL_DM_NONROOT_OR_SERVER_BINARY')
@@ -220,6 +220,7 @@ def run(server, cargo_json, host_inode, uid, gid):
                     penv=envs[r]|{'RH_LAB_ROLE':r,'RH_LAB_URL':f'http://127.0.0.1:{API_PORT}', 'RH_LAB_TOKEN':own['token'],
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
                                   'RH_LAB_MARKERS':str(markers)}
+                    if participant_mix:penv['RH_LAB_PARTICIPANT_MIX']='1'
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
@@ -300,6 +301,18 @@ def run(server, cargo_json, host_inode, uid, gid):
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_DUPLEX_VIRTUAL_VOICE_VERIFIED',flush=True)
+                if participant_mix:
+                    from run_participant_mix_media_lab import relation
+                    initial=pcm
+                    def phase(name):
+                        lab.mark(markers,name);lab.wait_markers(markers,[name+'-acked'],active,name)
+                        time.sleep(2);require_mic_capture_state(root,envs,{'a','b'})
+                        return lab.capture(root,envs,processes)
+                    wrong=phase('dm-wrong-target');relation(wrong['a'],initial['a'],700,100,'DM_WRONG_PEER_IGNORED')
+                    full=phase('dm-gain-full');relation(initial['a'],full['a'],700,40,'DM_SAVED_INITIAL_GAIN');relation(full['b'],initial['b'],400,100,'DM_OTHER_LISTENER_UNCHANGED')
+                    for name,gain in [('dm-gain-restore',40),('dm-local-mute',0),('dm-local-unmute',40),('dm-gain-reset',100)]:
+                        observed=phase(name);relation(observed['a'],full['a'],700,gain,'DM_LOCAL_'+name);relation(observed['b'],full['b'],400,100,'DM_OTHER_'+name)
+                    print('DM_PARTICIPANT_LOCAL_GAIN_MUTE_RESTORE_WRONG_TARGET_AND_NO_CAPTURE_CHANGE_PASS',flush=True)
                 lab.mark(markers,'dm-voice-verified')
                 lab.wait_markers(markers,['a-muted'],active,'DM_MUTE')
                 time.sleep(2)
@@ -365,9 +378,10 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--uid',type=int,required=True)
     parser.add_argument('--gid',type=int,required=True)
+    parser.add_argument('--participant-mix',action='store_true')
     args=parser.parse_args()
     try:
-        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid)
+        run(args.server,args.cargo_json,args.host_netns_inode,args.uid,args.gid,args.participant_mix)
     except LabError as e:
         print(str(e),flush=True);return 1
     except (OSError,ValueError,KeyError,subprocess.SubprocessError,http.client.HTTPException):

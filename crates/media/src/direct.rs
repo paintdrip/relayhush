@@ -316,7 +316,10 @@ impl PeerSession {
     }
     pub fn set_participant_mix(&mut self, mix: crate::ParticipantMix) -> Result<(), MediaError> {
         let mix = mix.checked();
-        if !crate::participant_gain_supported() && !matches!(mix.voice_gain, 0 | 100) {
+        if !crate::participant_gain_supported()
+            && !mix.voice_muted
+            && !matches!(mix.voice_gain, 0 | 100)
+        {
             return Err(MediaError::DeviceUnavailable);
         }
         self.participant_mix = mix;

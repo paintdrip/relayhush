@@ -40,9 +40,8 @@ impl ParticipantMix {
     pub fn supported(self) -> bool {
         let mix = self.checked();
         participant_gain_supported()
-            || ([mix.voice_gain, mix.stream_gain]
-                .into_iter()
-                .all(|gain| matches!(gain, 0 | 100)))
+            || ((mix.voice_muted || matches!(mix.voice_gain, 0 | 100))
+                && (mix.stream_muted || matches!(mix.stream_gain, 0 | 100)))
     }
 }
 /// True only if Cargo compiled the reviewed upstream remote-track bridge in a private staged source tree.
@@ -78,6 +77,10 @@ mod tests {
         .checked();
         assert_eq!(mix.voice_gain, 37);
         assert_eq!(mix.stream_gain, 100);
+        assert!(
+            mix.supported(),
+            "muting a saved non-default gain remains supported"
+        );
         assert_eq!(mix.effective(false, false), 0);
         assert_eq!(mix.effective(true, false), 100);
         assert_eq!(mix.effective(true, true), 0);
