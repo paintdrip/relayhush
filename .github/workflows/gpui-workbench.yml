@@ -43,18 +43,7 @@ jobs:
       - name: Start and close the ordinary Windows GPUI window
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $exe = (Resolve-Path target/debug/relayhush-desktop.exe).Path
-          $marker = (& $exe --self-check | Out-String)
-          if ($marker -notlike '*GPUI workbench compiled: true*') { throw 'Wrong renderer' }
-          $p = Start-Process $exe -PassThru
-          try {
-            $limit = (Get-Date).AddSeconds(30)
-            do { Start-Sleep -Milliseconds 250; $p.Refresh(); if ($p.HasExited) { throw "GPUI exited: $($p.ExitCode)" } } while ($p.MainWindowHandle -eq 0 -and (Get-Date) -lt $limit)
-            if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -ne 'Relayhush') { throw 'Owned Windows GPUI window missing' }
-            if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0) { throw 'Normal close did not exit cleanly' }
-            'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
-          } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+        run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe
       - name: Retain only sanitized window images from this run
         if: runner.os == 'Linux' && success()
         uses: actions/upload-artifact@v4

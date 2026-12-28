@@ -1,0 +1,80 @@
+//! At most one current authorized frame. No frame or slider edit is written to disk.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn image_expires_before_a_different_or_revoked_capture_generation_can_paint() {
+        let mut view = Preview::default();
+        let make = || relayhush_platform::Frame::new(1, 1, vec![0x11, 0x33, 0x88, 0]).unwrap();
+        view.update(Some(4), Some(make()));
+        assert_eq!(
+            view.image().unwrap().as_bytes(0).unwrap(),
+            &[0x11, 0x33, 0x88, 255]
+        );
+        view.update(Some(4), None);
+        assert!(view.image().is_some());
+        view.update(Some(5), None);
+        assert!(view.image().is_none());
+        view.update(None, Some(make()));
+        assert!(view.image().is_none());
+    }
+    #[test]
+    fn slider_bounds_are_in_logical_pixels_and_never_overshoot() {
+        for (x, w, v) in [
+            (0., 100., 0),
+            (140., 100., 40),
+            (350., 100., 100),
+            (124.99, 50., 50),
+        ] {
+            assert_eq!(gain_from_pointer(x, 100., w), Some(v));
+        }
+        assert_eq!(gain_from_pointer(1., 0., 0.), None);
+        assert_eq!(gain_from_pointer(f32::NAN, 0., 10.), None);
+    }
+}
+
+use std::sync::Arc;
+#[derive(Default)]
+pub(super) struct Preview {
+    generation: Option<u64>,
+    current: Option<Arc<gpui::RenderImage>>,
+}
+impl Preview {
+    pub(super) fn update(
+        &mut self,
+        generation: Option<u64>,
+        frame: Option<relayhush_platform::Frame>,
+    ) {
+        if self.generation != generation || generation.is_none() {
+            self.current = None;
+            self.generation = generation;
+        }
+        let (Some(_), Some(mut frame)) = (generation, frame) else {
+            return;
+        };
+        let (w, h) = (frame.width, frame.height);
+        if w == 0
+            || w > 1920
+            || h == 0
+            || h > 1080
+            || frame.bgra.len() != w as usize * h as usize * 4
+        {
+            self.current = None;
+            return;
+        }
+        for pix in frame.bgra.chunks_exact_mut(4) {
+            pix[3] = 255;
+        }
+        self.current = image::RgbaImage::from_raw(w, h, frame.bgra)
+            .map(|p| Arc::new(gpui::RenderImage::new(vec![image::Frame::new(p)])));
+    }
+    pub(super) fn image(&self) -> Option<Arc<gpui::RenderImage>> {
+        self.current.clone()
+    }
+}
+pub(super) fn gain_from_pointer(x: f32, left: f32, width: f32) -> Option<u8> {
+    if !x.is_finite() || !left.is_finite() || !width.is_finite() || width <= 0. {
+        return None;
+    }
+    Some((((x - left) / width).clamp(0., 1.) * 100.).round() as u8)
+}

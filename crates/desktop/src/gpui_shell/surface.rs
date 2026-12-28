@@ -95,7 +95,7 @@ fn btn(
         .text_color(rgb(fg))
         .cursor_pointer()
         .focus_visible(move |s| s.border_color(rgb(p.accent)))
-        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent, w, c)));
+        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent.clone(), w, c)));
     b = match look {
         Look::Primary => b
             .bg(rgb(p.accent))
@@ -507,7 +507,7 @@ impl Shell {
         }
         panel.into_any_element()
     }
-    fn content(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&mut self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         if self.session.account.is_none() && !matches!(self.pane, Pane::Settings | Pane::Updates) {
             return self.signin(p, cx);
         }
@@ -517,6 +517,8 @@ impl Shell {
                 .selected
                 .map(|id| self.session.current_name(id))
                 .unwrap_or_else(|| tr("Conversations", "Разговоры").into()),
+            #[cfg(feature = "voice")]
+            Pane::Participants => tr("Voice participants", "Участники звонка").into(),
             Pane::Contacts => tr("Contacts", "Контакты").into(),
             Pane::Settings => tr("Settings", "Настройки").into(),
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
@@ -590,6 +592,10 @@ impl Shell {
         match self.pane {
             Pane::Conversation => {
                 body = body.child(self.chat(p, cx));
+            }
+            #[cfg(feature = "voice")]
+            Pane::Participants => {
+                body = body.child(self.participants(p, cx));
             }
             Pane::Contacts => {
                 let mut list = div().flex().flex_col().gap(px(8.)).p(px(20.)).child(btn(
@@ -1180,6 +1186,15 @@ impl Shell {
                             cx,
                             Look::Symbol,
                         ));
+                    row = row.child(btn(
+                        "participants",
+                        tr("Participants and local audio", "Участники и громкость"),
+                        Some("people"),
+                        Intent::Pane(Pane::Participants),
+                        p,
+                        cx,
+                        Look::Symbol,
+                    ));
                     if s.call_space.is_some() {
                         row = row.child(btn(
                             "share",
@@ -1229,7 +1244,7 @@ impl Shell {
         }
         row.into_any_element()
     }
-    fn screen(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn screen(&mut self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let mut l = div()
             .id("screen-sources")
             .overflow_y_scroll()
@@ -1246,6 +1261,7 @@ impl Shell {
             ));
         #[cfg(feature = "voice")]
         {
+            l = self.screen_sources(l, p, cx);
             if cfg!(windows) {
                 l = l.child(btn(
                     "list-windows",
@@ -1336,6 +1352,16 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Colors::for_dark(self.dark);
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Screen && self.session.account.is_some() {
+            let (g, f) = self.session.platform.shell_frames(true);
+            self.local_preview.update(g, f);
+            let (g, f) = self.session.voice.shell_frames();
+            self.remote_preview.update(g, f);
+        } else {
+            self.local_preview.update(None, None);
+            self.remote_preview.update(None, None);
+        }
         let mut layout = Layout::at(w.viewport_size().width.into(), self.nav);
         if layout == Layout::Columns && self.wide_collapsed {
             layout = Layout::ChatOnly;
@@ -1385,6 +1411,7 @@ impl Render for Shell {
                 "DejaVu Sans"
             })
             .capture_key_down(cx.listener(|s, e, w, cx| s.capture(e, w, cx)))
+            .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
             .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
@@ -1446,5 +1473,445 @@ impl Render for Shell {
             root = root.child(self.dock(p, cx));
         }
         root
+    }
+}
+
+#[cfg(feature = "voice")]
+impl Shell {
+    fn participants(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let mut panel = div()
+            .id("mixer-panel")
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(fine(
+                tr(
+                    "Levels apply only on this computer.",
+                    "Эти настройки громкости действуют только на вашем компьютере.",
+                ),
+                p,
+            ));
+        let Some(scope) = self.session.mix_scope() else {
+            return panel.into_any_element();
+        };
+        let mut roster: Vec<(MixTarget, bool)> = vec![];
+        if let Some((id, epoch, pending)) = self.session.peer.shell_remote() {
+            roster.push((
+                MixTarget {
+                    id,
+                    epoch,
+                    peer: true,
+                },
+                pending,
+            ));
+        }
+        if let Some(epoch) = self.session.voice.shell_session() {
+            roster.extend(
+                self.session
+                    .voice
+                    .shell_roster()
+                    .into_iter()
+                    .map(|(id, pending)| {
+                        (
+                            MixTarget {
+                                id,
+                                epoch,
+                                peer: false,
+                            },
+                            pending,
+                        )
+                    }),
+            );
+        }
+        let names = self.session.participant_names();
+        let deafened = if self.session.peer.room().is_some() {
+            self.session.peer.shell_state().1
+        } else {
+            self.session.voice.shell_state().1
+        };
+        if deafened {
+            panel = panel.child(fine(
+                tr(
+                    "Deafen is on: neither voice nor stream can be heard.",
+                    "Звук выключен целиком: ни голос, ни трансляция не воспроизводятся.",
+                ),
+                p,
+            ));
+        }
+        if roster.is_empty() {
+            panel = panel.child(fine(
+                tr(
+                    "No other connected participants.",
+                    "Других подключённых участников пока нет.",
+                ),
+                p,
+            ));
+        }
+        for (t, pending) in roster {
+            let name = names
+                .get(&t.id)
+                .cloned()
+                .unwrap_or_else(|| format!("{} #{}", tr("Participant", "Участник"), t.id));
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(avatar(
+                        &name,
+                        32.,
+                        p,
+                        self.session.avatars.shell_picture(t.id),
+                    ))
+                    .child(
+                        btn(
+                            format!("mix-{}", t.id),
+                            name,
+                            Some("headphones"),
+                            Intent::MixOpen(t.id),
+                            p,
+                            cx,
+                            if self.mix_open == Some(t.id) {
+                                Look::Selected
+                            } else {
+                                Look::Plain
+                            },
+                        )
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |s, _, w, cx| s.action(Intent::MixOpen(t.id), w, cx)),
+                        ),
+                    ),
+            );
+            if self.mix_open != Some(t.id) {
+                continue;
+            }
+            if pending {
+                panel = panel.child(fine(
+                    tr("Applying local level…", "Применяем локальную громкость…"),
+                    p,
+                ));
+                continue;
+            }
+            let mix = self.session.participant_mixer.get(&scope, t.id);
+            for (stream, gain, muted, label) in [
+                (false, mix.voice_gain, mix.voice_muted, tr("Voice", "Голос")),
+                (
+                    true,
+                    mix.stream_gain,
+                    mix.stream_muted,
+                    tr("Stream sound", "Звук трансляции"),
+                ),
+            ] {
+                if stream && t.peer {
+                    panel = panel.child(fine(
+                        tr(
+                            "Personal calls have no separate stream sound.",
+                            "В личном звонке нет отдельной дорожки трансляции.",
+                        ),
+                        p,
+                    ));
+                    continue;
+                }
+                let shown = self
+                    .drag
+                    .filter(|(target, l, _)| *target == t && *l == stream)
+                    .map_or(gain, |(_, _, g)| g);
+                let mut row = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .child(div().min_w(px(112.)).child(label));
+                if relayhush_media::participant_gain_supported() {
+                    row = row
+                        .child(self.gain_bar(t, stream, shown, label, p, cx))
+                        .child(fine(format!("{shown}%"), p));
+                }
+                row = row.child(btn(
+                    format!("lane-{}-{stream}", t.id),
+                    if muted {
+                        tr("Unmute", "Включить")
+                    } else {
+                        tr("Mute", "Выключить")
+                    },
+                    None,
+                    Intent::MixSet(t, stream, None),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+                panel = panel.child(row);
+            }
+        }
+        panel.into_any_element()
+    }
+    fn gain_bar(
+        &self,
+        t: MixTarget,
+        stream: bool,
+        gain: u8,
+        label: &'static str,
+        p: Colors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use gpui::MouseButton;
+        use std::{cell::Cell, rc::Rc};
+        let bounds = Rc::new(Cell::new((0f32, 0f32)));
+        let read = bounds.clone();
+        let down = bounds.clone();
+        let motion = bounds.clone();
+        let up = bounds.clone();
+        let end = move |s: &mut Shell,
+                        e: &gpui::MouseUpEvent,
+                        w: &mut Window,
+                        cx: &mut Context<Shell>| {
+            if !s.drag.is_some_and(|(a, b, _)| a == t && b == stream) {
+                return;
+            }
+            let (left, width) = up.get();
+            let val = media_view::gain_from_pointer(f32::from(e.position.x), left, width);
+            s.drag = None;
+            if let Some(v) = val {
+                s.action(Intent::MixSet(t, stream, Some(v)), w, cx);
+            } else {
+                cx.notify();
+            }
+        };
+        div()
+            .id(format!("gain-{}-{stream}", t.id))
+            .role(Role::Slider)
+            .focusable()
+            .tab_stop(true)
+            .aria_label(format!("{} #{}", label, t.id))
+            .aria_numeric_value(f64::from(gain))
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(100.)
+            .aria_numeric_value_step(1.)
+            .relative()
+            .w(px(144.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .rounded(px(6.))
+            .focus_visible(move |s| s.border_color(rgb(p.accent)))
+            .cursor_pointer()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(rgb(p.hover))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(f32::from(gain) / 100.))
+                            .rounded(px(3.))
+                            .bg(rgb(p.accent)),
+                    ),
+            )
+            .child(
+                gpui::canvas(
+                    move |b, _, _| {
+                        read.set((f32::from(b.origin.x), f32::from(b.size.width)));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
+                    let (l, w) = down.get();
+                    if let Some(v) = media_view::gain_from_pointer(f32::from(e.position.x), l, w) {
+                        s.drag = Some((t, stream, v));
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |s, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left)
+                    && s.drag.is_some_and(|(a, b, _)| a == t && b == stream)
+                {
+                    let (l, w) = motion.get();
+                    if let Some(v) = media_view::gain_from_pointer(f32::from(e.position.x), l, w) {
+                        s.drag = Some((t, stream, v));
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(end.clone()))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(end))
+            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
+                let v = match e.keystroke.key.as_str() {
+                    "left" | "down" => gain.saturating_sub(1),
+                    "right" | "up" => gain.saturating_add(1).min(100),
+                    "pageup" => gain.saturating_add(10).min(100),
+                    "pagedown" => gain.saturating_sub(10),
+                    "home" => 0,
+                    "end" => 100,
+                    _ => return,
+                };
+                w.prevent_default();
+                cx.stop_propagation();
+                s.action(Intent::MixSet(t, stream, Some(v)), w, cx);
+            }))
+    }
+    fn screen_sources(
+        &mut self,
+        mut l: Stateful<Div>,
+        p: Colors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use crate::participant_mix_ui::StreamAudio;
+        let names = self.session.participant_names();
+        let owner = |identity: &str| {
+            crate::participant_mix_ui::remote_user(identity)
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_else(|| identity.to_owned())
+        };
+        for (label, image) in [
+            (
+                tr("Local preview", "Локальный предпросмотр"),
+                self.local_preview.image(),
+            ),
+            (
+                tr("Remote screen", "Экран собеседника"),
+                self.remote_preview.image(),
+            ),
+        ] {
+            if let Some(image) = image {
+                l = l.child(fine(label, p)).child(
+                    gpui::img(image)
+                        .w_full()
+                        .max_w(px(720.))
+                        .h(px(232.))
+                        .object_fit(gpui::ObjectFit::Contain),
+                );
+            }
+        }
+        let Some(epoch) = self.session.voice.shell_session() else {
+            return l;
+        };
+        let (screens, audio, watching) = self.session.voice.shell_tracks();
+        if watching {
+            l = l.child(btn(
+                "stop-watching",
+                tr("Stop watching", "Перестать смотреть"),
+                Some("screen"),
+                Intent::StopView,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        } else {
+            for (i, track) in screens.into_iter().enumerate() {
+                l = l.child(btn(
+                    format!("watch-{i}"),
+                    format!(
+                        "{}: {}",
+                        tr("Watch screen", "Смотреть экран"),
+                        owner(&track.participant)
+                    ),
+                    Some("screen"),
+                    Intent::Watch(track.track_sid, epoch),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+        }
+        for (i, (track, status)) in audio.into_iter().enumerate() {
+            let (label, on) = match status {
+                StreamAudio::Available => {
+                    (tr("Listen to stream", "Слушать трансляцию"), Some(true))
+                }
+                StreamAudio::Listening | StreamAudio::StopFailed => (
+                    tr("Stop listening", "Остановить прослушивание"),
+                    Some(false),
+                ),
+                StreamAudio::Starting => (
+                    tr("Enabling stream sound…", "Включаем звук трансляции…"),
+                    Some(false),
+                ),
+                StreamAudio::Stopping => (
+                    tr("Stopping stream sound…", "Останавливаем звук трансляции…"),
+                    None,
+                ),
+                _ => continue,
+            };
+            let caption = format!("{label}: {}", owner(&track.participant));
+            if let Some(on) = on {
+                l = l.child(btn(
+                    format!("listen-{i}"),
+                    caption,
+                    Some("headphones"),
+                    Intent::Listen(track.track_sid, epoch, on),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            } else {
+                l = l.child(fine(caption, p));
+            }
+        }
+        let (pending, targets, allowed, sharing) = self.session.voice.shell_processes();
+        if cfg!(windows) && sharing {
+            l = l.child(btn(
+                "process-stop",
+                tr(
+                    "Stop sharing application sound",
+                    "Остановить звук приложения",
+                ),
+                None,
+                Intent::ProcessStop,
+                p,
+                cx,
+                Look::Danger,
+            ));
+        }
+        if cfg!(windows) && allowed && !sharing {
+            l=l.child(heading(tr("Application sound","Звук приложения"),17.)).child(fine(tr("Only the chosen process and its children; all its windows and tabs may be heard. No whole-system fallback.","Только выбранный процесс и его дочерние процессы. Будут слышны все их окна и вкладки. Резервного захвата всей системы нет."),p));
+            if pending {
+                l = l.child(fine(tr("Listing processes…", "Ищем процессы…"), p));
+            } else {
+                l = l.child(btn(
+                    "process-list",
+                    tr(
+                        "Choose a running application",
+                        "Выбрать работающее приложение",
+                    ),
+                    None,
+                    Intent::ProcessList(epoch),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            for (i, t) in targets.into_iter().enumerate() {
+                let caption = format!(
+                    "{}: {} · PID {}",
+                    tr("Share sound", "Передавать звук"),
+                    t.name(),
+                    t.pid()
+                );
+                l = l.child(btn(
+                    format!("process-{i}"),
+                    caption,
+                    None,
+                    Intent::ProcessStart(t, epoch),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+        }
+        l
     }
 }

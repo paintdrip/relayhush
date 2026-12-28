@@ -315,6 +315,21 @@ impl PlatformUi {
         }
     }
     #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_frames(&mut self, visible: bool) -> (Option<u64>, Option<Frame>) {
+        let Ok(mut s) = self.state.lock() else {
+            return (None, None);
+        };
+        if !visible || s.status != CaptureStatus::Running {
+            return (None, None);
+        }
+        let Some(id) = s.active_id.filter(|id| self.epoch.current(*id)) else {
+            return (None, None);
+        };
+        self.visible = true;
+        s.preview_enabled = true;
+        (Some(id), s.frame.take())
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
     pub(super) fn shell_quality(&mut self, high: bool) {
         self.quality = if high {
             CaptureQuality::P720_30

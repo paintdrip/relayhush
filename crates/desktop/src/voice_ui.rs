@@ -175,6 +175,8 @@ pub struct VoiceUi {
     profile: ScreenProfile,
     hardware_only: bool,
     appaudio: AppAudioUi,
+    #[cfg(feature = "gpui-shell")]
+    listed_process_epoch: Option<u64>,
     hardware_aec: bool,
     hardware_ns: bool,
     hardware_agc: bool,
@@ -732,6 +734,8 @@ impl VoiceUi {
             profile: ScreenProfile::Auto,
             hardware_only: false,
             appaudio: AppAudioUi::default(),
+            #[cfg(feature = "gpui-shell")]
+            listed_process_epoch: None,
             hardware_aec: false,
             hardware_ns: false,
             hardware_agc: false,
@@ -879,6 +883,180 @@ impl VoiceUi {
     pub fn state(&self) -> (bool, bool, Option<String>) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (s.connected, s.pending, s.error.clone())
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_session(&self) -> Option<u64> {
+        let s = self.state.lock().ok()?;
+        s.session_epoch
+            .filter(|e| s.connected && self.epoch.current(*e))
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_roster(&self) -> Vec<(i64, bool)> {
+        let Ok(s) = self.state.lock() else {
+            return vec![];
+        };
+        if !s.connected || s.session_epoch.is_none_or(|e| !self.epoch.current(e)) {
+            return vec![];
+        }
+        s.participants
+            .iter()
+            .filter_map(|identity| {
+                participant_mix_ui::remote_user(identity)
+                    .map(|id| (id, self.pending_mix.contains_key(identity)))
+            })
+            .take(64)
+            .collect()
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_mix(&mut self, id: i64, epoch: u64, mix: Mix) {
+        let who = format!("user-{id}");
+        if self.shell_session() != Some(epoch)
+            || self.pending_mix.contains_key(&who)
+            || self.pending_mix.len() >= 64
+            || !self
+                .state
+                .lock()
+                .is_ok_and(|s| s.participants.contains(&who))
+        {
+            return;
+        }
+        if self.send(Command::ParticipantMix(who.clone(), mix, epoch)) {
+            self.pending_mix.insert(who, mix);
+        } else {
+            self.mix_error = true;
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_tracks(
+        &self,
+    ) -> (Vec<RemoteScreen>, Vec<(RemoteAppAudio, StreamAudio)>, bool) {
+        let Ok(s) = self.state.lock() else {
+            return (vec![], vec![], false);
+        };
+        if !s.connected || s.session_epoch.is_none_or(|e| !self.epoch.current(e)) {
+            return (vec![], vec![], false);
+        }
+        (
+            s.screens.clone(),
+            s.app_tracks
+                .iter()
+                .map(|t| (t.clone(), self.stream_audio_status(&s, &t.track_sid)))
+                .collect(),
+            self.watch_active.is_some(),
+        )
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_listen(&mut self, ctx: &egui::Context, sid: String, epoch: u64, on: bool) {
+        if self.shell_session() == Some(epoch)
+            && self
+                .state
+                .lock()
+                .is_ok_and(|s| s.app_tracks.iter().any(|t| t.track_sid == sid))
+        {
+            self.request_stream_audio_action(ctx, sid, on);
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_watch(&mut self, sid: String, epoch: u64) {
+        if self.shell_session() != Some(epoch) || self.watch_active.is_some() {
+            return;
+        }
+        let permit = self.state.lock().ok().and_then(|s| {
+            s.screens
+                .iter()
+                .any(|t| t.track_sid == sid)
+                .then(|| s.guard.as_ref().map(|g| g.request_screen_view()))
+                .flatten()
+        });
+        if let Some(permit) = permit {
+            let generation = self.watch_epoch.next();
+            self.watch_active = Some(generation);
+            if !self.send(Command::Watch(sid, permit, generation)) {
+                self.stop_view();
+            }
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_frames(&mut self) -> (Option<u64>, Option<relayhush_platform::Frame>) {
+        let Some(view) = self.watch_active.filter(|id| self.watch_epoch.current(*id)) else {
+            return (None, None);
+        };
+        if !self.state.lock().is_ok_and(|s| {
+            s.connected && s.watching && s.session_epoch.is_some_and(|e| self.epoch.current(e))
+        }) {
+            return (None, None);
+        }
+        let frame = self
+            .remote
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .and_then(|(id, f)| {
+                (id == view && self.watch_epoch.current(id))
+                    .then(|| relayhush_platform::Frame::new(f.width, f.height, f.bgra).ok())
+                    .flatten()
+            });
+        (Some(view), frame)
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_tick(&mut self, ctx: &egui::Context) {
+        self.sync_stream_action(ctx);
+        if self.feed.as_ref().is_some_and(|f| !f.active()) {
+            self.stop_screen();
+        }
+        if self.appaudio.active() && !self.state.lock().is_ok_and(|s| s.connected && s.sharing) {
+            self.stop_app_audio();
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_processes(
+        &mut self,
+    ) -> (bool, Vec<relayhush_appaudio::ProcessTarget>, bool, bool) {
+        let allowed = self.state.lock().is_ok_and(|s| {
+            s.connected && s.sharing && s.session_epoch.is_some_and(|e| self.epoch.current(e))
+        });
+        let (pending, targets) = self.appaudio.shell_targets();
+        (
+            pending,
+            if allowed
+                && self.listed_process_epoch.is_some()
+                && self.listed_process_epoch == self.shell_session()
+            {
+                targets
+            } else {
+                vec![]
+            },
+            allowed,
+            self.appaudio.active(),
+        )
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_process_list(&mut self, ctx: &egui::Context, epoch: u64) {
+        if self.shell_session() == Some(epoch) && self.state.lock().is_ok_and(|s| s.sharing) {
+            self.listed_process_epoch = Some(epoch);
+            self.appaudio.shell_list(ctx);
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_process(&mut self, target: relayhush_appaudio::ProcessTarget, epoch: u64) {
+        if self.shell_session() != Some(epoch) || self.listed_process_epoch != Some(epoch) {
+            return;
+        }
+        let permit = self.state.lock().ok().and_then(|s| {
+            s.sharing
+                .then(|| s.guard.as_ref()?.request_app_audio().ok())
+                .flatten()
+        });
+        if let Some(permit) = permit
+            && let Some(process) = self.appaudio.shell_start(&target)
+            && !self.send(Command::AppAudio(process, permit))
+        {
+            self.stop_app_audio();
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_process_stop(&mut self) {
+        self.stop_app_audio();
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_state(&self) -> (bool, bool, bool) {
@@ -1282,6 +1460,10 @@ impl VoiceUi {
     }
 
     pub fn stop_screen(&mut self) {
+        #[cfg(feature = "gpui-shell")]
+        {
+            self.listed_process_epoch = None;
+        }
         self.stop_app_audio();
         if let Ok(mut s) = self.state.lock()
             && let Some(feed) = s.screen_feed.take()

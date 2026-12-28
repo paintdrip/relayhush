@@ -14,3 +14,11 @@
 
 ### Identity and shortcut checkpoint
 The member rail, incoming messages, contacts and profile use the same per-account authenticated, expiring avatar cache as the existing client. Pictures never come from remote URLs or persist to disk. Windows file picking or pasting an explicitly chosen local PNG path is separate from uploading it. Keyboard capture suspends global actions, rejects conflicting/unsafe chords, and cancels on Escape, focus loss or leaving settings. Global hotkeys are offered as a Windows capability, not a Linux promise. Navigation/settings no longer discard a message draft. A regression test constructs the real native input bindings, including platform-specific Ctrl/Cmd clipboard commands; static GPUI keybindings cannot resolve the dynamic `secondary-` alias.
+
+
+### Media surfaces (source, not release acceptance)
+The GPUI call dock opens a participant list. Click or right-click a participant for separate accessible voice/stream sliders (0–100%) and mute controls; pointer drag commits on release, arrows adjust 1%, Page Up/Down 10%, Home/End reach the boundaries. A direct call exposes voice only. Changes go to the current native receiver, scoped to the current account/peer and checked against the session generation. An audio track never starts just because a slider changes. The master deafen remains authoritative.
+
+The screen pane may show an authorized local preview and at most one explicitly chosen remote track. A generation change drops the cached GPUI image before drawing. Remote process audio has its own opt-in/stop action. On supported Windows, publishing one named running process tree requires a live screenshare, a current explicit selection and a separate native permission; there is no system-wide fallback. Same-host and CI runs are not headsets or WAN.
+
+Local test distinction: `cargo check --locked -p relayhush-desktop --features gpui-shell,voice` uses the pinned official SDK/Clang for source compatibility, **not** release licensing approval. The GPUI desktop test binary without native media separately verifies native avatar bytes, current frame invalidation, gain arithmetic and the actual startup shortcut bindings.

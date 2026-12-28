@@ -57,6 +57,11 @@ def main():
         path = f'/api/spaces/{room}'
         api(path+'/messages', {'text':'Ready when you are.'}, owner)
         invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
+        # AccessKit subscribes to this property. A minimal Xvfb desktop has no
+        # screen reader to enable it automatically. Set only this private test bus.
+        bus = ['gdbus','call','--session','--dest','org.a11y.Bus','--object-path','/org/a11y/bus']
+        sp.run(bus+['--method','org.freedesktop.DBus.Properties.Set','org.a11y.Status','IsEnabled','<true>'],check=True,capture_output=True,env=env)
+        assert 'true' in sp.check_output(bus+['--method','org.freedesktop.DBus.Properties.Get','org.a11y.Status','IsEnabled'],text=True,env=env)
         p = process([client])
         def owned_window():
             if p.poll() is not None: raise RuntimeError('desktop exited')
@@ -64,15 +69,23 @@ def main():
             return ids[0] if ids else None
         def walk():
             desktop=pyatspi.Registry.getDesktop(0)
-            stack=[a for a in desktop if a and a.get_process_id()==p.pid]; result=[]
+            stack=[a for a in desktop if a is not None and a.get_process_id()==p.pid]; result=[]
             while stack and len(result)<1000:
-                n=stack.pop();result.append(n);stack.extend(c for c in n if c)
+                n=stack.pop();result.append(n);stack.extend(c for c in n if c is not None)
             return result
         def named(label,role=None):
             for n in walk():
                 if n.name == label and (not role or n.getRoleName() == role): return n
             return None
-        def target(label, role=None): return until(lambda:named(label,role),label)
+        def target(label, role=None):
+            try: return until(lambda:named(label,role),label)
+            except RuntimeError:
+                # Roles and process ownership only. Never log text/field values, links, or clipboard.
+                desk=pyatspi.Registry.getDesktop(0)
+                apps=sum(1 for a in desk if a is not None and a.get_process_id()==p.pid)
+                from collections import Counter
+                print('Owned AT-SPI applications:',apps,'role counts:',dict(Counter(n.getRoleName() for n in walk())),flush=True)
+                raise
         def click(label,role=None):
             n=target(label,role); b=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
             if b.width<=0 or b.height<=0: raise RuntimeError('Control has no visible hit target: '+label)
@@ -91,7 +104,7 @@ def main():
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
-        sp.run(['xdotool','windowclose',wid],check=True);p.wait(timeout=8)
+        sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         p=process([client]);wid=until(owned_window,'reopened GPUI client');target('Other sign-in options');click('Settings','push button');target('Theme: Light')
         print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
 

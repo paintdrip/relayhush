@@ -176,6 +176,33 @@ impl PeerUi {
         })
     }
     #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_remote(&self) -> Option<(i64, u64, bool)> {
+        let status = self.status?;
+        if status.state != State::Connected {
+            return None;
+        }
+        Some((
+            status.peer_id?,
+            status.consent_generation?,
+            self.pending_mix.is_some(),
+        ))
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_mix(&mut self, id: i64, generation: u64, mix: Mix) {
+        if self.shell_remote() != Some((id, generation, false)) {
+            return;
+        }
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.control().set_participant_mix_for(id, mix.into()).is_ok())
+        {
+            self.pending_mix = Some((id, mix));
+        } else {
+            self.mix_error = true;
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_state(&self) -> (bool, bool, bool) {
         self.status
             .map(|s| (s.muted, s.deafened, s.state == State::Connected))

@@ -2,6 +2,8 @@
 //! session. The compatibility context below is for existing device/wake services, never painting.
 mod assets;
 mod input;
+#[cfg(any(test, feature = "voice"))]
+mod media_view;
 mod storage;
 mod style;
 mod surface;
@@ -19,19 +21,21 @@ use std::time::Duration;
 use storage::Store;
 use style::{Colors, Layout};
 
-actions!(relay_shell, [TabNext, TabPrev, Submit, Escape]);
+actions!(relay_shell, [TabNext, TabPrev, Submit, Escape, Close]);
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Pane {
     Conversation,
     Contacts,
     Settings,
     Screen,
+    #[cfg(feature = "voice")]
+    Participants,
     Updates,
     Create,
     Join,
     AddFriend,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Intent {
     Pane(Pane),
     Nav,
@@ -79,10 +83,42 @@ enum Intent {
     ScreenStop,
     #[cfg(feature = "voice")]
     ShareQuality(bool),
+    #[cfg(feature = "voice")]
+    MixOpen(i64),
+    #[cfg(feature = "voice")]
+    MixSet(MixTarget, bool, Option<u8>),
+    #[cfg(feature = "voice")]
+    Listen(String, u64, bool),
+    #[cfg(feature = "voice")]
+    Watch(String, u64),
+    #[cfg(feature = "voice")]
+    StopView,
+    #[cfg(feature = "voice")]
+    ProcessList(u64),
+    #[cfg(feature = "voice")]
+    ProcessStart(relayhush_appaudio::ProcessTarget, u64),
+    #[cfg(feature = "voice")]
+    ProcessStop,
     Respond(i64, bool),
 }
+#[cfg(feature = "voice")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MixTarget {
+    id: i64,
+    epoch: u64,
+    peer: bool,
+}
+
 struct Shell {
     session: Session,
+    #[cfg(feature = "voice")]
+    local_preview: media_view::Preview,
+    #[cfg(feature = "voice")]
+    remote_preview: media_view::Preview,
+    #[cfg(feature = "voice")]
+    mix_open: Option<i64>,
+    #[cfg(feature = "voice")]
+    drag: Option<(MixTarget, bool, u8)>,
     compat: egui::Context,
     store: Store,
     pane: Pane,
@@ -169,6 +205,14 @@ impl Shell {
         })
         .detach();
         Shell {
+            #[cfg(feature = "voice")]
+            local_preview: Default::default(),
+            #[cfg(feature = "voice")]
+            remote_preview: Default::default(),
+            #[cfg(feature = "voice")]
+            mix_open: None,
+            #[cfg(feature = "voice")]
+            drag: None,
             session,
             compat,
             store,
@@ -292,6 +336,8 @@ impl Shell {
     fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let _ = self.compat.run(egui::RawInput::default(), |_| {});
         self.session.pulse(&self.compat);
+        #[cfg(feature = "voice")]
+        self.session.voice.shell_tick(&self.compat);
         self.store.flush();
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
@@ -335,6 +381,15 @@ impl Shell {
             });
             self.cancel_capture();
         }
+        #[cfg(feature = "voice")]
+        if self.pane != p {
+            self.drag = None;
+            self.mix_open = None;
+            if p != Pane::Screen {
+                self.local_preview.update(None, None);
+                self.remote_preview.update(None, None);
+            }
+        }
         self.pane = p;
         if p == Pane::Contacts {
             self.session.open_contacts();
@@ -352,6 +407,62 @@ impl Shell {
         .trim()
         .to_owned();
         match action {
+            #[cfg(feature = "voice")]
+            Intent::MixOpen(id) => {
+                self.mix_open = if self.mix_open == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                self.drag = None;
+            }
+            #[cfg(feature = "voice")]
+            Intent::MixSet(target, stream, gain) => {
+                if self.mix_open != Some(target.id) || self.pane != Pane::Participants {
+                    return;
+                }
+                let Some(scope) = self.session.mix_scope() else {
+                    return;
+                };
+                let mut mix = self.session.participant_mixer.get(&scope, target.id);
+                if gain.is_some() && !relayhush_media::participant_gain_supported() {
+                    return;
+                }
+                if stream {
+                    if target.peer {
+                        return;
+                    }
+                    match gain {
+                        Some(g) => mix.stream_gain = g.min(100),
+                        None => mix.stream_muted = !mix.stream_muted,
+                    }
+                } else {
+                    match gain {
+                        Some(g) => mix.voice_gain = g.min(100),
+                        None => mix.voice_muted = !mix.voice_muted,
+                    }
+                }
+                if target.peer {
+                    self.session.peer.shell_mix(target.id, target.epoch, mix)
+                } else {
+                    self.session.voice.shell_mix(target.id, target.epoch, mix)
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Listen(sid, e, on) => self.session.voice.shell_listen(&self.compat, sid, e, on),
+            #[cfg(feature = "voice")]
+            Intent::Watch(sid, e) => self.session.voice.shell_watch(sid, e),
+            #[cfg(feature = "voice")]
+            Intent::StopView => {
+                self.session.voice.stop_view();
+                self.remote_preview.update(None, None);
+            }
+            #[cfg(feature = "voice")]
+            Intent::ProcessList(e) => self.session.voice.shell_process_list(&self.compat, e),
+            #[cfg(feature = "voice")]
+            Intent::ProcessStart(t, e) => self.session.voice.shell_process(t, e),
+            #[cfg(feature = "voice")]
+            Intent::ProcessStop => self.session.voice.shell_process_stop(),
             Intent::Pane(p) => self.switch(p, w, cx),
             Intent::Nav => {
                 if f32::from(w.viewport_size().width) >= 760. {
@@ -660,6 +771,15 @@ pub(super) fn run() {
         .run(move |cx: &mut App| {
             input::bind(cx);
             cx.bind_keys([
+                KeyBinding::new(
+                    if cfg!(target_os = "macos") {
+                        "cmd-w"
+                    } else {
+                        "ctrl-w"
+                    },
+                    Close,
+                    None,
+                ),
                 KeyBinding::new("tab", TabNext, None),
                 KeyBinding::new("shift-tab", TabPrev, None),
                 KeyBinding::new("enter", Submit, Some("RelayText")),
