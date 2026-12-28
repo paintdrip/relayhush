@@ -24,7 +24,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_prepare_checkout.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Build and examine Opus / VP8 native desktop from pinned source
+      - name: Build and examine native desktop using GN pinned by the synced WebRTC DEPS
         shell: pwsh
         run: ./scripts/build_noffmpeg_windows.ps1
       # Stock SDK/codec binaries remain non-redistributable under this project's current review.

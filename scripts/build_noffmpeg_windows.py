@@ -95,6 +95,26 @@ class Runner:
 
 def locate(path):require(path.is_file(),'REQUIRED_FILE_MISSING_'+path.name);return path
 
+# Pinned WebRTC DEPS: gn/gn/windows-amd64. The depot gn.bat wrapper needs a
+# separate python-bin bootstrap even after gclient's own vpython is available.
+GN_REV='3357c4f51b1a9e676378c695dd9c7e9911c35ee6'
+
+def synced_gn(src):
+    base=(src/'buildtools/win').resolve()
+    for rel in ('gn/gn.exe','gn.exe'):  # same precedence as upstream depot gn.py
+        candidate=base/rel
+        if not candidate.is_file():continue
+        real=candidate.resolve()
+        require(real.is_relative_to(base),'GN_OUTSIDE_SYNCED_TREE')
+        with real.open('rb') as binary:require(binary.read(2)==b'MZ','GN_NOT_PE')
+        return real
+    raise BuildError('GN_DEPS_TOOL_MISSING')
+
+def gn_revision(version):
+    match=re.fullmatch(r'\s*\d+ \(([a-f0-9]{7,40})\)\s*',version)
+    require(bool(match) and GN_REV.startswith(match.group(1)), 'GN_VERSION_PIN_MISMATCH')
+    return match.group(1)
+
 def check_head(r,path,commit,label):
     stdout=r.run(label,['git','-C',path,'rev-parse','HEAD'],seconds=15)
     require(stdout.read_text(encoding='ascii').strip()==commit,'PIN_MISMATCH_'+label)
@@ -125,12 +145,15 @@ def main():
         vs_out=r.run('vs_install',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],seconds=30)
         vs=Path(vs_out.read_text(encoding='utf-8-sig').strip());require(vs.is_dir(),'VS_NOT_FOUND')
         r.env.update(PATH=str(depot)+os.pathsep+r.env['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
-        gclient=locate(depot/'gclient.bat');gn=locate(depot/'gn.bat')
+        gclient=locate(depot/'gclient.bat')
         help_output=r.run('gclient_help',[gclient,'help','sync'],cwd=work,seconds=240);help_text=review.read(help_output);require('--jobs' in help_text and '--no-history' in help_text,'UNVERIFIED_GCLIENT_FLAGS')
         r.run('gclient_sync',[gclient,'sync','-D','--no-history','--jobs','4'],cwd=work,seconds=40*60)
         check_head(r,depot,DEPOT_SHA,'depot_after_sync');r.run('verify_source',[py,scripts/'prepare_checkout.py',sdk,'--verify-synced-source'])
         rev=r.run('gclient_revinfo',[gclient,'revinfo','-a'],cwd=work,seconds=120);require(rev.stat().st_size>500,'GCLIENT_REVINFO_INCOMPLETE');print('NOFFMPEG_REVINFO_SHA256 '+sha(rev),flush=True)
         for idx,(dep,commit) in enumerate(PINNED_DEPS.items()):check_head(r,src/dep,commit,f'git_dep_{idx}')
+        require('git_revision:'+GN_REV in review.read(src/'DEPS'),'GN_MISSING_FROM_PINNED_DEPS')
+        gn=synced_gn(src);gn_info=r.run('gn_version',[gn,'--version'],cwd=src,seconds=30)
+        version=gn_revision(review.read(gn_info));print(f'NOFFMPEG_GN revision={version} sha256={sha(gn)} relative={gn.relative_to(src.resolve()).as_posix()}',flush=True)
         depot_found=r.run('verify_license_depot',[py,src/'build/find_depot_tools.py'],cwd=src,seconds=30)
         require(Path(depot_found.read_text(encoding='utf-8-sig').strip()).resolve()==(src/'third_party/depot_tools').resolve(),'LICENSE_DEPOT_PIN_MISMATCH')
         for patch in PATCHES:
