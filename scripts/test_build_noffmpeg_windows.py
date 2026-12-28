@@ -8,6 +8,9 @@ class BuildPreparationTests(unittest.TestCase):
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')
+        scope(env|{'GITHUB_REF':PRELIMINARY_REF},'win32',preliminary_mode=True)
+        with self.assertRaises(BuildError):scope(env|{'GITHUB_REF':PRELIMINARY_REF},'win32',preliminary_mode=True,final_mode=True)
+        with self.assertRaises(BuildError):scope(env,'win32',preliminary_mode=True)
         for k,v in [('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_REF','refs/heads/main'),('GITHUB_EVENT_NAME','pull_request')]:
             with self.assertRaises(BuildError):scope(env|{k:v},'win32')
         with self.assertRaises(BuildError):scope(env,'linux')

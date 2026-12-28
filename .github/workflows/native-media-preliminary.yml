@@ -1,0 +1,67 @@
+name: Preliminary Windows no-G.722 SDK source evidence only
+on:
+  push:
+    branches: [media-native-preliminary-20261228]
+permissions:
+  contents: read
+concurrency:
+  group: bounded-preliminary-native-sdk
+  cancel-in-progress: false
+jobs:
+  preliminary-sdk:
+    if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 130
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+      EXPECTED_PROJECT_SHA: ${{ github.event.after }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate source and preliminary scope guards
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_*noffmpeg*.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_prepare_checkout.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_preliminary_native_sdk.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
+      - name: Compile exact private no-G.722 SDK archive and collect factual source inventory only
+        id: sdk
+        shell: pwsh
+        run: |
+          python -B scripts/preliminary_native_sdk.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reconstruct and validate single source-only factual JSON
+        if: steps.sdk.outputs.metadata_ready == 'true'
+        shell: pwsh
+        run: |
+          python -B scripts/preliminary_native_sdk.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --validate-export
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Export only one short-retention preliminary factual metadata JSON
+        if: steps.sdk.outputs.metadata_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: preliminary-native-sdk-evidence-json
+          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/public-preliminary/preliminary-evidence.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Seal technical SDK-only result, never final admission
+        if: success()
+        env:
+          ARCHIVE_SCREEN_PASS: ${{ steps.sdk.outputs.archive_screen_pass }}
+          METADATA_READY: ${{ steps.sdk.outputs.metadata_ready }}
+        shell: pwsh
+        run: |
+          if ($env:METADATA_READY -ne 'true' -or $env:ARCHIVE_SCREEN_PASS -ne 'true') { throw 'Preliminary actual native archive screen did not pass; no final admission' }
+          Write-Host 'PRELIMINARY_NATIVE_SDK_TECHNICAL_ONLY; no Rust app, RTC, legal approval, native upload or final release'
+      # No SDK/PE/CRT/archive/raw logs/private path/image/native binary upload.
