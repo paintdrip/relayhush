@@ -84,18 +84,19 @@ def main():
                     except subprocess.TimeoutExpired:
                         raise RuntimeError('Native text insertion timed out') from None
                     if result.returncode:raise RuntimeError('Native text insertion failed')
-                def read_words():
+                def read_words(psm='11',language=None):
                     raw=profile/'ocr.png';large=profile/'large.png';capture(raw)
                     level=float(cmd('convert',str(raw),'-colorspace','gray','-format','%[fx:mean]','info:'))
                     parts=['convert',str(raw),'-resize','200%','-colorspace','gray']
                     if level<.5:parts+=['-negate']
                     cmd(*parts,str(large))
-                    data=cmd('tesseract',str(large),'stdout','-l',lang if lang=='eng' else 'rus+eng','--psm','11','tsv')
+                    data=cmd('tesseract',str(large),'stdout','-l',language or (lang if lang=='eng' else 'rus+eng'),'--psm',psm,'tsv')
                     return list(csv.DictReader(io.StringIO(data),delimiter='\t'))
                 def word(label,min_y=0):
-                    for row in read_words():
-                        if (int(row['top'])+int(row['height'])//2)//2>=min_y and row['text'].casefold().strip('#+:,.')==label.casefold():
-                            return ((int(row['left'])+int(row['width'])//2)//2,(int(row['top'])+int(row['height'])//2)//2)
+                    for psm in ('11','6'):
+                        for row in read_words(psm, 'eng' if label.isascii() else None):
+                            if (int(row['top'])+int(row['height'])//2)//2>=min_y and row['text'].casefold().strip('#+:,.')==label.casefold():
+                                return ((int(row['left'])+int(row['width'])//2)//2,(int(row['top'])+int(row['height'])//2)//2)
                     return None
                 def seen(label):return until(lambda:word(label),label)
                 def field(label):
@@ -104,10 +105,15 @@ def main():
                 # Explicit user language switch. Measured on 1180x760 owned sign-in header.
                 click(1137 if lang=='eng' else 1090,27)
                 label='INVITATION' if lang=='eng' else 'ПРИГЛАШЕНИЕ'
-                field(label);secret_type(invite)
+                invitation_y=field(label);secret_type(invite)
                 # Invitation input switches to masked as soon as the fragment is present;
                 # only capture/store signed-in synthetic data, never this input or token.
-                name_y=field('DISPLAY' if lang=='eng' else 'ИМЯ');secret_type(person)
+                # egui name field follows the measured invitation label by the same
+                # one-line origin + 40pt field rhythm in both languages. OCR may
+                # merge DISPLAY NAME, so use the known visible form geometry.
+                name=word('DISPLAY' if lang=='eng' else 'ИМЯ')
+                name_y=name[1] if name else invitation_y+91
+                click(500,name_y+30);secret_type(person)
                 # Verify the form now reports invite mode before submitting through its native button.
                 join_label='join' if lang=='eng' else 'войти'
                 submit=until(lambda:word(join_label,min_y=name_y+35),'invite-mode primary action')
