@@ -175,6 +175,7 @@ class Gui:
         self.env = env.copy()
         self.processes = processes
         self.window = None
+        self.dock_y = None
         self.proc = None
         num = 91 if role == 'a' else 92
         display = f':{num}'
@@ -272,14 +273,23 @@ class Gui:
         self.command('xdotool','mousemove','--window',self.window,str(x),str(y),'click','1')
         time.sleep(.65)
 
-    def words(self):
+    def words(self, invert=True):
         if self.proc.poll() is not None:
             raise LabError('FAIL_GUI_NATIVE_EXIT_' + self.role.upper())
         scratch = self.root / 'private-ocr.png'
         enlarged = self.root / 'private-ocr-large.png'
         try:
             self.command('import','-window',self.window,str(scratch))
-            self.command('convert',str(scratch),'-resize','200%','-colorspace','gray','-negate',str(enlarged))
+            raw=self.command('identify','-format','%wx%h',str(scratch))
+            args=['convert',str(scratch),'-resize','200%','-colorspace','gray']
+            if invert:
+                args.append('-negate')
+            self.command(*args,str(enlarged))
+            scaled=self.command('identify','-format','%wx%h',str(enlarged))
+            width,height=map(int,raw.split('x'))
+            if scaled != f'{width*2}x{height*2}':
+                raise LabError('FAIL_GUI_OCR_SCALE_GEOMETRY')
+            self.ocr_size=(width,height)
             result = self.command('tesseract',str(enlarged),'stdout','--psm','11','tsv')
             return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
         finally:
@@ -294,12 +304,14 @@ class Gui:
         return size['WIDTH'],size['HEIGHT']
 
     def bottom(self):
-        return self.dimensions()[1]-140
+        if self.dock_y is not None:
+            return max(0,self.dock_y-100)
+        return max(0,self.dimensions()[1]-260)
 
     def locate(self, text, stage, min_y=0, max_y=10000, retries=8, topmost=False):
         last=[]
-        for _ in range(retries):
-            last=self.words()
+        for i in range(retries):
+            last=self.words(invert=i%2==0)
             boxes = label_boxes(last,text,min_y,max_y)
             if len(boxes) == 1:
                 return boxes[0]
@@ -314,7 +326,8 @@ class Gui:
                 'mic':'RH_LAB_MIC','output':'RH_LAB_OUT','settings':'Settings'}
         known=','.join(key for key,label in labels.items() if label_boxes(last,label)) or 'none'
         bottom=','.join(key for key,label in labels.items() if label_boxes(last,label,height-140)) or 'none'
-        print(f'GUI_{self.role.upper()}_OCR_SAFE_DIAG stage={stage} width={width} height={height} known={known} bottom={bottom}',flush=True)
+        coords=';'.join(key+':'+str(label_boxes(last,word)) for key,word in labels.items() if label_boxes(last,word))
+        print(f'GUI_{self.role.upper()}_OCR_SAFE_DIAG stage={stage} width={width} height={height} image={self.ocr_size} known={known} bottom={bottom} coords={coords}',flush=True)
         raise LabError('FAIL_GUI_' + self.role.upper() + '_' + stage)
 
     def click_label(self, text, stage, **kwargs):
@@ -334,12 +347,47 @@ class Gui:
         width,height=self.dimensions()
         print(f'GUI_{self.role.upper()}_OWN_WINDOW_GEOMETRY width={width} height={height}',flush=True)
 
-    def join_call(self):
+    def locate_join_group(self):
+        for i in range(10):
+            rows=self.words(invert=i%2==0)
+            full=label_boxes(rows,'Join group call')
+            if len(full)==1:
+                self.dock_y=full[0][1]
+                return full[0]
+            # Anchor exact Join word in the call dock, either next to CALLS
+            # or immediately left of the distinct adjacent Private call CTA.
+            joins=label_boxes(rows,'Join')
+            docks=label_boxes(rows,'CALLS')
+            private=label_boxes(rows,'Private call')
+            candidates=[p for p in joins if any(abs(p[1]-q[1])<=20 and 0<p[0]-q[0]<330 for q in docks)
+                        or any(abs(p[1]-q[1])<=20 and 0<q[0]-p[0]<330 for q in private)]
+            if len(candidates)==1:
+                self.dock_y=candidates[0][1]
+                print(f'GUI_{self.role.upper()}_JOIN_EXACT_WORD_ADJACENT_CALL_DOCK',flush=True)
+                return candidates[0]
+            time.sleep(.25)
+        return self.locate('Join group call','JOIN_GROUP_CALL_CONTROL_NOT_VISIBLE',min_y=0,retries=2)
+
+    def join_call(self,account,call):
         self.click_label('NightCrew','GROUP_NOT_VISIBLE')
         self.click_label('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
         self.locate('Voice room','VOICE_CHANNEL_SELECTION_HEADING_NOT_VISIBLE')
         print('GUI_' + self.role.upper() + '_VOICE_CHANNEL_SELECTED',flush=True)
-        self.click_label('Join group call','JOIN_GROUP_CALL_CONTROL_NOT_VISIBLE',min_y=self.bottom())
+        # No harness call/join writes. Read real route after the actual click.
+        api('GET',call+'/route',token=account['token'],expected=403)
+        self.click_xy(*self.locate_join_group())
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            try:
+                route=api('GET',call+'/route',token=account['token'])
+                if route['route']=='sfu' and any(m['user_id']==account['user_id'] for m in route['members']):
+                    break
+            except LabError:
+                pass
+            time.sleep(.2)
+        else:
+            raise LabError('FAIL_GUI_'+self.role.upper()+'_REAL_SFU_LEASE_NOT_OBSERVED_AFTER_CLICK')
+        print('GUI_'+self.role.upper()+'_REAL_SFU_LEASE_FROM_GUI_CLICK',flush=True)
         self.locate('SFU voice','SFU_CONNECTED_LABEL_NOT_VISIBLE',min_y=self.bottom(),retries=16)
         self.locate('Unmute','INITIAL_MUTED_CONTROL_NOT_VISIBLE',min_y=self.bottom())
         print('GUI_' + self.role.upper() + '_SFU_JOINED_INITIALLY_MUTED',flush=True)
@@ -434,7 +482,7 @@ def run(archive, desktop_json, control_json, host_inode):
                     raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
                 for role,gui in [('a',a),('b',b)]:
                     gui.login(accounts[role])
-                    gui.join_call()
+                    gui.join_call(accounts[role],call)
                 verify_call_members(call,accounts)
                 for gui in (a,b):
                     gui.select_input_output()
