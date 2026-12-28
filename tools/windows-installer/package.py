@@ -102,6 +102,9 @@ def native_paths(root, candidate, review=None, expected_graph=None, review_suppo
                       (expected_graph, 'expected_graph_sha256'),
                       (review_support / 'installer-toolchain-review.json', 'installer_toolchain_review_sha256')]:
         require(path.is_file() and sha(path) == lock[key], f'exact native/installer review mismatch: {key}')
+    tool_review = read_json(review_support / 'installer-toolchain-review.json')
+    require(tool_review.get('wix_toolchain_lock_sha256') == sha(Path(__file__).with_name('wix-toolchain-lock.json')),
+            'installer review does not bind actual pinned WiX tool bytes')
     actual = read_json(candidate)
     require(actual.get('checkout') == lock['source_commit'], 'candidate source differs from approved checkout')
     verifier = Path(__file__).resolve().parents[1] / 'native-notices' / 'native_package_evidence.py'

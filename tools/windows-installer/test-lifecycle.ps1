@@ -1,6 +1,6 @@
 # Hosted disposable Windows lifecycle fixture only. Never run on a personal PC.
 [CmdletBinding()]
-param([string]$FixtureRoot, [switch]$AsFixtureUser)
+param([string]$FixtureRoot, [string]$FixtureAccount, [switch]$AsFixtureUser)
 $ErrorActionPreference = 'Stop'
 $fixtureName = 'Relayhush Installer Lifecycle Fixture'
 function Assert($Condition, [string]$Message) { if (!$Condition) { throw $Message } }
@@ -12,14 +12,23 @@ function Invoke-Msi([string]$Action, [string]$File, [int[]]$Expected, [string]$L
     if ($p.ExitCode -notin $Expected) { Get-Content -LiteralPath $log -Tail 35 | Write-Host; throw "MSI failed: $LogName" }
 }
 if ($AsFixtureUser) {
-    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     Assert (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'Expected a separate standard user, not admin'
-    $base = [Environment]::GetFolderPath('LocalApplicationData')
-    $roaming = [Environment]::GetFolderPath('ApplicationData')
-    Assert ($base -and $roaming -and $base -like "*$env:USERNAME*") 'Dedicated user profile not loaded'
+    # Start-Process inherits environment variables from the hosted parent; use
+    # the actual disposable token and its registered profile, never USERNAME.
+    Assert ($identity.Name -eq "$env:COMPUTERNAME\$FixtureAccount") 'Unexpected standard-user token'
+    $sid = $identity.User.Value
+    $profile = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+    $profile = [Environment]::ExpandEnvironmentVariables($profile)
+    $base = [Environment]::GetFolderPath('LocalApplicationData', 'Create')
+    $roaming = [Environment]::GetFolderPath('ApplicationData', 'Create')
+    $menu = [Environment]::GetFolderPath('Programs', 'Create')
+    Write-Host "Disposable token=$($identity.Name); registered profile=$profile; local=$base; roaming=$roaming; programs=$menu"
+    Assert ($base -like "$profile\*" -and $roaming -like "$profile\*" -and $menu -like "$profile\*") 'Dedicated user profile not loaded'
     $install = Join-Path $base $fixtureName
     $exe = Join-Path $install 'relayhush-lifecycle.exe'
-    $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$fixtureName\$fixtureName.lnk"
+    $lnk = Join-Path $menu "$fixtureName\$fixtureName.lnk"
     $data = Join-Path $roaming 'Relayhush Installer Fixture Data'
     $signal = Join-Path $data 'launch.txt'
     $settings = Join-Path $data 'settings.txt'
@@ -121,7 +130,7 @@ public static class Program {
     $worker = Join-Path $FixtureRoot 'standard user test.ps1'
     Copy-Item -LiteralPath $PSCommandPath -Destination $worker
     $cred = [pscredential]::new("$env:COMPUTERNAME\$account",$password)
-    $arguments = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -AsFixtureUser"
+    $arguments = "-NoProfile -File `"$worker`" -FixtureRoot `"$FixtureRoot`" -FixtureAccount $account -AsFixtureUser"
     $stdout = Join-Path $FixtureRoot 'user.stdout.txt'
     $stderr = Join-Path $FixtureRoot 'user.stderr.txt'
     # The dedicated standard user cannot elevate, and no administrator credentials are supplied.

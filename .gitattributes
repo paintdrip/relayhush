@@ -8,3 +8,6 @@ SETUP-VOICE-WINDOWS.cmd text eol=crlf
 
 # Optional publisher scope derives from exact audited portable JSON bytes; preserve LF on Windows.
 scripts/notice-scope-lock.json -text
+
+# Byte-pinned installer toolchain review lock.
+tools/windows-installer/wix-toolchain-lock.json -text
