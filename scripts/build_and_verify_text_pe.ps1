@@ -15,6 +15,7 @@ $auditPath = [System.IO.Path]::GetFullPath((Join-Path $project $AuditDir))
 if ((Test-Path $targetPath) -and @(Get-ChildItem -Force $targetPath).Count -ne 0) {
     throw "Nonempty target path: $targetPath. Use an isolated fresh text-preview directory."
 }
+if (Test-Path $auditPath) { throw "Nonfresh audit path: $auditPath." }
 New-Item -ItemType Directory -Force $targetPath,$auditPath | Out-Null
 $env:CARGO_TARGET_DIR = $targetPath
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -48,4 +49,6 @@ $selfCheck | Set-Content (Join-Path $auditPath 'desktop-self-check.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Unable to record exact build graph.' }
 if (Select-String -Path (Join-Path $auditPath 'cargo-target-graph.txt') -Pattern $forbidden -Quiet) { throw 'Unexpected native media dependency in text graph.' }
 Get-FileHash (Join-Path $targetPath "$target/release/relayhush-desktop.exe"),(Join-Path $targetPath "$target/release/relayhush-server.exe") -Algorithm SHA256 | Format-Table -AutoSize | Out-File (Join-Path $auditPath 'build-sha256.txt') -Encoding utf8
+python scripts/release_archive_guard.py build-evidence --desktop "$targetPath/$target/release/relayhush-desktop.exe" --server "$targetPath/$target/release/relayhush-server.exe" --out "$auditPath/build-sha256.json"
+if ($LASTEXITCODE -ne 0) { throw 'Verified build evidence failed; do not package.' }
 Write-Host "Text-scoped PE build, maps and import reports: $auditPath. Inspect imported system/runtime DLLs before public publication."

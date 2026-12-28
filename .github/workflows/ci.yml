@@ -131,14 +131,19 @@ jobs:
         run: |
           $namespace = 'relayhush-0.1.0-alpha.3-windows-x64-text-preview'
           $package = "dist/$namespace"
-          New-Item -ItemType Directory -Force $package | Out-Null
+          if ((Test-Path $package) -or (Test-Path "dist/$namespace.zip") -or (Test-Path 'dist/BUILD-PE-EVIDENCE.json')) { throw 'Package staging is not fresh' }
+          New-Item -ItemType Directory $package | Out-Null
           $target = 'target/text-preview/x86_64-pc-windows-msvc/release'
           Copy-Item "$target/relayhush-desktop.exe","$target/relayhush-server.exe",LICENSE,docs/WINDOWS-TEXT-PREVIEW.md $package
           Copy-Item dist/text-preview-audit/*.reviewed-dlls.txt $package
           python scripts/collect_notices.py "$package/third-party" --scope text --platform x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Notice audit blocked: do not upload binary' }
           if ((Get-ChildItem $package -Recurse -File | Where-Object Extension -in '.dll','.lib','.a','.so').Count -ne 0) { throw 'Unexpected bundled native or runtime library' }
-          Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip" -Force
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip"
+          # Bind the ZIP to the earlier independently inspected build and exact notice manifest.
+          Copy-Item dist/text-preview-audit/build-sha256.json dist/BUILD-PE-EVIDENCE.json
+          python scripts/release_archive_guard.py text "dist/$namespace.zip" --evidence dist/BUILD-PE-EVIDENCE.json
+          if ($LASTEXITCODE -ne 0) { throw 'Final text archive guard failed; do not upload' }
           $hash = (Get-FileHash "dist/$namespace.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $namespace.zip" | Set-Content -Encoding ascii dist/SHA256-TEXT.txt
       - uses: actions/upload-artifact@v4
@@ -148,6 +153,7 @@ jobs:
           path: |
             dist/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip
             dist/SHA256-TEXT.txt
+            dist/BUILD-PE-EVIDENCE.json
           if-no-files-found: error
   verify-real-media:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -231,13 +237,19 @@ jobs:
         run: |
           set -euo pipefail
           cd publish
+          # Refuse even a stray file/directory instead of using a permissive publish glob.
+          python -c 'from pathlib import Path; import re; entries=list(Path(".").iterdir()); expected={"relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip","SHA256-TEXT.txt","BUILD-PE-EVIDENCE.json"}; exit(0 if {p.name for p in entries}==expected and all(p.is_file() and not p.is_symlink() for p in entries) and re.fullmatch(r"[a-f0-9]{64}  relayhush-0\.1\.0-alpha\.3-windows-x64-text-preview\.zip\n",Path("SHA256-TEXT.txt").read_text(encoding="ascii")) else "unexpected publish staging/checksum manifest")'
           sha256sum -c SHA256-TEXT.txt
           rm SHA256-TEXT.txt
+          python ../scripts/release_archive_guard.py source relayhush-0.1.0-alpha.3-source.zip --prefix relayhush-0.1.0-alpha.3
+          python ../scripts/release_archive_guard.py text relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip --evidence BUILD-PE-EVIDENCE.json
           unzip -t relayhush-0.1.0-alpha.3-source.zip
           unzip -t relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip >/dev/null
           unzip -Z1 relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip | grep -Fx 'relayhush-desktop.exe'
           unzip -Z1 relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip | grep -Fx 'relayhush-server.exe'
-          sha256sum relayhush-*.zip > SHA256SUMS.txt
+          sha256sum BUILD-PE-EVIDENCE.json
+          rm BUILD-PE-EVIDENCE.json # Internal CI evidence, not a public release asset.
+          sha256sum relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip > SHA256SUMS.txt
       - name: Create official GitHub keyless artifact attestations
         if: steps.release-guard.outputs.exists == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -268,7 +280,7 @@ jobs:
           esac
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           cd publish
-          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.3 • development preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-*.zip SHA256SUMS.txt
+          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.3 • development preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip SHA256SUMS.txt
           gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and .isDraft and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip"]|sort)'
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           mkdir verified-download
