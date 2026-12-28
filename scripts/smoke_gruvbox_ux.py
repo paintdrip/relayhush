@@ -122,7 +122,8 @@ def main():
                 assert level>.62 if light else level<.40, 'Unexpected actual theme luminance '+path.name
             size(1180,760)
             mean(output/'gruvbox-login-dark.png',False)
-            click_word('EN');lang='eng'
+            # Actual pass-one login at 1180x760 has the language switch at (1137,27).
+            click(1137,27);lang='eng'
             wait_word('Updates')
             click_word('Sign')
             x,y=wait_word('SESSION')
@@ -146,7 +147,11 @@ def main():
             else:click(350,632)
             cmd('xdotool','type','--clearmodifiers','Native Gruvbox composer smoke')
             cmd('xdotool','key','Return')
-            eventually(lambda:any(m['text']=='Native Gruvbox composer smoke' for m in api(chat,token=token)),12)
+            try:
+                eventually(lambda:any(m['text']=='Native Gruvbox composer smoke' for m in api(chat,token=token)),12)
+            except RuntimeError:
+                capture(output/'gruvbox-diagnostic.png')
+                raise
             size(760,520)
             mean(output/'gruvbox-compact-dark.png',False)
             # Collapse explicitly; top-left native menu button remains stable.
