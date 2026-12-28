@@ -446,3 +446,5 @@ mod paced_source_tests {
         assert!(source.take_at(t + interval * 4).is_none());
     }
 }
+
+pub mod call_cues;

@@ -1,0 +1,55 @@
+# Local call-control sounds
+
+Native Windows voice builds include four original, short, non-pitched noise
+transients for microphone mute/unmute and deafen/undeafen. Each is generated
+from deterministic pseudo-random noise shaped by tapered envelopes at runtime.
+No recordings, external samples, downloaded sounds, recognizable application
+sounds, resource files, or additional third-party packages are used.
+
+## Integration contract
+
+- Only explicit successful current-session button or hotkey toggle completions
+  may call `CallCues::confirmed_change(enabled, before, after)`.
+  Take the pre-action snapshot before an immediate safety mute; retain the
+  session/consent epoch and verify successful authoritative completion. Do not
+  announce optimistic UI changes, queue acceptance, PTT press/release, initial
+  state, reconnect, forced mute, failure, stale or teardown events.
+- The dispatcher folds a deafen+mute change into one deafen cue and ignores
+  unchanged state. Persist an enabled-by-default preference, and call
+  `CallCues::set_enabled` on load/change. Disabling invalidates pending cues;
+  a cue already playing finishes (at most 151 ms audio).
+- Windows native voice enables the new platform feature
+  `local-call-cues`. Other builds report no local playback backend. The backend
+  uses the system default Windows waveform output, respecting Windows/session
+  volume and mute, independently from WebRTC voice playout and its deafen gate.
+  It does not route PCM into microphone, voice, or screen-share media streams,
+  open capture endpoints, touch the mixer, request network access, or write WAV
+  files. A user's chosen loopback device or acoustic loudspeaker/mic coupling can
+  still feed audible local sound into their own selected capture. This is not a
+  guarantee against acoustic echo.
+- One shared lazy worker plays synchronous WinMM in-memory buffers off the
+  UI/RTC thread. The queue is bounded (4 items), drops excess and stale (>300ms)
+  cues rather than replaying obsolete actions. Missing output or a busy playback
+  device fails silently; no fallback to Windows system sound aliases.
+
+## Verification
+
+Pure test: `cargo test -p relayhush-platform --locked`. The tests verify
+four transitions, combined deafen priority, unchanged suppression, duration,
+bounded waveform peak, nonzero broadband transient activity, WAV framing and
+distinct samples, plus unsupported build behavior.
+
+For an explicitly isolated, authorized Windows playback endpoint only:
+```powershell
+$env:RELAYHUSH_ISOLATED_CUE_LAB = "1"
+cargo test -p relayhush-platform --features local-call-cues --locked real_local_playback -- --ignored --nocapture
+```
+This checks endpoint availability and synchronous WinMM acceptance for each
+buffer, not physical audibility or acoustic isolation. Do not enable a device,
+override mute, install drivers, or capture unrelated audio to make the test pass.
+No native binaries or recorded audio are distributed.
+
+Primary source: [Microsoft: Playing WAVE resources, SND_MEMORY and
+synchronous buffer lifetime](https://learn.microsoft.com/en-us/windows/win32/multimedia/playing-wave-resources).
+WinMM is a legacy but built-in Windows API; its narrowly scoped playback here
+avoids adding an audio dependency or binding UI feedback to the RTC ADM.

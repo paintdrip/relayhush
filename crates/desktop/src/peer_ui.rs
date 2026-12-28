@@ -6,6 +6,7 @@ use relayhush_desktop::{HotkeyPoller, localized_error, tr, tr_format};
 use relayhush_media::direct_worker::{
     Command, IceServer, PeerControl, PlayoutDevices, RecordingDevices, State, Status, Worker,
 };
+use relayhush_platform::call_cues::{CallCues, CallState};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 fn peer_state_label(state: State) -> &'static str {
@@ -113,17 +114,14 @@ impl PeerUi {
                         let _ = control.send(Command::Mute(true));
                     }
                     if events[1].pressed {
-                        let _ = control
-                            .send(Command::Mute(p.push_to_talk || deafened || !status.muted));
+                        let _ = control.send(Command::UserMute(
+                            p.push_to_talk || deafened || !status.muted,
+                            status,
+                        ));
                     }
                     if events[2].pressed {
                         let next = !deafened;
-                        if control.send(Command::Deafen(next)).is_ok()
-                            && let Ok(mut slot) = shared.lock()
-                            && let Some((_, _, current)) = slot.as_mut()
-                        {
-                            *current = next;
-                        }
+                        let _ = control.send(Command::UserDeafen(next, status));
                     }
                     if events.iter().any(|e| e.pressed || e.released) {
                         ctx.request_repaint();
@@ -249,13 +247,39 @@ impl PeerUi {
             username: self.username.trim().into(),
             password: self.password.clone(),
         };
-        match Worker::spawn(origin, token, user, room, vec![ice]) {
+        let cue_prefs = self.prefs.clone();
+        let cues = CallCues::new();
+        match Worker::spawn_with_feedback(
+            origin,
+            token,
+            user,
+            room,
+            vec![ice],
+            move |before, after| {
+                let enabled = cue_prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .call_feedback_sounds;
+                cues.confirmed_change(
+                    enabled,
+                    CallState {
+                        muted: before.muted,
+                        deafened: before.deafened,
+                    },
+                    CallState {
+                        muted: after.muted,
+                        deafened: after.deafened,
+                    },
+                );
+            },
+        ) {
             Ok(w) => {
                 self.worker = Some(w);
                 self.room = Some(room);
                 self.status = Some(Status {
                     state: State::Waiting,
                     muted: true,
+                    deafened: false,
                     direct: false,
                     consent_generation: None,
                     peer_id: None,
@@ -300,11 +324,6 @@ impl PeerUi {
             while let Ok(devices) = w.playout_devices.try_recv() {
                 self.playout = Some(devices);
             }
-            if let Ok(slot) = self.key_state.lock()
-                && let Some((_, _, deafened)) = slot.as_ref()
-            {
-                self.deafened = *deafened;
-            }
             let disconnected = loop {
                 match w.statuses.try_recv() {
                     Ok(s) => {
@@ -313,6 +332,7 @@ impl PeerUi {
                         {
                             self.direct = s.direct;
                         }
+                        self.deafened = s.deafened;
                         self.status = Some(s);
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
@@ -380,7 +400,7 @@ impl PeerUi {
                         })
                         .clicked()
                 {
-                    self.send(Command::Mute(!s.muted));
+                    self.send(Command::UserMute(!s.muted, s));
                 }
                 if ui
                     .button(if self.deafened {
@@ -390,13 +410,7 @@ impl PeerUi {
                     })
                     .clicked()
                 {
-                    self.deafened = !self.deafened;
-                    if let Ok(mut slot) = self.key_state.lock()
-                        && let Some((_, _, deafened)) = slot.as_mut()
-                    {
-                        *deafened = self.deafened;
-                    }
-                    self.send(Command::Deafen(self.deafened));
+                    self.send(Command::UserDeafen(!s.deafened, s));
                 }
             }
             if ui
