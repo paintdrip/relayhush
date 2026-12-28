@@ -31,6 +31,7 @@ function Assert-Binaries {
         throw 'Desktop native-media feature check failed; refusing text-only substitution'
     }
     Write-Host $output.Trim()
+    Write-Host ("PRIVATE_VOICE_WINDOWS_RELEASE_BYTES desktop={0} server={1} (EXEs only; not ZIP or install size)" -f (Get-Item -LiteralPath $desktop).Length,(Get-Item -LiteralPath $server).Length)
 }
 function Assert-Prerequisites {
     if (!(Get-Command rustup -ErrorAction SilentlyContinue)) {

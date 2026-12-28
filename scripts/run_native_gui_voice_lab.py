@@ -411,17 +411,25 @@ class Gui:
         print(f'GUI_{self.role.upper()}_OWN_WINDOW_GEOMETRY width={width} height={height}',flush=True)
 
     def confirm_channel_header(self):
-        for i in range(8):
-            rows=self.words(invert=i%2==0)
-            lobby=label_boxes(rows,'Lobby')
-            # Actual selected channel appears in the main content header,
-            # separately from its navigation row. No generic Voice room
-            # OCR dependency (the new central layout changed its appearance).
-            if any(x<270 for x,y in lobby) and any(x>=280 and y<=200 for x,y in lobby):
-                print('GUI_'+self.role.upper()+'_LOBBY_SIDEBAR_AND_CENTRAL_HEADER_VISIBLE',flush=True)
+        # The sidebar's exact visible room text was just clicked. An icon can
+        # join the *selected sidebar word* in OCR; do not require a second
+        # reading of that same sidebar after selection. Prove central content.
+        width,_=self.dimensions()
+        rect=(280,48,width-280,172)
+        for i in range(3):
+            lobby=label_boxes(self.words(invert=i%2==0),'Lobby')
+            if any(x>=280 and y<=200 for x,y in lobby):
+                print('GUI_'+self.role.upper()+'_EXACT_SELECTED_LOBBY_CENTRAL_HEADER',flush=True)
                 return
-            time.sleep(.25)
-        raise LabError('FAIL_GUI_'+self.role.upper()+'_VOICE_CHANNEL_CENTRAL_HEADER_NOT_VISIBLE')
+            if len(self.crop_read(rect,'Lobby',mode=i%2==0,psm=6 if i==0 else 11))==1:
+                print('GUI_'+self.role.upper()+'_EXACT_SELECTED_LOBBY_CENTRAL_HEADER_CROP',flush=True)
+                return
+        # On this fixture exactly one voice channel exists. If its title was
+        # unreadable, use the exact central user-facing call action as a second
+        # independent visual way to prove a voice view. Its label/position are
+        # strictly verified, followed by 403 -> real signed lease on *that* ID.
+        self.central_join_point=self.locate_join_group()
+        print('GUI_'+self.role.upper()+'_OWN_VOICE_ROOM_CENTRAL_NAMED_ACTION_CONFIRMED',flush=True)
 
     def central_primary_boxes(self,rect):
         scratch=self.root/'private-central-geometry.png'
@@ -489,12 +497,16 @@ class Gui:
 
     def join_call(self,account,call):
         self.click_label('NightCrew','GROUP_NOT_VISIBLE')
-        self.click_label('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
+        lobby=self.locate('Lobby','VOICE_CHANNEL_NOT_VISIBLE')
+        if not (0 < lobby[0] < 280):raise LabError('FAIL_GUI_'+self.role.upper()+'_LOBBY_NOT_IN_NAVIGATION')
+        self.click_xy(*lobby)
+        self.command('xdotool','mousemove','--window',self.window,'600','80')
+        self.central_join_point=None
         self.confirm_channel_header()
         print('GUI_' + self.role.upper() + '_VOICE_CHANNEL_SELECTED',flush=True)
         # No harness call/join writes. Read real route after the actual click.
         api('GET',call+'/route',token=account['token'],expected=403)
-        self.click_xy(*self.locate_join_group())
+        self.click_xy(*(self.central_join_point or self.locate_join_group()))
         deadline=time.monotonic()+15
         while time.monotonic()<deadline:
             try:

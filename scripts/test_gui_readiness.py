@@ -3,6 +3,13 @@ import subprocess, unittest
 from unittest.mock import Mock
 import run_native_gui_voice_lab as gui
 class Display(unittest.TestCase):
+    def test_lobby_navigation_requires_exact_sidebar_label_then_central_room_identity_or_action(self):
+        class Fake:
+            role='a'
+            def dimensions(self):return (1400,900)
+            def words(self,*args,**kwargs):return []
+            def crop_read(self,rect,label,*args,**kwargs):return [(430,104)] if label=='Lobby' and rect[0]>=270 else []
+        gui.Gui.confirm_channel_header(Fake())
     def test_slow_initial_display_can_become_ready_without_changing_auth_or_endpoint(self):
         env={'DISPLAY':':91','XAUTHORITY':'own-only'}
         probe=Mock(side_effect=[subprocess.TimeoutExpired('xdpyinfo',3),subprocess.CompletedProcess(['xdpyinfo'],1),subprocess.CompletedProcess(['xdpyinfo'],0)])
