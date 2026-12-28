@@ -11,3 +11,6 @@
 - Open: verify complete media settings, local mix and view paths on the new binary, authentic UI interactions and speech/screen delivery on independent computers; audit and install exact candidate bytes, test real Windows/headsets/WAN and have independent permission review. Do not tag from a type-check, held diagnostic binary or passing single-platform window test.
 
 [GPUI](https://gpui.rs/docs/) · [GPUI Windows](https://gpui.rs/docs/platforms/windows/) · [pinned GPUI API](https://docs.rs/gpui/0.3.0/gpui/) · [accepted release criteria](ACCEPTANCE.md).
+
+### Identity and shortcut checkpoint
+The member rail, incoming messages, contacts and profile use the same per-account authenticated, expiring avatar cache as the existing client. Pictures never come from remote URLs or persist to disk. Windows file picking or pasting an explicitly chosen local PNG path is separate from uploading it. Keyboard capture suspends global actions, rejects conflicting/unsafe chords, and cancels on Escape, focus loss or leaving settings. Global hotkeys are offered as a Windows capability, not a Linux promise. Navigation/settings no longer discard a message draft. A regression test constructs the real native input bindings, including platform-specific Ctrl/Cmd clipboard commands; static GPUI keybindings cannot resolve the dynamic `secondary-` alias.

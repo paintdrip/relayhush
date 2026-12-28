@@ -1,6 +1,8 @@
 # Changelog
 
 ## In development: GPUI member workbench (not released)
+- GPUI: permission-scoped profile pictures, independent global shortcut editor, feedback toggle, responsive navigation and preserved chat drafts.
+
 
 - Native GPUI window over the same authenticated chat and consent-gated call services, invite-first sign-in, compact room rail, adaptive navigation and Gruvbox themes.
 - Windows tests now decode the multilingual README as UTF-8 and cancel update checks before examining installation metadata. Packaging / physical media checks still apply to exact final bytes.

@@ -50,6 +50,12 @@ enum Intent {
     Language,
     Theme,
     Motion,
+    Feedback,
+    AvatarClipboard,
+    #[cfg(windows)]
+    AvatarPicker,
+    AvatarApply(bool),
+    CaptureKey(relayhush_desktop::HotkeyAction),
     CheckUpdates,
     GetUpdate,
     OpenUpdate,
@@ -81,10 +87,14 @@ struct Shell {
     store: Store,
     pane: Pane,
     nav: bool,
+    wide_collapsed: bool,
+    capturing: Option<relayhush_desktop::HotkeyAction>,
+    key_notice: Option<String>,
     advanced: bool,
     origin: Entity<TextInput>,
     name: Entity<TextInput>,
     entry: Entity<TextInput>,
+    form: Entity<TextInput>,
     submitted: Option<(i64, String)>,
     last_account: Option<i64>,
     last_room: Option<i64>,
@@ -113,7 +123,15 @@ impl Shell {
         let name = cx.new(|cx| TextInput::new(tr("Your name", "Ваше имя"), 256, p, cx));
         let entry =
             cx.new(|cx| TextInput::new(tr("Write a message", "Написать сообщение"), 8192, p, cx));
-        for v in [&origin, &name, &entry] {
+        let form = cx.new(|cx| TextInput::new("", 2048, p, cx));
+        cx.observe_window_activation(window, |s: &mut Self, w, cx| {
+            if !w.is_window_active() && s.capturing.is_some() {
+                s.cancel_capture();
+                cx.notify();
+            }
+        })
+        .detach();
+        for v in [&origin, &name, &entry, &form] {
             cx.observe(v, |_, _, cx| cx.notify()).detach();
         }
         cx.spawn_in(window, async move |this, cx| {
@@ -156,15 +174,116 @@ impl Shell {
             store,
             pane: Pane::Conversation,
             nav: false,
+            wide_collapsed: false,
+            capturing: None,
+            key_notice: None,
             advanced: false,
             origin,
             name,
             entry,
+            form,
             submitted: None,
             last_account: None,
             last_room: None,
             dark,
         }
+    }
+    fn form_label(&self, p: Pane) -> &'static str {
+        match p {
+            Pane::Create => tr("Group name", "Название группы"),
+            Pane::AddFriend => tr("Friend ID", "ID друга"),
+            Pane::Join => tr("Invitation link", "Ссылка-приглашение"),
+            _ => "",
+        }
+    }
+    fn cancel_capture(&mut self) {
+        self.capturing = None;
+        self.session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkey_capture = false;
+    }
+    fn capture(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        use relayhush_desktop::{HotkeyChord, HotkeyError};
+        let Some(action) = self.capturing else {
+            return;
+        };
+        w.prevent_default();
+        cx.stop_propagation();
+        if e.is_held {
+            return;
+        }
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        if key == "escape" {
+            self.cancel_capture();
+            cx.notify();
+            return;
+        }
+        if matches!(key, "control" | "ctrl" | "alt" | "shift" | "cmd" | "super") {
+            return;
+        }
+        let chord = if matches!(key, "backspace" | "delete") {
+            None
+        } else {
+            let code = key
+                .strip_prefix('f')
+                .and_then(|n| n.parse::<u16>().ok())
+                .filter(|n| (1..=12).contains(n))
+                .map(|n| 0x70 + n - 1)
+                .or_else(|| match key {
+                    "insert" => Some(0x2d),
+                    "home" => Some(0x24),
+                    "end" => Some(0x23),
+                    "pageup" => Some(0x21),
+                    "pagedown" => Some(0x22),
+                    "pause" => Some(0x13),
+                    "scrolllock" => Some(0x91),
+                    s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic() => {
+                        Some(u16::from(s.as_bytes()[0].to_ascii_uppercase()))
+                    }
+                    _ => None,
+                });
+            if m.platform || m.function || code.is_none() {
+                self.key_notice =
+                    Some(tr("Unsupported shortcut", "Эта комбинация не поддерживается").into());
+                cx.notify();
+                return;
+            }
+            code.map(|k| HotkeyChord::new(k, m.control, m.shift, m.alt))
+        };
+        let outcome = self
+            .session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkeys
+            .assign(action, chord);
+        match outcome {
+            Ok(()) => {
+                self.cancel_capture();
+                self.key_notice = None;
+                self.persist();
+            }
+            Err(HotkeyError::Conflict(a)) => {
+                self.key_notice = Some(format!(
+                    "{}: {}",
+                    tr("Already assigned", "Уже назначено"),
+                    a.localized_label()
+                ))
+            }
+            Err(HotkeyError::Invalid) => {
+                self.key_notice = Some(
+                    tr(
+                        "Use a function key or a letter with Ctrl, Alt or Shift.",
+                        "Используйте F-клавишу или букву с Ctrl, Alt или Shift.",
+                    )
+                    .into(),
+                )
+            }
+        }
+        cx.notify();
     }
     fn persist(&mut self) {
         self.session.save(&mut self.store);
@@ -177,6 +296,8 @@ impl Shell {
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
             self.last_account = account;
+            self.form.update(cx, |e, c| e.reset(w, c));
+            self.cancel_capture();
             self.entry.update(cx, |e, c| e.reset(w, c));
             self.origin.update(cx, |e, c| e.reset(w, c));
             self.name.update(cx, |e, c| e.reset(w, c));
@@ -208,8 +329,11 @@ impl Shell {
             self.session.hide_media_settings();
         }
         if self.pane != p {
-            self.entry.update(cx, |e, c| e.reset(w, c));
-            self.submitted = None;
+            self.form.update(cx, |e, c| {
+                e.reset(w, c);
+                e.appearance(Colors::for_dark(self.dark), self.form_label(p));
+            });
+            self.cancel_capture();
         }
         self.pane = p;
         if p == Pane::Contacts {
@@ -218,10 +342,49 @@ impl Shell {
         self.nav = false;
     }
     fn action(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
-        let field = self.entry.read(cx).value().trim().to_owned();
+        let field = if self.pane == Pane::Conversation {
+            &self.entry
+        } else {
+            &self.form
+        }
+        .read(cx)
+        .value()
+        .trim()
+        .to_owned();
         match action {
             Intent::Pane(p) => self.switch(p, w, cx),
-            Intent::Nav => self.nav = !self.nav,
+            Intent::Nav => {
+                if f32::from(w.viewport_size().width) >= 760. {
+                    self.wide_collapsed = !self.wide_collapsed;
+                } else {
+                    self.nav = !self.nav;
+                }
+            }
+            Intent::Feedback => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                p.call_feedback_sounds = !p.call_feedback_sounds;
+                drop(p);
+                self.persist();
+            }
+            Intent::AvatarClipboard => {
+                if let Some(path) = cx.read_from_clipboard().and_then(|c| c.text())
+                    && path.len() <= 4096
+                {
+                    self.session.avatars.shell_path(path.trim());
+                }
+            }
+            #[cfg(windows)]
+            Intent::AvatarPicker => self.session.avatars.pick(&self.compat),
+            Intent::AvatarApply(remove) => self.session.avatars.shell_apply(remove),
+            Intent::CaptureKey(a) => {
+                self.capturing = Some(a);
+                self.key_notice = None;
+                self.session
+                    .prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .hotkey_capture = true;
+            }
             Intent::Room(id) => {
                 self.switch(Pane::Conversation, w, cx);
                 self.session.select(id);
@@ -371,6 +534,7 @@ impl Shell {
                 for (f, n) in [
                     (&self.origin, tr("Invitation link", "Ссылка-приглашение")),
                     (&self.name, tr("Your name", "Ваше имя")),
+                    (&self.form, self.form_label(self.pane)),
                     (&self.entry, tr("Write a message", "Написать сообщение")),
                 ] {
                     f.update(cx, |e, cx| {
@@ -478,6 +642,7 @@ impl Shell {
 }
 impl Drop for Shell {
     fn drop(&mut self) {
+        self.cancel_capture();
         self.persist();
         self.session.platform.stop();
         #[cfg(feature = "voice")]

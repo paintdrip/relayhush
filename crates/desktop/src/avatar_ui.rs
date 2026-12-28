@@ -106,8 +106,25 @@ impl Notice {
         }
     }
 }
+#[cfg(feature = "gpui-shell")]
+fn native_avatar(data: &ColorImage) -> Option<Arc<gpui::RenderImage>> {
+    if data.size != [128, 128] || data.pixels.len() != 128 * 128 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(data.pixels.len() * 4);
+    for c in &data.pixels {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        bytes.extend_from_slice(&[b, g, r, a]);
+    }
+    let img = image::RgbaImage::from_raw(128, 128, bytes)?;
+    Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        img,
+    )])))
+}
 struct Entry {
     texture: Option<TextureHandle>,
+    #[cfg(feature = "gpui-shell")]
+    native: Option<Arc<gpui::RenderImage>>,
     valid_until: Instant,
     retry_at: Instant,
     pending: bool,
@@ -407,6 +424,10 @@ impl AvatarUi {
                         let now = Instant::now();
                         entry.valid_until = now + TTL;
                         entry.retry_at = entry.valid_until;
+                        #[cfg(feature = "gpui-shell")]
+                        {
+                            entry.native = image.as_ref().and_then(native_avatar);
+                        }
                         entry.texture = image.map(|p| {
                             ctx.load_texture(
                                 format!("avatar-{}-{id}", session.generation),
@@ -433,15 +454,16 @@ impl AvatarUi {
         for entry in self.entries.values_mut() {
             if !is_fresh(now, entry.valid_until) {
                 entry.texture = None;
+                #[cfg(feature = "gpui-shell")]
+                {
+                    entry.native = None;
+                }
             }
         }
         false
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
-        let Some(session) = self.session.as_ref() else {
-            theme::avatar(ui, name, id, size);
-            return;
-        };
+    fn touch(&mut self, id: i64) -> Option<&Entry> {
+        let session = self.session.as_ref()?;
         let now = Instant::now();
         if !self.entries.contains_key(&id)
             && self.entries.len() >= MAX_CACHE
@@ -455,11 +477,12 @@ impl AvatarUi {
             self.entries.remove(&old);
         }
         if !self.entries.contains_key(&id) && self.entries.len() >= MAX_CACHE {
-            theme::avatar(ui, name, id, size);
-            return;
+            return None;
         }
         let e = self.entries.entry(id).or_insert(Entry {
             texture: None,
+            #[cfg(feature = "gpui-shell")]
+            native: None,
             valid_until: now,
             retry_at: now,
             pending: false,
@@ -481,6 +504,60 @@ impl AvatarUi {
                 e.retry_at = now + Duration::from_millis(250);
             }
         }
+        Some(e)
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_touch(&mut self, id: i64) {
+        let _ = self.touch(id);
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_picture(&self, id: i64) -> Option<Arc<gpui::RenderImage>> {
+        self.entries
+            .get(&id)
+            .filter(|e| self.session.is_some() && is_fresh(Instant::now(), e.valid_until))?
+            .native
+            .clone()
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_details(&self) -> (Option<String>, bool, bool, Option<&'static str>) {
+        let file = Path::new(&self.selected_path);
+        (
+            file.file_name().map(|n| n.to_string_lossy().into_owned()),
+            png_local(file),
+            self.changing || self.picking,
+            self.notice.map(Notice::label),
+        )
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_path(&mut self, path: &str) {
+        if self.session.is_some() && !self.changing && !self.picking {
+            if apply_selected_png(&mut self.selected_path, Some(PathBuf::from(path))) {
+                self.notice = None;
+            } else {
+                self.notice = Some(Notice::InvalidFile);
+            }
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_apply(&mut self, remove: bool) {
+        if self.session.is_none() || self.changing || self.picking {
+            return;
+        }
+        if remove {
+            self.change(Change::Remove)
+        } else {
+            let path = PathBuf::from(&self.selected_path);
+            if png_local(&path) {
+                self.change(Change::Upload(path))
+            }
+        }
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
+        let now = Instant::now();
+        let Some(e) = self.touch(id) else {
+            theme::avatar(ui, name, id, size);
+            return;
+        };
         if is_fresh(now, e.valid_until)
             && let Some(texture) = &e.texture
         {
@@ -518,7 +595,10 @@ impl AvatarUi {
         }
     }
     #[cfg(windows)]
-    fn pick(&mut self, ui: &egui::Ui) {
+    pub(super) fn pick(&mut self, ctx: &egui::Context) {
+        if self.changing || self.picking {
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -528,7 +608,7 @@ impl AvatarUi {
         };
         let generation = session.generation;
         let output = self.picker_output.clone();
-        let ctx = ui.ctx().clone();
+        let ctx = ctx.clone();
         let title = tr("Choose a PNG avatar", "Выберите PNG для аватара");
         self.picking = true;
         if std::thread::Builder::new()
@@ -569,7 +649,7 @@ impl AvatarUi {
             ui.label(tr("Drop a PNG here", "Перетащите PNG сюда"));
             #[cfg(windows)]
             if ui.button(tr("Choose file…", "Выбрать файл…")).clicked() {
-                self.pick(ui);
+                self.pick(ui.ctx());
             }
             ui.collapsing(
                 tr("Or enter a file path", "Или указать путь к файлу"),
@@ -630,6 +710,15 @@ mod tests {
             .unwrap();
         assert!(decode_avatar(&tiny).is_none());
         assert!(decode_avatar(&vec![0; 128 * 1024 + 1]).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn native_avatar_accepts_only_canonical_pixels_and_uses_bgra() {
+        let c = egui::Color32::from_rgb(0x88, 0x33, 0x11);
+        let source = ColorImage::new([128, 128], c);
+        let native = native_avatar(&source).unwrap();
+        assert_eq!(&native.as_bytes(0).unwrap()[..4], &[0x11, 0x33, 0x88, 255]);
+        assert!(native_avatar(&ColorImage::new([129, 128], c)).is_none());
     }
     #[test]
     fn cache_drops_expired_and_old_session_results() {

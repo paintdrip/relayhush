@@ -741,19 +741,60 @@ impl Focusable for TextInput {
 }
 
 pub(super) fn bind(cx: &mut App) {
-    cx.bind_keys([
+    cx.bind_keys(bindings());
+}
+fn bindings() -> [KeyBinding; 13] {
+    [
         KeyBinding::new("backspace", Backspace, Some("RelayText")),
         KeyBinding::new("delete", Delete, Some("RelayText")),
         KeyBinding::new("left", Left, Some("RelayText")),
         KeyBinding::new("right", Right, Some("RelayText")),
         KeyBinding::new("shift-left", SelectLeft, Some("RelayText")),
         KeyBinding::new("shift-right", SelectRight, Some("RelayText")),
-        KeyBinding::new("secondary-a", SelectAll, Some("RelayText")),
-        KeyBinding::new("secondary-v", Paste, Some("RelayText")),
-        KeyBinding::new("secondary-c", Copy, Some("RelayText")),
-        KeyBinding::new("secondary-x", Cut, Some("RelayText")),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            SelectAll,
+            Some("RelayText"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-v"
+            } else {
+                "ctrl-v"
+            },
+            Paste,
+            Some("RelayText"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            Copy,
+            Some("RelayText"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-x"
+            } else {
+                "ctrl-x"
+            },
+            Cut,
+            Some("RelayText"),
+        ),
         KeyBinding::new("home", Home, Some("RelayText")),
         KeyBinding::new("end", End, Some("RelayText")),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("RelayText")),
-    ]);
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_clipboard_shortcuts_construct_before_opening_a_window() {
+    assert_eq!(bindings().len(), 13);
 }

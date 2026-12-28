@@ -32,8 +32,14 @@ fn initial(name: &str) -> String {
         .to_uppercase()
         .collect()
 }
-fn avatar(name: &str, width: f32, p: Colors) -> Div {
-    div()
+fn avatar(
+    name: &str,
+    width: f32,
+    p: Colors,
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
+) -> Div {
+    let circle = div()
+        .overflow_hidden()
         .size(px(width))
         .flex_none()
         .rounded(px(width / 2.))
@@ -43,8 +49,16 @@ fn avatar(name: &str, width: f32, p: Colors) -> Div {
         .bg(rgb(p.hover))
         .text_color(rgb(p.text))
         .text_size(px((width * 0.42).round()))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(initial(name))
+        .font_weight(FontWeight::SEMIBOLD);
+    if let Some(image) = picture {
+        circle.child(
+            gpui::img(image)
+                .size_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        )
+    } else {
+        circle.child(initial(name))
+    }
 }
 fn btn(
     id: impl Into<SharedString>,
@@ -333,7 +347,7 @@ impl Shell {
             ))
             .into_any_element()
     }
-    fn navigation(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+    fn navigation(&self, full: bool, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let room = self
             .session
             .parent_space
@@ -432,8 +446,8 @@ impl Shell {
         ));
         let mut panel = div()
             .h_full()
-            .w(px(226.))
-            .min_w(px(195.))
+            .when(full, |e| e.flex_1().min_w_0())
+            .when(!full, |e| e.w(px(226.)).min_w(px(195.)))
             .flex()
             .flex_col()
             .bg(rgb(p.nav))
@@ -446,7 +460,18 @@ impl Shell {
                     .px(px(16.))
                     .flex()
                     .items_center()
-                    .child(heading(title, 17.).truncate()),
+                    .child(heading(title, 17.).truncate())
+                    .when(full, |e| {
+                        e.child(div().flex_1()).child(btn(
+                            "close-channels",
+                            tr("Back to chat", "В чат"),
+                            Some("chat"),
+                            Intent::Nav,
+                            p,
+                            cx,
+                            Look::Plain,
+                        ))
+                    }),
             )
             .child(
                 list.id("channels-scroll")
@@ -466,7 +491,12 @@ impl Shell {
                     .px(px(12.))
                     .border_t_1()
                     .border_color(rgb(p.line))
-                    .child(avatar(&a.name, 32., p))
+                    .child(avatar(
+                        &a.name,
+                        32.,
+                        p,
+                        self.session.avatars.shell_picture(a.user_id),
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -572,15 +602,27 @@ impl Shell {
                     Look::Plain,
                 ));
                 for f in &self.session.friends.friends {
-                    list = list.child(btn(
-                        format!("friend-{}", f.user_id),
-                        f.name.clone(),
-                        Some("chat"),
-                        Intent::OpenDm(f.user_id),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
+                    list = list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(avatar(
+                                &f.name,
+                                32.,
+                                p,
+                                self.session.avatars.shell_picture(f.user_id),
+                            ))
+                            .child(btn(
+                                format!("friend-{}", f.user_id),
+                                f.name.clone(),
+                                Some("chat"),
+                                Intent::OpenDm(f.user_id),
+                                p,
+                                cx,
+                                Look::Plain,
+                            )),
+                    );
                 }
                 for f in &self.session.friends.incoming {
                     list = list.child(
@@ -640,7 +682,7 @@ impl Shell {
                         .flex_col()
                         .gap(px(10.))
                         .child(s)
-                        .child(self.entry.clone())
+                        .child(self.form.clone())
                         .child(btn(
                             "confirm-form",
                             b,
@@ -712,7 +754,12 @@ impl Shell {
                     .flex()
                     .items_start()
                     .gap(px(10.))
-                    .child(avatar(&m.name, 32., p))
+                    .child(avatar(
+                        &m.name,
+                        32.,
+                        p,
+                        self.session.avatars.shell_picture(m.user_id),
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -832,6 +879,134 @@ impl Shell {
                 cx,
                 Look::Plain,
             ));
+        list = list.child(heading(tr("Voice shortcuts", "Горячие клавиши"), 20.).mt(px(12.)));
+        if cfg!(windows) {
+            list = list.child(fine(
+                tr(
+                    "Global on Windows, even while playing.",
+                    "В Windows работают и во время игры.",
+                ),
+                p,
+            ));
+        } else {
+            list = list.child(fine(
+                tr(
+                    "Global shortcuts are available on Windows.",
+                    "Глобальные сочетания доступны в Windows.",
+                ),
+                p,
+            ));
+        }
+        for (i, key) in relayhush_desktop::HotkeyAction::ALL.into_iter().enumerate() {
+            let caption = if self.capturing == Some(key) {
+                tr(
+                    "Press a combination · Esc to cancel · Delete to clear",
+                    "Нажмите сочетание · Esc для отмены · Delete для сброса",
+                )
+                .to_string()
+            } else {
+                prefs
+                    .hotkeys
+                    .chord(key)
+                    .map(|c| c.display())
+                    .unwrap_or_else(|| tr("Not assigned", "Не назначено").into())
+            };
+            list = list.child(btn(
+                format!("hotkey-{i}"),
+                format!("{}: {caption}", key.localized_label()),
+                None,
+                Intent::CaptureKey(key),
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        if let Some(n) = &self.key_notice {
+            list = list.child(fine(n.clone(), p).text_color(rgb(p.danger)));
+        }
+        list = list.child(btn(
+            "call-sounds",
+            format!(
+                "{}: {}",
+                tr("Call sounds", "Звуки звонка"),
+                if prefs.call_feedback_sounds {
+                    tr("On", "Вкл.")
+                } else {
+                    tr("Off", "Выкл.")
+                }
+            ),
+            Some("voice"),
+            Intent::Feedback,
+            p,
+            cx,
+            Look::Plain,
+        ));
+        if let Some(account) = &self.session.account {
+            let (file, valid, busy, notice) = self.session.avatars.shell_details();
+            list = list
+                .child(heading(tr("Profile photo", "Фото профиля"), 20.).mt(px(12.)))
+                .child(avatar(
+                    &account.name,
+                    56.,
+                    p,
+                    self.session.avatars.shell_picture(account.user_id),
+                ))
+                .child(fine(
+                    tr(
+                        "PNG up to 2 MB. Visible to friends and shared group members.",
+                        "PNG до 2 МБ. Видно друзьям и участникам общих групп.",
+                    ),
+                    p,
+                ));
+            if !busy {
+                #[cfg(windows)]
+                {
+                    list = list.child(btn(
+                        "pick-avatar",
+                        tr("Choose a PNG…", "Выбрать PNG…"),
+                        None,
+                        Intent::AvatarPicker,
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+                }
+                list = list.child(btn(
+                    "paste-avatar",
+                    tr("Paste local PNG path", "Вставить путь к PNG"),
+                    None,
+                    Intent::AvatarClipboard,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+                if valid && let Some(file) = file {
+                    list = list.child(fine(file, p)).child(btn(
+                        "apply-avatar",
+                        tr("Upload this photo", "Загрузить это фото"),
+                        None,
+                        Intent::AvatarApply(false),
+                        p,
+                        cx,
+                        Look::Primary,
+                    ));
+                }
+                list = list.child(btn(
+                    "remove-avatar",
+                    tr("Remove my photo", "Удалить моё фото"),
+                    None,
+                    Intent::AvatarApply(true),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            } else {
+                list = list.child(fine(tr("Waiting for your photo…", "Ожидаем фото…"), p));
+            }
+            if let Some(n) = notice {
+                list = list.child(fine(n, p));
+            }
+        }
         if self.session.account.is_some() {
             list = list
                 .child(heading(tr("Account", "Аккаунт"), 20.).mt(px(14.)))
@@ -1161,7 +1336,37 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Colors::for_dark(self.dark);
-        let layout = Layout::at(w.viewport_size().width.into(), self.nav);
+        let mut layout = Layout::at(w.viewport_size().width.into(), self.nav);
+        if layout == Layout::Columns && self.wide_collapsed {
+            layout = Layout::ChatOnly;
+        }
+        if let Some(a) = self.session.account.as_ref() {
+            use std::collections::BTreeSet;
+            let mut ids = BTreeSet::from([a.user_id]);
+            if self.pane == Pane::Conversation {
+                ids.extend(
+                    self.session
+                        .messages
+                        .iter()
+                        .rev()
+                        .map(|m| m.user_id)
+                        .take(100),
+                );
+            }
+            if self.pane == Pane::Contacts {
+                ids.extend(
+                    self.session
+                        .friends
+                        .friends
+                        .iter()
+                        .map(|f| f.user_id)
+                        .take(100),
+                );
+            }
+            for id in ids {
+                self.session.avatars.shell_touch(id);
+            }
+        }
         let signed = self.session.account.is_some();
         let root = div()
             .id("relay-workbench")
@@ -1179,6 +1384,7 @@ impl Render for Shell {
             } else {
                 "DejaVu Sans"
             })
+            .capture_key_down(cx.listener(|s, e, w, cx| s.capture(e, w, cx)))
             .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
             .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
@@ -1226,7 +1432,11 @@ impl Render for Shell {
         }
         let mut center = div().flex_1().min_h_0().min_w_0().flex();
         if signed && layout != Layout::ChatOnly {
-            center = center.child(self.rail(p, cx)).child(self.navigation(p, cx));
+            center = center.child(self.rail(p, cx)).child(self.navigation(
+                layout == Layout::NavigationOnly,
+                p,
+                cx,
+            ));
         }
         if !signed || layout != Layout::NavigationOnly {
             center = center.child(self.content(p, cx));
