@@ -120,7 +120,7 @@ enum Intent {
     #[cfg(feature = "voice")]
     PushToTalk,
     #[cfg(feature = "voice")]
-    Overlay(bool),
+    Overlay(media_view::HudControl),
     Respond(i64, bool),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -566,8 +566,7 @@ impl Shell {
                 let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
                 match action {
                     Intent::PushToTalk => p.push_to_talk = !p.push_to_talk,
-                    Intent::Overlay(true) => p.hud_enabled = !p.hud_enabled,
-                    Intent::Overlay(false) => p.hud_hide_during_share = !p.hud_hide_during_share,
+                    Intent::Overlay(which) => which.toggle(&mut p),
                     _ => unreachable!(),
                 };
                 drop(p);

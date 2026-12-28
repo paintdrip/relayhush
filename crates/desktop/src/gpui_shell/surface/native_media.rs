@@ -69,7 +69,7 @@ impl Shell {
                         mark(prefs.hud_enabled)
                     ),
                     None,
-                    Intent::Overlay(true),
+                    Intent::Overlay(media_view::HudControl::Visible),
                     p,
                     cx,
                     Look::Plain,
@@ -85,7 +85,7 @@ impl Shell {
                         mark(prefs.hud_hide_during_share)
                     ),
                     None,
-                    Intent::Overlay(false),
+                    Intent::Overlay(media_view::HudControl::HideWhenSharing),
                     p,
                     cx,
                     Look::Plain,

@@ -1,6 +1,37 @@
 //! At most one current authorized frame. No frame or slider edit is written to disk.
 use std::sync::Arc;
 #[cfg(feature = "voice")]
+#[derive(Debug, Copy, Clone)]
+pub(super) enum HudControl {
+    Visible,
+    HideWhenSharing,
+}
+#[cfg(feature = "voice")]
+impl HudControl {
+    pub(super) fn toggle(self, p: &mut relayhush_desktop::Preferences) {
+        let local = match self {
+            Self::Visible => &mut p.hud_enabled,
+            Self::HideWhenSharing => &mut p.hud_hide_during_share,
+        };
+        *local = !*local;
+    }
+}
+#[cfg(all(test, feature = "voice"))]
+#[test]
+fn overlay_controls_cannot_enable_capture_or_disable_each_other() {
+    let mut p = relayhush_desktop::Preferences::default();
+    assert!(!p.hud_enabled && p.hud_hide_during_share);
+    HudControl::Visible.toggle(&mut p);
+    assert!(p.hud_enabled && p.hud_hide_during_share);
+    HudControl::HideWhenSharing.toggle(&mut p);
+    assert!(p.hud_enabled && !p.hud_hide_during_share);
+    HudControl::Visible.toggle(&mut p);
+    let d = relayhush_desktop::Preferences::default();
+    assert!(!p.hud_enabled && !p.hud_hide_during_share);
+    assert_eq!(p.push_to_talk, d.push_to_talk);
+    assert_eq!((p.hud_x, p.hud_y), (d.hud_x, d.hud_y));
+}
+#[cfg(feature = "voice")]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(super) enum MemberQuality {
     Adaptive,

@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/gpui-windows-prepared.yml'
       - 'scripts/smoke_gpui_windows.ps1'
-      - 'scripts/windows_gpui_owned_pattern.ps1'
+      - 'scripts/windows_gpui_owned_pattern.cs'
 permissions:
   contents: read
 jobs:

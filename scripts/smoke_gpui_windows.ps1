@@ -35,6 +35,13 @@ public static class RelayGpuiWindow {
     uint p; if(!IsWindowVisible(h)||GetWindowThreadProcessId(h,out p)==0||p!=(uint)target) return false;
     var b=new StringBuilder(160);GetWindowText(h,b,b.Capacity);return b.ToString()=="Relayhush";
   }
+  // The target handle is declared by the synthetic fixture itself. Do not enumerate unrelated HWNDs.
+  public static bool ExactFixture(IntPtr h,int target,string nonce){
+    if(nonce==null || !System.Text.RegularExpressions.Regex.IsMatch(nonce,@"\A[0-9a-f]{32}\z"))return false;
+    uint p; if(h==IntPtr.Zero || !IsWindowVisible(h) || GetWindowThreadProcessId(h,out p)==0 || p!=(uint)target)return false;
+    var b=new StringBuilder(160); GetWindowText(h,b,b.Capacity);return b.ToString()=="Relayhush WGC fixture "+nonce;
+  }
+  public static bool CloseFixture(IntPtr h,int target,string nonce){return ExactFixture(h,target,nonce)&&PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);}
   public static IntPtr Find(int target){
     IntPtr result=IntPtr.Zero; EnumWindows((h,d)=>{if(!Member(h,target))return true;result=h;return false;},IntPtr.Zero);return result;
   }
@@ -160,15 +167,26 @@ try {
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
     if($CheckOwnedWgc){
       $nonce=[guid]::NewGuid().ToString('N'); $caption="Relayhush WGC fixture $nonce"
-      $patternScript=(Resolve-Path (Join-Path $PSScriptRoot 'windows_gpui_owned_pattern.ps1')).Path
-      $ownedPattern=Start-Process -FilePath 'powershell.exe' -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-Sta','-File',('"'+$patternScript+'"'),'-Nonce',$nonce)
-      $until=(Get-Date).AddSeconds(10)
-      do {$ownedPattern.Refresh();$sourceReady=!$ownedPattern.HasExited -and $ownedPattern.MainWindowHandle -ne [IntPtr]::Zero -and $ownedPattern.MainWindowTitle -eq $caption; if(!$sourceReady){Start-Sleep -Milliseconds 125}}while(!$sourceReady -and (Get-Date) -lt $until)
-      if(!$sourceReady){throw 'Private synthetic capture window failed exact PID/title verification'}
+      $patternSource=(Resolve-Path (Join-Path $PSScriptRoot 'windows_gpui_owned_pattern.cs')).Path
+      $fixtureExe=Join-Path $fixture 'synthetic-owned-window.exe'
+      & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$fixtureExe" $patternSource
+      if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $fixtureExe -PathType Leaf)){throw 'Private synthetic Windows GUI fixture compilation failed'}
+      $ownedPattern=Start-Process -FilePath $fixtureExe -WorkingDirectory $fixture -PassThru -ArgumentList $nonce
+      $marker=Join-Path $fixture ($nonce+'.hwnd');$sourceHandle=[IntPtr]::Zero;$sourceReady=$false
+      $until=(Get-Date).AddSeconds(12)
+      do {
+        $ownedPattern.Refresh();if($ownedPattern.HasExited){throw "Private WinForms fixture exited before showing: $($ownedPattern.ExitCode)"}
+        if(Test-Path -LiteralPath $marker -PathType Leaf){
+          try{$declared=(Get-Content -LiteralPath $marker -Raw -ErrorAction Stop).Trim();if($declared -match '^[1-9][0-9]{0,18}$'){$sourceHandle=[IntPtr]::new([int64]$declared)}}catch [System.IO.IOException]{}
+          $sourceReady=[RelayGpuiWindow]::ExactFixture($sourceHandle,$ownedPattern.Id,$nonce)
+        }
+        if(!$sourceReady){Start-Sleep -Milliseconds 125}
+      }while(!$sourceReady -and (Get-Date) -lt $until)
+      if(!$sourceReady){throw 'Private synthetic capture window failed exact declared HWND/PID/nonce-title verification'}
       ClickOwn 'Preview a window locally' 'ControlType.Button'
       ClickOwn 'Choose a window or monitor' 'ControlType.Button'
       # No monitor, arbitrary screen, existing app, title substring or fallback target.
-      $ownedPattern.Refresh();if($ownedPattern.HasExited -or $ownedPattern.MainWindowTitle -cne $caption){throw 'Owned source changed before explicit capture'}
+      $ownedPattern.Refresh();if($ownedPattern.HasExited -or ![RelayGpuiWindow]::ExactFixture($sourceHandle,$ownedPattern.Id,$nonce)){throw 'Owned source changed before explicit capture'}
       ClickOwn $caption 'ControlType.Button'
       $null=FindOwn 'Local preview' 'ControlType.Image'
       $until=(Get-Date).AddSeconds(12);$confirmed=$false
@@ -190,7 +208,7 @@ try {
       if(!$confirmed){throw 'Did not see both distinctive fixture colors inside the actual GPUI preview'}
       $buttonName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Share selected source')
       if($element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$buttonName)){throw 'Publish was offered without an active call'}
-      $null=$ownedPattern.CloseMainWindow();if(!$ownedPattern.WaitForExit(6000)){throw 'Fixture source must genuinely close'}
+      if(![RelayGpuiWindow]::CloseFixture($sourceHandle,$ownedPattern.Id,$nonce)){throw 'Refused to close unverified fixture'};if(!$ownedPattern.WaitForExit(6000)){throw 'Fixture source must genuinely close'}
       $imgName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Local preview')
       $until=(Get-Date).AddSeconds(12)
       do {$p.Refresh();if($p.HasExited){throw 'App exited during source revocation'};$remaining=@($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$imgName)|Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Image'}).Count
