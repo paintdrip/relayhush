@@ -63,3 +63,30 @@ process exit code, and test GLX readiness on the same authenticated private Xvfb
 Do not start a real user's GUI or bypass network isolation. This result is an
 unresolved harness/native startup blocker, not proof of an application
 functional defect.
+
+### Bounded follow-up
+
+- [52251987155](https://github.com/paintdrip/relayhush/actions/runs/52251987155)
+  observed missing XKB X11 runtime and Mesa diagnostic utility packages. After
+  installing the same explicit prerequisites as the prior successful native UX
+  lab and requiring GLX software rendering, both independent private Xvfb
+  displays passed their GLX probes and **both actual native egui windows
+  became visible**. Role A authenticated through the real GUI with its fixture
+  account and clicked the voice channel. The harness failed at the Join group
+  call label; no native call action was observed.
+- [52252679466](https://github.com/paintdrip/relayhush/actions/runs/52252679466)
+  reproduced both actual windows, A authentication, 1400×900 observed viewport
+  and displayed **Voice room** heading after channel selection. Exact call CTA
+  was not located. 
+- [52253380208](https://github.com/paintdrip/relayhush/actions/runs/52253380208)
+  independently reproduced the same progress and exact 1400×900 image size,
+  matching actual viewport. Only known `Join` in the navigation and known
+  `group` / `Private call` in the central explanatory text were detected,
+  not a safe exact call control. No guessed click or backend join was performed.
+  The original native app launch blocker is resolved by the known X11 runtime
+  prerequisites, but current GUI call-control detection remains unresolved.
+  These runs do not establish GUI voice, device selection or mute proof and
+  are not evidence of failed native media transport.
+
+Raw screenshots, OCR content and native startup logs were never published.
+The successful separate real-control native-peer SFU result remains independent.
