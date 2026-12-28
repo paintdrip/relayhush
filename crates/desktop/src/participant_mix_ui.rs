@@ -183,11 +183,18 @@ pub struct MixerView<'a> {
     pub above: bool,
 }
 
+#[cfg(any(test, feature = "voice"))]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MixerIntent {
+    pub mix: Option<Mix>,
+    /// A separately explicit user selection, not implied by volume/mute edits.
+    pub listen: Option<bool>,
+}
 /// Explicit anchored popup rather than hover-opening a modal. The always-visible
 /// labeled button is discoverable by keyboard, mouse, and right click.
 /// Returns a user-intended edit; callers must dispatch/confirm on the receiver.
 #[cfg(any(test, feature = "voice"))]
-pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<Mix> {
+pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<MixerIntent> {
     use crate::{
         icons::{self, Icon},
         theme,
@@ -206,7 +213,7 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<Mix> {
         ui.memory_mut(|m| m.toggle_popup(popup));
         ui.data_mut(|d| d.remove::<Mix>(draft_id));
     }
-    let mut requested = None;
+    let mut requested = MixerIntent::default();
     egui::popup::popup_above_or_below_widget(
         ui,
         popup,
@@ -261,17 +268,57 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<Mix> {
             let mut draft = ui.data(|d| d.get_temp::<Mix>(draft_id)).unwrap_or(view.mix);
             let mut dragging = false;
             let mut commit = false;
-            ui.add_enabled_ui(!view.pending,|ui|{
+            ui.add_enabled_ui(!view.pending, |ui| {
                 ui.separator();
-                lane(ui,&mut draft,Source::Voice,view.gain_supported,&mut dragging,&mut commit);
+                lane(
+                    ui,
+                    &mut draft,
+                    Source::Voice,
+                    view.gain_supported,
+                    &mut dragging,
+                    &mut commit,
+                );
                 ui.separator();
                 if view.stream == StreamAudio::Absent {
-                    theme::caption(ui,tr("Stream sound", "Звук трансляции"));
-                    theme::muted(ui,tr("No stream audio is available.", "Звука трансляции сейчас нет."));
+                    theme::caption(ui, tr("Stream sound", "Звук трансляции"));
+                    theme::muted(
+                        ui,
+                        tr(
+                            "No stream audio is available.",
+                            "Звука трансляции сейчас нет.",
+                        ),
+                    );
                 } else {
-                    lane(ui,&mut draft,Source::Stream,view.gain_supported,&mut dragging,&mut commit);
-                    if view.stream == StreamAudio::Available {
-                        theme::muted(ui,tr("Start listening to the stream separately; changing volume never subscribes.", "Включите прослушивание трансляции отдельно; громкость не подключает звук."));
+                    lane(
+                        ui,
+                        &mut draft,
+                        Source::Stream,
+                        view.gain_supported,
+                        &mut dragging,
+                        &mut commit,
+                    );
+                    let listening = view.stream == StreamAudio::Listening;
+                    if ui
+                        .button(if listening {
+                            tr(
+                                "Stop listening to stream sound",
+                                "Остановить прослушивание трансляции",
+                            )
+                        } else {
+                            tr("Listen to stream sound", "Слушать звук трансляции")
+                        })
+                        .clicked()
+                    {
+                        requested.listen = Some(!listening);
+                    }
+                    if !listening {
+                        theme::muted(
+                            ui,
+                            tr(
+                                "Changing volume does not start listening.",
+                                "Изменение громкости не включает прослушивание.",
+                            ),
+                        );
                     }
                 }
             });
@@ -287,7 +334,7 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<Mix> {
             if view.pending {
                 theme::muted(ui, tr("Applying…", "Применение…"));
             } else if commit && draft != view.mix {
-                requested = Some(draft);
+                requested.mix = Some(draft);
             }
             if dragging && !commit {
                 ui.data_mut(|d| d.insert_temp(draft_id, draft));
@@ -299,7 +346,7 @@ pub fn controls(ui: &mut egui::Ui, view: MixerView<'_>) -> Option<Mix> {
             }
         },
     );
-    requested
+    (requested != MixerIntent::default()).then_some(requested)
 }
 
 #[cfg(any(test, feature = "voice"))]
@@ -327,16 +374,34 @@ fn lane(
         ),
     };
     let caption = theme::caption(ui, label);
-    let slider = ui
-        .add_enabled(
-            gain_supported,
-            egui::Slider::new(&mut gain, 0..=100)
-                .suffix("%")
-                .show_value(true),
-        )
-        .labelled_by(caption.id);
-    *dragging |= slider.dragged();
-    *commit |= slider.drag_stopped() || (slider.changed() && !slider.dragged());
+    let (slider, number) = ui
+        .horizontal(|ui| {
+            let slider = ui
+                .add_enabled(
+                    gain_supported,
+                    egui::Slider::new(&mut gain, 0..=100).show_value(false),
+                )
+                .labelled_by(caption.id);
+            // Unlike Slider's built-in value widget, do not update a partial typed
+            // number before Enter/focus loss. Mouse drag still commits on release.
+            let number = ui
+                .add_enabled(
+                    gain_supported,
+                    egui::DragValue::new(&mut gain)
+                        .range(0..=100)
+                        .suffix("%")
+                        .speed(1.0)
+                        .update_while_editing(false),
+                )
+                .labelled_by(caption.id);
+            (slider, number)
+        })
+        .inner;
+    let lane_dragged = slider.dragged() || number.dragged();
+    *dragging |= lane_dragged;
+    *commit |= slider.drag_stopped()
+        || number.drag_stopped()
+        || ((slider.changed() || number.changed()) && !lane_dragged);
     if ui.checkbox(&mut muted, mute_label).changed() {
         *commit = true;
     }

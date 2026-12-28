@@ -729,11 +729,11 @@ def close_mixer(gui):
     gui.command('xdotool','key','Escape');time.sleep(.4)
 
 
-def listen_source(gui,identity):
-    gui.click_label('Settings','MIX_SETTINGS_NOT_VISIBLE',max_y=80)
-    gui.click_label('Screen','MIX_SCREEN_TAB_NOT_VISIBLE',max_y=200)
-    gui.click_label('Listen to application sound from '+identity,'MIX_EXPLICIT_STREAM_CONSENT_NOT_VISIBLE',retries=16)
-    gui.click_label('Close settings','MIX_CLOSE_SETTINGS_NOT_VISIBLE',max_y=200)
+def listen_source(gui,_identity):
+    open_mixer(gui,'Casey')
+    gui.click_label('Listen to stream sound','MIX_EXPLICIT_STREAM_CONSENT_NOT_VISIBLE',retries=16)
+    gui.locate('Stop listening to stream sound','MIX_STREAM_CONSENT_NOT_CONFIRMED',retries=16)
+    close_mixer(gui)
 
 
 def spectral(data,freq):

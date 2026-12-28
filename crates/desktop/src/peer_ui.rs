@@ -469,7 +469,7 @@ impl PeerUi {
                     .on_hover_text(&name);
                 if let Some(scope) = scope
                     && s.state == State::Connected
-                    && let Some(mix) = participant_mix_ui::controls(
+                    && let Some(intent) = participant_mix_ui::controls(
                         ui,
                         MixerView {
                             name: &name,
@@ -483,6 +483,7 @@ impl PeerUi {
                             above: true,
                         },
                     )
+                    && let Some(mix) = intent.mix
                 {
                     if self.worker.as_ref().is_some_and(|w| {
                         w.control().set_participant_mix_for(id, mix.into()).is_ok()
