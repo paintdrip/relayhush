@@ -17,6 +17,7 @@ import zipfile
 from urllib.parse import quote
 
 import inventory
+import staged_bridge
 from derive_expected_graph import derive as derive_expected_graph
 from derive_renderer_model import derive as derive_renderer_model
 
@@ -242,6 +243,7 @@ def verify_review(actual,review,expected_graph,actual_sha):
     require(review.get('gn_target_source_inventory_sha256')==actual.get('gn_target_source_inventory_sha256'),'review does not bind complete actual GN source inventory')
     required=set(actual.get('review_decisions',[]));require(KNOWN_DECISIONS<=required,'policy decisions missing from actual candidate')
     if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime'}<=required,'renderer license/provenance decisions missing')
+    if actual.get('source_stage_provenance_sha256'):require('participant-gain-bridge-original-source-and-modifications' in required and review.get('source_stage_provenance_sha256')==actual['source_stage_provenance_sha256'],'modified upstream stage decision/proof missing')
     decisions=review.get('decisions',{});require(set(decisions)==required,'explicit legal/patent/runtime decision set differs')
     for name,row in decisions.items():
         require(row.get('status')=='resolved-with-evidence' and HEX.fullmatch(row.get('evidence_sha256','')) and isinstance(row.get('rationale'),str) and len(row['rationale'].strip())>=40,'unresolved or unsupported decision: '+name)
@@ -250,7 +252,7 @@ def verify_review(actual,review,expected_graph,actual_sha):
     dispositions=review.get('component_dispositions',{});require(set(dispositions)==component_names,'missing exact reviewed native component/source-adjacent disposition')
     for name,row in dispositions.items():
         require(row.get('relationship') in {'linked','generated','build-only','source-adjacent-not-linked','system-runtime'} and isinstance(row.get('license'),str) and row['license'].strip() and not re.search(r'(?i)\b(?:A?GPL|LGPL|MPL|NonCommercial|CommonsClause|proprietary)\b',row['license']) and isinstance(row.get('obligations'),str) and row['obligations'].strip() and HEX.fullmatch(row.get('evidence_sha256','')),'native component still unreviewed or copyleft/proprietary: '+name)
-    fields=('packages','workspace','cargo_lock_sha256','rust_commit','feature','target')
+    fields=('packages','workspace','patched_packages','cargo_lock_sha256','rust_commit','feature','target')
     require(all(actual['rust_inventory'].get(f)==expected_graph.get(f) for f in fields),'actual Windows normal/build Cargo source/features/notice graph differs from independent expected graph')
     require(review.get('expected_cargo_graph_sha256')==sha_bytes(json.dumps(expected_graph,sort_keys=True,separators=(',',':')).encode()),'independent expected graph not bound')
     require(actual['rust_inventory'].get('host')==TARGET,'non-Windows Cargo graph')
@@ -267,7 +269,7 @@ def package_required_hashes(actual):
     hashes={name:v['sha256'] for name,v in actual['executables'].items()}
     for row in actual['native_notices']+actual['rust_toolchain_notices']+actual['native_toolchain_notices']:
         require(row['path'] not in hashes,'duplicate reviewed notice path');hashes[row['path']]=row['sha256']
-    for crate in actual['rust_inventory']['packages']:
+    for crate in actual['rust_inventory']['packages']+actual['rust_inventory'].get('patched_packages',[]):
         prefix='third-party/rust/'+crate['name']+'-'+crate['version']+'/'
         for path,digest in {**crate['archive_notices'],**crate['embedded_notices']}.items():
             require(prefix+path not in hashes,'duplicate crate legal text path');hashes[prefix+path]=digest
@@ -300,16 +302,17 @@ def verify_stage_binding(stage,actual,review,review_support):
     manifest=read_json(regular(stage,'PACKAGE-MANIFEST.json'))
     require(manifest=={'schema':1,'files':{k:v for k,v in files.items() if k!='PACKAGE-MANIFEST.json'}},'public package manifest differs from exact independently reviewed files')
     info=read_json(regular(stage,'BUILD-INFO.json'))
-    require(info.get('checkout')==actual['checkout'] and info.get('executables')==actual['executables'] and info.get('sdk_archive')==actual['evidence']['sdk/lib/webrtc.lib'] and info.get('inventory_sha256')==review['inventory_sha256'],'build-info not bound to candidate')
+    require(info.get('checkout')==actual['checkout'] and info.get('executables')==actual['executables'] and info.get('sdk_archive')==actual['evidence']['sdk/lib/webrtc.lib'] and info.get('inventory_sha256')==review['inventory_sha256'] and info.get('source_stage_provenance_sha256')==actual.get('source_stage_provenance_sha256'),'build-info not bound to candidate')
     components=read_json(regular(stage,'native-components.json'))
-    require(components.get('native_notices')==actual['native_notices'] and components.get('gn_target_source_inventory_sha256')==actual['gn_target_source_inventory_sha256'] and components.get('active_third_party_targets')==actual['active_third_party_targets'] and components.get('reviewed_components')=={name:{k:row[k] for k in ('relationship','license','obligations')} for name,row in review['component_dispositions'].items()},'native component manifest does not describe actual candidate')
+    require(components.get('native_notices')==actual['native_notices'] and components.get('gn_target_source_inventory_sha256')==actual['gn_target_source_inventory_sha256'] and components.get('active_third_party_targets')==actual['active_third_party_targets'] and components.get('reviewed_components')=={name:{k:row[k] for k in ('relationship','license','obligations')} for name,row in review['component_dispositions'].items()} and components.get('patched_upstream_sources',[])==actual['rust_inventory'].get('patched_packages',[]),'native component manifest does not describe actual candidate')
     for role in ('desktop','server'):
         sbom=read_json(regular(stage,'sbom-'+role+'.cdx.json'));exe=actual['executables']['relayhush-'+role+'.exe']
         require(sbom.get('bomFormat')=='CycloneDX' and sbom.get('specVersion') in ('1.5','1.6','1.7'),'unsupported/absent actual per-binary SBOM')
         top=sbom['metadata']['component'];require(any(h.get('alg')=='SHA-256' and h.get('content')==exe['sha256'] for h in top['hashes']),'SBOM exact binary identity missing')
         rows=sbom['components'];purls={r.get('purl') for r in rows};required_cargo={cargo_purl(x) for x in actual[role+'_artifacts']['registry_ids']}
         require(required_cargo<=purls,'SBOM missing actual Cargo compiler-artifact identities')
-        ids={r.get('bom-ref') for r in rows}
+        ids={r.get('bom-ref') for r in rows};patched_ids={p['name']+'@'+p['version'] for p in actual['rust_inventory'].get('patched_packages',[])}
+        require({'patched-upstream:'+x for x in patched_ids&set(actual[role+'_artifacts']['workspace_ids'])}<=ids,'SBOM missing actual path-patched upstream identities')
         if role=='desktop':require({'native:'+x for x in actual['generated_notice_headings']}<=ids,'desktop SBOM missing actual native component references')
         else:require('native:webrtc' not in ids,'server SBOM improperly includes native voice SDK')
 
@@ -355,8 +358,10 @@ def build_sbom(actual,role,component_map):
     for identity in actual[role+'_artifacts']['registry_ids']:
         p=packages[identity];roles=sorted({kind for x in traces if x['id']==identity for kind in x['kind']})
         rows.append({'type':'library','bom-ref':'cargo:'+identity,'name':p['name'],'version':p['version'],'purl':cargo_purl(identity),'hashes':[{'alg':'SHA-256','content':p['checksum']}],'licenses':[{'license':{'name':p['license'] or 'UNREVIEWED'}}],'properties':[{'name':'relayhush:hash-kind','value':'original registry source archive SHA-256, not linked object hash'},{'name':'relayhush:compiler-artifact-kinds','value':','.join(roles)},{'name':'relayhush:scope','value':'actual compiler artifact including host/build/generated; map review determines linkage'}]})
-    work={p['name']+'@'+p['version']:p for p in actual['rust_inventory']['workspace']}
+    work={p['name']+'@'+p['version']:p for p in actual['rust_inventory']['workspace']};patched={p['name']+'@'+p['version']:p for p in actual['rust_inventory'].get('patched_packages',[])}
     for identity in actual[role+'_artifacts']['workspace_ids']:
+        if identity in patched:
+            p=patched[identity];rows.append({'type':'library','bom-ref':'patched-upstream:'+identity,'name':p['name'],'version':p['version'],'purl':cargo_purl(identity),'hashes':[{'alg':'SHA-256','content':p['checksum']}],'licenses':[{'license':{'name':p['license']}}],'properties':[{'name':'relayhush:source','value':'actual path-patched original upstream registry archive; NOT unchanged registry artifact or first-party MIT'},{'name':'relayhush:original-archive-sha256','value':p['checksum']},{'name':'relayhush:patched-source-tree-sha256','value':p['patched_files_sha256']},{'name':'relayhush:reviewed-patch-manifest-sha256','value':p['patch_manifest_sha256']}]});continue
         require(identity in work,'unexpected compiled workspace identity: '+identity);p=work[identity]
         rows.append({'type':'library','bom-ref':'workspace:'+identity,'name':p['name'],'version':p['version'],'licenses':[{'license':{'name':'MIT' if p['name']=='from_variants' or p['name'].startswith('relayhush-') else 'requires separate patched-source review'}}],'properties':[{'name':'relayhush:source-project','value':actual['checkout']},{'name':'relayhush:scope','value':'first-party or independently reviewed patched-source compiler artifact'}]})
     if role=='desktop':
@@ -366,12 +371,16 @@ def build_sbom(actual,role,component_map):
     return {'bomFormat':'CycloneDX','specVersion':'1.6','version':1,'metadata':{'component':{'type':'application','name':'relayhush-'+role,'version':version,'bom-ref':'relayhush-'+role,'hashes':[{'alg':'SHA-256','content':exe['sha256']}]},'properties':[{'name':'relayhush:scope','value':'observed actual compiler/build/source component inventory; independent link and license review still required'}]},'components':rows}
 
 
-def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emit=False):
-    actual=read_json(inventory_path);review_root=inventory_path.parent.resolve();root=root.resolve();project=project.resolve();stage=stage.resolve()
+def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emit=False,source_project=None,stage_provenance=None):
+    actual=read_json(inventory_path);review_root=inventory_path.parent.resolve();root=root.resolve();project=project.resolve();stage=stage.resolve();source=source_project.resolve() if source_project else project
+    require(bool(source_project)==bool(stage_provenance),'source-project and stage-provenance must be supplied together')
+    if stage_provenance:
+        proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve());require(proof['stage_provenance_sha256']==actual.get('source_stage_provenance_sha256'),'actual reviewed stage provenance changed before packaging')
+    else:require(not actual.get('source_stage_provenance_sha256'),'required actual patched source stage proof missing')
     require(not stage.exists() and not stage.is_relative_to(project),'new private external stage required')
     require(not actual['hard_blockers'],'candidate still has hard source/graph/runtime evidence blockers: '+str(actual['hard_blockers']))
-    require(checkout_identity(project,{})==actual['checkout'] and actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES,'stage source identity/scope changed')
-    expected=expected_scope_graph(actual['features'],project);fields=('packages','workspace','cargo_lock_sha256','rust_commit','feature','target')
+    require(checkout_identity(source,{})==actual['checkout'] and actual.get('host')==TARGET and actual.get('target')==TARGET and actual.get('features') in ALLOWED_FEATURES,'stage source identity/scope changed')
+    expected=expected_scope_graph(actual['features'],project);fields=('packages','workspace','patched_packages','cargo_lock_sha256','rust_commit','feature','target')
     require(all(actual['rust_inventory'].get(k)==expected.get(k) for k in fields),'candidate actual Cargo scope differs from independently derived expected')
     dispositions=public_component_dispositions(actual,read_json(disposition_path))
     require(set(actual['executables'])==EXES and actual.get('runtime_acceptance',{}).get('executables')==actual['executables'],'same-byte runtime/EXEs missing')
@@ -387,10 +396,10 @@ def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emi
                     origin=root_notice/('Apache-2.0.txt' if leaf=='Apache-2.0.txt' else 'evidence.json' if leaf=='evidence.json' else Path(slug)/('.cargo_vcs_info.json' if leaf=='cargo-vcs-info.json' else leaf))
             else:origin=regular(review_root/'notice-material',name)
             raw=origin.read_bytes();require(sha_bytes(raw)==digest,'stage source differs from actual reviewed material '+name);copy_bytes(stage,name,raw)
-        for src,name in [('LICENSE','LICENSE'),('docs/WINDOWS-NATIVE-PREVIEW.md','WINDOWS-NATIVE-PREVIEW.md')]:copy_bytes(stage,name,checked_text(regular(project,src).read_bytes()))
-        write_json(stage/'native-components.json',{'native_notices':actual['native_notices'],'gn_target_source_inventory_sha256':actual['gn_target_source_inventory_sha256'],'active_third_party_targets':actual['active_third_party_targets'],'reviewed_components':dispositions})
+        for src,name in [('LICENSE','LICENSE'),('docs/WINDOWS-NATIVE-PREVIEW.md','WINDOWS-NATIVE-PREVIEW.md')]:copy_bytes(stage,name,checked_text(regular(source,src).read_bytes()))
+        write_json(stage/'native-components.json',{'native_notices':actual['native_notices'],'gn_target_source_inventory_sha256':actual['gn_target_source_inventory_sha256'],'active_third_party_targets':actual['active_third_party_targets'],'reviewed_components':dispositions,'patched_upstream_sources':actual['rust_inventory'].get('patched_packages',[])})
         for role in ('desktop','server'):write_json(stage/('sbom-'+role+'.cdx.json'),build_sbom(actual,role,dispositions))
-        write_json(stage/'BUILD-INFO.json',{'checkout':actual['checkout'],'features':actual['features'],'executables':actual['executables'],'sdk_archive':actual['evidence']['sdk/lib/webrtc.lib'],'inventory_sha256':sha_file(inventory_path),'scope':'private candidate stage; no legal review or publication approval implied'})
+        write_json(stage/'BUILD-INFO.json',{'checkout':actual['checkout'],'features':actual['features'],'executables':actual['executables'],'sdk_archive':actual['evidence']['sdk/lib/webrtc.lib'],'inventory_sha256':sha_file(inventory_path),'source_stage_provenance_sha256':actual.get('source_stage_provenance_sha256'),'scope':'private candidate stage; no legal review or publication approval implied'})
         records={path.relative_to(stage).as_posix():file_record(path) for path in stage.rglob('*') if path.is_file()}
         write_json(stage/'PACKAGE-MANIFEST.json',{'schema':1,'files':records});records['PACKAGE-MANIFEST.json']=file_record(stage/'PACKAGE-MANIFEST.json')
         verify_pack(stage,records)
@@ -406,12 +415,12 @@ def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emi
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
-    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--features',choices=sorted(ALLOWED_FEATURES),default='voice-vp8-only');a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
+    a=sub.add_parser('collect');a.add_argument('--project',type=Path,required=True);a.add_argument('--build-root',type=Path,required=True);a.add_argument('--output',type=Path,required=True);a.add_argument('--gn-json',type=Path,required=True);a.add_argument('--features',choices=sorted(ALLOWED_FEATURES),default='voice-vp8-only');a.add_argument('--source-project',type=Path);a.add_argument('--stage-provenance',type=Path);a.add_argument('--emit-public-source-summary',action='store_true',help='emit bounded public-source path/revision/hash evidence only, not binary or raw file data')
     b=sub.add_parser('verify-private-package');b.add_argument('--stage',type=Path,required=True);b.add_argument('--inventory',type=Path,required=True);b.add_argument('--review',type=Path,required=True);b.add_argument('--expected-graph',type=Path,required=True);b.add_argument('--review-support',type=Path,required=True);b.add_argument('--zip',type=Path,help='explicit local private candidate output; no upload')
-    c=sub.add_parser('prepare-private-stage');c.add_argument('--project',type=Path,required=True);c.add_argument('--build-root',type=Path,required=True);c.add_argument('--inventory',type=Path,required=True);c.add_argument('--component-dispositions',type=Path,required=True);c.add_argument('--stage',type=Path,required=True);c.add_argument('--emit-package-manifest',action='store_true')
+    c=sub.add_parser('prepare-private-stage');c.add_argument('--project',type=Path,required=True);c.add_argument('--build-root',type=Path,required=True);c.add_argument('--inventory',type=Path,required=True);c.add_argument('--component-dispositions',type=Path,required=True);c.add_argument('--stage',type=Path,required=True);c.add_argument('--emit-package-manifest',action='store_true');c.add_argument('--source-project',type=Path);c.add_argument('--stage-provenance',type=Path)
     args=p.parse_args()
-    if args.command=='prepare-private-stage':prepare_private_stage(args.project,args.build_root,args.inventory,args.component_dispositions,args.stage,args.emit_package_manifest);return 0
-    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary,args.features)
+    if args.command=='prepare-private-stage':prepare_private_stage(args.project,args.build_root,args.inventory,args.component_dispositions,args.stage,args.emit_package_manifest,args.source_project,args.stage_provenance);return 0
+    if args.command=='collect':return collect(args.project.resolve(),args.build_root.resolve(),args.output.resolve(),args.gn_json.resolve(),args.emit_public_source_summary,args.features,args.source_project,args.stage_provenance)
     else:
         actual=read_json(args.inventory);review=read_json(args.review);verify_review(actual,review,read_json(args.expected_graph),sha_file(args.inventory));verify_stage_binding(args.stage.resolve(),actual,review,args.review_support.resolve());verify_pack(args.stage.resolve(),review['package_files'],args.zip)
 
@@ -455,7 +464,7 @@ def git_source_index(src,sources):
     return rows,additional,blockers
 
 
-def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
+def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source_project=None,stage_provenance=None):
     """Private isolated collector: no source modification or binary package creation."""
     require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root),'fresh external diagnostic directory required')
     if emit:require(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','source-evidence log export only on hosted runner')
@@ -463,11 +472,18 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
     evidence_dir=root/'evidence';sdk=root/'custom-sdk';wrapper=root/'sdk';src=wrapper/'webrtc-sys/libwebrtc/src'
     reference=read_json(REFERENCE);actual={'status':'DIAGNOSTIC-NOT-APPROVED','target':TARGET,'features':features,'rustflags':'-C target-feature=+crt-static','hard_blockers':[],'review_decisions':sorted(KNOWN_DECISIONS)}
     require(features in ALLOWED_FEATURES,'unexpected actual requested feature scope')
+    source=source_project.resolve() if source_project else project;require(bool(source_project)==bool(stage_provenance),'source-project and stage-provenance must be supplied together')
+    proof=None
+    if stage_provenance:proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve())
+    elif features==FINAL_FEATURES and (source/staged_bridge.PATCH).exists():actual['hard_blockers'].append('reviewed participant gain source patch present but actual staged archive/provenance missing; no stock or registry fallback')
     blockers=actual['hard_blockers'];evidence={};actual['evidence']=evidence
     if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime']
+    if proof:
+        actual['source_stage_provenance_sha256']=proof['stage_provenance_sha256'];actual['source_stage_manifests']=proof['staged_manifest_hashes'];actual['review_decisions'].append('participant-gain-bridge-original-source-and-modifications');evidence['stage-provenance']=file_record(stage_provenance.resolve())
     required_evidence={'gclient_revinfo.stdout','patched_diff.stdout','gn_args.stdout','gn_webrtc_deps.stdout','gn_default_deps.stdout','archive_members.stdout','archive_symbols.stdout','archive_demangled_symbols.stdout','archive_undefined_symbols.stdout','relayhush-desktop.map','pe_headers.stdout','pe_dependents.stdout','pe_imports.stdout','final_evidence_screen.stdout','desktop_self_check.stdout','native_media_tests.stdout','custom_codec_capability.stdout','rustc_version.stdout',
         # A distinct distribution-review build records server and machine compiler artifacts.
         'server.map','server_headers.stdout','server_dependents.stdout','server_imports.stdout','desktop_artifacts.jsonl','server_artifacts.jsonl','package_runtime_acceptance.json','native_toolchain_provenance.json'}
+    if proof:required_evidence.add('desktop_cargo_metadata.json')
     for name in sorted(required_evidence):
         try:evidence[name]=file_record(regular(evidence_dir,name))
         except (OSError,ValueError) as exc:blockers.append(str(exc))
@@ -476,9 +492,9 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
         except (OSError,ValueError) as exc:blockers.append(str(exc))
     require(evidence.get('sdk/lib/webrtc.lib',{}).get('size',0)>1_000_000,'missing actual custom SDK archive; do not inventory a stock substitute')
     require(evidence['sdk/lib/webrtc.lib']['sha256']!='0'*64,'invalid SDK hash')
-    actual['checkout']=checkout_identity(project,{})
+    actual['checkout']=checkout_identity(source,{})
     try:
-        dirty=command_bytes(['git','-C',project,'status','--porcelain','--untracked-files=no']).decode().strip()
+        dirty=command_bytes(['git','-C',source,'status','--porcelain','--untracked-files=no']).decode().strip()
         require(not dirty,'tracked project source is dirty; exact checkout required')
         require(sha_file(regular(src,'DEPS'))=='dcf605b64a79a0ea7808b13bd9373a57d3bb441cb00436292ab865485a5ffdd3','WebRTC DEPS changed')
         for sdk_name,source_name in [('lib/webrtc.lib','out-rh-nf/obj/webrtc.lib'),('args.gn','out-rh-nf/args.gn'),('webrtc.ninja','out-rh-nf/obj/webrtc.ninja'),('desktop_capture.ninja','out-rh-nf/obj/modules/desktop_capture/desktop_capture.ninja'),('LICENSE.md','out-rh-nf/LICENSE.md')]:
@@ -527,10 +543,10 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
         import os
         require(os.environ.get('RUSTFLAGS')==actual['rustflags'] and not os.environ.get('CARGO_ENCODED_RUSTFLAGS') and not os.environ.get('RUSTC') and not os.environ.get('RUSTC_WRAPPER'),'unexpected native CRT/compiler flags or wrapper')
         require(Path(os.environ.get('LK_CUSTOM_WEBRTC','')).resolve()==sdk.resolve(),'native source SDK path not exact')
-        inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic')
+        inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic',source,proof)
         actual['rust_inventory']=read_json(out/'rust-inventory.json')
         try:
-            expected_scope=expected_scope_graph(features,project);fields=('packages','workspace','cargo_lock_sha256','rust_commit','feature','target')
+            expected_scope=expected_scope_graph(features,project);fields=('packages','workspace','patched_packages','cargo_lock_sha256','rust_commit','feature','target')
             require(all(actual['rust_inventory'].get(k)==expected_scope.get(k) for k in fields),'actual Windows cargo graph differs from separately pinned expected scope')
         except (ValueError,OSError,KeyError) as exc:blockers.append('independent exact graph reference: '+str(exc))
         for role in ('desktop','server'):
@@ -543,6 +559,8 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
         registry=set(actual['desktop_artifacts']['registry_ids'])|set(actual['server_artifacts']['registry_ids'])
         expected={f"{p['name']}@{p['version']}" for p in actual['rust_inventory']['packages']}
         require(registry==expected,'compiled registry IDs differ from actual normal/build Cargo resolver: '+str(sorted(registry^expected)))
+        local_ids=set(actual['desktop_artifacts']['workspace_ids'])|set(actual['server_artifacts']['workspace_ids']);expected_local={p['name']+'@'+p['version'] for p in actual['rust_inventory']['workspace']+actual['rust_inventory'].get('patched_packages',[])}
+        require(local_ids==expected_local,'compiled local/patched package IDs differ from actual resolver: '+str(sorted(local_ids^expected_local)))
         # Rust toolchain original notices (not generic MIT substitution).
         rust_home=Path(command_bytes(['rustc','--print','sysroot']).decode().strip())
         original=rust_home/'share/doc/rust/html'
@@ -563,12 +581,13 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only'):
         require('SCREENING PASSED' in regular(evidence_dir,'final_evidence_screen.stdout').read_text(encoding='utf-8-sig'),'actual final child native archive/PE screen not passed')
         # Re-run the exact independently reviewed child screen on the same live
         # custom archive/map/imports, including its narrow six class signatures.
-        verifier=regular(project,'scripts/verify_noffmpeg.py');combined=out/'desktop-imports-and-dependents.txt'
+        verifier=regular(source,'scripts/verify_noffmpeg.py');combined=out/'desktop-imports-and-dependents.txt'
         combined.write_bytes(regular(evidence_dir,'pe_dependents.stdout').read_bytes()+b'\n'+regular(evidence_dir,'pe_imports.stdout').read_bytes())
         ar=verified_inspector('llvm-ar.exe');nm=verified_inspector('llvm-nm.exe');evidence['inspector-llvm-ar']=file_record(ar);evidence['inspector-llvm-nm']=file_record(nm)
         argv=[sys.executable,verifier,'--sdk',sdk,'--gn-deps',regular(evidence_dir,'gn_webrtc_deps.stdout'),'--gn-default-deps',regular(evidence_dir,'gn_default_deps.stdout'),'--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',src/'out-rh-nf','--map',regular(evidence_dir,'relayhush-desktop.map'),'--imports',combined]
         if features==FINAL_FEATURES:argv+=['--cargo-artifacts',regular(evidence_dir,'desktop_artifacts.jsonl'),'--cargo-target',root/'cargo-target']
-        recheck=command_bytes(argv,cwd=project)
+        if proof:argv+=['--cargo-metadata',regular(evidence_dir,'desktop_cargo_metadata.json'),'--staged-project',project]
+        recheck=command_bytes(argv,cwd=source)
         require(b'SCREENING PASSED' in recheck,'independent repeated child archive/map/PE screen failed');(out/'repeated-noffmpeg-screen.txt').write_bytes(recheck)
         evidence['repeated-noffmpeg-screen']=file_record(out/'repeated-noffmpeg-screen.txt')
         actual['dlls']={}

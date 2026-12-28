@@ -134,7 +134,32 @@ def hexf_declared_cc0(package,checksum,files,native_dir):
 def call(project,*args):
     return subprocess.check_output(args,cwd=project,text=True,encoding='utf-8')
 
-def inventory(project, destination,feature,notice_dir=None):
+def stock_patched_notice_row(package,proof,source_project,notice_dir,features):
+    """Retain original Apache package materials for exact independently verified local patch.
+    No pretending the modified source is an unchanged registry archive or first-party MIT.
+    """
+    import staged_bridge
+    name=package['name'];row=dict(proof['packages'][name]);root=Path(package['manifest_path']).parent.resolve();require(root==(proof['stage']/'source'/row['path']).resolve() and package['version']==row['version'] and package.get('license')==row['license'],'actual Cargo patched package identity/path differs from staged proof');row['features']=features
+    files={}
+    for relative,digest in row['archive_notices'].items():
+        raw=staged_bridge.path(root,relative).read_bytes();require(sha(raw)==digest,'patched package original legal bytes changed');files[relative]=raw
+    embedded={}
+    for filename,outname in [('Cargo.toml','upstream-manifest.toml'),('Cargo.toml.orig','upstream-manifest-original.toml'),('.cargo_vcs_info.json','upstream-cargo-vcs.json')]:embedded['embedded/'+outname]=staged_bridge.path(root,filename).read_bytes()
+    patch=staged_bridge.path(source_project,staged_bridge.PATCH).read_bytes();require(sha(patch)==row['patch_manifest_sha256'],'canonical reviewed patch manifest changed');embedded['embedded/participant-gain-patch-manifest.json']=patch
+    record={k:row[k] for k in ('name','version','source','original_source','checksum','license','repository','vcs','path','original_files_sha256','patched_files_sha256','changed_files','patch_manifest_sha256')};record['original_archive_url']=f'https://static.crates.io/crates/{name}/{name}-{row["version"]}.crate';record['modification_notice']='Relayhush modified only the listed receiver-local playout gain bridge source files; exact Apache-2.0 original license and notice retained. Original upstream crate archive SHA is not the modified source tree SHA.'
+    embedded['embedded/participant-gain-patch-provenance.json']=(json.dumps(record,indent=2,sort_keys=True)+'\n').encode();row['embedded_notices']={n:sha(b) for n,b in sorted(embedded.items())};inherited=[]
+    for legal,digest in staged_bridge.LEGAL.items():
+        raw=staged_bridge.path(proof['stage'],'inherited-legal/'+legal).read_bytes();require(sha(raw)==digest,'original inherited Apache package legal bytes changed');relative='upstream/'+staged_bridge.REV+'/'+legal;files[relative]=raw;inherited.append({'url':f'https://raw.githubusercontent.com/livekit/rust-sdks/{staged_bridge.REV}/{legal}','revision':staged_bridge.REV,'sha256':digest,'repository':'https://github.com/livekit/rust-sdks','upstream_path':legal})
+    row['inherited_notices']=inherited;license_terms(row['license'])
+    if notice_dir:
+        dest=notice_dir/'rust'/f'{name}-{row["version"]}'
+        for relative,raw in {**files,**embedded}.items():
+            target=dest/relative;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+    return row
+
+
+def inventory(project, destination,feature,notice_dir=None,source_project=None,stage_proof=None):
+    source_project=project if source_project is None else source_project
     # Baseline voice is a read-only inventory comparison, never a candidate.
     require(feature in ('voice','voice-vp8-only','voice-vp8-only,windows-native-renderer','voice-vp8-only,windows-native-renderer,portable-provenance','stable-client','stable-client,voice-vp8-only'),'unexpected feature')
     qualified=','.join('relayhush-desktop/'+f for f in feature.split(','))
@@ -155,7 +180,7 @@ def inventory(project, destination,feature,notice_dir=None):
     version=call(project,'rustc','--version','--verbose')
     require('commit-hash: '+RUST_COMMIT in version, 'unexpected Rust toolchain')
     host=re.search(r'^host: (.*)$',version,re.M).group(1)
-    entries=json.loads((project/'scripts/notice-overrides.json').read_text())['entries']
+    entries=json.loads((source_project/'scripts/notice-overrides.json').read_text())['entries']
     native_dir=Path(__file__).resolve().parent
     native_entries=json.loads((native_dir/'inherited-lock.json').read_text())['entries']
     if notice_dir is not None:
@@ -165,10 +190,15 @@ def inventory(project, destination,feature,notice_dir=None):
     workspace=[]
     local_macro=False
     rows=[]
+    patched=[]
     blocked=[]
     for key,package in sorted(packages.items()):
         name,version=key
         if package['source'] is None:
+            if stage_proof and name in stage_proof['packages']:
+                candidates=[p for p in lock['package'] if (p['name'],p['version'])==key]
+                require(len(candidates)==1 and 'source' not in candidates[0] and 'checksum' not in candidates[0],'unexpected patched registry lock record')
+                patched.append(stock_patched_notice_row(package,stage_proof,source_project,notice_dir,graph[key]));continue
             if name==FIRST_PARTY_MACRO:
                 require(Path(package['manifest_path']).resolve()==(project/MACRO_PATH).resolve() and version=='1.0.2' and package.get('license')=='MIT' and any(t.get('kind')==['proc-macro'] for t in package['targets']), 'unreviewed local macro identity/path/license')
                 records=[p for p in lock['package'] if p['name'] in {FIRST_PARTY_MACRO,'from_variants_impl'}]
@@ -191,7 +221,7 @@ def inventory(project, destination,feature,notice_dir=None):
         try:
             files,provenance=archive_notices(package,checksum)
             row['vcs']=provenance
-            inherited=common.read_overrides(package,entries,project/'scripts')
+            inherited=common.read_overrides(package,entries,source_project/'scripts')
             inherited+=common.read_overrides(package,native_entries,native_dir)
             extra=common.extra_notices(package,Path(package['manifest_path']).parent)
             binding_lock=native_dir/'renderer-binding-notices.json'
@@ -223,10 +253,12 @@ def inventory(project, destination,feature,notice_dir=None):
             blocked.append({'package':name,'reason':str(exc)})
         rows.append(row)
     require({p['name'] for p in workspace}==WORKSPACE|({FIRST_PARTY_MACRO} if local_macro else set()), 'native workspace closure changed')
+    if stage_proof:require({p['name'] for p in patched}==set(stage_proof['packages']),'actual Cargo did not use both exact patched upstream packages')
     if __import__('os').environ.get('RUSTC'):blocked.append({'reason':'explicit RUSTC override; query-only host modeling or custom compiler is not actual release evidence'})
     if host!=TARGET:blocked.append({'reason':'cross-host inventory; actual Windows host required'})
     if feature=='voice':blocked.append({'reason':'baseline stock voice feature; never a redistribution candidate'})
     result={'scope':'candidate inventory only; no release clearance','target':TARGET,'host':host,'feature':feature,'cargo_lock_sha256':sha(lockbytes),'rust_commit':RUST_COMMIT,'workspace':workspace,'packages':rows,'blockers':blocked}
+    if stage_proof:result['patched_packages']=patched
     destination.parent.mkdir(parents=True,exist_ok=True)
     with destination.open('x',encoding='utf-8') as out:json.dump(result,out,indent=2);out.write('\n')
     print(f'{len(rows)} registry packages, {len(workspace)} workspace packages, {len(blocked)} diagnostic blockers; no clearance.')
@@ -236,8 +268,16 @@ def main():
     parser.add_argument('--project',type=Path,default=REPO)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--notice-dir',type=Path,help='write diagnostic-only Rust notice copies; may be incomplete and never a release package')
+    parser.add_argument('--source-project',type=Path,help='clean canonical Git root for verified staged upstream source')
+    parser.add_argument('--stage-provenance',type=Path,help='actual private staged source provenance JSON')
     parser.add_argument('--feature',choices=('voice','voice-vp8-only','voice-vp8-only,windows-native-renderer','voice-vp8-only,windows-native-renderer,portable-provenance','stable-client','stable-client,voice-vp8-only'),default='voice-vp8-only')
     args=parser.parse_args()
-    inventory(args.project.resolve(),args.output.resolve(),args.feature,args.notice_dir.resolve() if args.notice_dir else None)
+    project=args.project.resolve();source=args.source_project.resolve() if args.source_project else project
+    require(bool(args.source_project)==bool(args.stage_provenance),'source-project and stage-provenance must be supplied together')
+    proof=None
+    if args.stage_provenance:
+        import staged_bridge
+        proof=staged_bridge.verify_stage(source,project,args.stage_provenance.resolve())
+    inventory(project,args.output.resolve(),args.feature,args.notice_dir.resolve() if args.notice_dir else None,source,proof)
 
 if __name__=='__main__':main()

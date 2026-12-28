@@ -175,3 +175,5 @@ A separate, branch-only Windows runtime verification proposal is documented in [
 The [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) records the verified custom SDK checkpoint, actual generated native notice headings, exact upstream legal references and remaining copyright/patent/runtime proof. It is not approval for publication. The existing text-only package and local source-build workflow remain distinct; no voice binary is redistributed by this branch.
 
 The [independent native renderer notice review](docs/NATIVE-RENDERER-DEPENDENCY-REVIEW.md) records exact upstream license/graphics binding provenance and the explicitly prospective 0.2.0 target graph. Native media/installer distribution requires the separately verified final exact candidate, not an earlier model.
+
+The [independent staged upstream bridge review](docs/NATIVE-STAGED-BRIDGE-REVIEW.md) documents exact original source proof and marked local modification notices; a local source stage is not a distributable native binary.

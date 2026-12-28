@@ -35,6 +35,6 @@ def derive(reference,project=None,*,require_final=False):
     return expected
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project',type=Path);p.add_argument('--output',type=Path,required=True);p.add_argument('--final',action='store_true');a=p.parse_args();ref=HERE/('expected-stable-candidate-reference.json' if a.final else 'renderer-prospective-graph-delta.json')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project',type=Path);p.add_argument('--output',type=Path,required=True);scope=p.add_mutually_exclusive_group();scope.add_argument('--final',action='store_true');scope.add_argument('--staged-prospective',action='store_true');a=p.parse_args();ref=HERE/('expected-stable-candidate-reference.json' if a.final else 'staged-prospective-graph-delta.json' if a.staged_prospective else 'renderer-prospective-graph-delta.json')
     expected=derive(ref,a.project,require_final=a.final)
     with a.output.open('x',encoding='utf-8') as f:json.dump(expected,f,sort_keys=True,indent=2);f.write('\n')
