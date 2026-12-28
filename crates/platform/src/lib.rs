@@ -42,7 +42,31 @@ pub enum PlatformError {
     NotApproved,
     InvalidFrame,
     InvalidTarget,
+    WindowScopeUnavailable,
     Os(String),
+}
+#[cfg(any(windows, test))]
+impl CaptureTarget {
+    fn require_window_scope(self, secondary_windows_supported: bool) -> Result<(), PlatformError> {
+        if matches!(self, Self::Window(_)) && !secondary_windows_supported {
+            Err(PlatformError::WindowScopeUnavailable)
+        } else {
+            Ok(())
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn old_windows_never_widens_a_window_to_a_monitor() {
+    assert_eq!(
+        CaptureTarget::Window(7).require_window_scope(false),
+        Err(PlatformError::WindowScopeUnavailable)
+    );
+    assert_eq!(CaptureTarget::Window(7).require_window_scope(true), Ok(()));
+    assert_eq!(
+        CaptureTarget::Monitor(9).require_window_scope(false),
+        Ok(())
+    );
 }
 impl std::fmt::Display for PlatformError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

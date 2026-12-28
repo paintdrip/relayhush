@@ -2,6 +2,8 @@
 
 Native Rust desktop communications for private gaming groups. Windows 11 x64 is the target; Linux is experimental. Do not equate compilation or simulation with physical media verification.
 
+Selected-window capture must refuse if Windows cannot exclude secondary windows; never silently fall back to a monitor. CI separates the pre-26100 refusal from the 26100+ real-preview-and-source-close test. See the [OS capability and device verification notes](docs/GPUI-WORKBENCH.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
+const WINDOW_SCOPE_UNAVAILABLE: &str =
+    "This version of Windows cannot isolate the selected window. Nothing was captured.";
 fn capture_quality_label(quality: CaptureQuality) -> &'static str {
     match quality {
         CaptureQuality::P480_15 => tr("480p / 15 fps", "480p / 15 кадр/с"),
@@ -155,9 +157,9 @@ impl PlatformUi {
                                     }
                                     s.error = None;
                                 }
-                                Err(_) => {
+                                Err(error) => {
                                     s.status = CaptureStatus::Failed;
-                                    s.error=Some("Capture unavailable or selection expired; choose the source again".into());
+                                    s.error=Some(if error==relayhush_platform::PlatformError::WindowScopeUnavailable { WINDOW_SCOPE_UNAVAILABLE } else { "Capture unavailable or selection expired; choose the source again" }.into());
                                 }
                             }
                         }
@@ -328,6 +330,37 @@ impl PlatformUi {
         self.visible = true;
         s.preview_enabled = true;
         (Some(id), s.frame.take())
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_capture_feedback(&self, painted: bool) -> Option<&'static str> {
+        let s = self.state.lock().ok()?;
+        if s.pending {
+            return Some(tr(
+                "Starting local preview…",
+                "Запускаем локальный предпросмотр…",
+            ));
+        }
+        if s.error.as_deref() == Some(WINDOW_SCOPE_UNAVAILABLE) {
+            return Some(tr(
+                WINDOW_SCOPE_UNAVAILABLE,
+                "Эта версия Windows не умеет изолировать выбранное окно. Захват не начался.",
+            ));
+        }
+        match s.status {
+            CaptureStatus::Failed => Some(tr(
+                "The selected source is unavailable. Select it again.",
+                "Выбранный источник недоступен. Выберите его заново.",
+            )),
+            CaptureStatus::Ended => Some(tr(
+                "The selected source closed. Capture stopped.",
+                "Выбранный источник закрылся. Захват остановлен.",
+            )),
+            CaptureStatus::Running if !painted => Some(tr(
+                "Waiting for the first frame from the selected source…",
+                "Ожидаем первый кадр от выбранного источника…",
+            )),
+            _ => None,
+        }
     }
     #[cfg(all(feature = "gpui-shell", feature = "voice"))]
     pub(super) fn shell_active_or_pending(&self) -> bool {

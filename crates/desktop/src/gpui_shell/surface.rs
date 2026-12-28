@@ -1462,6 +1462,18 @@ impl Shell {
         {
             l = self.screen_sources(l, p, cx);
             if cfg!(windows) {
+                if let Some(message) = self
+                    .session
+                    .platform
+                    .shell_capture_feedback(self.local_preview.image().is_some())
+                {
+                    l = l.child(
+                        fine(message, p)
+                            .id("capture-state")
+                            .role(Role::Status)
+                            .aria_label(message),
+                    );
+                }
                 l = l.child(fine(
                     tr(
                         "Quality for the next share",

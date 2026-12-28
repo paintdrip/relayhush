@@ -324,6 +324,13 @@ impl NativeCapture {
         if !selection.available() {
             return Err(PlatformError::InvalidTarget);
         }
+        // A selected window never turns into a monitor or wider capture on an old Windows host.
+        // Query the actual WinRT contract; version numbers are not a production capability check.
+        if matches!(target, CaptureTarget::Window(_)) {
+            target.require_window_scope(
+                GraphicsCaptureApi::is_secondary_windows_supported().unwrap_or(false),
+            )?;
+        }
         let secondary = match (target, selection.detail) {
             (CaptureTarget::Window(_), Detail::Window(_)) => SecondaryWindowSettings::Exclude,
             (CaptureTarget::Monitor(_), Detail::Monitor(_)) => SecondaryWindowSettings::Default,

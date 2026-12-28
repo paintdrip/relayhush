@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$ExpectLegacyWindowRefusal)
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path $Executable).Path
 $flavor=(& $exe --self-check) | Out-String
@@ -188,6 +188,18 @@ try {
       # No monitor, arbitrary screen, existing app, title substring or fallback target.
       $ownedPattern.Refresh();if($ownedPattern.HasExited -or ![RelayGpuiWindow]::ExactFixture($sourceHandle,$ownedPattern.Id,$nonce)){throw 'Owned source changed before explicit capture'}
       ClickOwn $caption 'ControlType.Button'
+      $hostBuild=[Environment]::OSVersion.Version.Build
+      if($ExpectLegacyWindowRefusal){
+        if($hostBuild -ge 26100){throw 'Legacy refusal lab requires an actual pre-26100 Windows host'}
+        $null=FindOwn 'This version of Windows cannot isolate the selected window. Nothing was captured.' ''
+        foreach($forbidden in @('Local preview','Share selected source','Stop local preview')){
+          $testName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$forbidden)
+          if($element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$testName)){throw 'Capture, pixels or publication were offered despite absent OS window isolation'}
+        }
+        if(![RelayGpuiWindow]::CloseFixture($sourceHandle,$ownedPattern.Id,$nonce) -or !$ownedPattern.WaitForExit(6000)){throw 'Genuine owned-source close required'}
+        "WINDOWS_GPUI_LEGACY_WINDOW_SCOPE_REFUSED build=$hostBuild no pixels, publishing or wider fallback"
+      } else {
+      if($hostBuild -lt 26100){throw 'Actual isolated-window pixels require Windows build 26100 or higher'}
       $null=FindOwn 'Local preview' 'ControlType.Image'
       $until=(Get-Date).AddSeconds(12);$confirmed=$false
       while(!$confirmed -and (Get-Date) -lt $until){
@@ -216,6 +228,7 @@ try {
       }while($remaining -and (Get-Date) -lt $until)
       if($remaining){throw 'Actual GPUI preview did not disappear after source revocation'}
       'WINDOWS_GPUI_REAL_OWNED_WGC_PIXELS_AND_CLOSE_PASS (local-only before call, no WAN or received remote video claim)'
+      }
     }
     Set-Clipboard -Value ''
   }

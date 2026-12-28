@@ -12,7 +12,11 @@ permissions:
 jobs:
   ordinary-prepared-app:
     if: github.repository == 'paintdrip/relayhush'
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -65,6 +69,8 @@ jobs:
         shell: pwsh
         run: |
           $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
-          ./scripts/smoke_gpui_windows.ps1 -Executable "$bin/relayhush-desktop.exe" -ServerExecutable "$bin/relayhush-server.exe" -RequireVoice -RequireGain -CheckOwnedWgc
+          $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true}
+          if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}
+          ./scripts/smoke_gpui_windows.ps1 @options
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.
