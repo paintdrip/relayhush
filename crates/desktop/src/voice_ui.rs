@@ -976,12 +976,11 @@ impl VoiceUi {
                                         self.mix_error = true;
                                     }
                                 }
-                                if let (Some(listen), Some(track)) = (intent.listen, track) {
-                                    if !self
+                                if let (Some(listen), Some(track)) = (intent.listen, track)
+                                    && !self
                                         .send(Command::AppListen(track.track_sid.clone(), listen))
-                                    {
-                                        self.mix_error = true;
-                                    }
+                                {
+                                    self.mix_error = true;
                                 }
                             }
                         });

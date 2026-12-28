@@ -93,6 +93,10 @@ def native_paths(root, candidate, review=None, expected_graph=None, review_suppo
     # The reviewed repository lock, NOT a build's own result or command-line
     # boolean, pins the complete candidate and private native package review.
     lock = read_json(REVIEW_LOCK)
+    return _validate_locked_native_paths(root,candidate,review,expected_graph,review_support,product_version,lock,review_support / 'installer-toolchain-review.json')
+
+def _validate_locked_native_paths(root,candidate,review,expected_graph,review_support,product_version,lock,tool_review_path,*,env=None):
+    # Internal only: caller must authenticate the review record independently.
     keys = {'schema', 'candidate_inventory_sha256', 'source_commit', 'native_review_sha256',
             'expected_graph_sha256', 'installer_toolchain_review_sha256', 'product_version'}
     require(set(lock) == keys, 'unrecognized independent review lock schema')
@@ -103,9 +107,9 @@ def native_paths(root, candidate, review=None, expected_graph=None, review_suppo
     require(review and expected_graph and review_support, 'native review, expected graph and private review support are mandatory')
     for path, key in [(candidate, 'candidate_inventory_sha256'), (review, 'native_review_sha256'),
                       (expected_graph, 'expected_graph_sha256'),
-                      (review_support / 'installer-toolchain-review.json', 'installer_toolchain_review_sha256')]:
+                      (tool_review_path, 'installer_toolchain_review_sha256')]:
         require(path.is_file() and sha(path) == lock[key], f'exact native/installer review mismatch: {key}')
-    tool_review = read_json(review_support / 'installer-toolchain-review.json')
+    tool_review = read_json(tool_review_path)
     require(tool_review.get('wix_toolchain_lock_sha256') == sha(Path(__file__).with_name('wix-toolchain-lock.json')),
             'installer review does not bind actual pinned WiX tool bytes')
     actual = read_json(candidate)
@@ -118,7 +122,7 @@ def native_paths(root, candidate, review=None, expected_graph=None, review_suppo
     # both actual candidate binaries. No ZIP is requested or emitted.
     subprocess.run([sys.executable, str(verifier), 'verify-private-package', '--stage', str(root),
                     '--inventory', str(candidate), '--review', str(review), '--expected-graph', str(expected_graph),
-                    '--review-support', str(review_support)], check=True)
+                    '--review-support', str(review_support)], check=True, env=env)
     files = read_json(review)['package_files']
     paths = validate_payload(root, files)
     require('relayhush-desktop.exe' in paths and 'relayhush-server.exe' in paths and

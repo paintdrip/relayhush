@@ -1,0 +1,24 @@
+name: Inert MSI UI stream and assembly source fixture
+on:
+  push:
+    branches: [media-release-integration-20261228]
+    paths: ['scripts/build_verified_member_packages.py','scripts/inspect_member_msi.py','scripts/inventory_wix_ui_fixture.ps1','scripts/test_verified_member_packages.py','.github/workflows/member-assembly-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  inspect-inert-msi:
+    if: github.repository == 'paintdrip/relayhush' && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_verified_member_packages.py'
+          if ($LASTEXITCODE) { exit 1 }
+          python -B -m unittest discover -s tools/windows-installer -p 'test_package.py'
+          if ($LASTEXITCODE) { exit 1 }
+          ./scripts/inventory_wix_ui_fixture.ps1
+      # No artifact upload or native PE build.
