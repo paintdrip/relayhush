@@ -140,7 +140,9 @@ def main():
                 # Session is synthetic, input is masked. Never print it.
                 command('xdotool','type','--clearmodifiers',token)
                 click_xy(590,507)
-                assert_text('Contacts')
+                # The synthetic signed-in account label is reliably readable by OCR;
+                # mint CTA text itself is not. Previous run showed actual authenticated home.
+                assert_text('Morgan')
 
             window=None
             start_gui()
@@ -168,7 +170,7 @@ def main():
             capture(output/'ux-compact-collapsed-en.png')
             command('xdotool','windowsize',window,'1180','760')
             click_text('Settings')
-            assert_text('Account')
+            assert_text('Privacy')
             capture(output/'ux-settings-en.png')
             click_text('RU')
             capture(output/'ux-settings-ru.png')
