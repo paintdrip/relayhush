@@ -1008,11 +1008,14 @@ impl App {
                             {self.voice.settings(ui); self.peer.settings(ui);}
                             ui.separator();
                             ui.heading(tr("Shortcuts", "Горячие клавиши"));
-                            key_settings::key_settings(ui,&self.prefs);
+                            ui.add_enabled_ui(cfg!(feature="voice"), |ui| key_settings::key_settings(ui,&self.prefs));
                         }
                         SettingsPage::Screen => {
                             ui.heading(tr("Share a window or screen", "Демонстрация окна или экрана"));
+                            #[cfg(feature="voice")]
                             theme::muted(ui,tr("1. Select the source. 2. Start a local preview. 3. Explicitly share to your active call.","1. Выберите источник. 2. Запустите локальный предпросмотр. 3. Явно начните демонстрацию в активном звонке."));
+                            #[cfg(not(feature="voice"))]
+                            theme::muted(ui,tr("This text-only build can preview a source on Windows but cannot share it over a call.","Эта текстовая сборка позволяет посмотреть источник на Windows, но не может передавать его в звонок."));
                             self.platform.ui(ui);
                             #[cfg(feature="voice")]
                             {
@@ -1023,7 +1026,7 @@ impl App {
                             }
                             ui.separator();
                             ui.heading(tr("Game overlay", "Игровой оверлей"));
-                            self.platform.hud_settings(ui,&self.prefs);
+                            ui.add_enabled_ui(cfg!(feature="voice"), |ui| self.platform.hud_settings(ui,&self.prefs));
                         }
                         SettingsPage::Updates => {
                             ui.heading(tr("App updates", "Обновления приложения"));
@@ -1280,6 +1283,8 @@ impl eframe::App for App {
                         .auto_shrink([false, false])
                         .max_height(height)
                         .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.spacing_mut().interact_size.y = 30.0;
                             ui.horizontal(|ui| {
                                 theme::caption(ui, tr("GROUPS", "ГРУППЫ"));
                                 ui.with_layout(
@@ -1315,7 +1320,7 @@ impl eframe::App for App {
                                 );
                             }
                             if let Some(id) = self.parent_space {
-                                ui.add_space(10.0);
+                                ui.add_space(5.0);
                                 ui.separator();
                                 ui.horizontal_wrapped(|ui| {
                                     if ui
@@ -1377,7 +1382,7 @@ impl eframe::App for App {
                                         selected = Some(channel.id);
                                     }
                                 }
-                                ui.add_space(8.0);
+                                ui.add_space(4.0);
                                 theme::caption(ui, tr("VOICE CHANNELS", "ГОЛОСОВЫЕ КАНАЛЫ"));
                                 for channel in self.channels.iter().filter(|c| c.is_voice()) {
                                     let mut label = channel.name.clone();
@@ -1409,7 +1414,7 @@ impl eframe::App for App {
                                     );
                                 }
                             }
-                            ui.add_space(12.0);
+                            ui.add_space(6.0);
                             ui.separator();
                             theme::caption(ui, tr("DIRECT MESSAGES", "ЛИЧНЫЕ ЧАТЫ"));
                             for dm in self.spaces.iter().filter(|s| s.is_dm()) {

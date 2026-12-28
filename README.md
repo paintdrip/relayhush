@@ -57,13 +57,17 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## Download the development alpha
 
-**[v0.1.0-alpha.2 development prerelease](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2)** — redesigned UI, English/Russian, verified-download notifications. Published after green Windows/Linux CI and official keyless build provenance verification.
+**[v0.1.0-alpha.3: source-built native media](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.3)**. Select the correct archive:
 
-- [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) — 7.80 MiB (8,181,221 bytes), optimized desktop + local server, **no voice or remote streaming in this binary**. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).
-- [Full source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-source.zip), 1.12 MiB, includes optional native media code.
-- [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [verified release record](docs/RELEASE-RECORD.md) · [one-click update implementation boundary](docs/ONE-CLICK-APPLY-REPORT.md).
+- [Source ZIP for voice and screen sharing](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-source.zip). Follow the [Windows build](tools/voice-setup/README.md) and [two-PC first call](tools/voice-setup/FIRST-CALL.md); this is not a precompiled client.
+- [Windows x64, text chat only](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip). Portable desktop and server, redesigned interface, no voice SDK and no remote screen sharing. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).
+- [Checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt) · [What's verified / what's not](docs/ALPHA-RELEASE-NOTES.md) · [private test environments](docs/ACCEPTANCE.md).
 
-Both public ZIPs and the checksum list independently matched official public digest labels. Windows executables are not Authenticode-signed; release provenance is verified in CI, not by the desktop runtime. Manual upgrade from alpha.1 is required once. Automatic installation is not supported. [Actual hosted Windows updater runtime lab](docs/UPDATER-LIVE-LAB.md): official check, verified download, mid-transfer cancel and clean staged discard passed without touching the old installation.
+Windows executables are not Authenticode-signed; the public workflow attests and checks the actual release archives. Download only from the official Releases page. Back up the old data and unpack into a fresh directory, rather than overwriting old executables. [Historical alpha.2 verified downloads and rollback](docs/UPDATER-LIVE-LAB.md).
+
+### Previously verified v0.1.0-alpha.2
+
+The [v0.1.0-alpha.2 text-only release](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2) remains available unchanged. [Original verification](docs/RELEASE-RECORD.md).
 
 ### Previously verified v0.1.0-alpha.1
 
@@ -85,8 +89,8 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | Capability | Alpha status |
 |---|---|
 | Private chat, invites, profiles, friends, DMs and channels | Implemented; automated native TCP API tests |
-| Peer voice, relay/direct consent and SFU | Implemented code; native local source/sink tests; same-host compressed SFU lab passed; WAN/relay/direct and physical tests outstanding |
-| Selected screen/window, quality profiles and independent app audio | Implemented Windows adapters and policies; physical Windows and WAN acceptance pending |
+| Peer voice, relay/direct consent and SFU | Two-way production SFU audio and three-way mixed audio verified on distinct private virtual networks; household WAN and physical devices not verified |
+| Selected screen/window, quality profiles and independent app audio | Changing real remote SFU video decoded in an isolated Linux lab; Windows WGC selected-window pixels, final repaint and closure tested separately; physical monitor over WAN unverified |
 | HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
 | Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
 | Low-memory and low-latency goals | Preliminary Linux idle/text measurements below; physical Windows/call targets not measured |

@@ -1027,7 +1027,10 @@ impl VoiceUi {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if VP8_ONLY_SCREEN {
-            ui.label("Build screen policy: software VP8 <=720p30 requested; does not establish an FFmpeg-free SDK.");
+            ui.label(tr(
+                "This build requests software VP8, up to 720p at 30 fps. This does not certify its SDK as FFmpeg-free.",
+                "Эта сборка запрашивает программный VP8, до 720p при 30 кадрах/с. Это не подтверждает отсутствие FFmpeg в SDK.",
+            ));
         }
         if s.connected {
             ui.label(tr_format!(
