@@ -374,7 +374,7 @@ impl PeerUi {
             }
         }
     }
-    pub fn bar(&mut self, ui: &mut egui::Ui) {
+    pub fn bar(&mut self, ui: &mut egui::Ui, avatars: &mut crate::avatar_ui::AvatarUi) {
         if let Some(s) = self.status {
             ui.label(tr_format!(
                 "Peer: {} • {}",
@@ -387,6 +387,7 @@ impl PeerUi {
                 }
             ));
             if let Some(id) = s.peer_id {
+                avatars.show(ui, tr("Peer", "Собеседник"), id, 26.0);
                 ui.small(tr_format!("Peer account #{}", "Собеседник #{}", id));
             }
             if s.state == State::Connected {

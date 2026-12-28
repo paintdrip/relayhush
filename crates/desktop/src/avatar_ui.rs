@@ -1,0 +1,537 @@
+//! Bounded, account-scoped avatar transport and in-memory textures. No disk or
+//! network waits on the render thread; nothing is persisted in preferences.
+use crate::theme;
+use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, Vec2};
+use image::{DynamicImage, Limits, codecs::png::PngDecoder};
+use relayhush_desktop::{Endpoint, tr};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{Cursor, Read},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+
+const MAX_INPUT: usize = 2 * 1024 * 1024;
+const MAX_STORED: usize = 128 * 1024;
+const MAX_CACHE: usize = 128;
+const TTL: Duration = Duration::from_secs(12);
+
+#[derive(Clone)]
+struct Session {
+    endpoint: Endpoint,
+    token: String,
+    id: i64,
+    generation: u64,
+}
+struct Fetch {
+    session: Session,
+    epoch: u64,
+    id: i64,
+}
+enum Change {
+    Upload(PathBuf),
+    Remove,
+}
+struct Mutation {
+    session: Session,
+    operation: Change,
+}
+enum Answer {
+    Image {
+        generation: u64,
+        epoch: u64,
+        id: i64,
+        image: Option<ColorImage>,
+    },
+    Change {
+        generation: u64,
+        result: Notice,
+    },
+}
+#[derive(Clone, Copy)]
+enum Notice {
+    Saved,
+    Removed,
+    InvalidFile,
+    Rejected,
+    Busy,
+}
+impl Notice {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Saved => tr("Avatar updated", "Аватар обновлён"),
+            Self::Removed => tr("Avatar removed", "Аватар удалён"),
+            Self::InvalidFile => tr(
+                "Choose a local PNG file up to 2 MB",
+                "Выберите локальный PNG до 2 МБ",
+            ),
+            Self::Rejected => tr(
+                "Avatar request failed. Check image limits and server version.",
+                "Не удалось изменить аватар. Проверьте ограничения изображения и версию сервера.",
+            ),
+            Self::Busy => tr(
+                "Avatar worker is busy; try again",
+                "Загрузка аватара занята; попробуйте снова",
+            ),
+        }
+    }
+}
+struct Entry {
+    texture: Option<TextureHandle>,
+    valid_until: Instant,
+    retry_at: Instant,
+    pending: bool,
+    last_used: Instant,
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::config::Config::builder()
+            .timeout_global(Some(Duration::from_secs(4)))
+            .max_redirects(0)
+            .proxy(None)
+            .http_status_as_error(false)
+            .build(),
+    )
+}
+fn fetch_avatar(agent: &ureq::Agent, session: &Session, id: i64) -> Option<ColorImage> {
+    let mut res = agent
+        .get(session.endpoint.url(&format!("/api/avatars/{id}")))
+        .header("Authorization", format!("Bearer {}", session.token))
+        .call()
+        .ok()?;
+    if res.status().as_u16() != 200
+        || res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            != Some("image/png")
+    {
+        return None;
+    }
+    let bytes = res
+        .body_mut()
+        .with_config()
+        .limit(MAX_STORED as u64)
+        .read_to_vec()
+        .ok()?;
+    decode_avatar(&bytes)
+}
+fn decode_avatar(bytes: &[u8]) -> Option<ColorImage> {
+    // Treat server bytes as untrusted. Only the canonical square from the
+    // API is accepted; decoder allocation and dimensions are bounded.
+    if bytes.len() < 33
+        || bytes.len() > MAX_STORED
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || &bytes[16..24] != b"\0\0\0\x80\0\0\0\x80"
+    {
+        return None;
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(128);
+    limits.max_image_height = Some(128);
+    limits.max_alloc = Some(1024 * 1024);
+    let decoder = PngDecoder::with_limits(Cursor::new(bytes), limits).ok()?;
+    let pixels = DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    if pixels.dimensions() != (128, 128) {
+        return None;
+    }
+    Some(ColorImage::from_rgba_unmultiplied(
+        [128, 128],
+        pixels.as_raw(),
+    ))
+}
+fn png_local(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("png"))
+        && local_drive(path)
+}
+#[cfg(windows)]
+fn local_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+}
+#[cfg(not(windows))]
+fn local_drive(_path: &Path) -> bool {
+    true
+}
+
+fn read_selected(path: &Path) -> Option<Vec<u8>> {
+    if !png_local(path) {
+        return None;
+    }
+    let before = std::fs::symlink_metadata(path).ok()?;
+    if !before.is_file() || before.len() > MAX_INPUT as u64 {
+        return None;
+    }
+    let f = File::open(path).ok()?;
+    let opened = f.metadata().ok()?;
+    if !opened.is_file() || opened.len() > MAX_INPUT as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.take((MAX_INPUT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_INPUT || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    Some(bytes)
+}
+fn mutate_avatar(agent: &ureq::Agent, session: &Session, operation: Change) -> Notice {
+    let url = session.endpoint.url("/api/me/avatar");
+    let auth = format!("Bearer {}", session.token);
+    let (result, success) = match operation {
+        Change::Upload(path) => {
+            let Some(bytes) = read_selected(&path) else {
+                return Notice::InvalidFile;
+            };
+            (
+                agent
+                    .post(&url)
+                    .header("Authorization", auth)
+                    .header("Content-Type", "image/png")
+                    .send(bytes.as_slice()),
+                Notice::Saved,
+            )
+        }
+        Change::Remove => (
+            agent.delete(&url).header("Authorization", auth).call(),
+            Notice::Removed,
+        ),
+    };
+    if result.is_ok_and(|r| r.status().as_u16() == 204) {
+        success
+    } else {
+        Notice::Rejected
+    }
+}
+fn valid_result(current: u64, requested: u64, current_epoch: u64, requested_epoch: u64) -> bool {
+    current == requested && current_epoch == requested_epoch
+}
+fn is_fresh(now: Instant, until: Instant) -> bool {
+    now < until
+}
+
+pub struct AvatarUi {
+    fetch: SyncSender<Fetch>,
+    mutations: SyncSender<Mutation>,
+    results: Receiver<Answer>,
+    current: Arc<AtomicU64>,
+    session: Option<Session>,
+    epoch: u64,
+    entries: HashMap<i64, Entry>,
+    selected_path: String,
+    notice: Option<Notice>,
+    changing: bool,
+}
+impl AvatarUi {
+    pub fn new(ctx: egui::Context) -> Self {
+        let (fetch, fetch_rx) = mpsc::sync_channel::<Fetch>(6);
+        let (mutations, mutation_rx) = mpsc::sync_channel::<Mutation>(1);
+        let (out, results) = mpsc::sync_channel::<Answer>(8);
+        let current = Arc::new(AtomicU64::new(0));
+        let current_fetch = current.clone();
+        let wake = ctx.clone();
+        let output = out.clone();
+        std::thread::spawn(move || {
+            let agent = agent();
+            for job in fetch_rx {
+                if current_fetch.load(Ordering::Acquire) != job.session.generation {
+                    continue;
+                }
+                let image = fetch_avatar(&agent, &job.session, job.id);
+                if output
+                    .send(Answer::Image {
+                        generation: job.session.generation,
+                        epoch: job.epoch,
+                        id: job.id,
+                        image,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                wake.request_repaint();
+            }
+        });
+        let current_mutation = current.clone();
+        std::thread::spawn(move || {
+            let agent = agent();
+            for job in mutation_rx {
+                if current_mutation.load(Ordering::Acquire) != job.session.generation {
+                    continue;
+                }
+                let result = mutate_avatar(&agent, &job.session, job.operation);
+                if out
+                    .send(Answer::Change {
+                        generation: job.session.generation,
+                        result,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Self {
+            fetch,
+            mutations,
+            results,
+            current,
+            session: None,
+            epoch: 0,
+            entries: HashMap::new(),
+            selected_path: String::new(),
+            notice: None,
+            changing: false,
+        }
+    }
+    pub fn open(&mut self, endpoint: Endpoint, token: String, id: i64) {
+        self.clear();
+        let generation = self.current.load(Ordering::Acquire);
+        self.session = Some(Session {
+            endpoint,
+            token,
+            id,
+            generation,
+        });
+    }
+    pub fn clear(&mut self) {
+        self.current.fetch_add(1, Ordering::AcqRel);
+        self.session = None;
+        self.invalidate();
+        self.selected_path.clear();
+        self.notice = None;
+        self.changing = false;
+    }
+    /// Invalidate immediately on observed permission/relationship changes. An
+    /// in-flight old response may never recreate an invalidated texture.
+    pub fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.entries.clear();
+    }
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        while let Ok(answer) = self.results.try_recv() {
+            let Some(session) = self.session.as_ref() else {
+                continue;
+            };
+            match answer {
+                Answer::Image {
+                    generation,
+                    epoch,
+                    id,
+                    image,
+                } if valid_result(session.generation, generation, self.epoch, epoch) => {
+                    if let Some(entry) = self.entries.get_mut(&id) {
+                        entry.pending = false;
+                        let now = Instant::now();
+                        entry.valid_until = now + TTL;
+                        entry.retry_at = entry.valid_until;
+                        entry.texture = image.map(|p| {
+                            ctx.load_texture(
+                                format!("avatar-{}-{id}", session.generation),
+                                p,
+                                TextureOptions::LINEAR,
+                            )
+                        });
+                    }
+                }
+                Answer::Change { generation, result } if generation == session.generation => {
+                    self.changing = false;
+                    self.notice = Some(result);
+                    if matches!(result, Notice::Saved | Notice::Removed) {
+                        self.selected_path.clear();
+                        self.invalidate();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let now = Instant::now();
+        // Expired pictures are never displayed while waiting for authorization
+        // renewal. Drop all expired texture resources, even on a hidden page.
+        for entry in self.entries.values_mut() {
+            if !is_fresh(now, entry.valid_until) {
+                entry.texture = None;
+            }
+        }
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
+        let Some(session) = self.session.as_ref() else {
+            theme::avatar(ui, name, id, size);
+            return;
+        };
+        let now = Instant::now();
+        if !self.entries.contains_key(&id)
+            && self.entries.len() >= MAX_CACHE
+            && let Some(old) = self
+                .entries
+                .iter()
+                .filter(|(_, e)| !e.pending)
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(id, _)| *id)
+        {
+            self.entries.remove(&old);
+        }
+        if !self.entries.contains_key(&id) && self.entries.len() >= MAX_CACHE {
+            theme::avatar(ui, name, id, size);
+            return;
+        }
+        let e = self.entries.entry(id).or_insert(Entry {
+            texture: None,
+            valid_until: now,
+            retry_at: now,
+            pending: false,
+            last_used: now,
+        });
+        e.last_used = now;
+        if !e.pending && now >= e.retry_at {
+            if self
+                .fetch
+                .try_send(Fetch {
+                    session: session.clone(),
+                    epoch: self.epoch,
+                    id,
+                })
+                .is_ok()
+            {
+                e.pending = true;
+            } else {
+                e.retry_at = now + Duration::from_millis(250);
+            }
+        }
+        if is_fresh(now, e.valid_until)
+            && let Some(texture) = &e.texture
+        {
+            ui.add(
+                egui::Image::new((texture.id(), Vec2::splat(size)))
+                    .corner_radius(egui::CornerRadius::same((size * 0.34) as u8))
+                    .alt_text(tr("Profile avatar", "Аватар профиля")),
+            );
+            ui.ctx()
+                .request_repaint_after(e.valid_until.saturating_duration_since(now));
+        } else {
+            theme::avatar(ui, name, id, size);
+            if !e.pending {
+                ui.ctx()
+                    .request_repaint_after(e.retry_at.saturating_duration_since(now));
+            }
+        }
+    }
+    fn change(&mut self, operation: Change) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        if self.changing {
+            return;
+        }
+        if self
+            .mutations
+            .try_send(Mutation { session, operation })
+            .is_ok()
+        {
+            self.changing = true;
+            self.notice = None;
+        } else {
+            self.notice = Some(Notice::Busy);
+        }
+    }
+    pub fn settings(&mut self, ui: &mut egui::Ui, name: &str, id: i64) {
+        if !self.session.as_ref().is_some_and(|s| s.id == id) {
+            return;
+        }
+        ui.heading(tr("Profile avatar", "Аватар профиля"));
+        ui.horizontal(|ui| {
+            self.show(ui, name, id, 58.0);
+            ui.label(name);
+        });
+        ui.small(tr("PNG only · up to 2 MB and 2048 × 2048. Center-cropped. Visible to you, friends and shared private groups (except blocks).","Только PNG · до 2 МБ и 2048 × 2048. Обрезается по центру. Виден вам, друзьям и участникам общих приватных групп (кроме блокировок)."));
+        // Only while the profile controls are open; selecting a file never
+        // uploads it. A deliberate Apply click starts the bounded worker.
+        let dropped = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .find(|p| png_local(p))
+        });
+        if let Some(path) = dropped {
+            self.selected_path = path.to_string_lossy().into_owned();
+        }
+        ui.add_enabled_ui(!self.changing, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.selected_path)
+                    .hint_text(tr(
+                        "Drop PNG here or paste full local path",
+                        "Перетащите PNG сюда или вставьте полный локальный путь",
+                    ))
+                    .desired_width(ui.available_width()),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        png_local(Path::new(&self.selected_path)),
+                        egui::Button::new(tr("Upload avatar", "Загрузить аватар")),
+                    )
+                    .clicked()
+                {
+                    self.change(Change::Upload(PathBuf::from(&self.selected_path)));
+                }
+                if ui.button(tr("Remove avatar", "Удалить аватар")).clicked() {
+                    self.change(Change::Remove);
+                }
+            });
+        });
+        if self.changing {
+            ui.spinner();
+        }
+        if let Some(notice) = self.notice {
+            ui.label(notice.label());
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_canonical_avatar_is_a_texture() {
+        let mut bytes = Vec::new();
+        use image::ImageEncoder;
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                &vec![255; 128 * 128 * 4],
+                128,
+                128,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        assert_eq!(decode_avatar(&bytes).unwrap().size, [128, 128]);
+        assert!(decode_avatar(b"not png").is_none());
+        let mut tiny = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut tiny)
+            .write_image(&[0, 0, 0, 255], 1, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        assert!(decode_avatar(&tiny).is_none());
+        assert!(decode_avatar(&vec![0; 128 * 1024 + 1]).is_none());
+    }
+    #[test]
+    fn cache_drops_expired_and_old_session_results() {
+        let t = Instant::now();
+        assert!(valid_result(3, 3, 7, 7));
+        assert!(!valid_result(3, 4, 7, 7));
+        assert!(!valid_result(3, 3, 7, 8));
+        assert!(is_fresh(t, t + Duration::from_secs(1)));
+        assert!(!is_fresh(t + Duration::from_secs(1), t));
+    }
+}

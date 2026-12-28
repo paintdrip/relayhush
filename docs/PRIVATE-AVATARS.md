@@ -1,0 +1,70 @@
+# Private profile avatars
+
+In Settings → Account & appearance → Profile avatar (Настройки → Аккаунт и
+оформление → Аватар профиля), drag a local PNG into the profile controls or
+paste its full local path. Click **Upload avatar / Загрузить аватар**.
+**Remove avatar / Удалить аватар** restores initials. In this alpha, JPEG,
+SVG, remote image URLs and other file types are intentionally unsupported.
+Use a PNG up to 2 MiB, at most 2048 × 2048 pixels; the server center-crops
+to a 128 × 128 static raster. Nothing uploads when merely selecting a path.
+The path is cleared on success and never persisted, logged or sent to the server.
+
+Avatars appear in the account/profile, friend contacts, message authors, and
+known authenticated peer or SFU user identities in the voice UI. Unknown
+identities and unavailable pictures fall back to initials. Old servers
+without this API continue to display initials. Images are not public URLs.
+
+## API and storage
+
+All routes require the existing bearer session:
+
+- `POST /api/me/avatar`, exact `Content-Type: image/png`, raw PNG body;
+  returns 204 on successful replacement. No foreign user ID is accepted.
+- `DELETE /api/me/avatar`, 204 idempotently resets the authenticated account.
+- `GET /api/avatars/{user_id}` returns canonical PNG or an indistinguishable
+  404 for absence or no access. Invalid/expired credentials return 401.
+  Access is self, accepted friend, or membership of the same top-level private
+  group; blocks in either direction override other relationships. A pending
+  friend request or old DM row does not grant access. Every GET rechecks ACL.
+  Responses are `Cache-Control: no-store` and `nosniff`.
+
+The server authenticates before reading the bounded body, permits only two
+concurrent avatar uploads, applies an eight-second read timeout, checks the PNG
+signature/IHDR dimensions before decoder allocation, strips ancillary metadata
+chunks before decoding, rejects unknown critical chunks, applies decoder bounds,
+crops before resizing, and writes a freshly encoded RGBA PNG into a SQLite
+BLOB keyed by user ID (max 128 KiB). The original file is not retained. Existing
+databases gain the avatar table idempotently. Removal is logical deletion;
+operators still control SQLite WAL, snapshots and backups, and this does not
+promise forensic erasure or end-to-end encryption.
+
+The desktop uses two bounded background workers and a memory-only cache of at
+most 128 textures (128×128 RGBA each). Cached images expire after 12 seconds;
+the app never displays expired textures while refreshing. Current account,
+endpoint or observed relationship changes clear the cache, stale responses
+cannot restore it, sign-out clears paths/images, and no credentials are
+put into URLs. A formerly authorized viewer could previously have saved a
+picture; access control cannot retract copies already obtained.
+
+## Verification
+
+- `cargo test -p relayhush-server --test avatar_api --locked` exercises actual
+  authorized routes with synthetic PNGs (upload/get/change/reset, cross-user
+  access, relationship changes, private group membership, stale DM, block,
+  metadata/size/type validation and DB restart).
+- `cargo test -p relayhush-desktop --bin relayhush-desktop avatar_ui::tests --locked`
+  exercises bounded canonical decode and cache generation/expiration.
+- `scripts/smoke_avatar_ux.py` drives two separate fictional native text clients over
+  the isolated local server, tests profile upload, contact/chat display,
+  replacement and reset using actual owned window pixel checks. The branch CI
+  records only synthetic screenshots; no physical Windows/voice proof.
+- PNG uses the already pinned `image=0.25.10` codec with default features disabled;
+  the Windows notice scope is intentionally unchanged. The separate Windows
+  branch job runs the existing fail-closed exact graph/license/notice collector.
+  The normal release workflow still audits PE linkage and the final text ZIP.
+
+Primary references: [image 0.25.10 decoder limits](https://docs.rs/image/0.25.10/image/struct.Limits.html),
+[PNG decoder](https://docs.rs/image/0.25.10/image/codecs/png/struct.PngDecoder.html),
+[egui 0.31.1 texture loading](https://docs.rs/egui/0.31.1/egui/struct.Context.html#method.load_texture),
+[Axum 0.8 body caps](https://docs.rs/axum/0.8.9/axum/body/fn.to_bytes.html),
+[SQLite BLOB storage](https://www.sqlite.org/datatype3.html).
