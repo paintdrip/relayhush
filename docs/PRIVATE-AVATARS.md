@@ -127,3 +127,27 @@ normal release packaging remains its own gate.
 
 References: [Microsoft Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog),
 [windows-rs 0.62.2 IFileOpenDialog](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/UI/Shell/struct.IFileOpenDialog.html).
+
+### Windows picker evidence (2026-12-28)
+
+- [Windows build, tests, Clippy, PE imports and notices, run 52262601221](https://github.com/paintdrip/relayhush/actions/runs/52262601221/job/161619904207)
+  at production picker source [05e2579](https://github.com/paintdrip/relayhush/commit/05e2579c6d0242bb1177f7a898cb73982a2a8670)
+  passed the platform and desktop cancellation-selection tests, strict Windows
+  Clippy, both actual text EXE builds, linker maps/import allowlists and the
+  exact 224-package reviewed notice collector. Its isolated dialog opened,
+  cancelled and activated Open, but the first selection fixture's literal
+  pathname check failed, so that job as a whole was red.
+- [Corrected isolated dialog fixture run 52264539696](https://github.com/paintdrip/relayhush/actions/runs/52264539696/job/161626263733)
+  at source [cb92ab3](https://github.com/paintdrip/relayhush/commit/cb92ab3c60a95fc9556d8f8bdd1de4a8b2d880d3)
+  passed formatting, locked Windows platform tests, strict Clippy and the
+  actual system dialog test. The test-only refinement opened a known synthetic
+  folder with the PNG basename, verified the owned Open control and canonical
+  selected-file identity, and bounded the modal duration. The real system
+  dialog reported `NATIVE_PICKER_CANCEL_PASS` and `NATIVE_PICKER_SELECT_PASS`
+  (1.51-second lab). Both actions left process working directory unchanged.
+  No personal paths, photos, user desktop or audio were captured.
+- The unchanged production path was PE/notice-verified in the earlier job;
+  the retest modified only the fixture and its CI harness. Actual Windows
+  egui rendering of the profile button remains distinct from this verified
+  Windows system-dialog behavior. The final normal release workflow retains
+  its independent PE/package gates.
