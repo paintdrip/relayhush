@@ -1,0 +1,28 @@
+name: Windows assisted local media build
+on:
+  push:
+    branches: [media-assisted-build-20261228]
+permissions:
+  contents: read
+jobs:
+  verify-source-helper:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Public command rejection tests
+        shell: pwsh
+        run: ./tools/voice-setup/test-setup.ps1
+      - name: Real direct pinned SDK and native source build
+        shell: pwsh
+        run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork
+      - name: Actual compiled feature and local authenticated token smoke
+        shell: pwsh
+        run: ./tools/voice-setup/voice-setup.ps1 -Action Verify
+      # Neither upstream SDK nor locally linked media executable is uploaded.
