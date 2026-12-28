@@ -319,7 +319,12 @@ impl Widget for Action {
 }
 pub fn button(ui: &egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Action {
     let p = Palette::get(ui);
-    Action(egui::Button::image_and_text(image(ui, icon, p.muted), text))
+    Action(
+        egui::Button::image_and_text(image(ui, icon, p.muted), text)
+            .fill(p.panel)
+            .stroke(Stroke::NONE)
+            .corner_radius(4),
+    )
 }
 pub fn subtle(ui: &egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Action {
     let p = Palette::get(ui);
@@ -331,9 +336,9 @@ pub fn primary(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
             image(ui, icon, p.accent_text),
             RichText::new(text).color(p.accent_text).strong(),
         )
-        .fill(p.accent)
+        .fill(p.primary_fill)
         .stroke(Stroke::NONE)
-        .corner_radius(8),
+        .corner_radius(4),
     )
 }
 pub fn danger(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
@@ -343,7 +348,8 @@ pub fn danger(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
             RichText::new(text).color(p.danger).strong(),
         )
         .stroke(Stroke::new(1.0_f32, p.danger))
-        .fill(p.raised),
+        .fill(p.panel)
+        .corner_radius(4),
     )
 }
 pub fn nav_row(
@@ -360,13 +366,9 @@ pub fn nav_row(
             RichText::new(text).color(if active { p.accent } else { p.text }),
         )
         .fill(if active { p.selected } else { p.panel })
-        .stroke(if active {
-            Stroke::new(1.0_f32, p.accent)
-        } else {
-            Stroke::NONE
-        })
-        .min_size(Vec2::new(ui.available_width(), 30.0))
-        .corner_radius(8)
+        .stroke(Stroke::NONE)
+        .min_size(Vec2::new(ui.available_width(), 28.0))
+        .corner_radius(4)
         .truncate(),
     ))
     .on_hover_text(text)
@@ -446,7 +448,7 @@ mod tests {
                 assert!(contrast(p.muted, background) >= 3.0);
             }
             assert!(contrast(p.accent, p.selected) >= 3.0);
-            assert!(contrast(p.accent_text, p.accent) >= 3.0);
+            assert!(contrast(p.accent_text, p.primary_fill) >= 3.0);
         }
     }
 }

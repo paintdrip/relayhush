@@ -103,3 +103,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - A settings dismissal uses the normal capture-cleanup flow. Esc must not steal a keyboard rebinding cancel. The [native-GUI call lab](docs/NATIVE-GUI-CENTRAL-CALL-LAB.md) drives two actual windows, checks server leases and measures private endpoints separately. Do not equate clicking Join or a muted label with duplex sound.
 
 Keep the [text relay/CredMan notice audit](docs/WINDOWS-TEXT-TURN-NOTICE-REVIEW.md) exact: pin all eight nested ring/getrandom license snapshots, do not infer native renderer/SDK eligibility from the text closure. The independent final archive guard binds each original source notice.
+
+Native desktop uses the [Gruvbox design system](DESIGN.md), including Impeccable and UI/UX Pro Max findings. Preserve the member invitation/token, media consent and independent user controls while editing layouts. Use actual running app captures for visual acceptance.

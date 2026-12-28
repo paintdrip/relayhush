@@ -24,6 +24,8 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## A look inside
 
+The active desktop design is a flat [Gruvbox workbench](DESIGN.md); screenshots below are identified by their actual tested revision.
+
 ![Current Relayhush desktop chatting in a private channel](docs/screenshots/alpha3-outline-chat.png)
 
 Actual native desktop against an isolated server, not a design mockup. [Subtle icons, reduced-motion option and real loading states](docs/OUTLINE-UI.md). [Private avatar: real upload, display on a second desktop and reset](docs/PRIVATE-AVATARS.md). The [eight screenshots with verification details](docs/screenshots/UX-2026-12-28.md) include controls before sign-in, contacts, settings in Russian, 760×520 compact mode and a login at 125% scale. Only fictional fixtures appear in these captures.

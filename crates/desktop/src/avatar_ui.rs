@@ -460,7 +460,7 @@ impl AvatarUi {
         {
             ui.add(
                 egui::Image::new((texture.id(), Vec2::splat(size)))
-                    .corner_radius(egui::CornerRadius::same((size * 0.34) as u8))
+                    .corner_radius(crate::theme::avatar_radius(size))
                     .alt_text(tr("Profile avatar", "Аватар профиля")),
             );
             ui.ctx()
