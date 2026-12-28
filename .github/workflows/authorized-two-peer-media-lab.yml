@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [media-network-evidence-20261228, media-release-integration-20261228]
-    paths: ['crates/media/**', 'crates/desktop/src/voice_ui.rs', 'scripts/run_authorized_two_peer_media_lab.py', '.github/workflows/two-peer-media-lab.yml']
+    paths: ['scripts/run_authorized_two_peer_media_lab.py', 'scripts/test_run_authorized_two_peer_media_lab.py', '.github/workflows/authorized-two-peer-media-lab.yml']
 permissions:
   contents: read
 jobs:
@@ -93,7 +93,7 @@ jobs:
               ip link set rh-lab0 up
               exec runuser -u "$1" -- /usr/bin/python3 "$2" \
                 --archive "$3" --cargo-json "$4" --host-netns-inode "$5" --control-cargo-json "$6"
-            ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_two_peer_media_lab.py" \
+            ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_authorized_two_peer_media_lab.py" \
               "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-sfu-build.jsonl" "$host_netns_inode" \
               "$RUNNER_TEMP/relayhush-control-build.jsonl"
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.
