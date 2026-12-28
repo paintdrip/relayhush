@@ -75,7 +75,7 @@ def stage_source(source, stage, sources, archive_dir, manifest):
     text=text.replace('[workspace]\n','[workspace]\nexclude = ["patched-upstream/libwebrtc-0.5.2", "patched-upstream/webrtc-sys-0.4.2"]\n',1)
     for rec in records:
         require(re.search(r'^'+re.escape(rec['name'])+r'\s*=',text,re.M) is None,'conflicting upstream patch')
-        text+=f'\n{rec["name"]} = {{path="{rec["path"]}"}}\n'
+        text=text.replace('[patch.crates-io]\n',f'[patch.crates-io]\n{rec["name"]} = {{path="{rec["path"]}"}}\n',1)
     cargo.write_text(text,newline='\n')
     lock=repo/'Cargo.lock';text=lock.read_text()
     for rec in records:

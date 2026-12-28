@@ -437,15 +437,16 @@ fn peer_feedback_change(
     }
 }
 
+type RunConfig = (
+    String,
+    String,
+    i64,
+    i64,
+    Vec<IceServer>,
+    Option<(i64, crate::ParticipantMix)>,
+);
 fn run(
-    config: (
-        String,
-        String,
-        i64,
-        i64,
-        Vec<IceServer>,
-        Option<(i64, crate::ParticipantMix)>,
-    ),
+    config: RunConfig,
     commands: Receiver<(Command, u64)>,
     intent: Arc<MicIntent>,
     feedback_sink: (&SyncSender<Status>, &dyn Fn(Status, Status)),

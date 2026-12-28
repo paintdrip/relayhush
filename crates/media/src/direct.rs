@@ -137,18 +137,6 @@ pub struct PeerSession {
     intent: Arc<MicIntent>,
 }
 impl PeerSession {
-    pub fn new(
-        snapshot: Snapshot,
-        ice_servers: Vec<IceServer>,
-        deafened: bool,
-    ) -> Result<Self, MediaError> {
-        Self::new_with_participant_mix(
-            snapshot,
-            ice_servers,
-            deafened,
-            crate::ParticipantMix::default(),
-        )
-    }
     pub(crate) fn new_with_participant_mix(
         snapshot: Snapshot,
         ice_servers: Vec<IceServer>,
