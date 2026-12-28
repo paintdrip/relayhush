@@ -99,21 +99,24 @@ def main():
                 subprocess.run(['import','-window',window,str(path)],check=True,timeout=10,env=env)
 
             scratch=profile/'ocr.png'
+            enlarged=profile/'ocr-large.png'
             def words():
                 capture(scratch)
-                result=command('tesseract',str(scratch),'stdout','--psm','11','tsv')
+                # Native 14-point antialiased glyphs are too small for sparse OCR at 1x.
+                command('convert',str(scratch),'-resize','200%','-colorspace','gray','-negate',str(enlarged))
+                result=command('tesseract',str(enlarged),'stdout','--psm','11','tsv')
                 return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
 
             def click_text(word):
                 for _ in range(12):
                     for row in words():
                         if row['text'].casefold().strip('#+:,.') == word.casefold():
-                            x=int(row['left'])+int(row['width'])//2
-                            y=int(row['top'])+int(row['height'])//2
-                            command('xdotool','mousemove','--window',window,str(x),str(y),'click','1')
-                            time.sleep(.65)
+                            x=(int(row['left'])+int(row['width'])//2)//2
+                            y=(int(row['top'])+int(row['height'])//2)//2
+                            click_xy(x,y)
                             return
                     time.sleep(.25)
+                capture(output/f'ux-debug-missing-{word}.png')
                 raise RuntimeError(f'Native UI label not found: {word}')
 
             def assert_text(word):
@@ -121,14 +124,22 @@ def main():
                     if any(row['text'].casefold().strip('#+:,.') == word.casefold() for row in words()):
                         return
                     time.sleep(.3)
+                capture(output/f'ux-debug-assert-{word}.png')
                 raise RuntimeError(f'Native UI did not display: {word}')
 
+            def click_xy(x,y):
+                command('xdotool','mousemove','--window',window,str(x),str(y),'click','1')
+                time.sleep(.65)
+
             def authenticate():
-                click_text('Sign')
-                click_text('Paste')
+                # Exact coordinates of the pinned 1180x760, 1x native login card;
+                # visually confirmed from previous actual runner capture 52243789331.
+                command('xdotool','windowsize',window,'1180','760')
+                click_xy(553,288)
+                click_xy(505,457)
                 # Session is synthetic, input is masked. Never print it.
                 command('xdotool','type','--clearmodifiers',token)
-                command('xdotool','key','Return')
+                click_xy(590,507)
                 assert_text('Contacts')
 
             window=None

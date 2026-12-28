@@ -6,7 +6,7 @@ Approaches considered: cosmetic recolor (insufficient because the initials rail 
 
 - Named groups, text/voice channels and DMs in one sidebar; visible add/join and contacts buttons. Hide sidebar voluntarily for narrow windows. Current conversation and active call remain independent.
 - Call toolbar states the actual destination; peer/SFU descriptions remain explicit. Show screen settings shortcut only for a connected SFU call on Windows; use the existing preview/Share consent path. A text-only build states its limits.
-- Settings pages: Account, Voice & screen, Updates. All voice controls remain in the same page; changing pages while sharing hides local preview and remote view, while existing explicit sharing continues. Leaving settings uses the original cleanup.
+- Settings pages: Account & appearance, Voice, Screen, Updates. Call dock opens Screen directly, without scrolling through device or TURN configuration. Leaving the Screen page hides local preview and remote view, while existing explicit sharing continues. Leaving settings uses the original cleanup.
 - Friend rows prioritize messaging, put remove/block under a menu, and disclose pending requests; do not imply presence.
 - Improve neutral cool slate palette, soft card treatment, mint accent, contrast and readable layout. Native widgets remain keyboard-focusable; user content unchanged in RU and EN.
 

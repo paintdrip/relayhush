@@ -9,6 +9,7 @@ use relayhush_desktop::{
 use std::time::{Duration, Instant};
 mod key_settings;
 mod layout;
+use layout::SettingsPage;
 mod platform_ui;
 mod theme;
 use key_settings::SharedPreferences;
@@ -35,13 +36,6 @@ enum SpaceDialog {
     Create,
     Join,
     Channel(i64),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SettingsPage {
-    Account,
-    Media,
-    Updates,
 }
 
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
@@ -968,7 +962,8 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     for (page, label) in [
                         (SettingsPage::Account, tr("Account & appearance", "Аккаунт и оформление")),
-                        (SettingsPage::Media, tr("Voice & screen", "Голос и экран")),
+                        (SettingsPage::Voice, tr("Voice", "Голос")),
+                        (SettingsPage::Screen, tr("Screen", "Экран")),
                         (SettingsPage::Updates, tr("Updates", "Обновления")),
                     ] {
                         if ui.selectable_label(self.settings_page == page, label).clicked() {
@@ -1005,13 +1000,17 @@ impl App {
                             ui.separator();
                             if ui.add(egui::Button::new(RichText::new(tr("Sign out", "Выйти из аккаунта")).color(p.danger))).clicked(){self.reset();}
                         }
-                        SettingsPage::Media => {
+                        SettingsPage::Voice => {
                             ui.heading(tr("Voice & devices", "Голос и устройства"));
                             #[cfg(not(feature="voice"))]
                             theme::muted(ui,tr("This build supports text only; voice devices and calls are not included.","Сборка поддерживает только текст; голосовые устройства и звонки недоступны."));
                             #[cfg(feature="voice")]
                             {self.voice.settings(ui); self.peer.settings(ui);}
                             ui.separator();
+                            ui.heading(tr("Shortcuts", "Горячие клавиши"));
+                            key_settings::key_settings(ui,&self.prefs);
+                        }
+                        SettingsPage::Screen => {
                             ui.heading(tr("Share a window or screen", "Демонстрация окна или экрана"));
                             theme::muted(ui,tr("1. Select the source. 2. Start a local preview. 3. Explicitly share to your active call.","1. Выберите источник. 2. Запустите локальный предпросмотр. 3. Явно начните демонстрацию в активном звонке."));
                             self.platform.ui(ui);
@@ -1023,8 +1022,7 @@ impl App {
                                 self.voice.share_controls(ui,&self.platform);
                             }
                             ui.separator();
-                            ui.heading(tr("Shortcuts & overlay", "Горячие клавиши и оверлей"));
-                            key_settings::key_settings(ui,&self.prefs);
+                            ui.heading(tr("Game overlay", "Игровой оверлей"));
                             self.platform.hud_settings(ui,&self.prefs);
                         }
                         SettingsPage::Updates => {
@@ -1034,7 +1032,7 @@ impl App {
                         }
                     });
             });
-        if !open || (previous == SettingsPage::Media && self.settings_page != SettingsPage::Media) {
+        if layout::capture_cleanup_required(previous, self.settings_page, open) {
             self.hide_media_settings();
         }
         self.settings = open && self.account.is_some();
@@ -1168,7 +1166,7 @@ impl eframe::App for App {
                         self.voice.bar(ui);
                         if self.call_space.is_some() && self.voice.state().0 && cfg!(target_os = "windows")
                             && ui.button(tr("Screen & sharing", "Экран и демонстрация")).clicked() {
-                                self.show_settings(SettingsPage::Media);
+                                self.show_settings(SettingsPage::Screen);
                         }
                         if let Some(id) = self.peer.room() {
                             ui.separator();
