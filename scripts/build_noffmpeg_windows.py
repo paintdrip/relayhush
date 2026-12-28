@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One hosted source build; no upload, no retry, no stock SDK fallback."""
 import hashlib
+import datetime
 import os
 from pathlib import Path
 import re
@@ -35,7 +36,7 @@ def clean_env(env):
     out=dict(env)
     for key in list(out):
         u=key.upper()
-        if u in {'GH_TOKEN','GITHUB_TOKEN','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
+        if u in {'GH_TOKEN','GITHUB_TOKEN','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
     out.update(GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never',GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='core.longpaths',GIT_CONFIG_VALUE_0='true',DEPOT_TOOLS_UPDATE='0',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',CARGO_TERM_COLOR='never',CARGO_BUILD_JOBS='4')
     return out
 
@@ -206,6 +207,85 @@ def check_head(r,path,commit,label):
     stdout=r.run(label,['git','-C',path,'rev-parse','HEAD'],seconds=15)
     require(stdout.read_text(encoding='ascii').strip()==commit,'PIN_MISMATCH_'+label)
 
+def pinned_commit_clock(text):
+    match=re.fullmatch(r'([a-f0-9]{40}) ([0-9]{1,10})',text.strip())
+    require(bool(match) and match.group(1)==WEBRTC_SHA and 0<int(match.group(2))<=0xffffffff,'SOURCE_COMMIT_CLOCK_INVALID')
+    return int(match.group(2))
+
+def chromium_monthly_timestamp(stamp):
+    # Independently reproduce the default, non-official monthly quantization in
+    # the exact DEPS-pinned compute_build_timestamp.py. A zero input produces
+    # -2142000 exactly: 1969-12-07 05:00 UTC. Production input cannot be zero.
+    date=datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc)
+    if date.hour<5:date-=datetime.timedelta(days=1)
+    first=datetime.datetime(date.year,date.month,1,5,tzinfo=datetime.timezone.utc)
+    sunday=first+datetime.timedelta(days=(6-first.weekday())%7)
+    if date.day<sunday.day:
+        previous=first-datetime.timedelta(days=1)
+        first=datetime.datetime(previous.year,previous.month,1,5,tzinfo=datetime.timezone.utc)
+        sunday=first+datetime.timedelta(days=(6-first.weekday())%7)
+    return int(sunday.timestamp())
+
+def verify_lastchange_contents(text,clock,stamp):
+    year=datetime.datetime.fromtimestamp(stamp,datetime.timezone.utc).year
+    require(text.splitlines()==[f'LASTCHANGE={WEBRTC_SHA}',f'LASTCHANGE_YEAR={year}'],'LASTCHANGE_PIN_OR_YEAR_MISMATCH')
+    require(clock.strip()==str(stamp),'LASTCHANGE_COMMITTIME_MISMATCH')
+
+def prepare_pinned_lastchange(r,src,py):
+    # The upstream Chromium hook has a Change-Id filter, which yields no
+    # matching commit in a shallow fork checkout. Use the same upstream tool
+    # with its documented source/filter/revision options, not a wall clock or
+    # hardcoded linker timestamp. Only generated untracked outputs are replaced.
+    build=src/'build';util=build/'util'
+    require(util.resolve()==util.absolute(),'LASTCHANGE_REDIRECTED_DIRECTORY')
+    tracked=r.run('lastchange_untracked',['git','-C',build,'ls-files','--','util/LASTCHANGE','util/LASTCHANGE.committime'],seconds=15)
+    require(not review.read(tracked).strip(),'LASTCHANGE_TRACKED_OUTPUT_REFUSED')
+    lastchange=util/'LASTCHANGE';committime=util/'LASTCHANGE.committime'
+    for path in (lastchange,committime):
+        require(not path.is_symlink() and (not path.exists() or path.resolve()==path.absolute() and path.is_file()),'LASTCHANGE_REDIRECTED_OUTPUT')
+    prior='missing'
+    if committime.is_file():
+        before=review.read(committime).strip()
+        prior=before if re.fullmatch(r'-?\d{1,10}',before) else 'unrecognized'
+    source_clock=r.run('source_commit_clock',['git','-C',src,'show','-s','--format=%H %ct','HEAD'],seconds=15)
+    stamp=pinned_commit_clock(review.read(source_clock))
+    for path in (lastchange,committime):path.unlink(missing_ok=True)
+    r.run('generate_pinned_lastchange',[py,locate(util/'lastchange.py'),'--source-dir',src,'--filter=.*','--revision-id-only','--output',lastchange],cwd=src,seconds=60)
+    verify_lastchange_contents(review.read(locate(lastchange)),review.read(locate(committime)),stamp)
+    computed=r.run('compute_pinned_build_timestamp',[py,locate(build/'compute_build_timestamp.py'),'default'],cwd=src,seconds=30)
+    raw=review.read(computed).strip();expected=chromium_monthly_timestamp(stamp)
+    require(bool(re.fullmatch(r'\d{1,10}',raw)) and int(raw)==expected and 0<expected<=0xffffffff,'BUILD_TIMESTAMP_INVALID_OR_NOT_DETERMINISTIC')
+    check_head(r,src,WEBRTC_SHA,'webrtc_after_lastchange');check_head(r,build,PINNED_DEPS['build'],'build_after_lastchange')
+    pins={lastchange:sha(lastchange),committime:sha(committime)}
+    print(f'NOFFMPEG_PINNED_TIMESTAMP previous_committime={prior} source_commit={WEBRTC_SHA} committer_epoch={stamp} build_epoch={expected} lastchange_sha256={pins[lastchange]} committime_sha256={pins[committime]}',flush=True)
+    return expected,pins
+
+def check_generated_link_timestamps(out,expected):
+    require(0<expected<=0xffffffff,'NINJA_LINK_TIMESTAMP_EXPECTED_INVALID')
+    count=0
+    for path in out.rglob('*.ninja'):
+        # GN emits /TIMESTAMP:<epoch> into Ninja ldflags; tolerate the Ninja
+        # escaped colon representation, not an absent, malformed or different
+        # value. Scan every generated manifest, including host protoc.
+        for value in re.findall(r'(?i)[/-]timestamp\$?:([^\s"\']+)',review.read(path)):
+            require(value==str(expected),'NINJA_LINK_TIMESTAMP_MISMATCH')
+            count+=1
+    require(count>0,'NINJA_LINK_TIMESTAMP_MISSING')
+    return count
+
+def check_protoc_pe_timestamp(path,expected):
+    require(0<expected<=0xffffffff,'PROTOC_PE_TIMESTAMP_EXPECTED_INVALID')
+    with path.open('rb') as exe:
+        dos=exe.read(64)
+        require(len(dos)==64 and dos[:2]==b'MZ','PROTOC_PE_TIMESTAMP_INVALID_DOS_HEADER')
+        offset=struct.unpack_from('<I',dos,60)[0]
+        require(64<=offset<=path.stat().st_size-12,'PROTOC_PE_TIMESTAMP_INVALID_OFFSET')
+        exe.seek(offset);coff=exe.read(12)
+        require(coff[:4]==b'PE\0\0' and struct.unpack_from('<H',coff,4)[0]==0x8664,'PROTOC_PE_TIMESTAMP_INVALID_X64_HEADER')
+        observed=struct.unpack_from('<I',coff,8)[0]
+        require(observed==expected,'PROTOC_PE_TIMESTAMP_MISMATCH')
+        return observed
+
 def checkout(r,path,url,commit,label):
     path.mkdir();r.run(label+'_init',['git','init','-q',path],seconds=20)
     r.run(label+'_autocrlf',['git','-C',path,'config','core.autocrlf','false'],seconds=10)
@@ -244,6 +324,7 @@ def main():
         version=gn_revision(review.read(gn_info));print(f'NOFFMPEG_GN revision={version} sha256={sha(gn)} relative={gn.relative_to(src.resolve()).as_posix()}',flush=True)
         depot_found=r.run('verify_license_depot',[py,src/'build/find_depot_tools.py'],cwd=src,seconds=30)
         require(Path(depot_found.read_text(encoding='utf-8-sig').strip()).resolve()==(src/'third_party/depot_tools').resolve(),'LICENSE_DEPOT_PIN_MISMATCH')
+        build_timestamp,lastchange_pins=prepare_pinned_lastchange(r,src,py)
         for patch in PATCHES:
             path=locate(work/'patches'/f'{patch}.patch');print(f'NOFFMPEG_PATCH {patch} sha256={sha(path)}',flush=True)
             r.run('patch_check_'+patch,['git','apply','--check','--ignore-space-change','--ignore-whitespace',path],cwd=src,seconds=30)
@@ -251,6 +332,9 @@ def main():
         diff=r.run('patched_diff',['git','diff','--binary'],cwd=src,seconds=60);require(diff.stat().st_size>0,'PATCH_DIFF_EMPTY');print('NOFFMPEG_PATCH_DIFF_SHA256 '+sha(diff),flush=True)
         shutil.copy2(locate(src/'.vpython3'),work/'.vpython3');out.mkdir();shutil.copy2(locate(work/'relayhush-noffmpeg.args.gn'),out/'args.gn')
         r.run('gn_gen',[gn,'gen',out,'--root='+str(src),'--fail-on-unused-args'],cwd=work,seconds=300)
+        link_timestamp_count=check_generated_link_timestamps(out,build_timestamp)
+        require(all(sha(path)==digest for path,digest in lastchange_pins.items()),'LASTCHANGE_CHANGED_DURING_GN')
+        print(f'NOFFMPEG_GENERATED_LINK_TIMESTAMPS verified={link_timestamp_count} build_epoch={build_timestamp}',flush=True)
         eff=r.run('gn_args',[gn,'args',out,'--list','--short'],cwd=src,seconds=120);print('NOFFMPEG_EFFECTIVE_ARGS_SHA256 '+sha(eff),flush=True)
         graph=r.run('gn_webrtc_deps',[gn,'desc',out,'//:webrtc','deps','--all'],cwd=src,seconds=120)
         default=r.run('gn_default_deps',[gn,'desc',out,'//:default','deps','--all'],cwd=src,seconds=120)
@@ -259,6 +343,10 @@ def main():
         for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
             if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
+        protoc_limit=min(15*60,r.end-time.monotonic()-35*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
+        r.run('ninja_protoc',[ninja,'-C',out,'-j','4','protoc.exe'],cwd=src,seconds=protoc_limit)
+        protoc=locate(out/'protoc.exe');actual_protoc_epoch=check_protoc_pe_timestamp(protoc,build_timestamp)
+        print(f'NOFFMPEG_PROTOC_PE_TIMESTAMP epoch={actual_protoc_epoch} sha256={sha(protoc)}',flush=True)
         limit=min(120*60,r.end-time.monotonic()-35*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
         r.run('generate_licenses',[py,src/'tools_webrtc/libs/generate_licenses.py','--target',':default',out,out],cwd=src,seconds=300)
         (artifact/'lib').mkdir(parents=True);(artifact/'include').mkdir()

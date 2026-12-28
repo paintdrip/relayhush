@@ -74,6 +74,38 @@ class BuildPreparationTests(unittest.TestCase):
     def test_inspector_diagnostics_fail_closed_even_when_exit_zero(self):
         with self.assertRaisesRegex(review.ReviewError,'inspector diagnostics'):
             review.run_tool(Path(sys.executable),'-c','import sys; print("opus_encode"); print("unknown member",file=sys.stderr)')
+    def test_zero_commit_timestamp_reproduces_exact_lld_error_and_source_clock_is_pinned(self):
+        self.assertEqual(chromium_monthly_timestamp(0),-2142000)
+        # Chromium documented example 2016-02-08 05:00 -> Feb 7 05:00 UTC.
+        stamp=int(datetime.datetime(2016,2,8,5,tzinfo=datetime.timezone.utc).timestamp())
+        expected=int(datetime.datetime(2016,2,7,5,tzinfo=datetime.timezone.utc).timestamp())
+        self.assertEqual(chromium_monthly_timestamp(stamp),expected)
+        self.assertEqual(pinned_commit_clock(f'{WEBRTC_SHA} {stamp}\n'),stamp)
+        for wrong in (f'{WEBRTC_SHA} 0',f'{WEBRTC_SHA} -1',f'{WEBRTC_SHA} 4294967296',f'{"0"*40} {stamp}',f'{WEBRTC_SHA} {stamp} extra'):
+            with self.assertRaisesRegex(BuildError,'SOURCE_COMMIT_CLOCK_INVALID'):pinned_commit_clock(wrong)
+    def test_generated_lastchange_requires_source_revision_year_and_exact_epoch(self):
+        stamp=1778518470;valid=f'LASTCHANGE={WEBRTC_SHA}\nLASTCHANGE_YEAR=2026\n'
+        verify_lastchange_contents(valid,str(stamp),stamp)
+        for revision,clock in ((valid,'0'),(valid,str(stamp+1)),(valid.replace('2026','1970'),str(stamp)),(valid.replace(WEBRTC_SHA,'0'*40),str(stamp))):
+            with self.assertRaisesRegex(BuildError,'LASTCHANGE_'):verify_lastchange_contents(revision,clock,stamp)
+        self.assertNotIn('BASE_COMMIT_HASH',clean_env({'BASE_COMMIT_HASH':'wrong','BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+        self.assertNotIn('BASE_COMMIT_SUBMISSION_MS',clean_env({'BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+    def test_generated_link_timestamp_must_match_source_quantization_before_ninja(self):
+        with tempfile.TemporaryDirectory() as name:
+            out=Path(name);ninja=out/'protoc.ninja';ninja.write_text('ldflags = /TIMESTAMP:1770000000 /OPT:REF')
+            self.assertEqual(check_generated_link_timestamps(out,1770000000),1)
+            for value in ('-2142000','4294967296','1770000001','abc'):
+                ninja.write_text('ldflags = /TIMESTAMP:'+value+' /OPT:REF')
+                with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+            ninja.write_text('ldflags = /OPT:REF')
+            with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+    def test_protoc_actual_pe_header_must_have_exact_timestamp(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)/'protoc.exe';data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,60,64);data[64:68]=b'PE\0\0';struct.pack_into('<HHI',data,68,0x8664,1,1770000000);path.write_bytes(data)
+            self.assertEqual(check_protoc_pe_timestamp(path,1770000000),1770000000)
+            for bad in (0,1770000001,0xffffffff):
+                struct.pack_into('<I',data,72,bad);path.write_bytes(data)
+                with self.assertRaisesRegex(BuildError,'PROTOC_PE_TIMESTAMP'):check_protoc_pe_timestamp(path,1770000000)
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)

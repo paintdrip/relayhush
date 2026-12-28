@@ -47,3 +47,52 @@ and its defined external symbols. Hosted LLVM fixture execution and the full
 new build are still required; an older inspector failing to understand any
 actual archive member is a hard failure, never an exception to screening.
 No uploads, no general license or patent clearance, no physical-media claim.
+
+ 
+## Sealed inspector result and the negative linker timestamp
+
+[Hosted run 52247863477](https://github.com/paintdrip/relayhush/actions/runs/52247863477)
+actually verified both x64 image tools, LLVM 20.1.8, and positive/negative
+COFF fixture. Recorded inspector SHA-256:
+ 
+- llvm-ar: `ac241b193d1954102c9282caa1fb0f2faf0331c6b3d137bc704a04b0f8763e76`
+- llvm-nm: `bda095ade0b513bdf1c60f2fba85036c98f0b72c025531061931864f4213ff7a`
+
+The two pinned GN closures were identical to the previous run. Actual pinned
+Chromium clang reported 23.0.0git (20b6ec66967ac2a8f932863c1abf251e5b17a843).
+Ninja reached C++ compilation and failed on the host `protoc.exe` link:
+`lld-link: error: invalid timestamp: -2142000. Expected 32-bit integer`.
+No custom archive/desktop/license result from that run.
+
+The exact [DEPS-pinned build repo](https://github.com/webrtc-sdk/build/tree/d2fe8a958bfecec159f7a478ba487e41dd635a13)
+uses [lastchange.py](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/util/lastchange.py)
+(default filter `^Change-Id:`, fallback empty stamp), then
+[compute_build_timestamp.py](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/compute_build_timestamp.py)
+reads generated `LASTCHANGE.committime`. The latter quantizes default builds
+to the most recent monthly first Sunday at 05:00 UTC. From epoch zero this
+produces **exactly -2142000**, independently reproduced locally. The checked
+[WebRTC fork pin](https://github.com/livekit/libwebrtc/commit/a6e44487fb2a1bf9d6e741fe25cb21d21d478215)
+is a fork GitHub commit without the default Chromium Change-Id footer.
+An isolated synthetic Git test with no footer confirmed the default filter
+returns no revision and explicit all-commit filter returns exact HEAD.
+
+The correction executes the exact official pin's lastchange.py with its
+documented `--source-dir`, `--filter=.*`, `--revision-id-only` and
+`--output` parameters after independently verifying HEAD and committer epoch
+from Git. The generated pair, explicitly untracked under the
+[pinned ignore rules](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/.gitignore),
+is regenerated and validated for exact hash, year and epoch. The actual
+upstream timestamp program must output the independently reproduced value, in
+unsigned 32-bit range. No arbitrary wall clock, source edits, disabled
+reproducibility or substituted toolchain. GN's actual
+[linker configuration](https://github.com/webrtc-sdk/build/blob/d2fe8a958bfecec159f7a478ba487e41dd635a13/config/win/BUILD.gn)
+uses this value in /TIMESTAMP; all generated manifest timestamp flags must
+match, and generated revision bytes must remain unchanged.
+The exact failed protoc.exe target is built first and its actual AMD64 PE
+timestamp must match before the complete :default build continues.
+
+Local isolated tests: 20 passed, 1 optional original-stock-artifact check
+skipped. A synthetic real Git commit lacking the footer reproduced empty
+default filter and exact HEAD recovery; independent date computation
+reproduced the exact -2142000 error. The hosted corrected result is still
+required. Native SDK/EXE redistribution remains blocked.
