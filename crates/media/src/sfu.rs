@@ -420,6 +420,7 @@ pub struct MuteHandle {
     audio: Weak<PlatformAudio>,
     room: Weak<Room>,
     signals: Arc<Signals>,
+    runtime: tokio::runtime::Handle,
 }
 impl MuteHandle {
     pub fn request_unmute(&self) -> Result<UnmutePermit, MediaError> {
@@ -433,6 +434,7 @@ impl MuteHandle {
         Ok(permit)
     }
     pub fn request_screen_share(&self) -> Result<ScreenPermit, MediaError> {
+        let _runtime = self.runtime.enter();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         if state.signals.revoked() {
@@ -454,6 +456,7 @@ impl MuteHandle {
         self.signals.viewing.cancel();
     }
     pub fn request_app_audio(&self) -> Result<AppAudioPermit, MediaError> {
+        let _runtime = self.runtime.enter();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         if state.signals.revoked() {
@@ -468,6 +471,7 @@ impl MuteHandle {
         self.signals.app_audio.cancel();
     }
     pub fn stop_app_audio_now(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         self.cancel_app_audio_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         state
@@ -475,6 +479,10 @@ impl MuteHandle {
             .unwrap_or_else(|e| e.into_inner())
             .stop_app_audio();
         Ok(())
+    }
+    /// Identity of this session's monotonic receiver authorization domain.
+    pub fn same_receiver_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.signals, &other.signals)
     }
     /// Issue only from a new explicit user action; no SDK locks in the UI.
     pub fn request_app_audio_listening(&self) -> Result<AppAudioListenPermit, MediaError> {
@@ -497,6 +505,7 @@ impl MuteHandle {
     /// Receipt-bound native cleanup, safe on an independent safety worker even
     /// while the normal RTC command worker is stalled in an unrelated publish.
     pub fn stop_app_audio_listening_now(&self, stop: AppAudioListenStop) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         let (Some(state), Some(room)) = (self.state.upgrade(), self.room.upgrade()) else {
             return Ok(());
         };
@@ -516,6 +525,7 @@ impl MuteHandle {
     /// Native cleanup after cancellation, independent of the serialized async worker.
     /// Stops mic, outgoing screen, and all subscriptions before returning.
     pub fn stop_all_now(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         self.cancel_all_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
@@ -540,6 +550,7 @@ impl MuteHandle {
         permit
     }
     pub fn stop_viewing_now(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         self.cancel_viewing_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let room = self.room.upgrade().ok_or(MediaError::NotConnected)?;
@@ -549,6 +560,7 @@ impl MuteHandle {
         Ok(())
     }
     pub fn stop_screen_now(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         self.cancel_screen_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         state
@@ -558,6 +570,7 @@ impl MuteHandle {
         Ok(())
     }
     pub fn silence(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         self.cancel_unmute_now();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let audio = self.audio.upgrade().ok_or(MediaError::NotConnected)?;
@@ -575,6 +588,9 @@ pub struct VoiceSession {
     state: Arc<Mutex<State>>,
     signals: Arc<Signals>,
     health_sampler: Mutex<crate::health::HealthSampler>,
+    // Pinned SDK publication callbacks call tokio::spawn; independent safety
+    // threads must enter the session's owning runtime, never create another one.
+    runtime: tokio::runtime::Handle,
     events: JoinHandle<()>,
     closed: bool,
     _lease: Lease,
@@ -596,6 +612,8 @@ impl VoiceSession {
             return Err(MediaError::InvalidCredentials);
         }
         validate_credentials(endpoint, token)?;
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|_| MediaError::ConnectionFailed)?;
         let lease = Lease::acquire()?;
         let audio = Arc::new(PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?);
         let mut options = RoomOptions::default();
@@ -727,6 +745,7 @@ impl VoiceSession {
             state,
             signals,
             health_sampler: Mutex::new(crate::health::HealthSampler::default()),
+            runtime,
             events,
             closed: false,
             _lease: lease,
@@ -759,6 +778,7 @@ impl VoiceSession {
             audio: Arc::downgrade(&self.audio),
             room: Arc::downgrade(&self.room),
             signals: self.signals.clone(),
+            runtime: self.runtime.clone(),
         }
     }
     pub async fn set_muted(&mut self, muted: bool) -> Result<(), MediaError> {

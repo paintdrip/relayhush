@@ -298,7 +298,24 @@ def run(archive, cargo_json, host_inode, uid, gid):
                         if amplitude(base[role],freq)<45: raise LabError('FAIL_MIX_BASELINE_REAL_SPECTRUM')
                 print('MIX_BASELINE_DISTINCT_MIC_STREAM_AND_SECOND_LISTENER',flush=True)
                 def phase(name,b_voice,b_stream,check_sender=True):
-                    lab.mark(markers,name);lab.wait_markers(markers,['b-'+name,'c-'+name],active,'MIX_'+name)
+                    lab.mark(markers,name)
+                    try:
+                        lab.wait_markers(markers,['b-'+name,'c-'+name],active,'MIX_'+name)
+                    except LabError:
+                        if name.startswith('receiver-'):
+                            # Never emit peer logs or paths. Exact known test diagnostics only.
+                            hints=((b'there is no reactor running','RUNTIME_CONTEXT'),(b'no Tokio runtime','RUNTIME_CONTEXT'),
+                                   (b'independent native safety receipt','STOP_RECEIPT_TIMEOUT_OR_DISCONNECTED'),
+                                   (b'actual local mute/unsubscribe','LOCAL_STOP_POSTCONDITION'),
+                                   (b'stale queued activation must reject','STALE_ACTIVATION'),
+                                   (b'new explicit consent','FRESH_CONSENT'),(b'new selected stream','FRESH_SELECTION'),
+                                   (b'old cleanup must not mute newer selection','STALE_STOP_REPLAY'))
+                            for peer in children:
+                                if peer.poll() is not None:
+                                    with peer.rh_private_log.open('rb') as raw:data=raw.read(262144)
+                                    for hint,label in hints:
+                                        if hint in data:print('MIX_RECEIVER_FIXED_DIAG_'+label,flush=True)
+                        raise
                     time.sleep(1.7);pcm=lab.capture(root,envs,processes)
                     relation(pcm['b'],base['b'],400,b_voice,'B_VOICE_'+name)
                     relation(pcm['b'],base['b'],1000,b_stream,'B_STREAM_'+name)
