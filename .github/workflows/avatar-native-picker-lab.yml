@@ -21,13 +21,14 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test -p relayhush-platform --locked
       - run: cargo test -p relayhush-desktop --bin relayhush-desktop cancelling_native_selection --locked
-      - run: cargo clippy -p relayhush-platform -p relayhush-desktop --all-targets --locked -- -D warnings
+      - id: compiled
+        run: cargo clippy -p relayhush-platform -p relayhush-desktop --all-targets --locked -- -D warnings
       - name: Actual system dialog, synthetic path and owned dialog HWND only
         env:
           RELAYHUSH_PICKER_LAB: "1"
         run: cargo test -p relayhush-platform --locked native_picker_lab -- --ignored --nocapture
       - name: Existing Windows text PE and exact reviewed scope checks
-        if: always()
+        if: always() && steps.compiled.outcome == 'success'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

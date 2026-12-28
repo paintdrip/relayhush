@@ -20,8 +20,9 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetActiveWindow, GetForegroundWindow, GetWindowThreadProcessId,
+use windows_sys::Win32::UI::{
+    Input::KeyboardAndMouse::GetActiveWindow,
+    WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
 };
 
 fn own_window(hwnd: *mut c_void) -> bool {
