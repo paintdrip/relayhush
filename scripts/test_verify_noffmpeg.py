@@ -92,8 +92,16 @@ class EvidenceTests(unittest.TestCase):
             obj={'reason':'compiler-artifact','package_id':'registry+https://github.com/rust-lang/crates.io-index#webrtc-sys@0.4.2','target':{'name':'webrtc_sys','kind':['lib']},'filenames':[str(rlib)],'fresh':False}
             trace=json.dumps(obj)+'\n'+json.dumps({'reason':'build-finished','success':True})
             self.assertEqual(relayhush_rlib(trace,root),rlib)
-            for bad in [trace.replace('webrtc-sys@0.4.2','webrtc-sys@0.4.3'),trace.replace('"fresh": false','"fresh": true'),trace+'\n'+json.dumps(obj),trace.replace(str(rlib),str(root/'wrong.rlib'))]:
+            # Construct negative Cargo messages from data, not replacements in
+            # serialized JSON: Windows backslashes are escaped in that string.
+            wrong_root=root/rlib.name;wrong_root.write_bytes(b'wrong root')
+            wrong_name=deps/'wrong.rlib';wrong_name.write_bytes(b'wrong name')
+            bad_records=[dict(obj,package_id=obj['package_id'].replace('webrtc-sys@0.4.2','webrtc-sys@0.4.3')),dict(obj,fresh=True),dict(obj,filenames=[str(wrong_root)]),dict(obj,filenames=[str(wrong_name)])]
+            for bad_record in bad_records:
+                self.assertNotEqual(bad_record,obj)
+                bad=json.dumps(bad_record)+'\n'+json.dumps({'reason':'build-finished','success':True})
                 with self.assertRaises(ReviewError):relayhush_rlib(bad,root)
+            with self.assertRaises(ReviewError):relayhush_rlib(trace+'\n'+json.dumps(obj),root)
             member_list='codec_vendor.obj\nopus.obj\nvp8.obj\n'
             good=b'actual object bytes'
             alias,member_sha=prove_bundled_codec_member(sdk,rlib,member_list,member_list,good,good)

@@ -9,6 +9,16 @@ class Display(unittest.TestCase):
         s=(workflows/'ci.yml').read_text(); deps=s.split('  publish-alpha:',1)[1].split('needs: [',1)[1].split(']',1)[0].split(', ')
         for gate,wf in [('verify-native-call-ui','native-gui-voice-lab.yml'),('verify-opt-in-credential','remembered-credential-lab.yml'),('verify-avatar-picker','avatar-picker-select-lab.yml')]:
             self.assertIn(gate,deps);self.assertIn('workflow_call:',(workflows/wf).read_text());self.assertIn('uses: ./.github/workflows/'+wf,s.split('  '+gate+':',1)[1].split('  verify-',1)[0]);
+    def test_real_device_sections_must_be_single_source_and_ordered_before_scoping(self):
+        real={'in':[(310,230)],'out':[(316,356)]}
+        box=gui.device_list_rect(real,1400,900)
+        self.assertIsNotNone(box)
+        self.assertEqual(gui.named_device_in_section([(304,294),(302,488)],real,'in',box),[(304,294)])
+        self.assertEqual(gui.named_device_in_section([(304,294),(302,488)],real,'out',box),[(302,488)])
+        for bad in ({'in':[],'out':[(316,356)]},{'in':[(310,401)],'out':[(316,356)]},
+                    {'in':[(310,230),(555,230)],'out':[(316,356)]},
+                    {'in':[(310,230)],'out':[(840,356)]}):
+            self.assertIsNone(gui.device_list_rect(bad,1400,900))
     def test_exact_device_must_be_inside_input_or_output_section_not_a_repeated_word(self):
         r=(300,100,600,500)
         h={'in':[(390,155)],'out':[(395,290)]}

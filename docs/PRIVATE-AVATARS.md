@@ -127,3 +127,7 @@ normal release packaging remains its own gate.
 
 References: [Microsoft Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog),
 [windows-rs 0.62.2 IFileOpenDialog](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/UI/Shell/struct.IFileOpenDialog.html).
+
+An authenticated HTTP 401 on a current-generation avatar request invalidates the signed-in desktop session and stops its calls/capture. A 403 for one person's picture only declines that picture. Delayed responses of a former session cannot expire the next account.
+
+The desktop also distinguishes an expired authorization from an inaccessible individual avatar. The real HTTP 401/403 fixture exercises both reads and owner changes; a previous login generation must never expire a later account.

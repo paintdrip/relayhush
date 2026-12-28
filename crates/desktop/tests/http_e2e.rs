@@ -17,7 +17,7 @@ fn request(
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
     assert!(controller.accept(result_t));
-    reply
+    reply.map_err(|e| e.to_string())
 }
 #[test]
 fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {

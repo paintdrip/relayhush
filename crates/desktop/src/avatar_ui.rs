@@ -42,7 +42,14 @@ struct Mutation {
     session: Session,
     operation: Change,
 }
+enum AvatarFetch {
+    Image(Option<ColorImage>),
+    Expired,
+}
 enum Answer {
+    AuthExpired {
+        generation: u64,
+    },
     #[cfg(windows)]
     Picked {
         generation: u64,
@@ -67,6 +74,7 @@ enum Notice {
     Removed,
     InvalidFile,
     Rejected,
+    Expired,
     Busy,
 }
 impl Notice {
@@ -82,6 +90,10 @@ impl Notice {
             Self::InvalidFile => tr(
                 "Choose a local PNG file up to 2 MB",
                 "Выберите локальный PNG до 2 МБ",
+            ),
+            Self::Expired => tr(
+                "Your sign-in expired. Sign in again.",
+                "Срок входа истёк. Войдите снова.",
             ),
             Self::Rejected => tr(
                 "Avatar request failed. Check image limits and server version.",
@@ -112,12 +124,17 @@ fn agent() -> ureq::Agent {
             .build(),
     )
 }
-fn fetch_avatar(agent: &ureq::Agent, session: &Session, id: i64) -> Option<ColorImage> {
-    let mut res = agent
+fn fetch_avatar(agent: &ureq::Agent, session: &Session, id: i64) -> AvatarFetch {
+    let Ok(mut res) = agent
         .get(session.endpoint.url(&format!("/api/avatars/{id}")))
         .header("Authorization", format!("Bearer {}", session.token))
         .call()
-        .ok()?;
+    else {
+        return AvatarFetch::Image(None);
+    };
+    if res.status().as_u16() == 401 {
+        return AvatarFetch::Expired;
+    }
     if res.status().as_u16() != 200
         || res
             .headers()
@@ -125,15 +142,15 @@ fn fetch_avatar(agent: &ureq::Agent, session: &Session, id: i64) -> Option<Color
             .and_then(|v| v.to_str().ok())
             != Some("image/png")
     {
-        return None;
+        return AvatarFetch::Image(None);
     }
     let bytes = res
         .body_mut()
         .with_config()
         .limit(MAX_STORED as u64)
         .read_to_vec()
-        .ok()?;
-    decode_avatar(&bytes)
+        .ok();
+    AvatarFetch::Image(bytes.as_deref().and_then(decode_avatar))
 }
 fn decode_avatar(bytes: &[u8]) -> Option<ColorImage> {
     // Treat server bytes as untrusted. Only the canonical square from the
@@ -229,10 +246,10 @@ fn mutate_avatar(agent: &ureq::Agent, session: &Session, operation: Change) -> N
             Notice::Removed,
         ),
     };
-    if result.is_ok_and(|r| r.status().as_u16() == 204) {
-        success
-    } else {
-        Notice::Rejected
+    match result.map(|r| r.status().as_u16()) {
+        Ok(204) => success,
+        Ok(401) => Notice::Expired,
+        _ => Notice::Rejected,
     }
 }
 fn valid_result(current: u64, requested: u64, current_epoch: u64, requested_epoch: u64) -> bool {
@@ -274,16 +291,18 @@ impl AvatarUi {
                 if current_fetch.load(Ordering::Acquire) != job.session.generation {
                     continue;
                 }
-                let image = fetch_avatar(&agent, &job.session, job.id);
-                if output
-                    .send(Answer::Image {
+                let answer = match fetch_avatar(&agent, &job.session, job.id) {
+                    AvatarFetch::Expired => Answer::AuthExpired {
+                        generation: job.session.generation,
+                    },
+                    AvatarFetch::Image(image) => Answer::Image {
                         generation: job.session.generation,
                         epoch: job.epoch,
                         id: job.id,
                         image,
-                    })
-                    .is_err()
-                {
+                    },
+                };
+                if output.send(answer).is_err() {
                     break;
                 }
                 wake.request_repaint();
@@ -350,12 +369,18 @@ impl AvatarUi {
         self.epoch = self.epoch.wrapping_add(1);
         self.entries.clear();
     }
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    /// True only for a definitive 401 from this still-current authentication generation.
+    pub fn tick(&mut self, ctx: &egui::Context) -> bool {
         while let Ok(answer) = self.results.try_recv() {
             let Some(session) = self.session.as_ref() else {
                 continue;
             };
             match answer {
+                Answer::AuthExpired { generation }
+                | Answer::Change {
+                    generation,
+                    result: Notice::Expired,
+                } if generation == session.generation => return true,
                 #[cfg(windows)]
                 Answer::Picked { generation, result } if generation == session.generation => {
                     self.picking = false;
@@ -410,6 +435,7 @@ impl AvatarUi {
                 entry.texture = None;
             }
         }
+        false
     }
     pub fn show(&mut self, ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
         let Some(session) = self.session.as_ref() else {
@@ -625,4 +651,45 @@ fn cancelling_native_selection_does_not_change_previous_png_path() {
     let next = path.with_file_name("new-avatar.png");
     assert!(apply_selected_png(&mut selected, Some(next.clone())));
     assert_eq!(selected, next.to_string_lossy());
+}
+
+#[cfg(test)]
+mod rejected_session_tests {
+    use super::*;
+    use std::{io::Write, net::TcpListener};
+    // Ordinary read and change responses from a dedicated local test server.
+    #[test]
+    fn only_a_real_unauthorized_avatar_response_revokes_the_current_identity() {
+        for status in [401, 403] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let worker = std::thread::spawn(move || {
+                for _ in 0..2 {
+                    let (mut client, _) = listener.accept().unwrap();
+                    let mut request = [0; 512];
+                    let n = client.read(&mut request).unwrap();
+                    assert!(n > 0);
+                    write!(client,"HTTP/1.1 {status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+                }
+            });
+            let session = Session {
+                endpoint: Endpoint::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
+                token: "local-fixture".into(),
+                id: 7,
+                generation: 3,
+            };
+            assert_eq!(
+                matches!(fetch_avatar(&agent(), &session, 11), AvatarFetch::Expired),
+                status == 401
+            );
+            assert_eq!(
+                matches!(
+                    mutate_avatar(&agent(), &session, Change::Remove),
+                    Notice::Expired
+                ),
+                status == 401
+            );
+            worker.join().unwrap();
+        }
+    }
 }

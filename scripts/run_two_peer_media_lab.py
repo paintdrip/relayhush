@@ -23,24 +23,34 @@ from run_sfu_loopback_lab import LabError
 SAMPLE_RATE = 48_000
 
 
-def verify_audio(data: bytes, expected: int, local: int, muted: bool = False) -> None:
+def audio_cell_metrics(data: bytes, expected: int, local: int):
     if len(data) < SAMPLE_RATE * 2 or len(data) % 2:
         raise LabError('FAIL_AUDIO_SHORT_CAPTURE')
     samples = array.array('h')
     samples.frombytes(data)
-    # Evaluate one-second cells to distinguish peer frequency from local bleed or silence.
     def amplitude(cell, freq):
         phase = 2 * math.pi * freq / SAMPLE_RATE
         a = sum(v * math.cos(phase*i) for i, v in enumerate(cell))
         b = sum(v * math.sin(phase*i) for i, v in enumerate(cell))
         return math.hypot(a, b) * 2 / len(cell)
-    cells = [samples[i:i+SAMPLE_RATE] for i in range(0, len(samples)-SAMPLE_RATE+1, SAMPLE_RATE)]
+    result = []
+    for i in range(0, len(samples)-SAMPLE_RATE+1, SAMPLE_RATE):
+        cell = samples[i:i+SAMPLE_RATE]
+        result.append({'rms': math.sqrt(sum(v*v for v in cell)/len(cell)),
+                       'peer':amplitude(cell, expected), 'local':amplitude(cell, local)})
+    return result
+
+
+def silent_cell(row):
+    return row['rms'] < 120 and row['peer'] < 70
+
+
+def verify_audio(data: bytes, expected: int, local: int, muted: bool = False) -> None:
+    cells = audio_cell_metrics(data,expected,local)
     if muted:
-        if any(math.sqrt(sum(v*v for v in cell)/len(cell)) >= 120 or amplitude(cell, expected) >= 70
-               for cell in cells):
+        if not all(silent_cell(cell) for cell in cells):
             raise LabError('FAIL_AUDIO_MUTE_NEGATIVE_CONTROL')
-    elif not all(amplitude(cell, expected) > 40 and amplitude(cell, expected) > 2 * amplitude(cell, local)
-                 for cell in cells):
+    elif not all(cell['peer'] > 40 and cell['peer'] > 2 * cell['local'] for cell in cells):
         raise LabError('FAIL_AUDIO_REMOTE_SPECTRUM')
 
 

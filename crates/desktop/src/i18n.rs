@@ -87,6 +87,7 @@ fn russian_notice(source: &str) -> Option<String> {
             "Неожиданный ответ. Проверьте версию сервера"
         }
         "Wait for the current voice operation" => "Дождитесь окончания текущей голосовой операции",
+        "Your sign-in expired. Sign in again." => "Срок входа истёк. Войдите снова.",
         "Disconnected locally" => "Локальное подключение закрыто",
         "Invitation created" => "Приглашение создано",
         "Media engine unavailable in this build" => "Медиафункции недоступны в этой сборке",

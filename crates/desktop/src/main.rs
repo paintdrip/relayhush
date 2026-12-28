@@ -27,7 +27,9 @@ mod platform_ui;
 mod theme;
 use key_settings::SharedPreferences;
 use platform_ui::PlatformUi;
-use relayhush_desktop::{Language, Preferences, language, localized_notice, set_language, tr};
+use relayhush_desktop::{
+    AuthDisposition, Language, Preferences, language, localized_notice, set_language, tr,
+};
 use theme::Palette;
 mod update_ui;
 use std::sync::{Arc, Mutex};
@@ -425,6 +427,13 @@ impl App {
                     self.start(Request::Me);
                 }
             }
+            session_store::ResultKind::Revoked => {
+                if self.remembered_origin.as_deref() == Some(&origin) {
+                    self.remembered_origin = None;
+                    self.appearance_dirty = true;
+                }
+            }
+            session_store::ResultKind::Unchanged => {}
             session_store::ResultKind::Error => {
                 self.notice =
                     "Windows credential storage is unavailable. Use manual sign-in or try again"
@@ -433,8 +442,20 @@ impl App {
         }
     }
     fn reset(&mut self) {
-        // The visible Sign out button is disabled while a store operation is in flight.
-        if let (Some(e), Some(saved)) = (&self.endpoint, &self.remembered_origin)
+        self.reset_local(true);
+    }
+    fn credential_rejected(&mut self) {
+        // The rejected bearer may not be the separately saved Windows account.
+        // Remove a vault record only if its actual secret and canonical origin match.
+        if let (Some(endpoint), Some(token)) = (&self.endpoint, &self.token) {
+            self.vault.forget_if_matches(endpoint.clone(), token);
+        }
+        self.reset_local(false);
+        self.notice = "Your sign-in expired. Sign in again.".into();
+    }
+    fn reset_local(&mut self, user_signout: bool) {
+        if user_signout
+            && let (Some(e), Some(saved)) = (&self.endpoint, &self.remembered_origin)
             && e.origin() == saved
         {
             self.vault.forget(e.clone());
@@ -442,10 +463,11 @@ impl App {
         self.remember_after_login = false;
         #[cfg(feature = "voice")]
         {
-            self.end_call();
+            self.clear_group_call(user_signout);
             self.peer.clear();
         }
         self.control.cancel();
+        self.pending_request = None;
         self.platform.stop();
         self.account = None;
         self.avatars.clear();
@@ -480,6 +502,25 @@ impl App {
             match result {
                 Err(e) => {
                     #[cfg(feature = "voice")]
+                    let active_room = self.call_space;
+                    #[cfg(not(feature = "voice"))]
+                    let active_room = None;
+                    match e.auth_disposition(pending.as_ref(), self.token.is_some(), active_room) {
+                        AuthDisposition::Session => {
+                            self.credential_rejected();
+                            continue;
+                        }
+                        AuthDisposition::Call => {
+                            #[cfg(feature = "voice")]
+                            self.clear_group_call(false);
+                            self.avatars.invalidate();
+                            self.notice = e.to_string();
+                            continue;
+                        }
+                        AuthDisposition::Unchanged => {}
+                    }
+
+                    #[cfg(feature = "voice")]
                     if matches!(&pending,Some(Request::CallMembers(room)) if self.call_space==Some(*room))
                     {
                         self.call_members.clear();
@@ -489,14 +530,14 @@ impl App {
                         self.pending_invite = None;
                         self.token = None;
                     }
-                    if matches!(&pending, Some(Request::Join(_))) && e.contains("HTTP 409") {
+                    if matches!(&pending, Some(Request::Join(_))) && e.status() == Some(409) {
                         self.notice = INVALID_OR_EXPIRED.into();
                         continue;
                     }
-                    if e.contains("HTTP 401") || e.contains("HTTP 403") {
+                    if matches!(e.status(), Some(401 | 403)) {
                         self.avatars.invalidate();
                     }
-                    if (e.contains("HTTP 401") || e.contains("HTTP 403"))
+                    if matches!(e.status(), Some(401 | 403))
                         && matches!(&pending, Some(Request::Messages(_)))
                     {
                         self.messages.clear();
@@ -509,15 +550,12 @@ impl App {
                     #[cfg(feature = "voice")]
                     if matches!(
                         pending,
-                        Some(
-                            Request::CallJoin(_)
-                                | Request::CallToken(..)
-                                | Request::CallHeartbeat(..)
-                        )
+                        Some(Request::CallJoin(room) | Request::CallToken(room, _) | Request::CallHeartbeat(room, _))
+                            if self.call_space == Some(room)
                     ) {
                         self.end_call();
                     }
-                    self.notice = e;
+                    self.notice = e.to_string();
                 }
                 Ok(Reply::Account(a)) => {
                     self.notice.clear();
@@ -777,13 +815,19 @@ impl App {
     }
     #[cfg(feature = "voice")]
     fn end_call(&mut self) {
+        self.clear_group_call(true);
+    }
+    #[cfg(feature = "voice")]
+    fn clear_group_call(&mut self, notify_server: bool) {
         self.call_members.clear();
         self.voice.stop();
         self.call_media_requested = false;
         self.call_label.clear();
         if let Some(id) = self.call_space.take() {
             self.control.cancel();
-            if let Some(lease) = self.call_lease.take() {
+            if let Some(lease) = self.call_lease.take()
+                && notify_server
+            {
                 self.start(Request::CallLeave(id, lease));
             }
         }
@@ -1446,7 +1490,9 @@ impl eframe::App for App {
         set_language(selected_language);
         self.update.tick(ctx);
         self.results();
-        self.avatars.tick(ctx);
+        if self.avatars.tick(ctx) {
+            self.credential_rejected();
+        }
         if self.account.is_none() {
             self.signin_ui(ctx);
             return;
@@ -2229,6 +2275,86 @@ fn main() -> eframe::Result<()> {
 mod main_ui_tests {
     use super::*;
 
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn real_control_response_resets_only_the_current_session_not_an_unrelated_rooms_denial() {
+        // Use the ordinary app, Worker/HTTP results and actual first-party server.
+        // On this platform there is no OS credential store. No audio devices,
+        // GUI host resources, or external updater endpoints are opened in this test.
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                });
+        });
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        app.endpoint = Some(
+            Endpoint::parse(&format!(
+                "http://{}",
+                listener.recv_timeout(Duration::from_secs(3)).unwrap()
+            ))
+            .unwrap(),
+        );
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Register("Fixture".into()));
+        complete(&mut app);
+        assert!(app.account.is_some() && app.token.is_some());
+        #[cfg(feature = "voice")]
+        {
+            app.call_space = Some(4);
+            app.call_lease = Some("own-fixture-lease".into());
+        }
+        app.start(Request::CallMembers(741));
+        complete(&mut app);
+        assert!(app.account.is_some() && app.token.is_some());
+        #[cfg(feature = "voice")]
+        assert_eq!(app.call_space, Some(4));
+        // An expired/rotated token must not restore an apparently live call or
+        // leave messages/drafts on-screen while waiting for the heartbeat.
+        app.token = Some("A".repeat(43));
+        app.draft = "private fixture draft".into();
+        app.friends.friends.push(relayhush_desktop::Friend {
+            user_id: 71,
+            name: "Fixture contact".into(),
+        });
+        app.selected = Some(4);
+        app.start(Request::CallMembers(4));
+        complete(&mut app);
+        assert!(app.account.is_none() && app.token.is_none());
+        assert!(app.draft.is_empty() && app.friends.friends.is_empty() && app.selected.is_none());
+        assert!(app.pending_request.is_none());
+        #[cfg(feature = "voice")]
+        assert!(
+            app.call_space.is_none() && app.call_lease.is_none() && app.call_members.is_empty()
+        );
+        assert_eq!(app.notice, "Your sign-in expired. Sign in again.");
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
     #[test]
     fn channel_reply_and_dialog_do_not_cross_parent_switch() {
         assert!(channel_parent_active(Some(4), 4));

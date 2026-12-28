@@ -21,10 +21,14 @@ pub(crate) fn matches_origin(typed: &str, saved: &str) -> bool {
         .and_then(|d| d.for_account_recovery().ok())
         .is_some_and(|e| e.origin() == saved)
 }
+fn is_rejected_token(saved: Option<&RememberedToken>, rejected: &RememberedToken) -> bool {
+    saved.is_some_and(|saved| saved.expose() == rejected.expose())
+}
 enum Op {
     Save(RememberedToken),
     Recall,
     Forget,
+    ForgetIfMatches(RememberedToken),
 }
 struct Job {
     sequence: u64,
@@ -36,6 +40,8 @@ pub(crate) enum ResultKind {
     Token(RememberedToken),
     Missing,
     Forgotten,
+    Revoked,
+    Unchanged,
     Error,
 }
 pub(crate) struct Event {
@@ -69,6 +75,16 @@ impl Store {
                                 }
                                 Op::Forget => {
                                     credentials::forget(&key).map(|()| ResultKind::Forgotten)
+                                }
+                                Op::ForgetIfMatches(rejected) => {
+                                    if is_rejected_token(
+                                        credentials::recall(&key)?.as_ref(),
+                                        &rejected,
+                                    ) {
+                                        credentials::forget(&key).map(|()| ResultKind::Revoked)
+                                    } else {
+                                        Ok(ResultKind::Unchanged)
+                                    }
                                 }
                                 Op::Recall => credentials::recall(&key)
                                     .map(|o| o.map_or(ResultKind::Missing, ResultKind::Token)),
@@ -133,6 +149,13 @@ impl Store {
     pub(crate) fn forget(&mut self, e: Endpoint) -> bool {
         self.enqueue(e, Op::Forget)
     }
+    pub(crate) fn forget_if_matches(&mut self, e: Endpoint, rejected: &str) -> bool {
+        // An older queued recall must not reconnect after an observed auth failure.
+        // One FIFO worker also orders this after any already-started save.
+        self.pending = None;
+        RememberedToken::new(rejected)
+            .is_ok_and(|token| self.enqueue(e, Op::ForgetIfMatches(token)))
+    }
     pub(crate) fn poll(&mut self) -> Option<Event> {
         while let Ok((sequence, event)) = self.receive.try_recv() {
             if self.pending == Some(sequence) {
@@ -146,6 +169,14 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn revocation_preserves_a_different_saved_account_or_empty_store() {
+        let a = RememberedToken::new(&"A".repeat(43)).unwrap();
+        let b = RememberedToken::new(&"B".repeat(43)).unwrap();
+        assert!(is_rejected_token(Some(&a), &a));
+        assert!(!is_rejected_token(Some(&b), &a));
+        assert!(!is_rejected_token(None, &a));
+    }
     #[test]
     fn restored_hint_never_accepts_an_invitation_or_authenticated_userinfo_or_redirect_path() {
         let good = "https://chosen.example";

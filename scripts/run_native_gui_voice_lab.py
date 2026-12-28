@@ -25,6 +25,24 @@ import run_two_peer_media_lab as lab
 from run_sfu_loopback_lab import LabError
 
 
+def loss_window_stats(pcm):
+    # After an abrupt *transport* loss, unlike pressing Mute, the receiving
+    # device may already hold decoded samples. Accept no unexplained tail:
+    # take one contiguous six second window per client, never retry until quiet.
+    if (set(pcm) != {'a','b'} or
+            any(len(data) != 6 * 2 * lab.SAMPLE_RATE for data in pcm.values())):
+        raise LabError('FAIL_GUI_LOSS_WINDOW_LENGTH')
+    return {role:lab.audio_cell_metrics(pcm[role], *freqs)
+            for role,freqs in {'a':(700,400),'b':(400,700)}.items()}
+
+
+def loss_window_is_quiet(stats):
+    # At most the first two full seconds may contain drained samples.
+    # BOTH roles must be quiet for every last cell; a recurrence fails.
+    return (set(stats)=={'a','b'} and all(len(cells)==6 and
+            all(lab.silent_cell(cell) for cell in cells[2:]) for cells in stats.values()))
+
+
 def exact_binary(path, name):
     matches = set()
     for line in path.read_text().splitlines():
@@ -158,6 +176,18 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
                     walk(assembled+next_word,boxes+[b],i)
         walk(word,[first],start)
     return list(dict.fromkeys(result))
+
+
+def device_list_rect(headers,width,height):
+    # Two independent, visible ordered controls are stronger than a single
+    # heading. Both must belong to the same device column and reviewed viewport.
+    if len(headers.get('in',[])) != 1 or len(headers.get('out',[])) != 1:
+        return None
+    (ix,iy), (ox,oy)=headers['in'][0],headers['out'][0]
+    if (not 0<=ix<width or not 0<=ox<width or abs(ix-ox)>90 or
+            not 50<=iy<oy<height-30 or not 40<=oy-iy<=400):return None
+    x=max(0,min(ix,ox)-108);y=max(0,iy-46)
+    return (x,y,min(600,width-x),min(560,height-y-30))
 
 
 def named_device_in_section(points, headers, role, rect):
@@ -597,14 +627,22 @@ class Gui:
         if len(choices)!=1:
             raise LabError('FAIL_GUI_' + self.role.upper() + '_VOICE_SETTINGS_TAB_NOT_UNAMBIGUOUS')
         self.click_xy(*choices[0])
-        self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
-        heading=self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
+        width,height=self.dimensions()
+        rect=None
+        for invert in (True,False,True,False):
+            rows=self.words(invert=invert)
+            headings={k:label_boxes(rows,name) for k,name in [('in','Input device'),('out','Output device')]}
+            rect=device_list_rect(headings,width,height)
+            if rect is not None:break
+            time.sleep(.15)
+        if rect is None:
+            heading=self.locate('Voice & devices','VOICE_SETTINGS_HEADING_AND_SECTIONS_NOT_VISIBLE',topmost=True)
+            x=max(0,heading[0]-155);y=max(0,heading[1]-8)
+            rect=(x,y,min(600,width-x),min(560,height-y-30))
+        x,y=rect[:2]
         for label,stage in [('Juniper','EXPLICIT_VIRTUAL_MIC_NOT_VISIBLE'),
                             ('Cobalt','EXPLICIT_VIRTUAL_OUTPUT_NOT_VISIBLE')]:
             found=None
-            width,height=self.dimensions()
-            x=max(0,heading[0]-155);y=max(0,heading[1]-8)
-            rect=(x,y,min(600,width-x),min(560,height-y-30))
             for i in range(13):
                 rows=self.words(invert=i%2==0)
                 headers={k:label_boxes(rows,name) for k,name in [('in','Input device'),('out','Output device')]}
@@ -828,14 +866,25 @@ def run(archive, desktop_json, control_json, host_inode):
                 # Real transport loss with the original authenticated GUI PIDs alive:
                 # kill only the specific isolated vendor child we created, never an
                 # arbitrary PID/service/host listener. Control plane remains running.
+                loss_started=time.monotonic()
                 sfu.terminate_group(server_proc)
                 processes.remove(server_proc)  # never target an exited/reused process group again
                 if server_proc.poll() is None or ctrl.poll() is not None:
                     raise LabError('FAIL_GUI_OWN_SFU_STOP_OR_CONTROL_LOSS')
-                for gui in (a,b):gui.verify_named_capture(False,timeout=35)
-                quiet=lab.capture(root,envs,processes)
-                lab.verify_audio(quiet['a'],700,400,True)
-                lab.verify_audio(quiet['b'],400,700,True)
+                deadline=loss_started+35
+                for gui in (a,b):gui.verify_named_capture(False,timeout=max(0,deadline-time.monotonic()))
+                closed_at=time.monotonic()
+                if closed_at>deadline:
+                    raise LabError('FAIL_GUI_LOSS_CAPTURE_CLOSE_DEADLINE')
+                window=lab.capture(root,envs,processes,seconds=6)
+                sampled=time.monotonic()
+                stats=loss_window_stats(window)
+                print('GUI_LOSS_OBSERVATION '+json.dumps({'named_mics_closed_s':round(closed_at-loss_started,3),
+                      'monitor_elapsed_s':round(sampled-closed_at,3),'one_second_cells':{
+                      role:[{k:round(v,1) for k,v in cell.items()} for cell in cells]
+                      for role,cells in stats.items()}},sort_keys=True),flush=True)
+                if sampled-closed_at>8 or not loss_window_is_quiet(stats):
+                    raise LabError('FAIL_GUI_REAL_TRANSPORT_LOSS_SILENCE_DEADLINE')
                 # If consent/lease still exists user deliberately leaves the failed
                 # call. Do not promise transparent reconnection or resurrect it.
                 for role,gui in [('a',a),('b',b)]:

@@ -45,6 +45,8 @@ impl Endpoint {
         format!("{}{}", self.0.as_str().trim_end_matches('/'), path)
     }
 }
+mod control_error;
+pub use control_error::{AuthDisposition, ControlError};
 #[derive(Clone, PartialEq, Eq)]
 pub enum Request {
     Register(String),
@@ -206,7 +208,7 @@ struct Job {
 }
 pub struct Worker {
     send: SyncSender<Job>,
-    pub results: Receiver<(Ticket, Result<Reply, String>)>,
+    pub results: Receiver<(Ticket, Result<Reply, ControlError>)>,
 }
 impl Worker {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
@@ -248,7 +250,7 @@ impl Worker {
             .map_err(|_| "Request queue is busy; try again")
     }
 }
-fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
+fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
         Request::Me => ("/api/me".into(), None),
@@ -312,10 +314,10 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         }
         req.call()
     }
-    .map_err(|_| "Connection failed (check URL, server and TLS)".to_string())?;
+    .map_err(|_| ControlError::Connection)?;
     let status = res.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(format!("Server rejected request (HTTP {status})"));
+        return Err(ControlError::Http(status));
     }
     if matches!(
         job.request,
@@ -338,11 +340,10 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         .with_config()
         .limit(1024 * 1024)
         .read_to_string()
-        .map_err(|_| "Invalid or oversized response".to_string())?;
-    let v: Value = serde_json::from_str(&raw).map_err(|_| "Invalid JSON response".to_string())?;
-    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
-        serde_json::from_value(v)
-            .map_err(|_| "Unexpected response; check server version".to_string())
+        .map_err(|_| ControlError::InvalidBody)?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| ControlError::InvalidJson)?;
+    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, ControlError> {
+        serde_json::from_value(v).map_err(|_| ControlError::Incompatible)
     }
     match job.request {
         Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
