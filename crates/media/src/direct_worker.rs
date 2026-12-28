@@ -311,6 +311,7 @@ fn run(
         let mut cursor = 0;
         let mut last_status = None;
         let mut deadline = Instant::now();
+        let mut lab_last_stats = Instant::now();
         loop {
             if intent.stopped() {
                 return Ok(State::Stopped);
@@ -492,6 +493,16 @@ fn run(
                 {
                     return Err(());
                 }
+            }
+            if std::env::var_os("RELAYHUSH_PRIVATE_DM_AUDIO_DIAGNOSTICS").is_some()
+                && lab_last_stats.elapsed() >= Duration::from_secs(1)
+                && let Some(s) = &session
+                && s.connection_state() == PeerConnectionState::Connected
+            {
+                lab_last_stats = Instant::now();
+                let _ = runtime.block_on(async {
+                    tokio::time::timeout(Duration::from_millis(300), s.lab_audio_stats()).await
+                });
             }
             let new = Status {
                 state: match session.as_ref() {

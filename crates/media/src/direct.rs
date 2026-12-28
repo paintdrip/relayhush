@@ -224,6 +224,31 @@ impl PeerSession {
     pub fn connection_state(&self) -> PeerConnectionState {
         self.pc.connection_state()
     }
+    // Diagnostic-only branch: fixed synthetic-lab RTC categories, not production telemetry.
+    pub(crate) async fn lab_audio_stats(&self) {
+        use livekit::webrtc::stats::RtcStats;
+        let Ok(report) = self.pc.get_stats().await else {
+            return;
+        };
+        let mut sent = 0u64;
+        let mut received = 0u64;
+        let mut source_level = false;
+        for stat in report {
+            match stat {
+                RtcStats::OutboundRtp(r) if r.stream.kind == "audio" => {
+                    sent = sent.saturating_add(r.sent.packets_sent)
+                }
+                RtcStats::InboundRtp(r) if r.stream.kind == "audio" => {
+                    received = received.saturating_add(r.received.packets_received)
+                }
+                RtcStats::MediaSource(r) if r.source.kind == "audio" => {
+                    source_level |= r.audio.audio_level > 0.001
+                }
+                _ => {}
+            }
+        }
+        eprintln!("DM_LAB_RTP_SENT={sent};RECEIVED={received};SOURCE_LEVEL={source_level}");
+    }
     pub fn check_authorization(&mut self, snapshot: Option<&Snapshot>) -> Result<(), MediaError> {
         if snapshot.is_none_or(|s| !self.snapshot.still_authorized(s)) {
             self.close();
