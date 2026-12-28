@@ -845,6 +845,11 @@ impl Drop for UpdateUi {
 }
 
 fn check_job(cancel: &AtomicBool, _: &mut dyn FnMut(Progress)) -> Completion {
+    // A cancelled operation must not touch the installed-flavor marker or network,
+    // even when this build has no eligible update channel.
+    if cancel.load(Ordering::Acquire) {
+        return Completion::Checked(Err(relayhush_updater::UpdateError::Cancelled.to_string()));
+    }
     let Some(flavor) = flavor() else {
         return Completion::Checked(Ok(None));
     };

@@ -12,7 +12,7 @@ class AuthenticatedCallPublication(unittest.TestCase):
         main = (WF / 'ci.yml').read_text(encoding='utf-8')
         release = main.split('  publish-alpha:', 1)[1]
         self.assertRegex(release, r"(?m)^    if: false && ")
-        self.assertNotIn('releases/download/v0.1.0-alpha.3/', (ROOT/'README.md').read_text())
+        self.assertNotIn('releases/download/v0.1.0-alpha.3/', (ROOT/'README.md').read_text(encoding='utf-8'))
 
     def test_release_depends_on_actual_user_call_paths(self):
         main = (WF / 'ci.yml').read_text(encoding='utf-8')
