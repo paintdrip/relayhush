@@ -106,6 +106,14 @@ class BuildPreparationTests(unittest.TestCase):
             for bad in (0,1770000001,0xffffffff):
                 struct.pack_into('<I',data,72,bad);path.write_bytes(data)
                 with self.assertRaisesRegex(BuildError,'PROTOC_PE_TIMESTAMP'):check_protoc_pe_timestamp(path,1770000000)
+    def test_symbol_origin_candidates_are_only_real_sources_inside_pinned_tree(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);src=root/'src';out=src/'out';out.mkdir(parents=True)
+            (src/'modules').mkdir();(src/'modules/a.cc').write_text('public source A');(src/'modules/b.cc').write_text('public source B')
+            (root/'private.cc').write_text('outside tree')
+            (out/'objects.ninja').write_text('build obj/a/candidate.obj: cxx ../modules/a.cc\nbuild obj/b/candidate.obj: cxx ../modules/b.cc\nbuild obj/x/candidate.obj: cxx ../../private.cc\nbuild obj/other.obj: cxx ../modules/b.cc\n')
+            origins=source_origin_candidates(out,src,{'candidate.obj'})
+            self.assertEqual(origins,{'candidate.obj':['modules/a.cc','modules/b.cc']})
     def test_exact_pins_and_limits(self):
         for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
         self.assertEqual(len(PATCHES),4)

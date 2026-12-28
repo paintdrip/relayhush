@@ -30,6 +30,21 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ReviewError):check_ninja((root/'webrtc.ninja').read_text())
         with self.assertRaises(ReviewError):check_args((root/'args.gn').read_text())
         with self.assertRaises(ReviewError):check_license((root/'LICENSE.md').read_text())
+    def test_symbol_diagnostic_preserves_rejection_and_reports_only_bounded_public_identifiers(self):
+        text='C:\\worker\\private-token\\candidate.obj:\n00000000 T opus_encode\n00000000 T vpx_codec_vp8\n00000010 T ?OpenH264Probe@@YAXXZ\n00000020 T av_malloc\n'
+        total,rows=forbidden_symbol_findings(text)
+        self.assertEqual(total,2)
+        self.assertEqual([row['identifier'] for row in rows],['?OpenH264Probe@@YAXXZ','av_malloc'])
+        self.assertEqual([row['member'] for row in rows],['candidate.obj','candidate.obj'])
+        self.assertNotIn('private-token',str(rows))
+        self.assertTrue(all(len(row['identifier_sha256'])==64 for row in rows))
+        with self.assertRaises(ReviewError):check_symbols(text)
+        too_many='candidate.obj:\n'+'\n'.join('00000000 T av_frame_test'+str(i) for i in range(50))
+        total,rows=forbidden_symbol_findings(too_many)
+        self.assertEqual(total,50);self.assertEqual(len(rows),24)
+        total,rows=forbidden_symbol_findings('candidate.obj:\n00000000 T ../private-avcodec/path')
+        self.assertEqual(total,1);self.assertEqual(rows[0]['identifier'],'<redacted>')
+        self.assertNotIn('private-',str(rows))
     def test_ninja_and_stubs(self):
         check_ninja('defines = -DWEBRTC_WIN\nbuild obj/webrtc.lib: alink opus.obj h264_decoder_impl.obj')
         with self.assertRaises(ReviewError):check_ninja('defines = -DWEBRTC_USE_H264\nbuild obj/webrtc.lib: alink opus.obj')

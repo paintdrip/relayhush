@@ -51,6 +51,29 @@ def check_objects(text):
     low=text.lower()
     require('opus' in low and 'vp8' in low,'archive members lack Opus or VP8 evidence')
 
+def forbidden_symbol_findings(text):
+    """Bounded diagnostic only. Never grants an exception to check_symbols."""
+    total=0;rows=[];member='<unknown>'
+    for line in text.splitlines():
+        stripped=line.strip()
+        header=re.fullmatch(r'(.+?\.obj)\s*:',stripped,re.I)
+        wrapped=re.fullmatch(r'.+\(([^()]+\.obj)\):',stripped,re.I)
+        if wrapped or header:
+            raw=(wrapped or header).group(1)
+            name=re.split(r'[\\/:]',raw)[-1]
+            member=name if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',name) else '<redacted>'
+        matches=list(FORBIDDEN.finditer(line))
+        if not matches:continue
+        total+=1
+        if len(rows)>=24:continue
+        parsed=re.fullmatch(r'\s*(?:[0-9A-Fa-f]+\s+)?[A-Za-z?]\s+(\S+)\s*',line)
+        raw=parsed.group(1) if parsed else stripped
+        safe=raw if parsed and re.fullmatch(r'[A-Za-z0-9_?$@.<>:+~,-]{1,400}',raw) else '<redacted>'
+        rows.append({'member':member,'identifier':safe,
+                     'identifier_sha256':hashlib.sha256(raw.encode('utf-8')).hexdigest(),
+                     'tokens':sorted({x.group(0)[:96] for x in matches})[:8]})
+    return total,rows
+
 def check_symbols(text):
     clean(text,'defined external archive symbols')
     low=text.lower()

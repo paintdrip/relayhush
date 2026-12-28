@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One hosted source build; no upload, no retry, no stock SDK fallback."""
 import hashlib
+import json
 import datetime
 import os
 from pathlib import Path
@@ -294,6 +295,35 @@ def checkout(r,path,url,commit,label):
     r.run(label+'_checkout',['git','-C',path,'checkout','--detach','FETCH_HEAD'],seconds=60)
     check_head(r,path,commit,label+'_head')
 
+def source_origin_candidates(out,src,members):
+    # Diagnostic mapping only: duplicate basenames are explicitly ambiguous,
+    # and only real source files below the pinned source tree are reported.
+    root=src.resolve();wanted={m.lower():m for m in members if re.fullmatch(r'[A-Za-z0-9_.-]{1,160}',m)}
+    origins={m:set() for m in wanted.values()}
+    for path in out.rglob('*.ninja'):
+        for line in review.read(path).splitlines():
+            if not line.startswith('build ') or '.obj:' not in line:continue
+            match=re.match(r'^build\s+(\S+\.obj):\s+\S+\s+(\S+)',line,re.I)
+            if not match:continue
+            member=re.split(r'[\\/]',match.group(1))[-1].lower()
+            if member not in wanted:continue
+            source=(out/match.group(2).replace('$:',':')).resolve()
+            if not source.is_file() or not source.is_relative_to(root):continue
+            relative=source.relative_to(root).as_posix()
+            if source.suffix.lower() not in {'.c','.cc','.cpp','.cxx','.s','.asm','.mm'} or not re.fullmatch(r'[A-Za-z0-9_./+-]{1,300}',relative):continue
+            origins[wanted[member]].add(relative)
+    return {member:sorted(paths) for member,paths in origins.items()}
+
+def report_symbol_blockers(out,src,symbol_text):
+    total,rows=review.forbidden_symbol_findings(symbol_text)
+    if not total:return
+    print(f'NOFFMPEG_SYMBOL_BLOCKER_LINES count={total} reported={len(rows)}; exact original guard remains mandatory',flush=True)
+    origins=source_origin_candidates(out,src,{row['member'] for row in rows})
+    for row in rows:
+        possible=origins.get(row['member'],[])
+        row['source_candidate_count']=len(possible);row['source_candidates']=possible[:6]
+        print('NOFFMPEG_SYMBOL_BLOCKER '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
+
 def manifests(out,graph,default):
     review.check_args(review.read(out/'args.gn'));review.check_graph(review.read(graph));review.check_graph(review.read(default))
     review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
@@ -355,9 +385,15 @@ def main():
         locate(artifact/'include/api/peer_connection_interface.h');lib=artifact/'lib/webrtc.lib';require(lib.stat().st_size>1_000_000,'ARCHIVE_MISSING')
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         members=inspection_run(r,'archive_members',[ar,'t',lib],seconds=240);symbols=inspection_run(r,'archive_symbols',[nm,'--defined-only','--extern-only',lib],seconds=240)
-        review.check_objects(review.read(members));review.check_symbols(review.read(symbols));review.check_license(review.read(artifact/'LICENSE.md'))
-        print('NOFFMPEG_ARCHIVE_SCREENED sha256='+sha(lib)+' notice_sha256='+sha(artifact/'LICENSE.md')+f' bytes={lib.stat().st_size} members={len(review.read(members).splitlines())} symbol_lines={len(review.read(symbols).splitlines())}',flush=True)
-        headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',review.read(artifact/'LICENSE.md'),re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
+        member_text=review.read(members);symbol_text=review.read(symbols);notice_text=review.read(artifact/'LICENSE.md')
+        archive_digest=sha(lib);notice_digest=sha(artifact/'LICENSE.md')
+        print('NOFFMPEG_ARCHIVE_OBSERVED unscreened sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
+        report_symbol_blockers(out,src,symbol_text)
+        review.check_objects(member_text);print('NOFFMPEG_ARCHIVE_MEMBERS_SCREENED',flush=True)
+        headings=re.findall(r'^# ([a-zA-Z0-9_.-]+)\s*$',notice_text,re.M);print('NOFFMPEG_NATIVE_NOTICE_HEADINGS '+','.join(headings[:80]),flush=True)
+        review.check_license(notice_text);print('NOFFMPEG_GENERATED_NOTICES_SCREENED',flush=True)
+        review.check_symbols(symbol_text)
+        print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')

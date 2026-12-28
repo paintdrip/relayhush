@@ -96,3 +96,31 @@ skipped. A synthetic real Git commit lacking the footer reproduced empty
 default filter and exact HEAD recovery; independent date computation
 reproduced the exact -2142000 error. The hosted corrected result is still
 required. Native SDK/EXE redistribution remains blocked.
+
+ 
+## Sealed timestamp/build result, symbol gate remains closed
+
+[Hosted run 52250253650](https://github.com/paintdrip/relayhush/actions/runs/52250253650)
+confirmed the exact diagnosis: previous generated committime was **0**,
+verified Git committer epoch was **1796133633**, and official source-derived
+build epoch was **1793509200**. All 56 generated linker flags matched.
+Actual rebuilt `protoc.exe` PE timestamp matched that epoch (SHA-256
+`30f3c84c1bf1ec03000f8b1197984a8d95c7831e963251b40c151d9382659a0c`).
+Full C++ `:default` Ninja build passed in 1236 seconds, native notice
+generation passed, SDK headers copied, real member and external symbol
+inventory commands completed. The archive member-name guard passed;
+the external symbol guard **rejected** the candidate. Original build logs
+lack exact matching identifiers, so there is no evidence for a specific
+false-positive or an exception. No desktop linked, no artifact uploaded.
+
+The next isolated run adds bounded diagnostics **only**, without changing
+the forbidden expression or `check_symbols` behavior. It records unscreened
+archive and generated notice hashes and actual inventory line counts;
+logs at most 24 matching lines with exact public mangled identifiers (if
+safely shaped), their SHA-256, safe member basenames and possible in-tree
+Ninja source origins (clearly ambiguous if multiple, never treated as proof).
+Independent member and generated notice checks still run, and the original
+forbidden-symbol guard still blocks the candidate before Rust linking.
+No raw logs, source contents, arbitrary absolute paths, account secrets
+or binaries are published. Local guard/diagnostic tests: 22 passed, 1
+optional original-stock-artifact check skipped.
