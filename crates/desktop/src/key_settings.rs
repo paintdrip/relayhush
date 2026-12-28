@@ -134,9 +134,9 @@ pub fn key_settings(ui: &mut egui::Ui, prefs: &SharedPreferences) {
         ),
     );
     if ui.add_enabled(
-        cfg!(all(target_os = "windows", feature = "voice")),
+        cfg!(all(any(target_os = "windows", target_os = "linux"), feature = "voice")),
         egui::Checkbox::new(&mut p.call_feedback_sounds, tr("Local mic and deafen sounds", "Звуки микрофона и наушников")),
-    ).on_hover_text(tr("Windows native voice builds only; this setting does not affect what other people hear.", "Только голосовая сборка Windows. Собеседники не получают эти сигналы.")).changed() {
+    ).on_hover_text(tr("Native voice build only. Linux needs paplay. These cues are not sent to other callers.", "Только голосовая сборка. В Linux нужен paplay. Эти сигналы не отправляются собеседникам.")).changed() {
         #[cfg(feature = "voice")]
         relayhush_platform::call_cues::CallCues::new().set_enabled(p.call_feedback_sounds);
     }

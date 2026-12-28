@@ -70,9 +70,9 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 | Capability | Alpha status |
 |---|---|
 | Private chat, invites, profiles, friends, DMs and channels | Implemented; automated native TCP API tests |
-| Peer voice, relay/direct consent and SFU | Two-way production SFU audio and three-way mixed audio verified on distinct private virtual networks; household WAN and physical devices not verified |
+| Peer voice, relay/direct consent and SFU | [Private two-way TURN voice](https://github.com/paintdrip/relayhush/actions/runs/52254257399), two-way production SFU audio and three participant mixing verified on separate private networks; household WAN and physical devices not verified |
 | Selected screen/window, quality profiles and independent app audio | Changing real remote SFU video decoded in an isolated Linux lab; Windows WGC selected-window pixels, final repaint and closure tested separately; physical monitor over WAN unverified |
-| HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
+| HUD and shortcuts | Non-injecting own window; [Windows mic/deafen actually tested while another owned window had focus](https://github.com/paintdrip/relayhush/actions/runs/52253154468); physical games pending |
 | Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
 | Low-memory and low-latency goals | Preliminary Linux idle/text measurements below; physical Windows/call targets not measured |
 | RU/EN native interface | Persistent language choice; updated sign-in, channels, chat and settings |
@@ -164,3 +164,9 @@ A separate, branch-only Windows runtime verification proposal is documented in [
 **Updates:** On eligible Windows x64 builds, a new compatible release appears **in the top-right corner**. Click its version for progress, cancel/retry and the official release. Native source builds never offer the text-only ZIP as a voice upgrade. [How verified download and manual rollback work](docs/UPDATER-UI.md).
 
 **Звонки:** в голосовой комнате нажмите **Групповой звонок** в центре окна. В **Настройки → Голос** задаются отдельные глобальные сочетания для микрофона и наушников и включаются локальные сигналы. После включения звука микрофон сам не открывается. [Клавиши и Windows-тест](docs/GLOBAL-HOTKEYS.md) · [Как работают сигналы и что проверено](docs/LOCAL-CALL-CUES.md).
+
+Local feedback is optional: Windows uses the application’s in-memory WinMM cues; on Linux a native voice build can play through the installed PulseAudio/pipewire-pulse client `/usr/bin/paplay`. No selected mic input or remote audio track carries feedback.
+
+![Native light settings, English](docs/screenshots/ux-settings-light-en.png)
+
+[Native Russian dark login after restart](docs/screenshots/ux-restarted-dark-ru.png) · [Capture provenance](docs/screenshots/UX-2026-12-28.md).

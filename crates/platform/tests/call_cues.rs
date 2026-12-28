@@ -99,3 +99,59 @@ fn confirmation_suppresses_failure_noncurrent_and_duplicate_without_sounding_on_
         Some(Cue::Mute)
     );
 }
+
+/// Only the dedicated private-sink harness may request actual audio. Never target a default user output in tests.
+#[cfg(all(target_os = "linux", feature = "local-call-cues"))]
+#[test]
+#[ignore = "explicit isolated one-sink PulseAudio namespace required"]
+fn isolated_linux_dispatcher() {
+    use relayhush_platform::call_cues::CallCues;
+    use std::{path::PathBuf, thread::sleep, time::Duration};
+    assert_eq!(
+        std::env::var("RELAYHUSH_ISOLATED_CUE_LAB").as_deref(),
+        Ok("1")
+    );
+    let root = PathBuf::from(std::env::var_os("RH_CUE_FIXTURE").expect("private fixture root"));
+    assert_eq!(
+        std::env::var("PULSE_SERVER").unwrap(),
+        format!("unix:{}", root.join("pulse.sock").display())
+    );
+    assert_eq!(
+        std::env::var("PULSE_SINK").as_deref(),
+        Ok("relayhush_private_cues")
+    );
+    assert!(
+        CallCues::supported(),
+        "native Linux playback backend unavailable"
+    );
+    let cues = CallCues::new();
+    let on = state(false, false);
+    let muted = state(true, false);
+    let deaf = state(true, true);
+    // Write only known reference buffers into this test's private directory, not captured audio.
+    for (name, cue) in [
+        ("mute", Cue::Mute),
+        ("unmute", Cue::Unmute),
+        ("deafen", Cue::Deafen),
+        ("undeafen", Cue::Undeafen),
+    ] {
+        std::fs::write(root.join(format!("{name}.pcm")), &cue.wave()[44..]).unwrap();
+    }
+    cues.set_enabled(false);
+    assert!(!cues.confirmed_change(true, on, muted));
+    sleep(Duration::from_millis(400));
+    cues.set_enabled(true);
+    for (from, to) in [(on, muted), (muted, on), (on, deaf), (deaf, muted)] {
+        assert!(cues.confirmed_change(true, from, to));
+        sleep(Duration::from_millis(650));
+    }
+    cues.set_enabled(false);
+    assert!(!cues.confirmed_change(true, muted, on));
+    sleep(Duration::from_millis(200));
+}
+
+#[test]
+#[cfg(all(target_os = "linux", feature = "local-call-cues"))]
+fn linux_native_build_exposes_optional_local_audio_backend() {
+    assert!(relayhush_platform::call_cues::CallCues::supported());
+}

@@ -143,13 +143,16 @@ impl CallCues {
 
     /// Whether this build has a local playback backend (not device availability).
     pub const fn supported() -> bool {
-        cfg!(all(windows, feature = "local-call-cues"))
+        cfg!(all(
+            any(windows, target_os = "linux"),
+            feature = "local-call-cues"
+        ))
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        #[cfg(all(windows, feature = "local-call-cues"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "local-call-cues"))]
         native::set_enabled(enabled);
-        #[cfg(not(all(windows, feature = "local-call-cues")))]
+        #[cfg(not(all(any(windows, target_os = "linux"), feature = "local-call-cues")))]
         let _ = enabled;
     }
 
@@ -163,11 +166,11 @@ impl CallCues {
         let Some(cue) = Cue::between(before, after) else {
             return false;
         };
-        #[cfg(all(windows, feature = "local-call-cues"))]
+        #[cfg(all(any(windows, target_os = "linux"), feature = "local-call-cues"))]
         {
             native::enqueue(cue)
         }
-        #[cfg(not(all(windows, feature = "local-call-cues")))]
+        #[cfg(not(all(any(windows, target_os = "linux"), feature = "local-call-cues")))]
         {
             let _ = cue;
             false
@@ -175,11 +178,10 @@ impl CallCues {
     }
 }
 
-#[cfg(all(windows, feature = "local-call-cues"))]
+#[cfg(all(any(windows, target_os = "linux"), feature = "local-call-cues"))]
 mod native {
     use super::Cue;
     use std::{
-        ffi::c_void,
         sync::{
             OnceLock,
             atomic::{AtomicU64, Ordering},
@@ -190,14 +192,18 @@ mod native {
 
     // PlaySoundW with SND_MEMORY uses a pointer to a RIFF WAVE image, not a string.
     // Microsoft's documented sync mode holds the backing bytes only for this call.
+    #[cfg(windows)]
     #[link(name = "winmm")]
     unsafe extern "system" {
-        fn PlaySoundW(sound: *const u16, module: *mut c_void, flags: u32) -> i32;
+        fn PlaySoundW(sound: *const u16, module: *mut std::ffi::c_void, flags: u32) -> i32;
         #[cfg(test)]
         fn waveOutGetNumDevs() -> u32;
     }
+    #[cfg(windows)]
     const SND_MEMORY: u32 = 0x0004;
+    #[cfg(windows)]
     const SND_NODEFAULT: u32 = 0x0002;
+    #[cfg(windows)]
     const SND_NOSTOP: u32 = 0x0010;
 
     static PREFERENCE: AtomicU64 = AtomicU64::new(1); // enabled, generation zero
@@ -245,6 +251,7 @@ mod native {
         })
     }
 
+    #[cfg(windows)]
     fn play(cue: Cue) -> bool {
         let wav = cue.wave();
         // SAFETY: sync (no SND_ASYNC), valid RIFF memory image, null module;
@@ -258,7 +265,128 @@ mod native {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(target_os = "linux")]
+    fn local_pulse_endpoint(configured: Option<&str>, runtime: Option<&str>) -> Option<String> {
+        use std::path::{Component, PathBuf};
+        let path = match configured {
+            Some(value) => PathBuf::from(value.strip_prefix("unix:")?),
+            None => PathBuf::from(runtime?).join("pulse/native"),
+        };
+        let raw = path.to_str()?;
+        // Never allow Pulse server lists, protocol options, escape syntax or relative routes.
+        if !path.is_absolute()
+            || raw.len() > 255
+            || raw
+                .bytes()
+                .any(|b| !(b.is_ascii_alphanumeric() || b"/_-.".contains(&b)))
+            || path
+                .components()
+                .any(|c| !matches!(c, Component::RootDir | Component::Normal(_)))
+        {
+            return None;
+        }
+        Some(format!("unix:{raw}"))
+    }
+
+    #[cfg(all(target_os = "linux", test))]
+    #[test]
+    fn only_a_single_local_unix_server_can_receive_call_feedback() {
+        let local = "unix:/run/user/1000/pulse/native";
+        assert_eq!(
+            local_pulse_endpoint(Some(local), None).as_deref(),
+            Some(local)
+        );
+        assert_eq!(
+            local_pulse_endpoint(None, Some("/run/user/1000")).as_deref(),
+            Some(local)
+        );
+        for other in [
+            "tcp:outside",
+            "unix:relative",
+            "unix:/tmp/a tcp:outside",
+            "unix:/tmp/a;tcp:outside",
+            "tcp6:[::1]",
+            "unix:/tmp/../other",
+            "",
+        ] {
+            assert_eq!(
+                local_pulse_endpoint(Some(other), Some("/run/user/1000")),
+                None
+            );
+        }
+        assert_eq!(local_pulse_endpoint(None, None), None);
+    }
+
+    // Optional, system-provided PulseAudio/pipewire-pulse client. No shell, PATH lookup, capture
+    // switch, output-file argument, bundled library, or change to the user's mixer. Only an
+    // explicitly requested cue on the one shared low-rate worker starts an output stream.
+    #[cfg(target_os = "linux")]
+    fn play(cue: Cue) -> bool {
+        use std::{
+            io::Write,
+            os::{fd::OwnedFd, unix::net::UnixStream},
+            process::{Command, Stdio},
+        };
+        let configured = std::env::var_os("PULSE_SERVER");
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR");
+        // Present but unreadable/invalid settings fail closed rather than triggering libpulse fallback.
+        let configured = match configured.as_ref() {
+            Some(v) => match v.to_str() {
+                Some(s) => Some(s),
+                None => return false,
+            },
+            None => None,
+        };
+        let Some(endpoint) =
+            local_pulse_endpoint(configured, runtime.as_deref().and_then(|v| v.to_str()))
+        else {
+            return false;
+        };
+        let Ok((mut input, output)) = UnixStream::pair() else {
+            return false;
+        };
+        if input
+            .set_write_timeout(Some(Duration::from_millis(300)))
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(mut child) = Command::new("/usr/bin/paplay")
+            .arg(format!("--server={endpoint}"))
+            .args([
+                "--playback",
+                "--raw",
+                "--format=s16le",
+                "--rate=24000",
+                "--channels=1",
+                "--latency-msec=35",
+                "--client-name=Relayhush",
+                "--stream-name=Relayhush call feedback",
+            ])
+            .stdin(Stdio::from(OwnedFd::from(output)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let wav = cue.wave();
+        let sent = input.write_all(&wav[44..]).is_ok();
+        drop(input);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while sent && Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+                Err(_) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
+    }
+
+    #[cfg(all(windows, test))]
     #[test]
     #[ignore = "requires an explicitly authorized isolated Windows playback endpoint"]
     fn real_local_playback() {

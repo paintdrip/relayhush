@@ -1523,7 +1523,9 @@ impl eframe::App for App {
             if !messaging {
                 ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());#[cfg(feature="voice")] {
                     if self.call_space == Some(id) {
-                        theme::muted(ui,tr("You joined this room. Microphone and screen sharing controls are in the call bar.", "Вы в этой комнате. Микрофон и показ экрана находятся на панели звонка."));
+                        theme::muted(ui,if self.voice.state().0 {
+                            tr("You joined this room. Microphone and screen sharing controls are in the call bar.", "Вы в этой комнате. Микрофон и показ экрана находятся на панели звонка.")
+                        } else { tr("Connecting to this room…", "Подключение к комнате…") });
                     } else if self.call_space.is_none() && !self.peer.active() {
                         theme::muted(ui,tr("Join with your microphone muted. You can turn it on when you're ready.", "Вы войдёте с выключенным микрофоном и сможете включить его, когда будете готовы."));
                         ui.add_space(12.0);

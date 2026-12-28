@@ -161,7 +161,7 @@ impl VoiceUi {
                     )
                 };
                 let p = *key_prefs.lock().unwrap_or_else(|e| e.into_inner());
-                let active = connected && guard.is_some();
+                let active = connected && guard.is_some() && session_epoch.is_some();
                 if last_session != session_epoch || p.push_to_talk != previous_ptt {
                     if (relayhush_desktop::ptt_transition_requires_mute(
                         previous_ptt,
@@ -205,11 +205,11 @@ impl VoiceUi {
                         if next {
                             key_safety.request(g.clone(), AUDIO);
                         }
-                        let command = match session_epoch {
-                            Some(id) => Command::UserDeafen(next, before, id),
-                            None => Command::Deafen(next),
-                        };
-                        if key_tx.try_send(command).is_err() {
+                        if !session_epoch.is_some_and(|id| {
+                            key_tx
+                                .try_send(Command::UserDeafen(next, before, id))
+                                .is_ok()
+                        }) {
                             key_safety.request(g.clone(), ALL);
                         }
                     }

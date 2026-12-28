@@ -62,6 +62,21 @@ def verify_relay_signals(events, sender, expected_kind):
         raise LabError('FAIL_DM_RELAY_SIGNAL_EVIDENCE_INCOMPLETE')
 
 
+def require_mic_capture_state(root, envs, expected_active):
+    # The only allowed active hardware-like capture stream in this isolated fixture is the
+    # explicitly selected virtual remapped 'mic' source. Module remaps read monitor sources,
+    # not mic; tone playback is not a capture stream. Never emit raw Pulse metadata.
+    for role, env in envs.items():
+        def pa_list(what):
+            result=subprocess.run(['pactl','-f','json','list',what],env=env,cwd=root/role,
+                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3,check=True)
+            return json.loads(result.stdout)
+        named={row['index']:row['name'] for row in pa_list('sources')}
+        active_count=sum(named.get(stream.get('source'))=='mic' for stream in pa_list('source-outputs'))
+        if bool(active_count) != (role in expected_active):
+            raise LabError('FAIL_DM_MIC_CAPTURE_STATE_'+role.upper())
+
+
 def parse_binary(path):
     candidates = set()
     for line in path.read_text().splitlines():
@@ -275,38 +290,47 @@ def run(server, cargo_json, host_inode, uid, gid):
                 verify_relay_signals(request(call+'/events?after=0',at),bu,'answer')
                 verify_relay_signals(request(call+'/events?after=0',bt),au,'offer')
                 print('DM_REAL_WORKERS_CONNECTED_RELAY_ONLY_SCOPED_LEASE_AND_RELAY_CANDIDATES_VERIFIED',flush=True)
+                require_mic_capture_state(root,envs,set())
+                print('DM_NO_VIRTUAL_MIC_CAPTURE_BEFORE_EXPLICIT_UNMUTE_VERIFIED',flush=True)
                 quiet=lab.capture(root,envs,processes)
                 lab.verify_audio(quiet['a'],700,400,True);lab.verify_audio(quiet['b'],400,700,True)
                 lab.mark(markers,'start-dm')
                 lab.wait_markers(markers,['a-active','b-active'],active,'DM_UNMUTE')
                 time.sleep(3)
+                require_mic_capture_state(root,envs,{'a','b'})
+                print('DM_EXPLICIT_UNMUTE_STARTS_BOTH_VIRTUAL_MIC_CAPTURES_VERIFIED',flush=True)
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_DUPLEX_VIRTUAL_VOICE_VERIFIED',flush=True)
                 lab.mark(markers,'dm-voice-verified')
                 lab.wait_markers(markers,['a-muted'],active,'DM_MUTE')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700,True)
                 lab.mark(markers,'dm-mute-verified')
                 lab.wait_markers(markers,['a-reactivated'],active,'DM_REACTIVATE')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,{'a','b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_MUTE_AND_REACTIVATION_VERIFIED',flush=True)
                 lab.mark(markers,'dm-reactivation-verified')
                 lab.wait_markers(markers,['a-deafened'],active,'DM_DEAFEN')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400,True);lab.verify_audio(pcm['b'],400,700,True)
                 lab.mark(markers,'dm-deafen-verified')
                 lab.wait_markers(markers,['a-undeafen-requested'],active,'DM_UNDEAFEN')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,{'b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700,True)
                 lab.mark(markers,'dm-undeafen-verified')
                 lab.wait_markers(markers,['a-active-after-deafen'],active,'DM_UNMUTE_AFTER_DEAFEN')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,{'a','b'})
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
                 print('DM_RELAY_DEAFEN_UNDEAFEN_NO_IMPLICIT_UNMUTE_VERIFIED',flush=True)
@@ -316,6 +340,7 @@ def run(server, cargo_json, host_inode, uid, gid):
                 lab.mark(markers,'dm-revoked')
                 lab.wait_markers(markers,['a-revoked','b-revoked'],active,'DM_REVOKE')
                 time.sleep(2)
+                require_mic_capture_state(root,envs,set())
                 pcm=lab.capture(root,envs,processes)
                 lab.verify_audio(pcm['a'],700,400,True);lab.verify_audio(pcm['b'],400,700,True)
                 print('DM_ACTUAL_FRIENDSHIP_REVOCATION_AND_MEDIA_SILENCE_VERIFIED',flush=True)
