@@ -55,3 +55,7 @@ callbacks. The new fixed successful-run marker is
 `TWO_PEER_FINAL_SINGLE_REPAINT_DECODED_NO_NEW_CAPTURE_CALLBACK`. Earlier runs
 pre-date this assertion. The network input is still intentionally generated,
 not a physical Windows monitor.
+
+[Native video-source API at the pinned LiveKit SDK](https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/libwebrtc/src/video_source.rs) returns a boolean per submitted frame; a refused final frame must not be discarded by the desktop sender.
+
+[Verified actual two-process run 52247368060](https://github.com/paintdrip/relayhush/actions/runs/52247368060), source revision `1cdc08226620cbe78ea841e7cf0e08b1efd7c61c`: the receiver decoded that one final repaint at 07:27:05 UTC after the publisher stopped receiving capture callbacks. Both directions of voice, mute, device selection, stop and clean rejoin passed in the same run.
