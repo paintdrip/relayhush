@@ -44,6 +44,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
+      - name: Retain empty first-run screen only, even if a later private action fails
+        if: runner.os == 'Linux' && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-initial-empty-window
+          path: ${{ runner.temp }}/gpui-screens/join.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Retain only sanitized window images from this run
         if: runner.os == 'Linux' && success()
         uses: actions/upload-artifact@v4

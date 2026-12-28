@@ -25,7 +25,8 @@ class GpuiGui(Gui):
     def node(self,key, *, part=False, editable=False, selected=False, timeout=16):
         limit=time.monotonic()+timeout
         while time.monotonic()<limit:
-            if self.proc.poll() is not None: raise LabError('FAIL_GPUI_CLIENT_EXIT')
+            if self.proc.poll() is not None:
+                raise LabError('FAIL_GPUI_CLIENT_EXIT_'+self.role.upper()+'_'+str(self.proc.returncode)+'_'+self.crash_site)
             applications=[a for a in pyatspi.Registry.getDesktop(0) if a is not None and a.get_process_id()==self.proc.pid]
             stack=applications[:]; seen=0; found=[]
             while stack and seen<1500:
@@ -65,9 +66,14 @@ class GpuiGui(Gui):
         if cp.returncode:raise LabError('FAIL_GPUI_FIXTURE_CLIPBOARD')
 
     def login(self,account):
+        print('GPUI_'+self.role.upper()+'_FIND_RECOVERY_OPTION',flush=True)
         self.press('Другие способы входа')
+        print('GPUI_'+self.role.upper()+'_FIND_ORIGIN_FIELD',flush=True)
         self.press('Ссылка-приглашение',editable=True); self.clipboard('http://127.0.0.1:8080')
         self.command('xdotool','key','ctrl+a','ctrl+v')
+        print('GPUI_'+self.role.upper()+'_EXPECT_ORIGIN_TEXT',flush=True)
+        current=self.node('Ссылка-приглашение',editable=True).queryText()
+        if current.getText(0,current.characterCount)!='http://127.0.0.1:8080':raise LabError('FAIL_GPUI_RECOVERY_ORIGIN_INPUT')
         self.clipboard(account['token']); self.press('Войти с ключом из буфера')
         self.node('NightCrew'); self.clipboard('')
         print('GPUI_'+self.role.upper()+'_AUTHENTICATED_OWN_WINDOW',flush=True)

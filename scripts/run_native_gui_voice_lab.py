@@ -349,6 +349,9 @@ class Gui:
             raise LabError('FAIL_GUI_GLX_SOFTWARE_RENDERER_NOT_CONFIRMED')
         print('GUI_' + role.upper() + '_PRIVATE_SOFTWARE_GLX_READY',flush=True)
         self.proc = lab.spawn(processes,[str(desktop)],self.env,self.root,stderr=subprocess.PIPE)
+        # Store a bounded allowlisted source file + line or fixed crash class only.
+        # Never retain raw post-login messages, credentials, addresses, or user content.
+        self.crash_site='UNCLASSIFIED'
         startup = bytearray()
         retaining = threading.Event()
         retaining.set()
@@ -360,6 +363,12 @@ class Gui:
                     data = os.read(self.proc.stderr.fileno(),4096)
                     if not data:
                         return
+                    for pattern,code in ((rb'(?:gpui_shell/(?:input|mod|surface)|gpui_platform_linux[^: ]*/src/linux/(?:x11/)?(?:client|window)|gpui[^: ]*/src/(?:app|window))/?.*?\.rs:(\d+):\d+', 'OWN_OR_GPUI'),
+                                         (rb'(?:fatal runtime error|thread .*?panicked)', 'NATIVE_PANIC')):
+                        match=re.search(pattern,data)
+                        if match:
+                            self.crash_site=code+('_LINE_'+match.group(1).decode('ascii') if match.lastindex else '')
+                            break
                     if retaining.is_set() and len(startup)<65536:
                         startup.extend(data[:65536-len(startup)])
             except OSError:

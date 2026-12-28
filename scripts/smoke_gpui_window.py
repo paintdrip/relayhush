@@ -95,11 +95,21 @@ def main():
             cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
             sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
+            # Never log field data. Failure distinguishes paste/focus from network or routing.
+            def matches():
+                n=named(label,'entry')
+                if not n:return False
+                t=n.queryText()
+                return t.getText(0,t.characterCount)==value
+            until(matches,'native field received pasted fixture: '+label,5)
+            print('GPUI_NATIVE_FIELD_ACCEPTED '+label,flush=True)
         def snap(filename):
             wid=until(owned_window,'owned window');sp.run(['import','-window',wid,str(output/filename)],check=True)
         wid=until(owned_window,'owned GPUI client');sp.run(['xdotool','windowfocus','--sync',wid],check=True)
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
-        paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook');click('Войти в группу','push button')
+        paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
+        until(lambda: getattr(named('Войти в группу','push button'),'description','')=='Приглашение и имя готовы','validated join control')
+        click('Войти в группу','push button')
         click('Night shift','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')

@@ -34,11 +34,17 @@ enum Pane {
     Audio,
     Updates,
     Create,
+    Channel,
     Join,
     AddFriend,
 }
 #[derive(Clone)]
 enum Intent {
+    Channel(i64),
+    ChannelKind,
+    ContactMenu(i64),
+    Relation(i64, Relation, bool),
+    AutoUpdates,
     Pane(Pane),
     Nav,
     Room(i64),
@@ -116,6 +122,12 @@ enum Intent {
     Overlay(bool),
     Respond(i64, bool),
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    Remove,
+    Block,
+    Unblock,
+}
 #[cfg(feature = "voice")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct MixTarget {
@@ -124,6 +136,13 @@ struct MixTarget {
     peer: bool,
 }
 
+#[derive(Default)]
+struct ButtonPulse {
+    hovered: Option<SharedString>,
+    id: SharedString,
+    sequence: u64,
+}
+impl gpui::Global for ButtonPulse {}
 struct Shell {
     session: Session,
     #[cfg(feature = "voice")]
@@ -138,10 +157,17 @@ struct Shell {
     store: Store,
     pane: Pane,
     nav: bool,
+    scroller: gpui::ScrollHandle,
+    last_message: Option<(i64, i64)>,
+    system_reduced: bool,
     wide_collapsed: bool,
     capturing: Option<relayhush_desktop::HotkeyAction>,
     key_notice: Option<String>,
     advanced: bool,
+    channel_parent: Option<i64>,
+    channel_voice: bool,
+    contact_menu: Option<i64>,
+    confirm_relation: Option<(i64, Relation)>,
     origin: Entity<TextInput>,
     name: Entity<TextInput>,
     entry: Entity<TextInput>,
@@ -168,6 +194,14 @@ impl Shell {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .dark_theme;
+        let system_reduced = cx.reduce_motion();
+        let requested = session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reduce_motion;
+        cx.set_reduce_motion(system_reduced || requested);
+        cx.set_global(ButtonPulse::default());
         let p = Colors::for_dark(dark);
         let origin =
             cx.new(|cx| TextInput::new(tr("Invitation link", "Ссылка-приглашение"), 2048, p, cx));
@@ -233,10 +267,17 @@ impl Shell {
             store,
             pane: Pane::Conversation,
             nav: false,
+            scroller: gpui::ScrollHandle::new(),
+            last_message: None,
+            system_reduced,
             wide_collapsed: false,
             capturing: None,
             key_notice: None,
             advanced: false,
+            channel_parent: None,
+            channel_voice: false,
+            contact_menu: None,
+            confirm_relation: None,
             origin,
             name,
             entry,
@@ -250,6 +291,7 @@ impl Shell {
     fn form_label(&self, p: Pane) -> &'static str {
         match p {
             Pane::Create => tr("Group name", "Название группы"),
+            Pane::Channel => tr("Channel name", "Название канала"),
             Pane::AddFriend => tr("Friend ID", "ID друга"),
             Pane::Join => tr("Invitation link", "Ссылка-приглашение"),
             _ => "",
@@ -357,6 +399,10 @@ impl Shell {
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
             self.last_account = account;
+            self.contact_menu = None;
+            self.confirm_relation = None;
+            self.channel_parent = None;
+            self.last_message = None;
             self.form.update(cx, |e, c| e.reset(w, c));
             self.cancel_capture();
             self.entry.update(cx, |e, c| e.reset(w, c));
@@ -368,6 +414,7 @@ impl Shell {
         }
         if self.last_room != self.session.selected {
             self.last_room = self.session.selected;
+            self.last_message = None;
             self.submitted = None;
             self.entry.update(cx, |e, c| e.reset(w, c));
         }
@@ -378,6 +425,24 @@ impl Shell {
             && self.entry.read(cx).value() == draft
         {
             self.entry.update(cx, |e, c| e.reset(w, c));
+        }
+        let last = self
+            .session
+            .selected
+            .zip(self.session.messages.last().map(|m| m.id));
+        if self.last_message != last {
+            let at_end = (f32::from(self.scroller.max_offset().y).abs()
+                - f32::from(self.scroller.offset().y).abs())
+                <= 32.;
+            let mine = self
+                .session
+                .messages
+                .last()
+                .is_some_and(|m| Some(m.user_id) == account);
+            if self.pane == Pane::Conversation && (self.last_message.is_none() || at_end || mine) {
+                self.scroller.scroll_to_bottom();
+            }
+            self.last_message = last;
         }
         if self.session.appearance_dirty {
             self.persist();
@@ -404,6 +469,13 @@ impl Shell {
                 self.local_preview.update(None, None);
                 self.remote_preview.update(None, None);
             }
+        }
+        if p != Pane::Contacts {
+            self.contact_menu = None;
+            self.confirm_relation = None;
+        }
+        if p != Pane::Channel {
+            self.channel_parent = None;
         }
         self.pane = p;
         if p == Pane::Contacts {
@@ -497,6 +569,66 @@ impl Shell {
                     Intent::Overlay(false) => p.hud_hide_during_share = !p.hud_hide_during_share,
                     _ => unreachable!(),
                 };
+                drop(p);
+                self.persist();
+            }
+            Intent::Channel(parent) => {
+                if self.session.parent_space == Some(parent)
+                    && self.session.info(parent).is_some_and(Space::can_invite)
+                {
+                    self.switch(Pane::Channel, w, cx);
+                    self.channel_parent = Some(parent);
+                    self.channel_voice = false;
+                }
+            }
+            Intent::ChannelKind => {
+                if self.pane == Pane::Channel {
+                    self.channel_voice = !self.channel_voice;
+                }
+            }
+            Intent::ContactMenu(id) => {
+                self.contact_menu = if self.contact_menu == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                self.confirm_relation = None;
+            }
+            Intent::Relation(id, kind, confirmed) => {
+                if self.pane != Pane::Contacts || self.session.control.busy() {
+                    return;
+                }
+                let f = &self.session.friends;
+                let known = match kind {
+                    Relation::Remove => {
+                        f.friends.iter().chain(&f.outgoing).any(|p| p.user_id == id)
+                    }
+                    Relation::Block => f
+                        .friends
+                        .iter()
+                        .chain(&f.incoming)
+                        .chain(&f.outgoing)
+                        .any(|p| p.user_id == id),
+                    Relation::Unblock => f.blocked.iter().any(|p| p.user_id == id),
+                };
+                if !known {
+                    return;
+                }
+                if !confirmed {
+                    self.confirm_relation = Some((id, kind));
+                } else if self.confirm_relation == Some((id, kind)) {
+                    self.confirm_relation = None;
+                    self.contact_menu = None;
+                    self.session.start(match kind {
+                        Relation::Remove => Request::FriendRemove(id),
+                        Relation::Block => Request::FriendBlock(id),
+                        Relation::Unblock => Request::FriendUnblock(id),
+                    });
+                }
+            }
+            Intent::AutoUpdates => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                p.check_updates_on_startup = !p.check_updates_on_startup;
                 drop(p);
                 self.persist();
             }
@@ -619,6 +751,19 @@ impl Shell {
                             self.submitted = Some((id, field));
                         }
                     }
+                    Pane::Channel if !field.is_empty() => {
+                        if let Some(parent) = self.channel_parent
+                            && self.session.parent_space == Some(parent)
+                            && self.session.info(parent).is_some_and(Space::can_invite)
+                        {
+                            self.session.start(Request::CreateChannel(
+                                parent,
+                                field,
+                                if self.channel_voice { "voice" } else { "text" }.into(),
+                            ));
+                            self.switch(Pane::Conversation, w, cx);
+                        }
+                    }
                     Pane::Create if !field.is_empty() => {
                         self.session.start(Request::Create(field));
                         self.switch(Pane::Conversation, w, cx);
@@ -676,6 +821,7 @@ impl Shell {
                     _ => p.reduce_motion = !p.reduce_motion,
                 }
                 self.dark = p.dark_theme;
+                cx.set_reduce_motion(self.system_reduced || p.reduce_motion);
                 set_language(p.language);
                 drop(p);
                 let c = Colors::for_dark(self.dark);

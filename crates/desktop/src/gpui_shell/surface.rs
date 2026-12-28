@@ -60,6 +60,24 @@ fn avatar(
         circle.child(initial(name))
     }
 }
+fn pulse(id: &SharedString, cx: &mut Context<Shell>) {
+    if cx.reduce_motion() {
+        return;
+    }
+    let n = cx
+        .try_global::<ButtonPulse>()
+        .map_or(0, |p| p.sequence)
+        .wrapping_add(1);
+    let hovered = cx
+        .try_global::<ButtonPulse>()
+        .and_then(|p| p.hovered.clone());
+    cx.set_global(ButtonPulse {
+        hovered,
+        id: id.clone(),
+        sequence: n,
+    });
+    cx.notify();
+}
 fn btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -70,13 +88,17 @@ fn btn(
     look: Look,
 ) -> Stateful<Div> {
     let label = label.into();
+    let id: SharedString = id.into();
+    let over = id.clone();
+    let down = id.clone();
+    let activated = id.clone();
     let fg = match look {
         Look::Primary => p.on_accent,
         Look::Danger => p.danger,
         _ => p.text,
     };
     let mut b = div()
-        .id(id.into())
+        .id(id.clone())
         .focusable()
         .tab_stop(true)
         .role(Role::Button)
@@ -95,7 +117,25 @@ fn btn(
         .text_color(rgb(fg))
         .cursor_pointer()
         .focus_visible(move |s| s.border_color(rgb(p.accent)))
-        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent.clone(), w, c)));
+        .on_hover(cx.listener(move |_, inside: &bool, _, cx| {
+            let previous = cx
+                .try_global::<ButtonPulse>()
+                .and_then(|p| p.hovered.clone());
+            if *inside && previous.as_ref() != Some(&over) {
+                cx.global_mut::<ButtonPulse>().hovered = Some(over.clone());
+                pulse(&over, cx);
+            } else if !*inside && previous.as_ref() == Some(&over) {
+                cx.global_mut::<ButtonPulse>().hovered = None;
+            }
+        }))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |_, _, _, cx| pulse(&down, cx)),
+        )
+        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| {
+            pulse(&activated, c);
+            s.action(intent.clone(), w, c)
+        }));
     b = match look {
         Look::Primary => b
             .bg(rgb(p.accent))
@@ -110,13 +150,25 @@ fn btn(
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
     };
+    let mut content = div().flex().items_center().gap(px(8.));
     if let Some(g) = glyph {
-        b = b.child(icon(g, fg, 17.));
+        content = content.child(icon(g, fg, 17.));
     }
     if !matches!(look, Look::Symbol) {
-        b = b.child(div().truncate().child(label))
+        content = content.child(div().truncate().child(label));
     }
-    b
+    if !cx.reduce_motion()
+        && let Some(s) = cx.try_global::<ButtonPulse>().filter(|v| v.id == id)
+    {
+        use gpui::AnimationExt as _;
+        b.child(content.with_animation(
+            SharedString::from(format!("pulse-{}-{}", id, s.sequence)),
+            gpui::Animation::new(Duration::from_millis(95)),
+            |e, v| e.opacity(0.80 + 0.20 * v),
+        ))
+    } else {
+        b.child(content)
+    }
 }
 #[derive(Copy, Clone)]
 enum Look {
@@ -155,8 +207,11 @@ impl Shell {
                     .child(tr("Invitation link", "Ссылка-приглашение")),
             )
             .child(self.origin.clone());
+        // A pasted link must not move the next field between pointer down and up.
+        // Leave the same status line in the layout before validation, then replace its text.
+        let mut validity = div().min_h(px(21.));
         if !source.is_empty() {
-            form = form.child(match &dest {
+            validity = validity.child(match &dest {
                 Ok(d) => fine(
                     format!("{} {}", tr("Server:", "Сервер:"), d.endpoint().origin()),
                     p,
@@ -164,6 +219,7 @@ impl Shell {
                 Err(e) => fine(localized_notice(e), p).text_color(rgb(p.danger)),
             });
         }
+        form = form.child(validity);
         form = form
             .child(div().mt(px(8.)).child(tr("Display name", "Имя в чате")))
             .child(self.name.clone());
@@ -193,10 +249,15 @@ impl Shell {
                 cx,
                 Look::Primary,
             )
+            .aria_description(tr("Invitation and name ready", "Приглашение и имя готовы"))
             .into_any_element()
         } else {
             div()
                 .id("join-unavailable")
+                .aria_description(tr(
+                    "Enter a valid invitation and your name",
+                    "Введите действующее приглашение и своё имя",
+                ))
                 .role(Role::Button)
                 .aria_label(caption)
                 .h(px(36.))
@@ -403,6 +464,17 @@ impl Shell {
                 ));
             }
         }
+        if let Some(r) = room.filter(|r| r.can_invite()) {
+            list = list.child(btn(
+                "new-channel",
+                tr("Add channel", "Добавить канал"),
+                Some("plus"),
+                Intent::Channel(r.id),
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
         let dms: Vec<_> = self.session.spaces.iter().filter(|s| s.is_dm()).collect();
         if !dms.is_empty() {
             list = list.child(
@@ -528,6 +600,7 @@ impl Shell {
             Pane::Settings => tr("Settings", "Настройки").into(),
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
             Pane::Updates => tr("Updates", "Обновления").into(),
+            Pane::Channel => tr("New channel", "Новый канал").into(),
             Pane::Create => tr("Create a group", "Создать группу").into(),
             Pane::Join => tr("Join a group", "Войти в группу").into(),
             Pane::AddFriend => tr("Add a friend", "Добавить друга").into(),
@@ -607,66 +680,7 @@ impl Shell {
                 body = body.child(self.audio_devices(p, cx));
             }
             Pane::Contacts => {
-                let mut list = div().flex().flex_col().gap(px(8.)).p(px(20.)).child(btn(
-                    "add-friend",
-                    tr("Add a friend", "Добавить друга"),
-                    Some("plus"),
-                    Intent::Pane(Pane::AddFriend),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-                for f in &self.session.friends.friends {
-                    list = list.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(avatar(
-                                &f.name,
-                                32.,
-                                p,
-                                self.session.avatars.shell_picture(f.user_id),
-                            ))
-                            .child(btn(
-                                format!("friend-{}", f.user_id),
-                                f.name.clone(),
-                                Some("chat"),
-                                Intent::OpenDm(f.user_id),
-                                p,
-                                cx,
-                                Look::Plain,
-                            )),
-                    );
-                }
-                for f in &self.session.friends.incoming {
-                    list = list.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(f.name.clone())
-                            .child(btn(
-                                format!("accept-{}", f.user_id),
-                                tr("Accept", "Принять"),
-                                None,
-                                Intent::Respond(f.user_id, true),
-                                p,
-                                cx,
-                                Look::Plain,
-                            ))
-                            .child(btn(
-                                format!("decline-{}", f.user_id),
-                                tr("Decline", "Отклонить"),
-                                None,
-                                Intent::Respond(f.user_id, false),
-                                p,
-                                cx,
-                                Look::Plain,
-                            )),
-                    );
-                }
-                body = body.child(list.id("people-scroll").overflow_y_scroll());
+                body = body.child(self.contacts(p, cx));
             }
             Pane::Settings => {
                 body = body.child(self.settings(p, cx));
@@ -677,8 +691,12 @@ impl Shell {
             Pane::Screen => {
                 body = body.child(self.screen(p, cx));
             }
-            Pane::Create | Pane::Join | Pane::AddFriend => {
+            Pane::Create | Pane::Channel | Pane::Join | Pane::AddFriend => {
                 let (s, b) = match self.pane {
+                    Pane::Channel => (
+                        tr("Channel name", "Название канала"),
+                        tr("Create channel", "Создать канал"),
+                    ),
                     Pane::Create => (tr("Group name", "Название группы"), tr("Create", "Создать")),
                     Pane::Join => (
                         tr("Invitation from this server", "Приглашение на этот сервер"),
@@ -698,6 +716,21 @@ impl Shell {
                         .gap(px(10.))
                         .child(s)
                         .child(self.form.clone())
+                        .when(self.pane == Pane::Channel, |e| {
+                            e.child(btn(
+                                "channel-kind",
+                                if self.channel_voice {
+                                    tr("Voice channel", "Голосовой канал")
+                                } else {
+                                    tr("Text channel", "Текстовый канал")
+                                },
+                                Some(if self.channel_voice { "voice" } else { "room" }),
+                                Intent::ChannelKind,
+                                p,
+                                cx,
+                                Look::Plain,
+                            ))
+                        })
                         .child(btn(
                             "confirm-form",
                             b,
@@ -742,6 +775,7 @@ impl Shell {
         };
         let mut list = div()
             .id("messages")
+            .track_scroll(&self.scroller)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -749,7 +783,25 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(14.));
-        if self.session.messages.is_empty() {
+        let loading = self.session.messages.is_empty()
+            && self.session.control.busy()
+            && matches!(self.session.pending_request.as_ref(),Some(Request::Messages(id)) if *id==room);
+        if loading {
+            let label = tr("Loading messages…", "Загружаем сообщения…");
+            let mut placeholder = div()
+                .id("messages-loading")
+                .role(Role::Status)
+                .aria_label(label)
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(fine(label, p));
+            for w in [156., 224., 110.] {
+                placeholder =
+                    placeholder.child(div().w(px(w)).h(px(8.)).rounded(px(4.)).bg(rgb(p.hover)));
+            }
+            list = list.child(placeholder);
+        } else if self.session.messages.is_empty() {
             list = list.child(fine(
                 if self.session.can_message(room) {
                     tr("No messages yet.", "Сообщений пока нет.")
@@ -1088,6 +1140,32 @@ impl Shell {
             .flex_col()
             .gap(px(8.))
             .child(fine(status, p));
+        let automatic = self
+            .session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .check_updates_on_startup;
+        l = l.child(btn(
+            "auto-updates",
+            format!(
+                "{}: {}",
+                tr("Check on startup", "Проверять при запуске"),
+                if automatic {
+                    tr("On", "Вкл.")
+                } else {
+                    tr("Off", "Выкл.")
+                }
+            ),
+            None,
+            Intent::AutoUpdates,
+            p,
+            cx,
+            Look::Plain,
+        ));
+        if ready {
+            l=l.child(fine(tr("Open the verified download folder. Close Relayhush before opening the installer or replacing the portable version. Nothing runs automatically.","Откройте папку проверенной загрузки. Закройте Relayhush перед запуском установщика или заменой переносной версии. Ничего не запускается автоматически."),p));
+        }
         if supported {
             if busy {
                 l = l.child(btn(
@@ -1518,604 +1596,6 @@ impl Render for Shell {
     }
 }
 
+mod contacts;
 #[cfg(feature = "voice")]
-impl Shell {
-    fn audio_devices(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
-        use relayhush_desktop::device_choice::Direction;
-        let prefs = *self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
-        let mark = |on| {
-            if on {
-                tr("On", "Вкл.")
-            } else {
-                tr("Off", "Выкл.")
-            }
-        };
-        let mut l = div()
-            .id("audio-settings")
-            .overflow_y_scroll()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(fine(
-                tr(
-                    "New calls start muted. Changing the microphone does not authorize capture.",
-                    "При входе микрофон выключен. Выбор устройства не включает передачу.",
-                ),
-                p,
-            ))
-            .child(btn(
-                "push-to-talk",
-                format!(
-                    "{}: {}",
-                    tr("Push to talk", "Удерживать для разговора"),
-                    mark(prefs.push_to_talk)
-                ),
-                None,
-                Intent::PushToTalk,
-                p,
-                cx,
-                Look::Plain,
-            ));
-        if cfg!(windows) {
-            l = l
-                .child(btn(
-                    "overlay",
-                    format!(
-                        "{}: {}",
-                        tr("In-game status overlay", "Статус поверх игры"),
-                        mark(prefs.hud_enabled)
-                    ),
-                    None,
-                    Intent::Overlay(true),
-                    p,
-                    cx,
-                    Look::Plain,
-                ))
-                .child(btn(
-                    "overlay-hide",
-                    format!(
-                        "{}: {}",
-                        tr(
-                            "Hide overlay while sharing",
-                            "Скрывать оверлей при демонстрации"
-                        ),
-                        mark(prefs.hud_hide_during_share)
-                    ),
-                    None,
-                    Intent::Overlay(false),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-        }
-        let epoch = self
-            .session
-            .peer
-            .shell_remote()
-            .map(|(_, e, _)| (e, true))
-            .or_else(|| self.session.voice.shell_session().map(|e| (e, false)));
-        let Some((epoch, peer)) = epoch else {
-            return l.child(fine(tr("System devices are used automatically. Join a call to choose a different microphone or output.","По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники."),p)).into_any_element();
-        };
-        for (dir, caption) in [
-            (Direction::Input, tr("Microphone", "Микрофон")),
-            (
-                Direction::Output,
-                tr("Headphones or speakers", "Наушники или колонки"),
-            ),
-        ] {
-            l = l.child(heading(caption, 17.).mt(px(12.)));
-            let devices = if peer {
-                self.session.peer.shell_devices(dir)
-            } else {
-                self.session.voice.shell_devices(dir)
-            };
-            if !devices.iter().any(|(_, selected)| *selected) {
-                l = l.child(fine(tr("System default", "Системное устройство"), p));
-            }
-            for (i, (dev, selected)) in devices.into_iter().enumerate() {
-                let label = if dev.name.trim().is_empty() {
-                    tr("Unnamed device", "Устройство без названия").to_owned()
-                } else {
-                    dev.name
-                };
-                l = l.child(btn(
-                    format!(
-                        "device-{}-{i}",
-                        if dir == Direction::Input {
-                            "input"
-                        } else {
-                            "output"
-                        }
-                    ),
-                    label,
-                    None,
-                    Intent::Device(dir, dev.id, epoch, peer),
-                    p,
-                    cx,
-                    if selected {
-                        Look::Selected
-                    } else {
-                        Look::Plain
-                    },
-                ));
-            }
-        }
-        if !peer {
-            let (noise, capability, flags) = self.session.voice.shell_processing();
-            l = l.child(heading(tr("Noise processing", "Шумоподавление"), 17.).mt(px(12.)));
-            if !noise.is_empty() {
-                l = l.child(fine(localized_notice(&noise), p));
-            }
-            if let Some(c) = capability {
-                for (i, cap, label) in [
-                    (
-                        0,
-                        c.hardware_aec,
-                        tr("Hardware echo cancellation", "Аппаратное эхоподавление"),
-                    ),
-                    (
-                        1,
-                        c.hardware_ns,
-                        tr("Hardware noise suppression", "Аппаратное шумоподавление"),
-                    ),
-                    (
-                        2,
-                        c.hardware_agc,
-                        tr("Hardware automatic gain", "Аппаратное усиление"),
-                    ),
-                ] {
-                    if cap {
-                        l = l.child(btn(
-                            format!("noise-{i}"),
-                            format!("{}: {}", label, mark(flags[i])),
-                            None,
-                            Intent::Noise(i, epoch),
-                            p,
-                            cx,
-                            Look::Plain,
-                        ));
-                    }
-                }
-            }
-        }
-        l.into_any_element()
-    }
-    fn participants(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let mut panel = div()
-            .id("mixer-panel")
-            .overflow_y_scroll()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(fine(
-                tr(
-                    "Levels apply only on this computer.",
-                    "Эти настройки громкости действуют только на вашем компьютере.",
-                ),
-                p,
-            ));
-        let Some(scope) = self.session.mix_scope() else {
-            return panel.into_any_element();
-        };
-        let mut roster: Vec<(MixTarget, bool)> = vec![];
-        if let Some((id, epoch, pending)) = self.session.peer.shell_remote() {
-            roster.push((
-                MixTarget {
-                    id,
-                    epoch,
-                    peer: true,
-                },
-                pending,
-            ));
-        }
-        if let Some(epoch) = self.session.voice.shell_session() {
-            roster.extend(
-                self.session
-                    .voice
-                    .shell_roster()
-                    .into_iter()
-                    .map(|(id, pending)| {
-                        (
-                            MixTarget {
-                                id,
-                                epoch,
-                                peer: false,
-                            },
-                            pending,
-                        )
-                    }),
-            );
-        }
-        let names = self.session.participant_names();
-        let deafened = if self.session.peer.room().is_some() {
-            self.session.peer.shell_state().1
-        } else {
-            self.session.voice.shell_state().1
-        };
-        if deafened {
-            panel = panel.child(fine(
-                tr(
-                    "Deafen is on: neither voice nor stream can be heard.",
-                    "Звук выключен целиком: ни голос, ни трансляция не воспроизводятся.",
-                ),
-                p,
-            ));
-        }
-        if roster.is_empty() {
-            panel = panel.child(fine(
-                tr(
-                    "No other connected participants.",
-                    "Других подключённых участников пока нет.",
-                ),
-                p,
-            ));
-        }
-        for (t, pending) in roster {
-            let name = names
-                .get(&t.id)
-                .cloned()
-                .unwrap_or_else(|| format!("{} #{}", tr("Participant", "Участник"), t.id));
-            panel = panel.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(avatar(
-                        &name,
-                        32.,
-                        p,
-                        self.session.avatars.shell_picture(t.id),
-                    ))
-                    .child(
-                        btn(
-                            format!("mix-{}", t.id),
-                            name,
-                            Some("headphones"),
-                            Intent::MixOpen(t.id),
-                            p,
-                            cx,
-                            if self.mix_open == Some(t.id) {
-                                Look::Selected
-                            } else {
-                                Look::Plain
-                            },
-                        )
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |s, _, w, cx| s.action(Intent::MixOpen(t.id), w, cx)),
-                        ),
-                    ),
-            );
-            if self.mix_open != Some(t.id) {
-                continue;
-            }
-            if pending {
-                panel = panel.child(fine(
-                    tr("Applying local level…", "Применяем локальную громкость…"),
-                    p,
-                ));
-                continue;
-            }
-            let mix = self.session.participant_mixer.get(&scope, t.id);
-            for (stream, gain, muted, label) in [
-                (false, mix.voice_gain, mix.voice_muted, tr("Voice", "Голос")),
-                (
-                    true,
-                    mix.stream_gain,
-                    mix.stream_muted,
-                    tr("Stream sound", "Звук трансляции"),
-                ),
-            ] {
-                if stream && t.peer {
-                    panel = panel.child(fine(
-                        tr(
-                            "Personal calls have no separate stream sound.",
-                            "В личном звонке нет отдельной дорожки трансляции.",
-                        ),
-                        p,
-                    ));
-                    continue;
-                }
-                let shown = self
-                    .drag
-                    .filter(|(target, l, _)| *target == t && *l == stream)
-                    .map_or(gain, |(_, _, g)| g);
-                let mut row = div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .pl(px(12.))
-                    .child(div().min_w(px(112.)).child(label));
-                if relayhush_media::participant_gain_supported() {
-                    row = row
-                        .child(self.gain_bar(t, stream, shown, label, p, cx))
-                        .child(fine(format!("{shown}%"), p));
-                }
-                row = row.child(btn(
-                    format!("lane-{}-{stream}", t.id),
-                    if muted {
-                        tr("Unmute", "Включить")
-                    } else {
-                        tr("Mute", "Выключить")
-                    },
-                    None,
-                    Intent::MixSet(t, stream, None),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-                panel = panel.child(row);
-            }
-        }
-        panel.into_any_element()
-    }
-    fn gain_bar(
-        &self,
-        t: MixTarget,
-        stream: bool,
-        gain: u8,
-        label: &'static str,
-        p: Colors,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        use gpui::MouseButton;
-        use std::{cell::Cell, rc::Rc};
-        let bounds = Rc::new(Cell::new((0f32, 0f32)));
-        let read = bounds.clone();
-        let down = bounds.clone();
-        let motion = bounds.clone();
-        let up = bounds.clone();
-        let end = move |s: &mut Shell,
-                        e: &gpui::MouseUpEvent,
-                        w: &mut Window,
-                        cx: &mut Context<Shell>| {
-            if !s.drag.is_some_and(|(a, b, _)| a == t && b == stream) {
-                return;
-            }
-            let (left, width) = up.get();
-            let val = media_view::gain_from_pointer(f32::from(e.position.x), left, width);
-            s.drag = None;
-            if let Some(v) = val {
-                s.action(Intent::MixSet(t, stream, Some(v)), w, cx);
-            } else {
-                cx.notify();
-            }
-        };
-        div()
-            .id(format!("gain-{}-{stream}", t.id))
-            .role(Role::Slider)
-            .focusable()
-            .tab_stop(true)
-            .aria_label(format!("{} #{}", label, t.id))
-            .aria_numeric_value(f64::from(gain))
-            .aria_min_numeric_value(0.)
-            .aria_max_numeric_value(100.)
-            .aria_numeric_value_step(1.)
-            .relative()
-            .w(px(144.))
-            .h(px(32.))
-            .flex()
-            .items_center()
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .rounded(px(6.))
-            .focus_visible(move |s| s.border_color(rgb(p.accent)))
-            .cursor_pointer()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded(px(3.))
-                    .bg(rgb(p.hover))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(f32::from(gain) / 100.))
-                            .rounded(px(3.))
-                            .bg(rgb(p.accent)),
-                    ),
-            )
-            .child(
-                gpui::canvas(
-                    move |b, _, _| {
-                        read.set((f32::from(b.origin.x), f32::from(b.size.width)));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
-                    let (l, w) = down.get();
-                    if let Some(v) = media_view::gain_from_pointer(f32::from(e.position.x), l, w) {
-                        s.drag = Some((t, stream, v));
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_move(cx.listener(move |s, e: &gpui::MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left)
-                    && s.drag.is_some_and(|(a, b, _)| a == t && b == stream)
-                {
-                    let (l, w) = motion.get();
-                    if let Some(v) = media_view::gain_from_pointer(f32::from(e.position.x), l, w) {
-                        s.drag = Some((t, stream, v));
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(end.clone()))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(end))
-            .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
-                let v = match e.keystroke.key.as_str() {
-                    "left" | "down" => gain.saturating_sub(1),
-                    "right" | "up" => gain.saturating_add(1).min(100),
-                    "pageup" => gain.saturating_add(10).min(100),
-                    "pagedown" => gain.saturating_sub(10),
-                    "home" => 0,
-                    "end" => 100,
-                    _ => return,
-                };
-                w.prevent_default();
-                cx.stop_propagation();
-                s.action(Intent::MixSet(t, stream, Some(v)), w, cx);
-            }))
-    }
-    fn screen_sources(
-        &mut self,
-        mut l: Stateful<Div>,
-        p: Colors,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        use crate::participant_mix_ui::StreamAudio;
-        let names = self.session.participant_names();
-        let owner = |identity: &str| {
-            crate::participant_mix_ui::remote_user(identity)
-                .and_then(|id| names.get(&id).cloned())
-                .unwrap_or_else(|| identity.to_owned())
-        };
-        for (label, image) in [
-            (
-                tr("Local preview", "Локальный предпросмотр"),
-                self.local_preview.image(),
-            ),
-            (
-                tr("Remote screen", "Экран собеседника"),
-                self.remote_preview.image(),
-            ),
-        ] {
-            if let Some(image) = image {
-                l = l.child(fine(label, p)).child(
-                    gpui::img(image)
-                        .w_full()
-                        .max_w(px(720.))
-                        .h(px(232.))
-                        .object_fit(gpui::ObjectFit::Contain),
-                );
-            }
-        }
-        let Some(epoch) = self.session.voice.shell_session() else {
-            return l;
-        };
-        let (screens, audio, watching) = self.session.voice.shell_tracks();
-        if watching {
-            l = l.child(btn(
-                "stop-watching",
-                tr("Stop watching", "Перестать смотреть"),
-                Some("screen"),
-                Intent::StopView,
-                p,
-                cx,
-                Look::Plain,
-            ));
-        } else {
-            for (i, track) in screens.into_iter().enumerate() {
-                l = l.child(btn(
-                    format!("watch-{i}"),
-                    format!(
-                        "{}: {}",
-                        tr("Watch screen", "Смотреть экран"),
-                        owner(&track.participant)
-                    ),
-                    Some("screen"),
-                    Intent::Watch(track.track_sid, epoch),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-        }
-        for (i, (track, status)) in audio.into_iter().enumerate() {
-            let (label, on) = match status {
-                StreamAudio::Available => {
-                    (tr("Listen to stream", "Слушать трансляцию"), Some(true))
-                }
-                StreamAudio::Listening | StreamAudio::StopFailed => (
-                    tr("Stop listening", "Остановить прослушивание"),
-                    Some(false),
-                ),
-                StreamAudio::Starting => (
-                    tr("Enabling stream sound…", "Включаем звук трансляции…"),
-                    Some(false),
-                ),
-                StreamAudio::Stopping => (
-                    tr("Stopping stream sound…", "Останавливаем звук трансляции…"),
-                    None,
-                ),
-                _ => continue,
-            };
-            let caption = format!("{label}: {}", owner(&track.participant));
-            if let Some(on) = on {
-                l = l.child(btn(
-                    format!("listen-{i}"),
-                    caption,
-                    Some("headphones"),
-                    Intent::Listen(track.track_sid, epoch, on),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            } else {
-                l = l.child(fine(caption, p));
-            }
-        }
-        let (pending, targets, allowed, sharing) = self.session.voice.shell_processes();
-        if cfg!(windows) && sharing {
-            l = l.child(btn(
-                "process-stop",
-                tr(
-                    "Stop sharing application sound",
-                    "Остановить звук приложения",
-                ),
-                None,
-                Intent::ProcessStop,
-                p,
-                cx,
-                Look::Danger,
-            ));
-        }
-        if cfg!(windows) && allowed && !sharing {
-            l=l.child(heading(tr("Application sound","Звук приложения"),17.)).child(fine(tr("Only the chosen process and its children; all its windows and tabs may be heard. No whole-system fallback.","Только выбранный процесс и его дочерние процессы. Будут слышны все их окна и вкладки. Резервного захвата всей системы нет."),p));
-            if pending {
-                l = l.child(fine(tr("Listing processes…", "Ищем процессы…"), p));
-            } else {
-                l = l.child(btn(
-                    "process-list",
-                    tr(
-                        "Choose a running application",
-                        "Выбрать работающее приложение",
-                    ),
-                    None,
-                    Intent::ProcessList(epoch),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-            for (i, t) in targets.into_iter().enumerate() {
-                let caption = format!(
-                    "{}: {} · PID {}",
-                    tr("Share sound", "Передавать звук"),
-                    t.name(),
-                    t.pid()
-                );
-                l = l.child(btn(
-                    format!("process-{i}"),
-                    caption,
-                    None,
-                    Intent::ProcessStart(t, epoch),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-        }
-        l
-    }
-}
+mod native_media;
