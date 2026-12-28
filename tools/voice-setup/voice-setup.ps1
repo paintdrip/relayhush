@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateSet('Build','Run','Verify')][string]$Action = 'Build',
+    [ValidateSet('Build','Run','Verify','Check')][string]$Action = 'Build',
     [string]$SdkArchive,
     [switch]$DownloadSdk,
     [switch]$AllowNetwork
@@ -32,13 +32,7 @@ function Assert-Binaries {
     }
     Write-Host $output.Trim()
 }
-function Invoke-LocalBuild {
-    if ([bool]$SdkArchive -eq [bool]$DownloadSdk) { throw 'Choose exactly one: -SdkArchive <file> or -DownloadSdk' }
-    if ($DownloadSdk -and !$AllowNetwork) { throw 'Explicit -AllowNetwork is required for downloading the SDK' }
-    if ($SdkArchive) {
-        $script:SdkArchive = (Resolve-Path -LiteralPath $SdkArchive).Path
-        Assert-SdkArchive $SdkArchive
-    }
+function Assert-Prerequisites {
     if (!(Get-Command rustup -ErrorAction SilentlyContinue)) {
         throw 'Install Rustup and the exact x64 MSVC Rust toolchain from rust-lang.org, plus the official MSVC C++ build tools'
     }
@@ -46,6 +40,35 @@ function Invoke-LocalBuild {
     if ($LASTEXITCODE -ne 0 -or $installed -notmatch [regex]::Escape($toolchain)) {
         throw "Install the exact toolchain manually: rustup toolchain install $toolchain"
     }
+    $rust = & rustup run $toolchain rustc -Vv | Out-String
+    if ($LASTEXITCODE -ne 0 -or $rust -notmatch 'commit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25' -or
+        $rust -notmatch 'host: x86_64-pc-windows-msvc') {
+        throw 'Exact reviewed Rust compiler hash/host not found'
+    }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Official Visual Studio C++ Build Tools/vswhere not found' }
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio MSVC x64 C++ component missing; use the official Visual Studio Installer' }
+    $sdkHeaders = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include'
+    if (!(Test-Path -LiteralPath $sdkHeaders -PathType Container)) { throw 'Windows SDK headers not found; install Windows SDK in Visual Studio Installer' }
+    if (!(Get-Command cmake -ErrorAction SilentlyContinue)) { Write-Warning 'CMake not found on PATH; some native dependencies may require the official CMake tool.' }
+    if (!(Get-Command nasm -ErrorAction SilentlyContinue)) { Write-Warning 'NASM not found on PATH; some native dependencies may require it. See AWS-LC Windows prerequisites.' }
+    $driveRoot = [IO.Path]::GetPathRoot($root)
+    try {
+        $drive = [IO.DriveInfo]::new($driveRoot)
+        Write-Host ('Available volume space: {0:N1} GiB' -f ($drive.AvailableFreeSpace / 1GB))
+        if ($drive.AvailableFreeSpace -lt 15GB) { Write-Warning 'Reserve approximately 15 GiB for the SDK and full optimized build; exact needs vary.' }
+    } catch { Write-Warning 'Could not estimate workspace volume free space.' }
+    Write-Host 'PASS: exact Rust compiler, MSVC x64 component and Windows SDK headers found. Build remains the final toolchain check.'
+}
+function Invoke-LocalBuild {
+    if ([bool]$SdkArchive -eq [bool]$DownloadSdk) { throw 'Choose exactly one: -SdkArchive <file> or -DownloadSdk' }
+    if ($DownloadSdk -and !$AllowNetwork) { throw 'Explicit -AllowNetwork is required for downloading the SDK' }
+    if ($SdkArchive) {
+        $script:SdkArchive = (Resolve-Path -LiteralPath $SdkArchive).Path
+        Assert-SdkArchive $SdkArchive
+    }
+    Assert-Prerequisites
     # Compilation intentionally uses the reviewed native CRT configuration only.
     foreach ($name in @('CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','RUSTC','CARGO_BUILD_TARGET')) {
         if ([Environment]::GetEnvironmentVariable($name,'Process')) {
@@ -143,9 +166,32 @@ function Assert-PortFree([int]$Port) {
     try { $check.Start() } catch { throw "Local port $Port is occupied. No existing process will be stopped." }
     finally { $check.Stop() }
 }
+function Encode-Base64Url([byte[]]$Bytes) {
+    return [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+}
+function Assert-SfuReady {
+    $id = [Guid]::NewGuid().ToString()
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $header = Encode-Base64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"HS256","typ":"JWT"}'))
+    $body = ConvertTo-Json -Compress -Depth 4 @{iss=$env:RELAYHUSH_LIVEKIT_KEY;sub="probe-$id";nbf=($now-5);exp=($now+60);video=@{roomJoin=$true;room="probe-$id"}}
+    $payload = Encode-Base64Url ([Text.Encoding]::UTF8.GetBytes($body))
+    $signed = "$header.$payload"
+    $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($env:RELAYHUSH_LIVEKIT_SECRET))
+    try { $signature = Encode-Base64Url ($hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes($signed))) }
+    finally { $hmac.Dispose() }
+    $uri = $env:RELAYHUSH_LIVEKIT_URL.Replace('ws://','http://') + '/rtc/validate'
+    try {
+        $response = Invoke-WebRequest -Uri $uri -Headers @{Authorization="Bearer $signed.$signature"} -NoProxy -TimeoutSec 5 -SkipHttpErrorCheck -MaximumRedirection 0
+    } catch {
+        throw 'Local LiveKit unreachable or invalid HTTP response. Start the official isolated SFU and check its port.'
+    }
+    if ($response.StatusCode -ne 200) { throw "Local LiveKit token validation failed (HTTP $($response.StatusCode)); verify API key and secret match. No token logged." }
+    Write-Host 'Local LiveKit accepted a short-lived signed probe JWT. This is signaling authorization, not ICE or media verification.'
+}
 function Start-LocalGui {
     Assert-LocalSfu
     Assert-Binaries
+    Assert-SfuReady
     Assert-PortFree 8080
     $data = Join-Path $work 'local-data'
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -236,4 +282,5 @@ switch ($Action) {
     'Build' { Invoke-LocalBuild }
     'Run' { Start-LocalGui }
     'Verify' { Verify-NativeLocalBuild }
+    'Check' { Assert-Prerequisites }
 }

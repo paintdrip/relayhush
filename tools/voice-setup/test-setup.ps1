@@ -25,3 +25,6 @@ try {
     Remove-Item -LiteralPath $tmp -Recurse -Force
     Remove-Item Env:RELAYHUSH_LIVEKIT_URL,Env:RELAYHUSH_LIVEKIT_KEY,Env:RELAYHUSH_LIVEKIT_SECRET -ErrorAction SilentlyContinue
 }
+
+# GitHub shell wrapper otherwise exits with the last intentionally rejected child process.
+exit 0

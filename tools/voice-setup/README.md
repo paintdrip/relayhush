@@ -5,7 +5,7 @@ This is a **source-only** fallback while Relayhush's public native-media binary 
 ## Build
 
 1. Read the source and use the exact checked-out revision. Install [PowerShell 7.2+](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), [Rustup and MSVC C++ / Windows SDK prerequisites](https://rust-lang.org/tools/install/), with x64 Visual Studio C++ Build Tools, CMake and NASM if required by native dependencies. Install the exact toolchain yourself: `rustup toolchain install 1.101.0-x86_64-pc-windows-msvc`. The helper does not install software, elevate privileges, change policy or firewall, disable protection, register background services, or download silently.
-2. Open PowerShell 7 in the checked-out project. Reserve at least several GB (preferably 15 GB free) and time for full optimized Rust/C++ compilation. For the direct upstream SDK and locked Cargo fetch, explicitly opt in:
+2. Run `./tools/voice-setup/voice-setup.ps1 -Action Check` to detect the pinned Rust compiler, MSVC x64 component, Windows SDK headers, free space and available CMake/NASM without network or installation. See [AWS-LC build prerequisites](https://aws.github.io/aws-lc-rs/requirements/windows.html). Then open PowerShell 7 in the checked-out project. Reserve at least several GB (preferably 15 GB free) and time for full optimized Rust/C++ compilation. For the direct upstream SDK and locked Cargo fetch, explicitly opt in:
 
     ```powershell
     ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork
@@ -19,7 +19,7 @@ This is a **source-only** fallback while Relayhush's public native-media binary 
 
     Omit `-AllowNetwork` for a pre-cached offline Cargo build; Cargo uses `--frozen` and fails rather than fetch missing packages. The archive is verified before extraction (exact SHA-256 `464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c`); the root notice bytes must match too. The temporary extraction is deleted, and the original downloaded file supplied by the user is preserved. Rust uses the exact pinned toolchain, locked crates, native static CRT and local SDK override. User-controlled local toolchains and Cargo config remain a trust boundary. Do not execute this script from an untrusted source tree.
 
-3. The optimized local result is in `target/voice-assisted/x86_64-pc-windows-msvc/release` (not the published text portable ZIP). The build invokes the actual desktop `--self-check` and rejects a false voice feature. Run a no-device, no-network JWT/authorization smoke against an isolated temporary database and actual server process:
+3. The optimized local result is in `target/voice-assisted/x86_64-pc-windows-msvc/release` (not the published text portable ZIP). The build invokes the actual desktop `--self-check` and rejects a false voice feature. Run a no-device, loopback-only JWT/authorization smoke against an isolated temporary database and actual server process:
 
     ```powershell
     ./tools/voice-setup/voice-setup.ps1 -Action Verify
@@ -27,7 +27,7 @@ This is a **source-only** fallback while Relayhush's public native-media binary 
 
 ## Run locally with an authenticated SFU
 
-Use an independently installed official [LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested repo baseline v1.14.1; follow the official installation instructions). Configure it bound to loopback with a randomly generated, private API key and secret of at least 32 bytes, explicit local ICE configuration, and no public firewall exposure. Do not use shared demo credentials. See [self-host configuration](../../deploy/README.md). The helper neither installs nor starts this separate service. Its server connection is loopback-only.
+Use an independently installed official [LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) (tested repo baseline v1.14.1; follow the official installation instructions). Configure it bound to loopback with a randomly generated, private API key and secret of at least 32 bytes, explicit local ICE configuration, and no public firewall exposure. Do not use shared demo credentials. See [self-host configuration](../../deploy/README.md). The helper neither installs nor starts this separate service. Its server connection is loopback-only; it checks the actual pinned protocol's short-lived signed JWT at /rtc/validate before launching. Follow the [first-call quickstart](FIRST-CALL.md) for precise official archive, local test and private two-computer setup.
 
 In a local PowerShell window:
 
