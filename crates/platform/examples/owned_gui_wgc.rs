@@ -127,7 +127,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("source ownership changed during WGC".into());
     }
     let colors: HashSet<_> = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .step_by(25)
         .map(|p| [p[0], p[1], p[2]])
         .collect();
