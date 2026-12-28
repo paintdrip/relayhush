@@ -13,6 +13,7 @@ import secrets
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -120,6 +121,23 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
     return result
 
 
+def startup_category(data):
+    lower = bytes(data).lower()
+    for hints,label in (
+        ((b'libxkbcommon-x11',b'xkbcommon-x11',b'xkbcommon_x11'), 'XKB_X11_RUNTIME'),
+        ((b'glx',b'fbconfig'), 'GLX_CONTEXT'),
+        ((b'egl',b'egl_bad'), 'EGL_CONTEXT'),
+        ((b'no display',b'failed to open display',b'cannot open display',b'failed to connect to x server'), 'X11_DISPLAY'),
+        ((b'libgl error',b'loader:',b'swrast',b'mesa'), 'MESA_RUNTIME'),
+        ((b'failed to load',b'error while loading shared libraries'), 'SHARED_LIBRARY'),
+        ((b'permission denied',b'permissiondenied'), 'PERMISSION'),
+        ((b'panicked at',b'thread',b'fatal runtime error'), 'NATIVE_PANIC'),
+    ):
+        if any(hint in lower for hint in hints):
+            return label
+    return 'UNCLASSIFIED'
+
+
 class Gui:
     def __init__(self, role, desktop, root, env, processes):
         self.role = role
@@ -142,7 +160,7 @@ class Gui:
                         XDG_DATA_HOME=str(self.root/'data'), XDG_CONFIG_HOME=str(self.root/'config'),
                         WINIT_X11_SCALE_FACTOR='1', LIBGL_ALWAYS_SOFTWARE='1')
         self.xvfb = lab.spawn(processes, ['Xvfb', display, '-screen', '0', '1600x1000x24',
-                                         '-nolisten', 'tcp', '-auth', str(authority), '-noreset'],
+                                         '-dpi','96','-nolisten','tcp','+extension','GLX','+render','-auth',str(authority),'-noreset'],
                               self.env, self.root)
         for _ in range(40):
             if self.xvfb.poll() is not None:
@@ -154,7 +172,34 @@ class Gui:
             time.sleep(.25)
         else:
             raise LabError('FAIL_GUI_XVFB_READY')
-        self.proc = lab.spawn(processes, [str(desktop)], self.env, self.root)
+        glx = subprocess.run(['glxinfo','-B'],env=self.env,cwd=self.root,
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+        glx_text = glx.stdout.lower()
+        if glx.returncode != 0:
+            print('GUI_' + role.upper() + '_GLX_PROBE_FAILED_' +
+                  startup_category(glx.stderr) + '_EXIT_' + str(glx.returncode),flush=True)
+            raise LabError('FAIL_GUI_PRIVATE_GLX')
+        if not any(marker in glx_text for marker in (b'llvmpipe',b'softpipe',b'swrast',b'accelerated: no')):
+            raise LabError('FAIL_GUI_GLX_SOFTWARE_RENDERER_NOT_CONFIRMED')
+        print('GUI_' + role.upper() + '_PRIVATE_SOFTWARE_GLX_READY',flush=True)
+        self.proc = lab.spawn(processes,[str(desktop)],self.env,self.root,stderr=subprocess.PIPE)
+        startup = bytearray()
+        retaining = threading.Event()
+        retaining.set()
+        def drain():
+            # No disk log; store at most 64 KiB before the first window only.
+            # Continue draining/discarding after login, so no later data retained.
+            try:
+                while True:
+                    data = os.read(self.proc.stderr.fileno(),4096)
+                    if not data:
+                        return
+                    if retaining.is_set() and len(startup)<65536:
+                        startup.extend(data[:65536-len(startup)])
+            except OSError:
+                return
+        drainer = threading.Thread(target=drain,daemon=True)
+        drainer.start()
         for _ in range(60):
             found = self.command('xdotool', 'search', '--onlyvisible', '--name', '^Relayhush$',
                                  allow_empty=True).splitlines()
@@ -164,10 +209,18 @@ class Gui:
             if len(found) > 1:
                 raise LabError('FAIL_GUI_AMBIGUOUS_WINDOW')
             if self.proc.poll() is not None:
+                drainer.join(timeout=1)
+                print('GUI_' + role.upper() + '_PRELOGIN_STARTUP_' + startup_category(startup)
+                      + '_EXIT_' + str(self.proc.returncode),flush=True)
+                retaining.clear()
+                startup.clear()
                 raise LabError('FAIL_GUI_NATIVE_EXIT_BEFORE_WINDOW_' + role.upper())
             time.sleep(.25)
         else:
             raise LabError('FAIL_GUI_WINDOW_TIMEOUT_' + role.upper())
+        retaining.clear()
+        startup.clear()
+        print('GUI_' + role.upper() + '_OWN_NATIVE_WINDOW_VISIBLE',flush=True)
         self.command('xdotool', 'windowmove', self.window, '0', '0')
         self.command('xdotool', 'windowsize', self.window, '1180', '760')
         self.command('xdotool', 'windowfocus', self.window)

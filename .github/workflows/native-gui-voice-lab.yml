@@ -27,6 +27,18 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils xvfb xauth xdotool imagemagick tesseract-ocr x11-utils
+      - name: Check then install known desktop-X11 runtime prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils; do
+            if dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null | grep -q '^ii'; then
+              echo "GUI_RUNTIME_PACKAGE_PRESENT $pkg"
+            else
+              echo "GUI_RUNTIME_PACKAGE_MISSING $pkg"
+            fi
+          done
+          sudo apt-get install -y libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
       - name: Verify pinned Linux SDK and Clang (before network isolation)
         shell: bash
         run: |
