@@ -18,6 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
+          components: rustfmt, clippy
       - name: Install build dependencies (before network isolation)
         shell: bash
         run: |
@@ -62,6 +63,10 @@ jobs:
           set -euo pipefail
           cargo test -p relayhush-media --features sfu --locked --test two_peer_media --no-run --message-format=json \
             > "$RUNNER_TEMP/relayhush-sfu-build.jsonl"
+      - name: Format and strict Clippy for the production peer test
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy -p relayhush-media --features sfu --locked --test two_peer_media -- -D warnings
       - name: Run two production peers in explicit private TEST-NET dummy namespace
         shell: bash
         run: |

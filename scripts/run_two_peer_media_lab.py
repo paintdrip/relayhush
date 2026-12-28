@@ -78,9 +78,9 @@ def binary_from_cargo(path):
     return peer
 
 
-def spawn(all_processes, argv, env, cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL):
+def spawn(all_processes, argv, env, cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
     proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=stdin, stdout=stdout,
-                            stderr=subprocess.DEVNULL, start_new_session=True)
+                            stderr=stderr, start_new_session=True)
     all_processes.append(proc)
     return proc
 
@@ -90,10 +90,13 @@ def start_pulse(root, role, processes):
     parent.mkdir(mode=0o700)
     socket_path = parent / 'pulse.sock'
     env = sfu.build_env(parent) | {'PULSE_RUNTIME_PATH': str(parent), 'PULSE_STATE_PATH': str(parent),
-                                  'PULSE_SERVER': 'unix:' + str(socket_path), 'XDG_RUNTIME_DIR': str(parent)}
+                                  'PULSE_SERVER': 'unix:' + str(socket_path), 'XDG_RUNTIME_DIR': str(parent),
+                                  'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=' + str(parent/'absent-system-bus'),
+                                  'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + str(parent/'absent-session-bus')}
     # No system/user PA modules are loaded. Only private UNIX socket and virtual sinks/sources.
     conf = parent / 'private.pa'
     conf.write_text(
+        '.fail\n'
         'load-module module-null-sink sink_name=micfeed rate=48000 channels=1 channel_map=mono\n'
         'load-module module-null-sink sink_name=altfeed rate=48000 channels=1 channel_map=mono\n'
         'load-module module-null-sink sink_name=out rate=48000 channels=1 channel_map=mono sink_properties=device.description=RH_LAB_OUT\n'
@@ -180,8 +183,20 @@ def wait_markers(dir, names, children, stage):
     while time.monotonic() < deadline:
         if all((dir / n).is_file() for n in names):
             return
-        if any(child.poll() is not None for child in children):
-            raise LabError('FAIL_PEER_EXIT_' + stage)
+        for child in children:
+            if child.poll() is not None:
+                if hasattr(child, 'rh_private_log'):
+                    with child.rh_private_log.open('rb') as log:
+                        data = log.read(262144)
+                    for hint, label in ((b'production session connect', 'CONNECT'), (b'explicit virtual input', 'INPUT_ENUM'),
+                                        (b'explicit alternate virtual input', 'ALT_INPUT_ENUM'), (b'explicit virtual output', 'OUTPUT_ENUM'),
+                                        (b'select virtual mic', 'INPUT_SELECT'), (b'select virtual output', 'OUTPUT_SELECT'),
+                                        (b'publish virtual mic', 'MIC_PUBLISH'), (b'production mute', 'MIC_MUTE'),
+                                        (b'publish production screen', 'SCREEN_PUBLISH'), (b'explicit production screen selection', 'SCREEN_SELECT'),
+                                        (b'both changing decoded remote colors', 'SCREEN_DECODE'), (b'production rejoin', 'REJOIN')):
+                        if hint in data:
+                            raise LabError('FAIL_PEER_' + label)
+                raise LabError('FAIL_PEER_EXIT_' + stage)
         time.sleep(0.05)
     raise LabError('FAIL_PHASE_TIMEOUT_' + stage)
 
@@ -222,7 +237,11 @@ def run(archive, cargo_json, host_inode):
                     env = envs[role] | {'RH_LAB_URL': f'ws://127.0.0.1:{ports.signal}', 'RH_LAB_ROLE': role,
                                          'RH_LAB_OTHER': other, 'RH_LAB_TOKEN': tokens[role],
                                          'RH_LAB_MARKERS': str(markers)}
-                    child = spawn(processes, [str(peer), 'production_session_peer', '--exact', '--ignored', '--test-threads=1'], env, root/role)
+                    private_log = root/role/'peer-log'
+                    with private_log.open('wb') as log:
+                        child = spawn(processes, [str(peer), 'production_session_peer', '--exact', '--ignored', '--test-threads=1'],
+                                      env, root/role, stdout=log, stderr=subprocess.STDOUT)
+                    child.rh_private_log = private_log
                     children.append(child)
                 active = [server_proc, *children]
                 assert children[0].pid != children[1].pid

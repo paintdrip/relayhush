@@ -32,7 +32,11 @@ async fn wait_peer(session: &VoiceSession, expected: &str) {
 }
 
 fn bgra(red: bool) -> Vec<u8> {
-    let color = if red { [8, 24, 230, 255] } else { [230, 24, 8, 255] };
+    let color = if red {
+        [8, 24, 230, 255]
+    } else {
+        [230, 24, 8, 255]
+    };
     color.repeat((WIDTH * HEIGHT) as usize)
 }
 
@@ -76,8 +80,14 @@ async fn production_session_peer() {
     wait_peer(&session, &other).await;
     mark(dir, &format!("{role}-joined"));
     wait_for(dir, "start-voice").await;
-    let permit = session.mute_handle().request_unmute().expect("explicit mic intent");
-    session.unmute_with_permit(permit).await.expect("publish virtual mic");
+    let permit = session
+        .mute_handle()
+        .request_unmute()
+        .expect("explicit mic intent");
+    session
+        .unmute_with_permit(permit)
+        .await
+        .expect("publish virtual mic");
     assert!(!session.is_muted());
     mark(dir, &format!("{role}-talking"));
     wait_for(dir, "voice-verified").await;
@@ -92,26 +102,45 @@ async fn production_session_peer() {
     }
     wait_for(dir, "mute-verified").await;
     if role == "a" {
-        session.select_recording_device(&alt_mic.id).await.expect("switch virtual input");
+        session
+            .select_recording_device(&alt_mic.id)
+            .await
+            .expect("switch virtual input");
         assert!(session.is_muted());
-        session.select_recording_device(&mic.id).await.expect("restore virtual input");
+        session
+            .select_recording_device(&mic.id)
+            .await
+            .expect("restore virtual input");
         assert!(session.is_muted());
         mark(dir, "a-selector-verified");
-        session.set_muted(false).await.expect("explicit reactivation");
+        session
+            .set_muted(false)
+            .await
+            .expect("explicit reactivation");
         assert!(!session.is_muted());
         mark(dir, "a-reactivated");
     }
     wait_for(dir, "reactivation-verified").await;
     if role == "a" {
-        let geometry = ScreenGeometry::new(WIDTH, HEIGHT, 10).expect("fixed virtual frame geometry");
-        let share = session.start_screen_share(geometry).await.expect("publish production screen");
+        let geometry =
+            ScreenGeometry::new(WIDTH, HEIGHT, 10).expect("fixed virtual frame geometry");
+        let share = session
+            .start_screen_share(geometry)
+            .await
+            .expect("publish production screen");
         mark(dir, "a-screen-started");
         let start = Instant::now();
         let mut accepted = 0;
         while !dir.join("b-screen-verified").is_file() {
-            assert!(start.elapsed() < Duration::from_secs(35), "screen verification deadline");
+            assert!(
+                start.elapsed() < Duration::from_secs(35),
+                "screen verification deadline"
+            );
             let red = (start.elapsed().as_millis() / 700).is_multiple_of(2);
-            if session.push_screen_bgra(share, &bgra(red), WIDTH * 4).expect("push real screen transport frame") {
+            if session
+                .push_screen_bgra(share, &bgra(red), WIDTH * 4)
+                .expect("push real screen transport frame")
+            {
                 accepted += 1;
             }
             sleep(Duration::from_millis(125)).await;
@@ -122,8 +151,15 @@ async fn production_session_peer() {
         assert!(screen_health.packets_sent.unwrap_or(0) > 0);
         assert_eq!(screen_health.encoded_width, Some(WIDTH));
         assert_eq!(screen_health.encoded_height, Some(HEIGHT));
-        session.stop_screen_share().await.expect("stop production screen");
-        assert!(session.push_screen_bgra(share, &bgra(true), WIDTH * 4).is_err());
+        session
+            .stop_screen_share()
+            .await
+            .expect("stop production screen");
+        assert!(
+            session
+                .push_screen_bgra(share, &bgra(true), WIDTH * 4)
+                .is_err()
+        );
         mark(dir, "a-screen-stopped");
     } else {
         wait_for(dir, "a-screen-started").await;
@@ -135,24 +171,41 @@ async fn production_session_peer() {
                 }
                 sleep(Duration::from_millis(50)).await;
             }
-        }).await.expect("remote screen advertisement");
+        })
+        .await
+        .expect("remote screen advertisement");
         assert_eq!(screens.len(), 1);
         assert_eq!(screens[0].participant, other);
         assert!(session.open_screen_receiver("invalid-track").await.is_err());
-        let mut receiver = session.open_screen_receiver(&screens[0].track_sid)
-            .await.expect("explicit production screen selection");
+        let mut receiver = session
+            .open_screen_receiver(&screens[0].track_sid)
+            .await
+            .expect("explicit production screen selection");
         timeout(Duration::from_secs(15), async {
             let (mut red, mut blue) = (false, false);
             while !(red && blue) {
-                let Ok(Some(frame)) = receiver.next_frame().await else { continue };
+                let Ok(Some(frame)) = receiver.next_frame().await else {
+                    continue;
+                };
                 assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
                 let px = &frame.bgra[((WIDTH * HEIGHT / 2 + WIDTH / 2) * 4) as usize..];
                 red |= px[2] > 170 && px[0] < 60 && px[1] < 80;
                 blue |= px[0] > 170 && px[2] < 60 && px[1] < 80;
             }
-        }).await.expect("both changing decoded remote colors");
-        session.mute_handle().stop_viewing_now().expect("cancel viewing");
-        assert!(receiver.next_frame().await.expect("revoked receiver").is_none());
+        })
+        .await
+        .expect("both changing decoded remote colors");
+        session
+            .mute_handle()
+            .stop_viewing_now()
+            .expect("cancel viewing");
+        assert!(
+            receiver
+                .next_frame()
+                .await
+                .expect("revoked receiver")
+                .is_none()
+        );
         drop(receiver);
         mark(dir, "b-screen-verified");
         wait_for(dir, "a-screen-stopped").await;
@@ -160,14 +213,21 @@ async fn production_session_peer() {
             while !session.available_screens().is_empty() {
                 sleep(Duration::from_millis(50)).await;
             }
-        }).await.expect("remote publication removed");
+        })
+        .await
+        .expect("remote publication removed");
         mark(dir, "b-screen-unpublished");
     }
     wait_for(dir, "b-screen-unpublished").await;
-    session.disconnect().await.expect("disconnect production peer");
+    session
+        .disconnect()
+        .await
+        .expect("disconnect production peer");
     mark(dir, &format!("{role}-left"));
     wait_for(dir, "rejoin").await;
-    let mut session = VoiceSession::connect(&url, &token).await.expect("production rejoin");
+    let mut session = VoiceSession::connect(&url, &token)
+        .await
+        .expect("production rejoin");
     assert!(session.is_muted());
     assert!(session.unmute_with_permit(permit).await.is_err());
     wait_peer(&session, &other).await;
