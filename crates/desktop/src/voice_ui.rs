@@ -885,6 +885,84 @@ impl VoiceUi {
         (s.connected, s.pending, s.error.clone())
     }
     #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_devices(&self, d: Direction) -> Vec<(AudioDevice, bool)> {
+        let Ok(s) = self.state.lock() else {
+            return vec![];
+        };
+        if !s.connected || !s.session_epoch.is_some_and(|e| self.epoch.current(e)) {
+            return vec![];
+        }
+        let devices = match d {
+            Direction::Input => &s.inputs,
+            Direction::Output => &s.outputs,
+        };
+        devices
+            .iter()
+            .cloned()
+            .map(|dev| {
+                let yes = s.device_choice.selected(d) == Some(&dev.id);
+                (dev, yes)
+            })
+            .collect()
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_device(&mut self, d: Direction, id: String, epoch: u64) {
+        if self.shell_session() != Some(epoch)
+            || !self
+                .shell_devices(d)
+                .iter()
+                .any(|(x, selected)| x.id == id && !selected)
+        {
+            return;
+        }
+        if d == Direction::Input
+            && let Ok(s) = self.state.lock()
+            && let Some(g) = s.guard.clone()
+        {
+            self.safety.request(g, AUDIO);
+        }
+        if !self.send(Command::Device(d, id, epoch))
+            && let Ok(mut s) = self.state.lock()
+            && s.session_epoch == Some(epoch)
+        {
+            s.error = Some("Voice worker busy".into());
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_processing(
+        &self,
+    ) -> (String, Option<AudioProcessingCapabilities>, [bool; 3]) {
+        let Ok(s) = self.state.lock() else {
+            return (String::new(), None, [false; 3]);
+        };
+        (
+            s.noise.clone(),
+            s.processing,
+            [self.hardware_aec, self.hardware_ns, self.hardware_agc],
+        )
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_noise(&mut self, index: usize, epoch: u64) {
+        if self.shell_session() != Some(epoch) {
+            return;
+        }
+        let (_, Some(c), _) = self.shell_processing() else {
+            return;
+        };
+        match index {
+            0 if c.hardware_aec => self.hardware_aec = !self.hardware_aec,
+            1 if c.hardware_ns => self.hardware_ns = !self.hardware_ns,
+            2 if c.hardware_agc => self.hardware_agc = !self.hardware_agc,
+            _ => return,
+        };
+        self.mute();
+        self.send(Command::AudioProcessing(
+            self.hardware_aec && c.hardware_aec,
+            self.hardware_ns && c.hardware_ns,
+            self.hardware_agc && c.hardware_agc,
+        ));
+    }
+    #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_session(&self) -> Option<u64> {
         let s = self.state.lock().ok()?;
         s.session_epoch

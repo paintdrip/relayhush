@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case "${GUI_DEVICE_MODE:?}" in named|system-default) ;; *) echo "Unexpected GUI device mode"; exit 2 ;; esac
+case "${GUI_RENDERER:-egui}" in gpui|egui) ;; *) exit 2 ;; esac
 host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
 runner_user="$(id -un)"
 # Only root sets up a new isolated network namespace. The actual lab,
@@ -16,8 +17,9 @@ timeout --signal=TERM --kill-after=20s 600s \
     sysctl -qw net.ipv6.conf.rh-lab0.disable_ipv6=1
     ip addr add 192.0.2.1/32 dev rh-lab0
     ip link set rh-lab0 up
-    exec runuser -u "$1" -- /usr/bin/python3 "$2" \
-      --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --device-policy "$7"
+    launcher=(); if [[ "$8" == gpui ]]; then launcher=(dbus-run-session --); fi
+    exec runuser -u "$1" -- "${launcher[@]}" /usr/bin/python3 "$2" \
+      --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --device-policy "$7" --renderer "$8"
   ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_native_gui_voice_lab.py" \
     "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-desktop-build.jsonl" "$host_netns_inode" \
-    "$RUNNER_TEMP/relayhush-control-build.jsonl" "$GUI_DEVICE_MODE"
+    "$RUNNER_TEMP/relayhush-control-build.jsonl" "$GUI_DEVICE_MODE" "${GUI_RENDERER:-egui}"

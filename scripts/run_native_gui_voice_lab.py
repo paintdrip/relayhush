@@ -824,9 +824,15 @@ def wait_revoked(call,accounts):
 
 
 
-def run(archive, desktop_json, control_json, host_inode, device_policy='named'):
+def run(archive, desktop_json, control_json, host_inode, device_policy='named', renderer='egui'):
     expected_virtual_defaults(device_policy)
     sfu.require_isolation(host_inode,'testnet')
+    if renderer=='gpui':
+        from gpui_fixture_controls import GpuiGui,start_private_accessibility
+        start_private_accessibility()
+        controls=GpuiGui
+    elif renderer=='egui': controls=Gui
+    else: raise LabError('FAIL_GUI_UNKNOWN_RENDERER')
     desktop = exact_binary(desktop_json,'relayhush-desktop')
     control = exact_binary(control_json,'relayhush-server')
     processes = []
@@ -841,7 +847,7 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named'):
                 # The build self-check proves voice compiled; no app session/device.
                 check = subprocess.run([str(desktop),'--self-check'],cwd=root,env=sfu.build_env(root),
                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
-                if check.returncode != 0 or b'native voice compiled: true' not in check.stdout:
+                if check.returncode != 0 or b'native voice compiled: true' not in check.stdout or (renderer=='gpui' and b'GPUI workbench compiled: true' not in check.stdout):
                     raise LabError('FAIL_GUI_VOICE_BUILD')
                 ports = sfu.allocate_ports('testnet')
                 creds = sfu.mint_credentials()
@@ -878,8 +884,8 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named'):
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 lab.tone(root,'a',envs['a'],processes,400,seconds=560)
                 lab.tone(root,'b',envs['b'],processes,700,seconds=560)
-                a = Gui('a',desktop,root,envs['a'],processes)
-                b = Gui('b',desktop,root,envs['b'],processes)
+                a = controls('a',desktop,root,envs['a'],processes)
+                b = controls('b',desktop,root,envs['b'],processes)
                 if a.proc.pid == b.proc.pid:
                     raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
                 clients={'a':a.proc,'b':b.proc}
@@ -995,9 +1001,10 @@ def main():
     parser.add_argument('--control-json',type=Path,required=True)
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--device-policy',choices=('named','system-default'),required=True)
+    parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode,args.device_policy)
+        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode,args.device_policy,args.renderer)
     except LabError as err:
         print(str(err),flush=True)
         return 1

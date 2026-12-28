@@ -214,3 +214,6 @@ The candidate installer source now authors its own standard Windows Installer di
 **Windows transport evidence (not a release):** [two distinct native Windows clients, real Opus duplex, changing decoded VP8 and lease revocation](docs/WINDOWS-CONTAINED-TRANSPORT.md), with generated media in a contained, no-uplink fixture. This does not substitute for the ordinary GUI, physical Windows headsets, or acceptance of the final installer. [Текущий отчёт и ограничения](docs/V020-USER-REPORT-RU.md).
 
 **Voice-room device picker:** system defaults need no action. The mixer marks an explicitly chosen input or output only after the current native call confirms the switch. Changing microphone mutes it; neither successful nor failed selection opens it.
+
+#### GPUI source verification
+The stable-candidate feature selects the new native interface. [Workbench notes](docs/GPUI-WORKBENCH.md) distinguish source support, real desktop tests and outstanding Windows release gates. [Two-client diagnostic workflow](.github/workflows/gpui-voice-lab.yml) is designed to check transmitted audio, mute, disconnect and rejoin with private synthetic devices, not physical hardware. Ordinary members do not need Cargo or a media-server configuration; the public alpha download remains text-only until a new full package is actually cleared.

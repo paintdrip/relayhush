@@ -37,7 +37,7 @@ tokio = {version = "1",features = ["rt", "net"]}
 default = []
 gpui-shell = ["dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel"]
 windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
-stable-client = ["isolated-media-evidence", "voice-vp8-only", "windows-native-renderer", "portable-provenance", "relayhush-updater/stable-member-package"]
+stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]
 portable-provenance = ["relayhush-updater/portable-provenance"]
 voice-vp8-only = ["voice", "relayhush-media/vp8-only-screen"]

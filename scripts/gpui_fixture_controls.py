@@ -1,0 +1,98 @@
+"""Normal GPUI controls on owned private X servers, used only inside the isolated native call lab."""
+import os
+import subprocess as sp
+import time
+from pathlib import Path
+import pyatspi
+from run_native_gui_voice_lab import Gui, LabError, api
+
+def start_private_accessibility():
+    if not os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
+        raise LabError('FAIL_GPUI_ISOLATED_SESSION_BUS_MISSING')
+    base=['gdbus','call','--session','--dest','org.a11y.Bus','--object-path','/org/a11y/bus']
+    sp.run(base+['--method','org.freedesktop.DBus.Properties.Set','org.a11y.Status','IsEnabled','<true>'],check=True,capture_output=True,timeout=8)
+    if 'true' not in sp.check_output(base+['--method','org.freedesktop.DBus.Properties.Get','org.a11y.Status','IsEnabled'],text=True,timeout=5):
+        raise LabError('FAIL_GPUI_PRIVATE_ACCESSIBILITY_NOT_ENABLED')
+
+class GpuiGui(Gui):
+    def __init__(self,role,desktop,root,env,processes):
+        private=env | {'DBUS_SESSION_BUS_ADDRESS':os.environ['DBUS_SESSION_BUS_ADDRESS'],'NO_AT_BRIDGE':'0'}
+        super().__init__(role,desktop,root,private,processes)
+        # Native X11 ownership is required independently of the accessibility bus.
+        if self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid):
+            raise LabError('FAIL_GPUI_PRIVATE_WINDOW_OWNER')
+
+    def node(self,key, *, part=False, editable=False, selected=False, timeout=16):
+        limit=time.monotonic()+timeout
+        while time.monotonic()<limit:
+            if self.proc.poll() is not None: raise LabError('FAIL_GPUI_CLIENT_EXIT')
+            applications=[a for a in pyatspi.Registry.getDesktop(0) if a is not None and a.get_process_id()==self.proc.pid]
+            stack=applications[:]; seen=0; found=[]
+            while stack and seen<1500:
+                n=stack.pop();seen+=1
+                try:
+                    role=n.getRoleName()
+                    if (key in n.name if part else key==n.name) and role in (('text','entry','password text') if editable else ('push button','button','radio button','toggle button')):
+                        if not selected or n.getState().contains(pyatspi.STATE_SELECTED) or n.getState().contains(pyatspi.STATE_CHECKED): found.append(n)
+                    stack.extend(c for c in n if c is not None)
+                except (RuntimeError,ValueError): continue
+            if len(found)==1:return found[0]
+            if len(found)>1:raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL')
+            time.sleep(.15)
+        # No field contents, clipboard bytes, window text or tokens in diagnostic output.
+        raise LabError('FAIL_GPUI_REQUIRED_OWNED_CONTROL')
+
+    def press(self,key,**kwargs):
+        n=self.node(key,**kwargs)
+        b=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        if b.width<=0 or b.height<=0:raise LabError('FAIL_GPUI_NOT_VISIBLE')
+        # offscreen scrollable controls use AccessKit action only on this verified process.
+        width,height=self.dimensions()
+        if 0<=b.x+b.width//2<width and 0<=b.y+b.height//2<height:
+            self.command('xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1')
+        else:
+            actions=n.queryAction()
+            for i in range(actions.nActions):
+                if actions.getName(i).lower() in ('press','click','activate') and actions.doAction(i):break
+            else:raise LabError('FAIL_GPUI_OWNED_CONTROL_NOT_ACTIONABLE')
+
+    def clipboard(self,value):
+        # The selection belongs to this role's independent TCP-disabled Xvfb, not the host.
+        if not self.env.get('XAUTHORITY','').startswith(str(self.root)) or not Path(self.env['XAUTHORITY']).is_file():
+            raise LabError('FAIL_GPUI_CLIPBOARD_ISOLATION')
+        cp=sp.Popen(['xclip','-selection','clipboard','-in'],env=self.env,cwd=self.root,stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        cp.communicate(value.encode('utf-8'),timeout=4)
+        if cp.returncode:raise LabError('FAIL_GPUI_FIXTURE_CLIPBOARD')
+
+    def login(self,account):
+        self.press('Другие способы входа')
+        self.press('Ссылка-приглашение',editable=True); self.clipboard('http://127.0.0.1:8080')
+        self.command('xdotool','key','ctrl+a','ctrl+v')
+        self.clipboard(account['token']); self.press('Войти с ключом из буфера')
+        self.node('NightCrew'); self.clipboard('')
+        print('GPUI_'+self.role.upper()+'_AUTHENTICATED_OWN_WINDOW',flush=True)
+
+    def join_call(self, account, call):
+        self.press('NightCrew'); self.press('Lobby'); self.join_selected_room(account,call)
+
+    def join_selected_room(self, account, call):
+        self.press('Войти в звонок')
+        deadline=time.monotonic()+20
+        while time.monotonic()<deadline:
+            if api('GET',call+'/route',token=account['token'],allow_missing_route=True) is not None:break
+            time.sleep(.2)
+        else: raise LabError('FAIL_GPUI_AUTHENTICATED_CALL_LEASE')
+        self.node('Включить микрофон')
+
+    def select_input_output(self):
+        self.press('Настройки');self.press('Микрофон и звук')
+        for fixture in ('Juniper','Cobalt'):
+            self.press(fixture,part=True);self.node(fixture,part=True,selected=True)
+        self.press('Назад');self.node('Включить микрофон')
+
+    def unmute(self):
+        self.press('Включить микрофон');self.node('Выключить микрофон');self.verify_named_capture(True)
+    def mute(self):
+        self.press('Выключить микрофон');self.node('Включить микрофон');self.verify_named_capture(False)
+    def leave(self):
+        self.press('Завершить звонок');self.node('Войти в звонок')

@@ -151,3 +151,5 @@ settings capture exposed horizontal layout inheritance; the corrected
 bounded vertical pane was actually rendered and checked. Both locales,
 real chat delivery, theme switch and settings-category navigation were
 verified. See [v2 screenshots and provenance](docs/screenshots/GRUVBOX-POLISH-V2.md).
+
+Local sound belongs to a participant, not the whole channel: click/right-click a participant, with independent voice/stream levels and mute, keyboard-operable sliders and a global deafen override. Native audio settings disclose only current devices and supported processing options. Capture preview, sharing, watching, sharing a process tree and hearing that track are different affirmative actions.

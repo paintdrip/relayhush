@@ -176,6 +176,55 @@ impl PeerUi {
         })
     }
     #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_devices(
+        &self,
+        d: relayhush_desktop::device_choice::Direction,
+    ) -> Vec<(relayhush_media::AudioDevice, bool)> {
+        use relayhush_desktop::device_choice::Direction;
+        let info = match d {
+            Direction::Input => self.recording.as_ref().map(|r| (&r.devices, &r.selected)),
+            Direction::Output => self.playout.as_ref().map(|r| (&r.devices, &r.selected)),
+        };
+        info.map(|(devices, pick)| {
+            devices
+                .iter()
+                .cloned()
+                .map(|dev| {
+                    let yes = pick.as_deref() == Some(&dev.id);
+                    (dev, yes)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_device(
+        &mut self,
+        d: relayhush_desktop::device_choice::Direction,
+        id: String,
+        epoch: u64,
+    ) {
+        use relayhush_desktop::device_choice::Direction;
+        if !self.shell_remote().is_some_and(|(_, e, _)| e == epoch)
+            || !self
+                .shell_devices(d)
+                .iter()
+                .any(|(x, selected)| x.id == id && !selected)
+        {
+            return;
+        }
+        if let Some(w) = &self.worker {
+            let control = w.control();
+            let result = match d {
+                Direction::Input => control.select_recording_device(&id),
+                Direction::Output => control.select_playout_device(&id),
+            };
+            if let Err(e) = result {
+                self.error = Some(e.into());
+            }
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_remote(&self) -> Option<(i64, u64, bool)> {
         let status = self.status?;
         if status.state != State::Connected {

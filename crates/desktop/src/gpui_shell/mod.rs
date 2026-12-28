@@ -30,6 +30,8 @@ enum Pane {
     Screen,
     #[cfg(feature = "voice")]
     Participants,
+    #[cfg(feature = "voice")]
+    Audio,
     Updates,
     Create,
     Join,
@@ -99,6 +101,19 @@ enum Intent {
     ProcessStart(relayhush_appaudio::ProcessTarget, u64),
     #[cfg(feature = "voice")]
     ProcessStop,
+    #[cfg(feature = "voice")]
+    Device(
+        relayhush_desktop::device_choice::Direction,
+        String,
+        u64,
+        bool,
+    ),
+    #[cfg(feature = "voice")]
+    Noise(usize, u64),
+    #[cfg(feature = "voice")]
+    PushToTalk,
+    #[cfg(feature = "voice")]
+    Overlay(bool),
     Respond(i64, bool),
 }
 #[cfg(feature = "voice")]
@@ -463,6 +478,28 @@ impl Shell {
             Intent::ProcessStart(t, e) => self.session.voice.shell_process(t, e),
             #[cfg(feature = "voice")]
             Intent::ProcessStop => self.session.voice.shell_process_stop(),
+            #[cfg(feature = "voice")]
+            Intent::Device(d, id, e, peer) => {
+                if peer {
+                    self.session.peer.shell_device(d, id, e)
+                } else {
+                    self.session.voice.shell_device(d, id, e)
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Noise(n, e) => self.session.voice.shell_noise(n, e),
+            #[cfg(feature = "voice")]
+            Intent::PushToTalk | Intent::Overlay(_) => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                match action {
+                    Intent::PushToTalk => p.push_to_talk = !p.push_to_talk,
+                    Intent::Overlay(true) => p.hud_enabled = !p.hud_enabled,
+                    Intent::Overlay(false) => p.hud_hide_during_share = !p.hud_hide_during_share,
+                    _ => unreachable!(),
+                };
+                drop(p);
+                self.persist();
+            }
             Intent::Pane(p) => self.switch(p, w, cx),
             Intent::Nav => {
                 if f32::from(w.viewport_size().width) >= 760. {

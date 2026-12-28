@@ -102,7 +102,10 @@ fn btn(
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|s| s.opacity(0.90))
             .active(|s| s.opacity(0.80)),
-        Look::Selected => b.bg(rgb(p.hover)).font_weight(FontWeight::SEMIBOLD),
+        Look::Selected => b
+            .aria_selected(true)
+            .bg(rgb(p.hover))
+            .font_weight(FontWeight::SEMIBOLD),
         _ => b
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
@@ -519,6 +522,8 @@ impl Shell {
                 .unwrap_or_else(|| tr("Conversations", "Разговоры").into()),
             #[cfg(feature = "voice")]
             Pane::Participants => tr("Voice participants", "Участники звонка").into(),
+            #[cfg(feature = "voice")]
+            Pane::Audio => tr("Voice and audio", "Микрофон и звук").into(),
             Pane::Contacts => tr("Contacts", "Контакты").into(),
             Pane::Settings => tr("Settings", "Настройки").into(),
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
@@ -596,6 +601,10 @@ impl Shell {
             #[cfg(feature = "voice")]
             Pane::Participants => {
                 body = body.child(self.participants(p, cx));
+            }
+            #[cfg(feature = "voice")]
+            Pane::Audio => {
+                body = body.child(self.audio_devices(p, cx));
             }
             Pane::Contacts => {
                 let mut list = div().flex().flex_col().gap(px(8.)).p(px(20.)).child(btn(
@@ -786,7 +795,15 @@ impl Shell {
                                         p,
                                     )),
                             )
-                            .child(div().mt(px(2.)).line_height(px(22.)).child(m.text.clone())),
+                            .child(
+                                div()
+                                    .id(format!("message-text-{}", m.id))
+                                    .role(Role::Paragraph)
+                                    .aria_label(m.text.clone())
+                                    .mt(px(2.))
+                                    .line_height(px(22.))
+                                    .child(m.text.clone()),
+                            ),
                     ),
             );
         }
@@ -885,6 +902,18 @@ impl Shell {
                 cx,
                 Look::Plain,
             ));
+        #[cfg(feature = "voice")]
+        {
+            list = list.child(btn(
+                "voice-settings",
+                tr("Voice and audio", "Микрофон и звук"),
+                Some("headphones"),
+                Intent::Pane(Pane::Audio),
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
         list = list.child(heading(tr("Voice shortcuts", "Горячие клавиши"), 20.).mt(px(12.)));
         if cfg!(windows) {
             list = list.child(fine(
@@ -1389,6 +1418,19 @@ impl Render for Shell {
                         .take(100),
                 );
             }
+            #[cfg(feature = "voice")]
+            if self.pane == Pane::Participants {
+                ids.extend(
+                    self.session
+                        .voice
+                        .shell_roster()
+                        .into_iter()
+                        .map(|(id, _)| id),
+                );
+                if let Some((id, _, _)) = self.session.peer.shell_remote() {
+                    ids.insert(id);
+                }
+            }
             for id in ids {
                 self.session.avatars.shell_touch(id);
             }
@@ -1478,6 +1520,168 @@ impl Render for Shell {
 
 #[cfg(feature = "voice")]
 impl Shell {
+    fn audio_devices(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        use relayhush_desktop::device_choice::Direction;
+        let prefs = *self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let mark = |on| {
+            if on {
+                tr("On", "Вкл.")
+            } else {
+                tr("Off", "Выкл.")
+            }
+        };
+        let mut l = div()
+            .id("audio-settings")
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(fine(
+                tr(
+                    "New calls start muted. Changing the microphone does not authorize capture.",
+                    "При входе микрофон выключен. Выбор устройства не включает передачу.",
+                ),
+                p,
+            ))
+            .child(btn(
+                "push-to-talk",
+                format!(
+                    "{}: {}",
+                    tr("Push to talk", "Удерживать для разговора"),
+                    mark(prefs.push_to_talk)
+                ),
+                None,
+                Intent::PushToTalk,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        if cfg!(windows) {
+            l = l
+                .child(btn(
+                    "overlay",
+                    format!(
+                        "{}: {}",
+                        tr("In-game status overlay", "Статус поверх игры"),
+                        mark(prefs.hud_enabled)
+                    ),
+                    None,
+                    Intent::Overlay(true),
+                    p,
+                    cx,
+                    Look::Plain,
+                ))
+                .child(btn(
+                    "overlay-hide",
+                    format!(
+                        "{}: {}",
+                        tr(
+                            "Hide overlay while sharing",
+                            "Скрывать оверлей при демонстрации"
+                        ),
+                        mark(prefs.hud_hide_during_share)
+                    ),
+                    None,
+                    Intent::Overlay(false),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+        }
+        let epoch = self
+            .session
+            .peer
+            .shell_remote()
+            .map(|(_, e, _)| (e, true))
+            .or_else(|| self.session.voice.shell_session().map(|e| (e, false)));
+        let Some((epoch, peer)) = epoch else {
+            return l.child(fine(tr("System devices are used automatically. Join a call to choose a different microphone or output.","По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники."),p)).into_any_element();
+        };
+        for (dir, caption) in [
+            (Direction::Input, tr("Microphone", "Микрофон")),
+            (
+                Direction::Output,
+                tr("Headphones or speakers", "Наушники или колонки"),
+            ),
+        ] {
+            l = l.child(heading(caption, 17.).mt(px(12.)));
+            let devices = if peer {
+                self.session.peer.shell_devices(dir)
+            } else {
+                self.session.voice.shell_devices(dir)
+            };
+            if !devices.iter().any(|(_, selected)| *selected) {
+                l = l.child(fine(tr("System default", "Системное устройство"), p));
+            }
+            for (i, (dev, selected)) in devices.into_iter().enumerate() {
+                let label = if dev.name.trim().is_empty() {
+                    tr("Unnamed device", "Устройство без названия").to_owned()
+                } else {
+                    dev.name
+                };
+                l = l.child(btn(
+                    format!(
+                        "device-{}-{i}",
+                        if dir == Direction::Input {
+                            "input"
+                        } else {
+                            "output"
+                        }
+                    ),
+                    label,
+                    None,
+                    Intent::Device(dir, dev.id, epoch, peer),
+                    p,
+                    cx,
+                    if selected {
+                        Look::Selected
+                    } else {
+                        Look::Plain
+                    },
+                ));
+            }
+        }
+        if !peer {
+            let (noise, capability, flags) = self.session.voice.shell_processing();
+            l = l.child(heading(tr("Noise processing", "Шумоподавление"), 17.).mt(px(12.)));
+            if !noise.is_empty() {
+                l = l.child(fine(localized_notice(&noise), p));
+            }
+            if let Some(c) = capability {
+                for (i, cap, label) in [
+                    (
+                        0,
+                        c.hardware_aec,
+                        tr("Hardware echo cancellation", "Аппаратное эхоподавление"),
+                    ),
+                    (
+                        1,
+                        c.hardware_ns,
+                        tr("Hardware noise suppression", "Аппаратное шумоподавление"),
+                    ),
+                    (
+                        2,
+                        c.hardware_agc,
+                        tr("Hardware automatic gain", "Аппаратное усиление"),
+                    ),
+                ] {
+                    if cap {
+                        l = l.child(btn(
+                            format!("noise-{i}"),
+                            format!("{}: {}", label, mark(flags[i])),
+                            None,
+                            Intent::Noise(i, epoch),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                    }
+                }
+            }
+        }
+        l.into_any_element()
+    }
     fn participants(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let mut panel = div()
             .id("mixer-panel")
