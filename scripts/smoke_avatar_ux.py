@@ -92,7 +92,7 @@ def main():
                     self.click(548,267) # integrated native sign-in selector
                     label=self.find('SESSION')
                     self.click(500,label[1]+30 if label else 415)
-                    result=subprocess.run(['xdotool','type','--clearmodifiers',account['token']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    result=subprocess.run(['xdotool','type','--clearmodifiers','--file','-'],input=account['token'],text=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                     if result.returncode:raise RuntimeError('Synthetic token entry failed')
                     cmd('xdotool','key','Return')
                     time.sleep(.7)

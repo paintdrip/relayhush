@@ -180,7 +180,7 @@ def main():
                 y=label[1]+round(30*scale) if label else round(415*scale)
                 click_xy(round(500*scale),y)
                 # Synthetic token is never logged. Return is the native form submission.
-                result=subprocess.run(['xdotool','type','--clearmodifiers',token],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                result=subprocess.run(['xdotool','type','--clearmodifiers','--file','-'],input=token,text=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 if result.returncode:raise RuntimeError('Synthetic token entry failed')
                 command('xdotool','key','Return')
                 time.sleep(.7)

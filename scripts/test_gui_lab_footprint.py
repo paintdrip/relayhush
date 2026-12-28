@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import patch
+from pathlib import Path
 import gui_lab_footprint as f
 
 class FootprintTests(unittest.TestCase):
@@ -9,6 +9,7 @@ class FootprintTests(unittest.TestCase):
         result=f.reduce_samples(times,100)
         self.assertAlmostEqual(result['one_core_cpu_mean_percent'],50)
         self.assertEqual(result['rss_p95_mib'],round(7000/1024,2))
+    @unittest.skipUnless(Path('/proc/self/smaps_rollup').is_file(), 'actual Linux procfs fixture')
     def test_owned_stable_pid_without_log_or_environment(self):
         current=f.point(os.getpid());self.assertGreater(current[2],0)
         self.assertEqual(len(current),3)

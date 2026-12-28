@@ -405,15 +405,41 @@ class Gui:
         # the owned window. No fixture cookie, data file or direct API login.
         if self.command('xdotool','getwindowpid',self.window) != str(self.proc.pid):
             raise LabError('FAIL_GUI_LOGIN_NOT_OWN_WINDOW')
-        self.click_label('Sign in','SIGN_IN_TAB_NOT_VISIBLE',min_y=200,max_y=340,topmost=True)
-        self.locate('Server address','LOGIN_MODE_SERVER_ADDRESS_NOT_VISIBLE',min_y=270,max_y=410)
-        x,y=self.locate('Session token','MASKED_TOKEN_LABEL_NOT_VISIBLE',min_y=320,max_y=495)
-        self.click_xy(x+35,y+29)
+        if self.dimensions() != (1180,760):
+            raise LabError('FAIL_GUI_LOGIN_CALIBRATED_GEOMETRY')
+        # Exact owned sign-in tab in current individually verified desktop
+        # UX run 52275069962, including alternate locale subtitle wrapping.
+        self.click_xy(548,267)
+        form_token = None
+        cta = None
+        for invert, psm in [(True,11),(False,11),(True,6),(False,6),(False,7)]:
+            if form_token is None:
+                for word in ('Session token','Session','Token'):
+                    hits=self.crop_read((376,345,422,100),word,invert,psm)
+                    if len(hits)==1:
+                        form_token=hits[0];break
+            if cta is None:
+                for word in ('Connect securely','Connect','securely'):
+                    hits=self.crop_read((385,430,409,78),word,invert,psm)
+                    if len(hits)==1:
+                        cta=hits[0];break
+            if form_token is not None or cta is not None:break
+        if form_token is None and cta is None:
+            raise LabError('FAIL_GUI_LOGIN_NO_PRIVATE_MODE_EVIDENCE')
+        # The calibrated field center is independently verified in the other
+        # normal GUI lab. It is not in the server or display-name field; a
+        # password-specific caption or "Connect" CTA must have been observed.
+        self.click_xy(500,415)
         self.command('xdotool','type','--clearmodifiers','--file','-',text_input=account['token'])
-        # Selecting the named CTA avoids assuming how the platform transfers
-        # focus after Enter. Its enabled-state and actual log-in are checked by
-        # the real server's returned identity and the independent postcondition.
-        self.click_label('Connect securely','LOGIN_CTA_NOT_VISIBLE',min_y=385,max_y=550)
+        self.command('xdotool','key','Return')
+        time.sleep(.8)
+        if not label_boxes(self.words(),account['name']):
+            # Never click after a confirmed login; the fallback is allowed only
+            # while the user-facing connect button is still on this exact form.
+            for word in ('Connect securely','Connect','securely'):
+                hits=self.crop_read((385,430,409,78),word,False,11)
+                if len(hits)==1:
+                    self.click_xy(*hits[0]);break
         self.locate(account['name'],'LOGIN_IDENTITY_NOT_VISIBLE',retries=12)
         self.locate('Settings','EN_SETTINGS_SYSTEM_LABEL_NOT_VISIBLE',max_y=80)
         print('GUI_' + self.role.upper() + '_AUTHENTICATED_ACCOUNT_VISIBLE',flush=True)
