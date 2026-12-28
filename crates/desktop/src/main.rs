@@ -1391,13 +1391,14 @@ impl App {
                         .show(ui, |ui| match self.settings_page {
                         SettingsPage::Account => {
                             ui.heading(tr("Your appearance", "Оформление"));
-                            ui.label(tr("Language", "Язык"));
-                            ui.horizontal_wrapped(|ui| self.language_ui(ui, false));
-                            ui.add_space(8.0);
-                            ui.label(tr("Theme", "Тема"));
+                            ui.horizontal(|ui| {
+                                ui.add_sized([112.0,34.0],egui::Label::new(tr("Language", "Язык")));
+                                self.language_ui(ui,false);
+                            });
                             let current_dark=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).dark_theme;
                             let mut dark=current_dark;
                             ui.horizontal_wrapped(|ui| {
+                                ui.add_sized([112.0,34.0],egui::Label::new(tr("Theme", "Тема")));
                                 ui.selectable_value(&mut dark, true, tr("Dark", "Тёмная"));
                                 ui.selectable_value(&mut dark, false, tr("Light", "Светлая"));
                             });
@@ -1828,13 +1829,13 @@ impl eframe::App for App {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .add(icons::subtle(ui, Icon::Plus, tr("New", "Создать")))
+                            .add(icons::button(ui, Icon::Plus, tr("New", "Создать")))
                             .clicked()
                         {
                             self.dialog = Some(SpaceDialog::Create);
                         }
                         if ui
-                            .add(icons::subtle(ui, Icon::Join, tr("Join", "Войти")))
+                            .add(icons::button(ui, Icon::Join, tr("Join", "Войти")))
                             .on_hover_text(tr("Join by invitation", "Войти по приглашению"))
                             .clicked()
                         {
@@ -1897,56 +1898,53 @@ impl eframe::App for App {
                             if let Some(id) = self.parent_space {
                                 ui.add_space(8.0);
                                 ui.separator();
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui
-                                        .add_enabled(
-                                            !self.control.busy(),
-                                            icons::subtle(
-                                                ui,
-                                                Icon::Invite,
-                                                tr("Invite", "Пригласить"),
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.start(Request::Invite(id));
-                                    }
-                                    if ui
-                                        .add_enabled(
-                                            !self.control.busy(),
-                                            icons::subtle(
-                                                ui,
-                                                Icon::Refresh,
-                                                tr("Refresh", "Обновить"),
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.start(Request::Channels(id));
-                                    }
-                                });
-                                ui.horizontal(|ui| {
-                                    theme::caption(ui, tr("Text channels", "Текстовые каналы"));
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(icons::subtle(
+                                ui.menu_button(
+                                    tr("Group actions", "Действия группы"),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                !self.control.busy(),
+                                                icons::button(
                                                     ui,
-                                                    Icon::Plus,
-                                                    tr("Add", "Добавить"),
-                                                ))
-                                                .on_hover_text(tr(
-                                                    "Create channel (owner only)",
-                                                    "Создать канал (владелец)",
-                                                ))
-                                                .clicked()
-                                            {
-                                                self.dialog = Some(SpaceDialog::Channel(id));
-                                            }
-                                        },
-                                    );
-                                });
+                                                    Icon::Invite,
+                                                    tr("Invite", "Пригласить"),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.start(Request::Invite(id));
+                                            ui.close_menu();
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                !self.control.busy(),
+                                                icons::button(
+                                                    ui,
+                                                    Icon::Refresh,
+                                                    tr("Refresh channels", "Обновить каналы"),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.start(Request::Channels(id));
+                                            ui.close_menu();
+                                        }
+                                        if ui
+                                            .add(icons::button(
+                                                ui,
+                                                Icon::Plus,
+                                                tr("Create channel", "Создать канал"),
+                                            ))
+                                            .on_hover_text(tr("Owner only", "Только владелец"))
+                                            .clicked()
+                                        {
+                                            self.dialog = Some(SpaceDialog::Channel(id));
+                                            ui.close_menu();
+                                        }
+                                    },
+                                );
+                                ui.add_space(4.0);
+                                theme::caption(ui, tr("Text channels", "Текстовые каналы"));
                                 if icons::nav_row(
                                     ui,
                                     Icon::Message,

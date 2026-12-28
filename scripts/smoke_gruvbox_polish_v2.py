@@ -145,17 +145,23 @@ def main():
             for w,h in sizes:
                 size(w,h);wait_word('general')
                 mean(output/f'polish-chat-dark-{w}.png',False)
-                click_word('Settings');wait_word('Theme')
+            for w,h in sizes:
+                size(w,h);click(round((w-64)*args.scale),round(22*args.scale))
+                capture(output/f'polish-settings-dark-{w}.png')
+                wait_word('Theme')
                 mean(output/f'polish-settings-dark-{w}.png',False)
                 cmd('xdotool','key','Escape');time.sleep(.4)
             size(1000,700)
-            click_word('Settings');wait_word('Theme');click_word('Light')
+            click(round((1000-64)*args.scale),round(22*args.scale));wait_word('Theme');click_word('Light')
             mean(output/'polish-theme-switch.png',True)
             cmd('xdotool','key','Escape');time.sleep(.4)
             for w,h in sizes:
                 size(w,h);wait_word('general')
                 mean(output/f'polish-chat-light-{w}.png',True)
-                click_word('Settings');wait_word('Theme')
+            for w,h in sizes:
+                size(w,h);click(round((w-64)*args.scale),round(22*args.scale))
+                capture(output/f'polish-settings-light-{w}.png')
+                wait_word('Theme')
                 mean(output/f'polish-settings-light-{w}.png',True)
                 cmd('xdotool','key','Escape');time.sleep(.4)
             print('NATIVE_GRUVBOX_POLISH_PASS: owned window, actual composer delivery, visible theme switch, logical sizes and scale', args.scale)
