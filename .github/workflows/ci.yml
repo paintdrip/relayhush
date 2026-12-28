@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libglib2.0-dev
+          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libglib2.0-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
           curl --fail --location --retry 3 'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' -o "$RUNNER_TEMP/relayhush-clang.tar.xz"
           echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-clang.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/relayhush-clang"

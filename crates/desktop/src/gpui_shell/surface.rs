@@ -1,0 +1,1240 @@
+use super::*;
+use gpui::{AnyElement, ClickEvent, Div, FontWeight, Role, Stateful, svg};
+fn icon(name: &'static str, color: u32, size_: f32) -> impl IntoElement {
+    svg()
+        .path(name)
+        .size(px(size_))
+        .text_color(rgb(color))
+        .flex_none()
+}
+fn fine(label: impl Into<SharedString>, p: Colors) -> Div {
+    div()
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .text_color(rgb(p.subtle))
+        .child(label.into())
+}
+fn heading(label: impl Into<SharedString>, sz: f32) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(label.clone())
+        .role(Role::Heading)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(sz))
+        .line_height(px(sz + 7.))
+        .child(label)
+}
+fn initial(name: &str) -> String {
+    name.trim()
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .collect()
+}
+fn avatar(name: &str, width: f32, p: Colors) -> Div {
+    div()
+        .size(px(width))
+        .flex_none()
+        .rounded(px(width / 2.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(p.hover))
+        .text_color(rgb(p.text))
+        .text_size(px((width * 0.42).round()))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initial(name))
+}
+fn btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    glyph: Option<&'static str>,
+    intent: Intent,
+    p: Colors,
+    cx: &mut Context<Shell>,
+    look: Look,
+) -> Stateful<Div> {
+    let label = label.into();
+    let fg = match look {
+        Look::Primary => p.on_accent,
+        Look::Danger => p.danger,
+        _ => p.text,
+    };
+    let mut b = div()
+        .id(id.into())
+        .focusable()
+        .tab_stop(true)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(36.))
+        .min_w(px(34.))
+        .px(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .text_color(rgb(fg))
+        .cursor_pointer()
+        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent, w, c)));
+    b = match look {
+        Look::Primary => b
+            .bg(rgb(p.accent))
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|s| s.opacity(0.90))
+            .active(|s| s.opacity(0.80)),
+        Look::Selected => b.bg(rgb(p.hover)).font_weight(FontWeight::SEMIBOLD),
+        _ => b
+            .hover(move |s| s.bg(rgb(p.hover)))
+            .active(move |s| s.bg(rgb(p.line))),
+    };
+    if let Some(g) = glyph {
+        b = b.child(icon(g, fg, 17.));
+    }
+    if !matches!(look, Look::Symbol) {
+        b = b.child(div().truncate().child(label))
+    }
+    b
+}
+#[derive(Copy, Clone)]
+enum Look {
+    Plain,
+    Primary,
+    Selected,
+    Symbol,
+    Danger,
+}
+impl Shell {
+    fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let source = self.origin.read(cx).value().trim();
+        let dest = SignInDestination::parse(source);
+        let is_invite = matches!(&dest, Ok(SignInDestination::Invite(_)));
+        let eligible = (is_invite || self.advanced && dest.is_ok())
+            && !self.name.read(cx).value().trim().is_empty()
+            && !self.session.control.busy()
+            && !self.session.vault.busy();
+        let mut form = div()
+            .w_full()
+            .max_w(px(456.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(heading(tr("Join your group", "Войти к своим"), 32.))
+            .child(fine(
+                tr(
+                    "Paste the invitation your friend sent you.",
+                    "Вставьте приглашение, которое прислал друг.",
+                ),
+                p,
+            ))
+            .child(
+                div()
+                    .mt(px(18.))
+                    .child(tr("Invitation link", "Ссылка-приглашение")),
+            )
+            .child(self.origin.clone());
+        if !source.is_empty() {
+            form = form.child(match &dest {
+                Ok(d) => fine(
+                    format!("{} {}", tr("Server:", "Сервер:"), d.endpoint().origin()),
+                    p,
+                ),
+                Err(e) => fine(localized_notice(e), p).text_color(rgb(p.danger)),
+            });
+        }
+        form = form
+            .child(div().mt(px(8.)).child(tr("Display name", "Имя в чате")))
+            .child(self.name.clone());
+        if self.session.vault.available() {
+            form = form.child(btn(
+                "remember",
+                if self.session.remember_after_login {
+                    tr("Remember this login: on", "Запомнить вход: да")
+                } else {
+                    tr("Remember this login: off", "Запомнить вход: нет")
+                },
+                None,
+                Intent::Remember,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        let caption = tr("Join group", "Войти в группу");
+        form = form.child(if eligible {
+            btn(
+                "enter",
+                caption,
+                Some("join"),
+                Intent::NewAccount,
+                p,
+                cx,
+                Look::Primary,
+            )
+            .into_any_element()
+        } else {
+            div()
+                .id("join-unavailable")
+                .role(Role::Button)
+                .aria_label(caption)
+                .h(px(36.))
+                .px(px(12.))
+                .rounded(px(7.))
+                .flex()
+                .items_center()
+                .bg(rgb(p.hover))
+                .text_color(rgb(p.subtle))
+                .child(caption)
+                .into_any_element()
+        });
+        if let Some(origin) = self.session.remembered_origin.as_ref() {
+            form = form.child(btn(
+                "recall",
+                format!("{} {origin}", tr("Continue on", "Продолжить на")),
+                None,
+                Intent::Recall,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        let advanced = self.advanced;
+        form = form.child(
+            div()
+                .id("server-options")
+                .role(Role::Button)
+                .aria_label(tr("Other sign-in options", "Другие способы входа"))
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .py(px(8.))
+                .text_size(px(13.))
+                .text_color(rgb(p.subtle))
+                .focus_visible(move |s| s.text_color(rgb(p.accent)))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.advanced = !s.advanced;
+                    cx.notify();
+                }))
+                .child(if advanced {
+                    tr("Hide other options", "Скрыть другие способы входа")
+                } else {
+                    tr("Other sign-in options", "Другие способы входа")
+                }),
+        );
+        if advanced {
+            form=form.child(fine(tr("For an existing account, enter its server address and copy your own recovery key before pressing the button.","Для существующего аккаунта укажите адрес его сервера. Сначала скопируйте личный ключ, затем нажмите кнопку."),p)).child(btn("recover",tr("Sign in with copied key","Войти с ключом из буфера"),None,Intent::Recover,p,cx,Look::Plain));
+        }
+        if self.session.control.busy() || self.session.vault.busy() {
+            form = form.child(fine(tr("Connecting…", "Подключение…"), p));
+        }
+        if !self.session.notice.is_empty() {
+            form = form
+                .child(fine(localized_notice(&self.session.notice), p).text_color(rgb(p.danger)));
+        }
+        div()
+            .id("sign-in-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .size_full()
+                    .min_h(px(420.))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .p(px(24.))
+                    .child(form),
+            )
+            .into_any_element()
+    }
+    fn rail(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let mut items = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(btn(
+                "home",
+                tr("Contacts", "Контакты"),
+                Some("people"),
+                Intent::Pane(Pane::Contacts),
+                p,
+                cx,
+                Look::Symbol,
+            ));
+        for s in self.session.spaces.iter().filter(|s| s.can_invite()) {
+            let id = s.id;
+            let selected = self.session.parent_space == Some(id);
+            items = items.child(
+                div()
+                    .id(("server", id as usize))
+                    .role(Role::Button)
+                    .aria_label(s.name.clone())
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .size(px(42.))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .rounded(px(if selected { 12. } else { 18. }))
+                    .border_1()
+                    .border_color(rgb(if selected { p.accent } else { p.hover }))
+                    .bg(rgb(if selected { p.canvas } else { p.hover }))
+                    .text_color(rgb(if selected { p.accent } else { p.text }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(move |e| e.bg(rgb(p.field)))
+                    .focus_visible(move |e| e.border_color(rgb(p.accent)))
+                    .on_click(cx.listener(move |s, _, w, c| s.action(Intent::Room(id), w, c)))
+                    .child(initial(&s.name)),
+            );
+        }
+        items = items.child(btn(
+            "new-space",
+            tr("Create group", "Создать группу"),
+            Some("plus"),
+            Intent::Pane(Pane::Create),
+            p,
+            cx,
+            Look::Symbol,
+        ));
+        div()
+            .id("space-rail")
+            .w(px(64.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .bg(rgb(p.rail))
+            .pt(px(16.))
+            .pb(px(10.))
+            .child(
+                items
+                    .id("rail-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll(),
+            )
+            .child(btn(
+                "open-settings",
+                tr("Settings", "Настройки"),
+                Some("settings"),
+                Intent::Pane(Pane::Settings),
+                p,
+                cx,
+                Look::Symbol,
+            ))
+            .into_any_element()
+    }
+    fn navigation(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let room = self
+            .session
+            .parent_space
+            .and_then(|id| self.session.info(id));
+        let title = room
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| tr("Conversations", "Разговоры").into());
+        let mut list = div().flex().flex_col().gap(px(4.));
+        if let Some(r) = room {
+            list = list.child(btn(
+                "room-lobby",
+                tr("Group chat", "Чат группы"),
+                Some("chat"),
+                Intent::Room(r.id),
+                p,
+                cx,
+                if self.session.selected == Some(r.id) {
+                    Look::Selected
+                } else {
+                    Look::Plain
+                },
+            ));
+        }
+        for (voice, caption) in [
+            (false, tr("Text channels", "Текстовые каналы")),
+            (true, tr("Voice channels", "Голосовые каналы")),
+        ] {
+            let channels: Vec<_> = self
+                .session
+                .channels
+                .iter()
+                .filter(|s| s.is_voice() == voice)
+                .collect();
+            if !channels.is_empty() {
+                list = list.child(fine(caption, p).mt(px(14.)).px(px(8.)));
+            }
+            for ch in channels {
+                list = list.child(btn(
+                    format!("channel-{}", ch.id),
+                    ch.name.clone(),
+                    Some(if voice { "voice" } else { "room" }),
+                    Intent::Room(ch.id),
+                    p,
+                    cx,
+                    if self.session.selected == Some(ch.id) {
+                        Look::Selected
+                    } else {
+                        Look::Plain
+                    },
+                ));
+            }
+        }
+        let dms: Vec<_> = self.session.spaces.iter().filter(|s| s.is_dm()).collect();
+        if !dms.is_empty() {
+            list = list.child(
+                fine(tr("Direct messages", "Личные сообщения"), p)
+                    .mt(px(14.))
+                    .px(px(8.)),
+            );
+        }
+        for ch in dms {
+            list = list.child(btn(
+                format!("dm-{}", ch.id),
+                ch.name.clone(),
+                Some("chat"),
+                Intent::Room(ch.id),
+                p,
+                cx,
+                if self.session.selected == Some(ch.id) {
+                    Look::Selected
+                } else {
+                    Look::Plain
+                },
+            ));
+        }
+        if room.is_none() && self.session.spaces.is_empty() {
+            list = list.child(
+                fine(
+                    tr(
+                        "No groups yet. Join with an invitation.",
+                        "Пока нет групп. Войдите по приглашению.",
+                    ),
+                    p,
+                )
+                .px(px(8.)),
+            );
+        }
+        list = list.child(btn(
+            "join-other",
+            tr("Join by invitation", "Войти по приглашению"),
+            Some("join"),
+            Intent::Pane(Pane::Join),
+            p,
+            cx,
+            Look::Plain,
+        ));
+        let mut panel = div()
+            .h_full()
+            .w(px(226.))
+            .min_w(px(195.))
+            .flex()
+            .flex_col()
+            .bg(rgb(p.nav))
+            .border_r_1()
+            .border_color(rgb(p.line))
+            .child(
+                div()
+                    .h(px(56.))
+                    .flex_none()
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .child(heading(title, 17.).truncate()),
+            )
+            .child(
+                list.id("channels-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(8.)),
+            );
+        if let Some(a) = self.session.account.as_ref() {
+            panel = panel.child(
+                div()
+                    .h(px(58.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(avatar(&a.name, 32., p))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(div().truncate().child(a.name.clone()))
+                            .child(fine(format!("#{}", a.user_id), p)),
+                    ),
+            );
+        }
+        panel.into_any_element()
+    }
+    fn content(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        if self.session.account.is_none() && !matches!(self.pane, Pane::Settings | Pane::Updates) {
+            return self.signin(p, cx);
+        }
+        let head = match self.pane {
+            Pane::Conversation => self
+                .session
+                .selected
+                .map(|id| self.session.current_name(id))
+                .unwrap_or_else(|| tr("Conversations", "Разговоры").into()),
+            Pane::Contacts => tr("Contacts", "Контакты").into(),
+            Pane::Settings => tr("Settings", "Настройки").into(),
+            Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
+            Pane::Updates => tr("Updates", "Обновления").into(),
+            Pane::Create => tr("Create a group", "Создать группу").into(),
+            Pane::Join => tr("Join a group", "Войти в группу").into(),
+            Pane::AddFriend => tr("Add a friend", "Добавить друга").into(),
+        };
+        let mut header = div()
+            .h(px(56.))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(rgb(p.line));
+        if self.session.account.is_some() {
+            header = header.child(btn(
+                "show-channels",
+                tr("Channels", "Каналы"),
+                Some("menu"),
+                Intent::Nav,
+                p,
+                cx,
+                Look::Symbol,
+            ));
+        }
+        header = header.child(heading(head, 18.).truncate().flex_1());
+        if self.pane != Pane::Conversation {
+            header = header.child(btn(
+                "go-back",
+                tr("Back", "Назад"),
+                Some("back"),
+                Intent::Pane(Pane::Conversation),
+                p,
+                cx,
+                Look::Symbol,
+            ));
+        } else if self.session.parent_space.is_some() {
+            header = header.child(if self.session.invite.is_some() {
+                btn(
+                    "copy-invite",
+                    tr("Copy invitation", "Скопировать ссылку"),
+                    Some("people"),
+                    Intent::CopyInvite,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+            } else {
+                btn(
+                    "invite",
+                    tr("Invite", "Пригласить"),
+                    Some("people"),
+                    Intent::CreateInvite,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+            });
+        }
+        let mut body = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(header);
+        match self.pane {
+            Pane::Conversation => {
+                body = body.child(self.chat(p, cx));
+            }
+            Pane::Contacts => {
+                let mut list = div().flex().flex_col().gap(px(8.)).p(px(20.)).child(btn(
+                    "add-friend",
+                    tr("Add a friend", "Добавить друга"),
+                    Some("plus"),
+                    Intent::Pane(Pane::AddFriend),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+                for f in &self.session.friends.friends {
+                    list = list.child(btn(
+                        format!("friend-{}", f.user_id),
+                        f.name.clone(),
+                        Some("chat"),
+                        Intent::OpenDm(f.user_id),
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+                }
+                for f in &self.session.friends.incoming {
+                    list = list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(f.name.clone())
+                            .child(btn(
+                                format!("accept-{}", f.user_id),
+                                tr("Accept", "Принять"),
+                                None,
+                                Intent::Respond(f.user_id, true),
+                                p,
+                                cx,
+                                Look::Plain,
+                            ))
+                            .child(btn(
+                                format!("decline-{}", f.user_id),
+                                tr("Decline", "Отклонить"),
+                                None,
+                                Intent::Respond(f.user_id, false),
+                                p,
+                                cx,
+                                Look::Plain,
+                            )),
+                    );
+                }
+                body = body.child(list.id("people-scroll").overflow_y_scroll());
+            }
+            Pane::Settings => {
+                body = body.child(self.settings(p, cx));
+            }
+            Pane::Updates => {
+                body = body.child(self.updates(p, cx));
+            }
+            Pane::Screen => {
+                body = body.child(self.screen(p, cx));
+            }
+            Pane::Create | Pane::Join | Pane::AddFriend => {
+                let (s, b) = match self.pane {
+                    Pane::Create => (tr("Group name", "Название группы"), tr("Create", "Создать")),
+                    Pane::Join => (
+                        tr("Invitation from this server", "Приглашение на этот сервер"),
+                        tr("Join", "Войти"),
+                    ),
+                    _ => (
+                        tr("Friend’s account number", "Номер аккаунта друга"),
+                        tr("Send request", "Отправить заявку"),
+                    ),
+                };
+                body = body.child(
+                    div()
+                        .p(px(24.))
+                        .max_w(px(480.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(s)
+                        .child(self.entry.clone())
+                        .child(btn(
+                            "confirm-form",
+                            b,
+                            None,
+                            Intent::Submit,
+                            p,
+                            cx,
+                            Look::Primary,
+                        )),
+                );
+            }
+        }
+        if !self.session.notice.is_empty() {
+            body = body.child(
+                fine(localized_notice(&self.session.notice), p)
+                    .px(px(16.))
+                    .py(px(5.)),
+            );
+        }
+        body.into_any_element()
+    }
+    fn chat(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div().flex_1().min_h_0().flex().flex_col();
+        let Some(room) = self.session.selected else {
+            return body
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .child(icon("chat", p.subtle, 28.))
+                .child(heading(
+                    tr("Choose a conversation", "Выберите разговор"),
+                    20.,
+                ))
+                .child(fine(
+                    tr(
+                        "Your groups and friends are on the left.",
+                        "Группы и друзья находятся слева.",
+                    ),
+                    p,
+                ))
+                .into_any_element();
+        };
+        let mut list = div()
+            .id("messages")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(14.));
+        if self.session.messages.is_empty() {
+            list = list.child(fine(
+                if self.session.can_message(room) {
+                    tr("No messages yet.", "Сообщений пока нет.")
+                } else {
+                    tr(
+                        "Join this channel to talk.",
+                        "Войдите в канал, чтобы поговорить.",
+                    )
+                },
+                p,
+            ));
+        }
+        for m in &self.session.messages {
+            let minutes = m.created_at.rem_euclid(86400) / 60;
+            list = list.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(avatar(&m.name, 32., p))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .max_w(px(760.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(m.name.clone()),
+                                    )
+                                    .child(fine(
+                                        format!("{:02}:{:02} UTC", minutes / 60, minutes % 60),
+                                        p,
+                                    )),
+                            )
+                            .child(div().mt(px(2.)).line_height(px(22.)).child(m.text.clone())),
+                    ),
+            );
+        }
+        body = body.child(list);
+        if self.session.can_message(room) {
+            body = body.child(
+                div()
+                    .flex_none()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(self.entry.clone()))
+                    .child(btn(
+                        "send",
+                        tr("Send", "Отправить"),
+                        Some("send"),
+                        Intent::Submit,
+                        p,
+                        cx,
+                        Look::Symbol,
+                    )),
+            );
+        }
+        body.into_any_element()
+    }
+    fn settings(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = *self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list = div()
+            .id("options")
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(heading(tr("Appearance", "Оформление"), 20.))
+            .child(btn(
+                "language",
+                format!(
+                    "{}: {}",
+                    tr("Language", "Язык"),
+                    if prefs.language == Language::Russian {
+                        "Русский"
+                    } else {
+                        "English"
+                    }
+                ),
+                None,
+                Intent::Language,
+                p,
+                cx,
+                Look::Plain,
+            ))
+            .child(btn(
+                "theme",
+                format!(
+                    "{}: {}",
+                    tr("Theme", "Тема"),
+                    if prefs.dark_theme {
+                        tr("Dark", "Тёмная")
+                    } else {
+                        tr("Light", "Светлая")
+                    }
+                ),
+                None,
+                Intent::Theme,
+                p,
+                cx,
+                Look::Plain,
+            ))
+            .child(btn(
+                "motion",
+                format!(
+                    "{}: {}",
+                    tr("Reduce motion", "Уменьшить движение"),
+                    if prefs.reduce_motion {
+                        tr("On", "Да")
+                    } else {
+                        tr("Off", "Нет")
+                    }
+                ),
+                None,
+                Intent::Motion,
+                p,
+                cx,
+                Look::Plain,
+            ))
+            .child(heading(tr("Application", "Приложение"), 20.).mt(px(14.)))
+            .child(btn(
+                "updates",
+                tr("Updates", "Обновления"),
+                Some("download"),
+                Intent::Pane(Pane::Updates),
+                p,
+                cx,
+                Look::Plain,
+            ));
+        if self.session.account.is_some() {
+            list = list
+                .child(heading(tr("Account", "Аккаунт"), 20.).mt(px(14.)))
+                .child(btn(
+                    "copy-key",
+                    tr(
+                        "Copy my private recovery key",
+                        "Скопировать личный ключ входа",
+                    ),
+                    None,
+                    Intent::CopyToken,
+                    p,
+                    cx,
+                    Look::Plain,
+                ))
+                .child(btn(
+                    "sign-out",
+                    tr("Sign out", "Выйти из аккаунта"),
+                    None,
+                    Intent::SignOut,
+                    p,
+                    cx,
+                    Look::Danger,
+                ));
+        }
+        if self.session.remembered_origin.is_some() {
+            list = list.child(btn(
+                "forget",
+                tr("Forget saved login", "Забыть сохранённый вход"),
+                None,
+                Intent::Forget,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        list.into_any_element()
+    }
+    fn updates(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let (status, supported, offer, ready, busy) = self.session.update.shell_state();
+        let mut l = div()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(fine(status, p));
+        if supported {
+            if busy {
+                l = l.child(btn(
+                    "cancel-update",
+                    tr("Cancel", "Отмена"),
+                    None,
+                    Intent::CancelUpdate,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            } else if ready {
+                l = l
+                    .child(btn(
+                        "open-update",
+                        tr(
+                            "Open verified download",
+                            "Открыть папку проверенной загрузки",
+                        ),
+                        None,
+                        Intent::OpenUpdate,
+                        p,
+                        cx,
+                        Look::Primary,
+                    ))
+                    .child(btn(
+                        "discard-update",
+                        tr("Discard download", "Удалить загрузку"),
+                        None,
+                        Intent::DiscardUpdate,
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+            } else if offer {
+                l = l.child(btn(
+                    "download",
+                    tr("Download and verify", "Скачать и проверить"),
+                    Some("download"),
+                    Intent::GetUpdate,
+                    p,
+                    cx,
+                    Look::Primary,
+                ));
+            } else {
+                l = l.child(btn(
+                    "check",
+                    tr("Check for updates", "Проверить обновления"),
+                    None,
+                    Intent::CheckUpdates,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+        }
+        l.into_any_element()
+    }
+    fn dock(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = div()
+            .h(px(52.))
+            .min_w_0()
+            .flex_none()
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .bg(rgb(p.nav))
+            .border_t_1()
+            .border_color(rgb(p.line));
+        #[cfg(feature = "voice")]
+        {
+            let s = &self.session;
+            let active = s.call_space.is_some() || s.peer.active();
+            let (mic, deaf, connected) = if s.peer.active() {
+                s.peer.shell_state()
+            } else {
+                s.voice.shell_state()
+            };
+            if active {
+                let title = if s.peer.active() {
+                    &s.peer_label
+                } else {
+                    &s.call_label
+                };
+                row = row
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(if connected {
+                        p.live
+                    } else {
+                        p.accent
+                    })))
+                    .child(div().flex_1().min_w_0().truncate().child(format!(
+                        "{} · {title}",
+                        if connected {
+                            tr("Voice", "На связи")
+                        } else {
+                            tr("Connecting", "Соединение")
+                        }
+                    )));
+                if connected {
+                    row = row
+                        .child(btn(
+                            "mic",
+                            if mic {
+                                tr("Unmute microphone", "Включить микрофон")
+                            } else {
+                                tr("Mute microphone", "Выключить микрофон")
+                            },
+                            Some(if mic { "mic-off" } else { "mic" }),
+                            Intent::Mic,
+                            p,
+                            cx,
+                            Look::Symbol,
+                        ))
+                        .child(btn(
+                            "deafen",
+                            if deaf {
+                                tr("Enable sound", "Включить звук")
+                            } else {
+                                tr("Deafen", "Выключить звук")
+                            },
+                            Some("headphones"),
+                            Intent::Deafen,
+                            p,
+                            cx,
+                            Look::Symbol,
+                        ));
+                    if s.call_space.is_some() {
+                        row = row.child(btn(
+                            "share",
+                            tr("Share screen", "Демонстрация экрана"),
+                            Some("screen"),
+                            Intent::Pane(Pane::Screen),
+                            p,
+                            cx,
+                            Look::Symbol,
+                        ));
+                    }
+                }
+                row = row.child(btn(
+                    "leave",
+                    tr("Leave call", "Завершить звонок"),
+                    Some("leave"),
+                    Intent::Leave,
+                    p,
+                    cx,
+                    Look::Symbol,
+                ));
+            } else {
+                row = row.child(fine(tr("Not in a call", "Вы не в звонке"), p).flex_1());
+                if s.selected.is_some_and(|id| s.can_call(id)) {
+                    row = row.child(btn(
+                        "call",
+                        tr("Join call", "Войти в звонок"),
+                        Some("voice"),
+                        Intent::Call,
+                        p,
+                        cx,
+                        Look::Primary,
+                    ));
+                }
+            }
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = cx;
+            row = row.child(icon("mic-off", p.subtle, 16.)).child(fine(
+                tr(
+                    "Text build · voice isn’t included",
+                    "Текстовая сборка · голос недоступен",
+                ),
+                p,
+            ));
+        }
+        row.into_any_element()
+    }
+    fn screen(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let mut l = div()
+            .id("screen-sources")
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(fine(
+                tr(
+                    "Only the source you choose can be shared.",
+                    "Будет видно только то окно или экран, которые вы выберете.",
+                ),
+                p,
+            ));
+        #[cfg(feature = "voice")]
+        {
+            if cfg!(windows) {
+                l = l.child(btn(
+                    "list-windows",
+                    tr("Choose a window or monitor", "Выбрать окно или монитор"),
+                    Some("screen"),
+                    Intent::ScreenList,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+                for (n, t) in self
+                    .session
+                    .platform
+                    .shell_targets()
+                    .into_iter()
+                    .enumerate()
+                {
+                    l = l.child(btn(
+                        format!("target-{n}"),
+                        t.name,
+                        None,
+                        Intent::ScreenStart(t.target),
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+                }
+                l = l
+                    .child(btn(
+                        "low-quality",
+                        "480p · 15 FPS",
+                        None,
+                        Intent::ShareQuality(false),
+                        p,
+                        cx,
+                        Look::Plain,
+                    ))
+                    .child(btn(
+                        "high-quality",
+                        "720p · 30 FPS",
+                        None,
+                        Intent::ShareQuality(true),
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+                if self.session.platform.can_share() {
+                    l = l.child(btn(
+                        "publish",
+                        tr("Share selected source", "Показать выбранный источник"),
+                        Some("screen"),
+                        Intent::ScreenPublish,
+                        p,
+                        cx,
+                        Look::Primary,
+                    ));
+                }
+                l = l.child(btn(
+                    "stop-share",
+                    tr("Stop sharing and capture", "Остановить показ и захват"),
+                    None,
+                    Intent::ScreenStop,
+                    p,
+                    cx,
+                    Look::Danger,
+                ));
+            } else {
+                l = l.child(fine(
+                    tr(
+                        "Selecting a capture source requires Windows.",
+                        "Выбор источника захвата доступен в Windows.",
+                    ),
+                    p,
+                ));
+            }
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = cx;
+            l = l.child(fine(
+                tr("Not included in this build.", "Не входит в эту сборку."),
+                p,
+            ));
+        }
+        l.into_any_element()
+    }
+}
+impl Render for Shell {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Colors::for_dark(self.dark);
+        let layout = Layout::at(w.viewport_size().width.into(), self.nav);
+        let signed = self.session.account.is_some();
+        let root = div()
+            .id("relay-workbench")
+            .role(Role::Application)
+            .aria_label("Relayhush")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(p.canvas))
+            .text_color(rgb(p.text))
+            .text_size(px(15.))
+            .line_height(px(22.))
+            .font_family(if cfg!(windows) {
+                "Segoe UI"
+            } else {
+                "DejaVu Sans"
+            })
+            .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
+            .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
+            .on_action(cx.listener(|s, _: &Escape, w, cx| {
+                s.action(Intent::Pane(Pane::Conversation), w, cx)
+            }));
+        let mut header = div()
+            .h(px(44.))
+            .flex_none()
+            .px(px(14.))
+            .flex()
+            .gap(px(10.))
+            .items_center()
+            .bg(rgb(p.rail))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(icon("mark", p.accent, 24.))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Relayhush"),
+            );
+        if self.session.update.shell_state().2 {
+            header = header.child(btn(
+                "update-corner",
+                tr("Update available", "Есть обновление"),
+                Some("download"),
+                Intent::Pane(Pane::Updates),
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        if !signed || layout != Layout::Columns {
+            header = header.child(btn(
+                "top-settings",
+                tr("Settings", "Настройки"),
+                Some("settings"),
+                Intent::Pane(Pane::Settings),
+                p,
+                cx,
+                Look::Symbol,
+            ));
+        }
+        let mut center = div().flex_1().min_h_0().min_w_0().flex();
+        if signed && layout != Layout::ChatOnly {
+            center = center.child(self.rail(p, cx)).child(self.navigation(p, cx));
+        }
+        if !signed || layout != Layout::NavigationOnly {
+            center = center.child(self.content(p, cx));
+        }
+        let mut root = root.child(header).child(center);
+        if signed {
+            root = root.child(self.dock(p, cx));
+        }
+        root
+    }
+}

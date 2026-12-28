@@ -322,7 +322,62 @@ impl UpdateUi {
         self.ctx.request_repaint();
     }
 
-    fn check(&mut self) {
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_state(&self) -> (String, bool, bool, bool, bool) {
+        let usable = supported();
+        let offer = self
+            .offer
+            .as_ref()
+            .is_some_and(|o| Some(o.flavor()) == flavor())
+            && usable;
+        let ready = self.verified.is_some() && usable;
+        let status = if !usable {
+            tr(
+                "Updates are unavailable for this development build.",
+                "В этой разработческой сборке обновления недоступны.",
+            )
+        } else {
+            match self.status {
+                Status::Idle => tr(
+                    "Check GitHub for a compatible official release.",
+                    "Можно проверить наличие официальной версии на GitHub.",
+                ),
+                Status::Checking => tr("Checking…", "Проверка…"),
+                Status::UpToDate => tr(
+                    "You have the latest compatible version.",
+                    "У вас последняя совместимая версия.",
+                ),
+                Status::Available => tr(
+                    "A compatible update is available.",
+                    "Доступна совместимая версия.",
+                ),
+                Status::Downloading => tr("Downloading and verifying…", "Загрузка и проверка…"),
+                Status::Verified => tr(
+                    "Download verified. Installation is manual.",
+                    "Загрузка проверена. Установка выполняется вручную.",
+                ),
+                Status::Error => tr(
+                    "The update could not be verified.",
+                    "Не удалось проверить обновление.",
+                ),
+                Status::Cancelled => tr("Cancelled", "Отменено"),
+                Status::Discarding => tr("Discarding…", "Удаление…"),
+                Status::Opening => tr("Opening folder…", "Открытие папки…"),
+            }
+        };
+        (
+            if self.notice.is_empty() {
+                status.into()
+            } else {
+                format!("{} {}", status, localized_notice(&self.notice))
+            },
+            usable,
+            offer,
+            ready,
+            self.gate.busy(),
+        )
+    }
+    pub(super) fn check(&mut self) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -330,7 +385,7 @@ impl UpdateUi {
         self.launch(Operation::Check, Status::Checking, Box::new(check_job));
     }
 
-    fn download(&mut self, verify_publisher: bool) {
+    pub(super) fn download(&mut self, verify_publisher: bool) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -361,7 +416,7 @@ impl UpdateUi {
         );
     }
 
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         if self.gate.cancel()
             && let Some(job) = &self.job
         {
@@ -370,7 +425,7 @@ impl UpdateUi {
         }
     }
 
-    fn discard(&mut self) {
+    pub(super) fn discard(&mut self) {
         if self.gate.busy() {
             return;
         }
@@ -389,7 +444,7 @@ impl UpdateUi {
         );
     }
 
-    fn open_folder(&mut self) {
+    pub(super) fn open_folder(&mut self) {
         if !supported() || self.gate.busy() {
             return;
         }

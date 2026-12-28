@@ -1,0 +1,130 @@
+//! Only user-interface preferences go here. Credentials remain in the existing OS vault.
+use eframe::Storage;
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    path::PathBuf,
+    sync::mpsc::{self, SyncSender},
+    thread::JoinHandle,
+};
+type Values = BTreeMap<String, String>;
+const MAX: u64 = 128 * 1024;
+fn allowed(k: &str) -> bool {
+    matches!(
+        k,
+        "relayhush-preferences-v1" | "relayhush-participant-mixes-v1"
+    ) || k == crate::session_store::KEY
+}
+fn location() -> Option<PathBuf> {
+    let root = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    }?;
+    root.is_absolute()
+        .then(|| root.join("Relayhush").join("gpui-preferences-v1.json"))
+}
+fn read(path: &std::path::Path) -> Option<Values> {
+    let mut buf = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() as u64 > MAX {
+        return None;
+    }
+    let mut x: Values = serde_json::from_slice(&buf).ok()?;
+    x.retain(|k, _| allowed(k));
+    Some(x)
+}
+fn write(path: &std::path::Path, v: &Values) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(v)?;
+    if bytes.len() as u64 > MAX {
+        return Err(std::io::Error::other("preferences too large"));
+    }
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no directory"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("gpui-preferences-{}.tmp", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let r = (|| {
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    r
+}
+pub(super) struct Store {
+    values: Values,
+    last: Values,
+    tx: Option<SyncSender<Values>>,
+    worker: Option<JoinHandle<()>>,
+}
+impl Store {
+    pub(super) fn open() -> Self {
+        let path = location();
+        let values = path.as_deref().and_then(read).unwrap_or_default();
+        let (tx, rx) = mpsc::sync_channel::<Values>(1);
+        let worker = std::thread::spawn(move || {
+            for mut v in &rx {
+                while let Ok(next) = rx.try_recv() {
+                    v = next
+                }
+                if let Some(path) = &path {
+                    let _ = write(path, &v);
+                }
+            }
+        });
+        Self {
+            last: values.clone(),
+            values,
+            tx: Some(tx),
+            worker: Some(worker),
+        }
+    }
+}
+impl Storage for Store {
+    fn get_string(&self, k: &str) -> Option<String> {
+        self.values.get(k).cloned()
+    }
+    fn set_string(&mut self, k: &str, v: String) {
+        if allowed(k) {
+            self.values.insert(k.into(), v);
+        }
+    }
+    fn flush(&mut self) {
+        if self.values != self.last
+            && self
+                .tx
+                .as_ref()
+                .is_some_and(|s| s.try_send(self.values.clone()).is_ok())
+        {
+            self.last.clone_from(&self.values)
+        }
+    }
+}
+impl Drop for Store {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            if self.values != self.last {
+                let _ = tx.send(self.values.clone());
+            }
+            drop(tx);
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}

@@ -270,6 +270,58 @@ impl PlatformUi {
         self.target = None;
         self.send(Command::Stop);
     }
+    fn preview(&mut self, t: CaptureTarget) {
+        let id = self.epoch.next();
+        if let Ok(mut s) = self.state.lock() {
+            s.pending = true;
+            s.error = None;
+        }
+        match self.sender.try_send(Command::Start(t, self.quality, id)) {
+            Ok(()) => self.visible = true,
+            Err(_) => {
+                self.epoch.cancel();
+                if let Ok(mut s) = self.state.lock() {
+                    s.pending = false;
+                }
+                self.notice = "Platform worker busy; retry".into();
+            }
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_list(&mut self) {
+        if cfg!(windows) {
+            self.target = None;
+            self.send(Command::List);
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_targets(&self) -> Vec<CaptureTargetInfo> {
+        self.state
+            .lock()
+            .map(|s| s.targets.clone())
+            .unwrap_or_default()
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_preview(&mut self, t: CaptureTarget) {
+        if cfg!(windows)
+            && self.state.lock().is_ok_and(|s| {
+                !s.pending
+                    && s.status != CaptureStatus::Running
+                    && s.targets.iter().any(|entry| entry.target == t)
+            })
+        {
+            self.target = Some(t);
+            self.preview(t);
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_quality(&mut self, high: bool) {
+        self.quality = if high {
+            CaptureQuality::P720_30
+        } else {
+            CaptureQuality::P480_15
+        };
+    }
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label(tr("Windows capture — preview stays local unless you explicitly share it to the active voice room.", "Захват Windows. Предпросмотр остаётся локальным, пока вы явно не начнёте демонстрацию в активной голосовой комнате."));
         if !cfg!(target_os = "windows") {
@@ -393,21 +445,7 @@ impl PlatformUi {
                     ))
                     .clicked()
             {
-                let id = self.epoch.next();
-                if let Ok(mut s) = self.state.lock() {
-                    s.pending = true;
-                    s.error = None;
-                }
-                match self.sender.try_send(Command::Start(t, self.quality, id)) {
-                    Ok(()) => self.visible = true,
-                    Err(_) => {
-                        self.epoch.cancel();
-                        if let Ok(mut s) = self.state.lock() {
-                            s.pending = false;
-                        }
-                        self.notice = "Platform worker busy; retry".into();
-                    }
-                }
+                self.preview(t);
             }
         }
         ui.separator();

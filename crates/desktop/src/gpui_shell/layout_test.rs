@@ -1,0 +1,16 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn navigation_never_strands_the_composer_at_small_sizes() {
+        assert_eq!(Layout::at(520., false), Layout::ChatOnly);
+        assert_eq!(Layout::at(520., true), Layout::NavigationOnly);
+        assert_eq!(Layout::at(800., false), Layout::Columns);
+        assert_eq!(Layout::at(1440., true), Layout::Columns);
+    }
+    #[test]
+    fn both_schemes_keep_small_text_legible_on_every_primary_surface() {
+        fn lum(c:u32)->f64 {let f=|v:u32| {let a=f64::from(v&255)/255.; if a<=0.04045 {a/12.92} else {((a+0.055)/1.055).powf(2.4)}};0.2126*f(c>>16)+0.7152*f(c>>8)+0.0722*f(c)}
+        for p in [Colors::for_dark(true),Colors::for_dark(false)] {for b in [p.rail,p.nav,p.canvas,p.field,p.hover] {for fg in [p.text,p.subtle] {let (l,r)=(lum(b),lum(fg)); assert!((l.max(r)+0.05)/(l.min(r)+0.05)>=4.5,"{fg:06x} on {b:06x}");}}}
+    }
+}

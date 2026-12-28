@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Exercise the normal GPUI desktop against a temporary private loopback service, never real users."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+from urllib.request import build_opener, ProxyHandler, Request
+import pyatspi
+
+
+def until(f, label, timeout=16):
+    until_time = time.monotonic() + timeout
+    while time.monotonic() < until_time:
+        try:
+            if result := f():
+                return result
+        except (RuntimeError, ValueError, OSError, sp.CalledProcessError):
+            pass
+        time.sleep(0.15)
+    raise RuntimeError('Missing expected fixture state: ' + label)
+
+
+def main():
+    client, server, output = (Path(s).resolve() for s in sys.argv[1:])
+    output.mkdir(parents=True, exist_ok=True)
+    assert 'GPUI workbench compiled: true' in sp.check_output([client, '--self-check'], text=True)
+    op = build_opener(ProxyHandler({}))
+    origin = 'http://127.0.0.1:18745'
+    def api(path, body=None, token=None):
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        req = Request(origin + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        with op.open(req, timeout=2) as res:
+            return json.load(res)
+    with tempfile.TemporaryDirectory(prefix='relayhush-gpui-') as name, contextlib.ExitStack() as stack:
+        root = Path(name)
+        env = os.environ.copy()
+        env.pop('WAYLAND_DISPLAY', None)
+        env.update(RELAYHUSH_BIND='127.0.0.1:18745', RELAYHUSH_DB=str(root/'fixture.sqlite'), XDG_CONFIG_HOME=str(root/'config'), NO_AT_BRIDGE='0', LIBGL_ALWAYS_SOFTWARE='1')
+        def process(args):
+            p = sp.Popen(args, cwd=root, env=env)
+            def close():
+                if p.poll() is None:
+                    p.terminate()
+                    try: p.wait(timeout=5)
+                    except sp.TimeoutExpired: p.kill(); p.wait()
+            stack.callback(close)
+            return p
+        process([server]); until(lambda: api('/health')['status']=='ok','private service')
+        owner = api('/api/register', {'name': 'Finch'})['token']
+        room = api('/api/spaces', {'name': 'Night shift'}, owner)['id']
+        path = f'/api/spaces/{room}'
+        api(path+'/messages', {'text':'Ready when you are.'}, owner)
+        invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
+        p = process([client])
+        def owned_window():
+            if p.poll() is not None: raise RuntimeError('desktop exited')
+            ids=sp.run(['xdotool','search','--onlyvisible','--pid',str(p.pid),'--name','^Relayhush$'],capture_output=True,text=True).stdout.split()
+            return ids[0] if ids else None
+        def walk():
+            desktop=pyatspi.Registry.getDesktop(0)
+            stack=[a for a in desktop if a and a.get_process_id()==p.pid]; result=[]
+            while stack and len(result)<1000:
+                n=stack.pop();result.append(n);stack.extend(c for c in n if c)
+            return result
+        def named(label,role=None):
+            for n in walk():
+                if n.name == label and (not role or n.getRoleName() == role): return n
+            return None
+        def target(label, role=None): return until(lambda:named(label,role),label)
+        def click(label,role=None):
+            n=target(label,role); b=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if b.width<=0 or b.height<=0: raise RuntimeError('Control has no visible hit target: '+label)
+            sp.run(['xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
+        def paste(label, value):
+            click(label,'text')
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
+            sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
+        def snap(filename):
+            wid=until(owned_window,'owned window');sp.run(['import','-window',wid,str(output/filename)],check=True)
+        wid=until(owned_window,'owned GPUI client');sp.run(['xdotool','windowfocus','--sync',wid],check=True)
+        target('Другие способы входа');snap('join.png')  # before entering any private link or key
+        paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook');click('Войти в группу','push button')
+        click('Night shift','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
+        until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(path+'/messages',token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
+        click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
+        # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
+        sp.run(['xdotool','windowclose',wid],check=True);p.wait(timeout=8)
+        p=process([client]);wid=until(owned_window,'reopened GPUI client');target('Other sign-in options');click('Settings','push button');target('Theme: Light')
+        print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
+
+if __name__ == '__main__': main()

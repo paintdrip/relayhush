@@ -5,7 +5,7 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
-- `crates/desktop`: egui native app; performs no network or disk waits on UI thread.
+- `crates/desktop`: shared authenticated member session and native desktop; `src/gpui_shell` is the developing GPUI workbench; the previously released GUI is egui. [GPUI entry points, test commands, audit boundaries](docs/GPUI-WORKBENCH.md).
 - `crates/media`: WebRTC integration and platform capture/audio.
 - `crates/updater`: bounded official GitHub alpha discovery, explicit Windows x64 ZIP verification/staging; no installer or execution.
 - `deploy`: self-host instructions, local and production constraints.

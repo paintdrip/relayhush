@@ -1,5 +1,8 @@
 # Relayhush design system — Gruvbox workbench
 
+## GPUI member interface
+64 logical px space rail, 226 px channel pane, 56 px conversation header, 42 px native text inputs and 52 px anchored call dock. Below 760 logical pixels, the user switches between navigation and conversation rather than shrinking the editor away. Only actual account, room, participant, message and operation state is rendered. The [GPUI migration](docs/GPUI-WORKBENCH.md) retains the Gruvbox palette, using one amber action and 14–15 px control / message type. Do not copy Discord assets or use the previous egui screenshots as GPUI evidence.
+
 ## Product and usage
 Relayhush is a native private communication tool for small gaming groups.
 A person uses it beside a running game: read a channel, message a friend,

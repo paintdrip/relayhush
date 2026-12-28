@@ -175,6 +175,29 @@ impl PeerUi {
             relayhush_platform::OverlayStatus::Listening
         })
     }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_state(&self) -> (bool, bool, bool) {
+        self.status
+            .map(|s| (s.muted, s.deafened, s.state == State::Connected))
+            .unwrap_or((true, false, false))
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_mic(&mut self) {
+        if let Some(s) = self.status
+            && s.state == State::Connected
+            && !s.deafened
+        {
+            self.send(Command::UserMute(!s.muted, s));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_deafen(&mut self) {
+        if let Some(s) = self.status
+            && s.state == State::Connected
+        {
+            self.send(Command::UserDeafen(!s.deafened, s));
+        }
+    }
     pub fn room(&self) -> Option<i64> {
         self.room
     }

@@ -19,6 +19,12 @@ relayhush-appaudio = {path="../appaudio",optional=true}
 relayhush-media = {path = "../media", default-features = false, optional = true}
 tokio = {version = "1",features = ["rt", "sync", "macros", "time"],optional = true}
 
+# Tested separately; GPUI's own screen-capture feature must stay off.
+gpui = { version = "=0.3.0", default-features = false, optional = true }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
+unicode-segmentation = { version = "1", optional = true }
+async-channel = { version = "2", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "=24.0.5", default-features = false, features = ["dx12"], optional = true }
 
@@ -29,6 +35,7 @@ tokio = {version = "1",features = ["rt", "net"]}
 
 [features]
 default = []
+gpui-shell = ["dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel"]
 windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
 stable-client = ["isolated-media-evidence", "voice-vp8-only", "windows-native-renderer", "portable-provenance", "relayhush-updater/stable-member-package"]
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]

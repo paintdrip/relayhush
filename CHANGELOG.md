@@ -1,5 +1,10 @@
 # Changelog
 
+## In development: GPUI member workbench (not released)
+
+- Native GPUI window over the same authenticated chat and consent-gated call services, invite-first sign-in, compact room rail, adaptive navigation and Gruvbox themes.
+- Windows tests now decode the multilingual README as UTF-8 and cancel update checks before examining installation metadata. Packaging / physical media checks still apply to exact final bytes.
+
 ## 0.2.0 — release candidate, not yet published
 
 - Member onboarding takes a one-use private invitation and a display name. Windows users can explicitly remember their own login in Credential Manager. Operators, not each member, configure private relay credentials.

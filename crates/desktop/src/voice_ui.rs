@@ -803,7 +803,7 @@ impl VoiceUi {
         }
         self.send(Command::Mute);
     }
-    fn user_toggle_mic(&mut self) {
+    pub(super) fn user_toggle_mic(&mut self) {
         let command = self.state.lock().ok().and_then(|mut s| {
             let id = s.session_epoch?;
             if !s.connected || s.deafened {
@@ -829,7 +829,7 @@ impl VoiceUi {
             self.mute();
         }
     }
-    fn user_toggle_deafen(&mut self) {
+    pub(super) fn user_toggle_deafen(&mut self) {
         let command = self.state.lock().ok().and_then(|mut s| {
             let id = s.session_epoch?;
             if !s.connected {
@@ -879,6 +879,47 @@ impl VoiceUi {
     pub fn state(&self) -> (bool, bool, Option<String>) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (s.connected, s.pending, s.error.clone())
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_state(&self) -> (bool, bool, bool) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.muted, s.deafened, s.connected)
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_quality(&mut self, high: bool) {
+        self.profile = if high {
+            ScreenProfile::P720_30
+        } else {
+            ScreenProfile::P480_15
+        };
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_publish(&mut self, platform: &PlatformUi) {
+        if self.feed.is_none() && self.state().0 && platform.can_share() && !self.hardware_only {
+            self.publish_selected(platform);
+        }
+    }
+    fn publish_selected(&mut self, platform: &PlatformUi) {
+        let guard = self.state.lock().ok().and_then(|s| s.guard.clone());
+        if let Some((feed, _fps)) = platform.begin_share() {
+            if let Some(permit) = guard.as_ref().and_then(|g| g.request_screen_share().ok()) {
+                if let Ok(mut state) = self.state.lock() {
+                    state.screen_feed = Some(feed.clone());
+                }
+                if self.send(Command::Share(
+                    feed.clone(),
+                    self.profile,
+                    self.hardware_only,
+                    permit,
+                )) {
+                    self.feed = Some(feed);
+                } else {
+                    feed.stop();
+                }
+            } else {
+                feed.stop();
+            }
+        }
     }
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         self.sync_stream_action(ui.ctx());
@@ -1390,25 +1431,8 @@ impl VoiceUi {
                     ),
                 )
                 .clicked()
-            && let Some((feed, _fps)) = platform.begin_share()
         {
-            if let Some(permit) = s.guard.as_ref().and_then(|g| g.request_screen_share().ok()) {
-                if let Ok(mut state) = self.state.lock() {
-                    state.screen_feed = Some(feed.clone());
-                }
-                if self.send(Command::Share(
-                    feed.clone(),
-                    self.profile,
-                    self.hardware_only,
-                    permit,
-                )) {
-                    self.feed = Some(feed);
-                } else {
-                    feed.stop();
-                }
-            } else {
-                feed.stop();
-            }
+            self.publish_selected(platform);
         }
         if VP8_ONLY_SCREEN {
             ui.small(tr(

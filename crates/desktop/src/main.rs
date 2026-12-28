@@ -10,12 +10,18 @@ use relayhush_desktop::{
     Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
 };
 use std::time::{Duration, Instant};
+#[cfg(feature = "gpui-shell")]
+mod gpui_shell;
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
 mod icons;
 #[cfg(feature = "isolated-media-evidence")]
 mod isolated_media_evidence;
 mod motion;
-#[cfg(all(windows, feature = "windows-native-renderer"))]
+#[cfg(all(
+    windows,
+    feature = "windows-native-renderer",
+    not(feature = "gpui-shell")
+))]
 mod windows_renderer;
 use icons::Icon;
 mod key_settings;
@@ -136,23 +142,27 @@ struct App {
     pending_request: Option<Request>,
 }
 impl App {
+    #[cfg(any(not(feature = "gpui-shell"), all(test, target_os = "linux")))]
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::from_services(&cc.egui_ctx, cc.storage)
+    }
+    fn from_services(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
         let prefs = Arc::new(Mutex::new(
-            cc.storage
+            storage
                 .and_then(|storage| {
                     eframe::get_value::<Preferences>(storage, "relayhush-preferences-v1")
                 })
                 .unwrap_or_default()
                 .checked(),
         ));
-        let ctx = cc.egui_ctx.clone();
-        let worker = Worker::spawn(move || ctx.request_repaint());
+        let wake = ctx.clone();
+        let worker = Worker::spawn(move || wake.request_repaint());
         let current = *prefs.lock().unwrap_or_else(|e| e.into_inner());
         set_language(current.language);
-        motion::set_reduced(&cc.egui_ctx, current.reduce_motion);
-        theme::install(&cc.egui_ctx, current.dark_theme);
+        motion::set_reduced(ctx, current.reduce_motion);
+        theme::install(ctx, current.dark_theme);
         let remembered_origin = if relayhush_platform::credentials::supported() {
-            cc.storage
+            storage
                 .and_then(|s| s.get_string(session_store::KEY))
                 .and_then(|s| session_store::saved_origin(&s))
         } else {
@@ -160,9 +170,9 @@ impl App {
         };
         Self {
             worker,
-            avatars: avatar_ui::AvatarUi::new(cc.egui_ctx.clone()),
+            avatars: avatar_ui::AvatarUi::new(ctx.clone()),
             update: {
-                let mut update = update_ui::UpdateUi::new(cc.egui_ctx.clone());
+                let mut update = update_ui::UpdateUi::new(ctx.clone());
                 update.set_startup_check(current.check_updates_on_startup);
                 update
             },
@@ -172,7 +182,7 @@ impl App {
             dialog: None,
             control: Controller::default(),
             endpoint_input: remembered_origin.clone().unwrap_or_default(),
-            vault: session_store::Store::spawn(cc.egui_ctx.clone()),
+            vault: session_store::Store::spawn(ctx.clone()),
             remembered_origin,
             remember_after_login: false,
             pending_invite: None,
@@ -201,11 +211,10 @@ impl App {
             settings_page: SettingsPage::Account,
             navigation_open: true,
             show_session: false,
-            platform: PlatformUi::new(cc.egui_ctx.clone()),
+            platform: PlatformUi::new(ctx.clone()),
             prefs: prefs.clone(),
             #[cfg(feature = "voice")]
-            participant_mixer: cc
-                .storage
+            participant_mixer: storage
                 .and_then(|storage| {
                     eframe::get_value::<participant_mix_ui::ParticipantMixer>(
                         storage,
@@ -215,9 +224,9 @@ impl App {
                 .unwrap_or_default()
                 .checked(),
             #[cfg(feature = "voice")]
-            voice: VoiceUi::new(cc.egui_ctx.clone(), prefs.clone()),
+            voice: VoiceUi::new(ctx.clone(), prefs.clone()),
             #[cfg(feature = "voice")]
-            peer: PeerUi::new(prefs.clone(), cc.egui_ctx.clone()),
+            peer: PeerUi::new(prefs.clone(), ctx.clone()),
             #[cfg(feature = "voice")]
             call_space: None,
             #[cfg(feature = "voice")]
@@ -235,6 +244,79 @@ impl App {
             #[cfg(feature = "voice")]
             next_call_members: Instant::now(),
             pending_request: None,
+        }
+    }
+    /// Advance the same authenticated session, media leases, and device gates for either renderer.
+    fn pulse(&mut self, ctx: &egui::Context) {
+        self.stored_result();
+        let selected_language = self
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .language;
+        set_language(selected_language);
+        self.update.tick(ctx);
+        self.results();
+        if self.avatars.tick(ctx) {
+            self.credential_rejected();
+        }
+        if self.account.is_none() {
+            return;
+        }
+        #[cfg(feature = "voice")]
+        let mix_scope = self.mix_scope();
+        #[cfg(feature = "voice")]
+        {
+            self.voice
+                .sync_participant_mixes(&mut self.participant_mixer, mix_scope.as_ref());
+            self.peer
+                .tick(ctx, &mut self.participant_mixer, mix_scope.as_ref());
+            let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
+            self.platform.update_hud(status, &self.prefs);
+            let (connected, connecting, error) = self.voice.state();
+            if self.call_space.is_some()
+                && self.call_media_requested
+                && !connected
+                && !connecting
+                && error.is_some()
+            {
+                let error = error.unwrap_or_default();
+                self.end_call();
+                self.notice = error;
+            }
+            if let Some(id) = self.call_space
+                && Instant::now() >= self.next_heartbeat
+                && !self.control.busy()
+            {
+                self.next_heartbeat = Instant::now() + Duration::from_secs(25);
+                if let Some(lease) = self.call_lease.clone() {
+                    self.start(Request::CallHeartbeat(id, lease));
+                }
+            }
+            // Existing server-authorized call membership endpoint is read only for
+            // names; no local mix values are transmitted. Heartbeat retains priority.
+            if connected
+                && let Some(id) = self.call_space
+                && !self.control.busy()
+                && Instant::now() >= self.next_call_members
+            {
+                self.next_call_members = Instant::now() + Duration::from_secs(5);
+                self.start(Request::CallMembers(id));
+            }
+            if self.call_space.is_some() {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
+        if Instant::now() >= self.next_poll && !self.control.busy() {
+            self.next_poll = Instant::now() + Duration::from_secs(2);
+            if let Some(id) = self.selected
+                && self.can_message(id)
+            {
+                self.start(Request::Messages(id));
+            }
+        }
+        if self.selected.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(2));
         }
     }
     fn start(&mut self, req: Request) {
@@ -1509,7 +1591,6 @@ impl eframe::App for App {
         );
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.stored_result();
         if self.appearance_dirty {
             if let Some(storage) = frame.storage_mut() {
                 self.save(storage);
@@ -1517,17 +1598,7 @@ impl eframe::App for App {
             }
             self.appearance_dirty = false;
         }
-        let selected_language = self
-            .prefs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .language;
-        set_language(selected_language);
-        self.update.tick(ctx);
-        self.results();
-        if self.avatars.tick(ctx) {
-            self.credential_rejected();
-        }
+        self.pulse(ctx);
         if self.account.is_none() {
             self.signin_ui(ctx);
             return;
@@ -1540,59 +1611,6 @@ impl eframe::App for App {
         } else {
             Default::default()
         };
-        #[cfg(feature = "voice")]
-        {
-            self.voice
-                .sync_participant_mixes(&mut self.participant_mixer, mix_scope.as_ref());
-            self.peer
-                .tick(ctx, &mut self.participant_mixer, mix_scope.as_ref());
-            let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
-            self.platform.update_hud(status, &self.prefs);
-            let (connected, connecting, error) = self.voice.state();
-            if self.call_space.is_some()
-                && self.call_media_requested
-                && !connected
-                && !connecting
-                && error.is_some()
-            {
-                let error = error.unwrap_or_default();
-                self.end_call();
-                self.notice = error;
-            }
-            if let Some(id) = self.call_space
-                && Instant::now() >= self.next_heartbeat
-                && !self.control.busy()
-            {
-                self.next_heartbeat = Instant::now() + Duration::from_secs(25);
-                if let Some(lease) = self.call_lease.clone() {
-                    self.start(Request::CallHeartbeat(id, lease));
-                }
-            }
-            // Existing server-authorized call membership endpoint is read only for
-            // names; no local mix values are transmitted. Heartbeat retains priority.
-            if connected
-                && let Some(id) = self.call_space
-                && !self.control.busy()
-                && Instant::now() >= self.next_call_members
-            {
-                self.next_call_members = Instant::now() + Duration::from_secs(5);
-                self.start(Request::CallMembers(id));
-            }
-            if self.call_space.is_some() {
-                ctx.request_repaint_after(Duration::from_secs(1));
-            }
-        }
-        if Instant::now() >= self.next_poll && !self.control.busy() {
-            self.next_poll = Instant::now() + Duration::from_secs(2);
-            if let Some(id) = self.selected
-                && self.can_message(id)
-            {
-                self.start(Request::Messages(id));
-            }
-        }
-        if self.selected.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(2));
-        }
         let p = Palette::from_dark(ctx.style().visuals.dark_mode);
         egui::TopBottomPanel::top("app-header")
             .show_separator_line(true)
@@ -2262,6 +2280,7 @@ fn main() -> eframe::Result<()> {
             cfg!(feature = "voice"),
             std::env::consts::OS
         );
+        println!("GPUI workbench compiled: {}", cfg!(feature = "gpui-shell"));
         #[cfg(feature = "voice")]
         let track_gain = relayhush_media::participant_gain_supported();
         #[cfg(not(feature = "voice"))]
@@ -2271,7 +2290,8 @@ fn main() -> eframe::Result<()> {
             "Windows native DX12 renderer compiled: {}",
             cfg!(all(
                 target_os = "windows",
-                feature = "windows-native-renderer"
+                feature = "windows-native-renderer",
+                not(feature = "gpui-shell")
             ))
         );
         #[cfg(feature = "isolated-media-evidence")]
@@ -2291,6 +2311,19 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    #[cfg(feature = "gpui-shell")]
+    {
+        gpui_shell::run();
+        Ok(())
+    }
+    #[cfg(not(feature = "gpui-shell"))]
+    {
+        run_legacy()
+    }
+}
+
+#[cfg(not(feature = "gpui-shell"))]
+fn run_legacy() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180., 760.])

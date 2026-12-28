@@ -1,0 +1,53 @@
+//! First-party 24-unit outline drawings. No icon fonts, remote images or fallback glyphs.
+use gpui::{AssetSource, SharedString};
+use std::borrow::Cow;
+pub(super) struct Assets;
+const DRAWINGS: &[(&str, &str)] = &[
+    ("home", "M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"),
+    ("room", "M9 4 7 20m10-16-2 16M4 9h16M3 15h16"),
+    ("voice", "M4 10h4l5-4v12l-5-4H4z M17 9q3 3 0 6m2-9q6 6 0 12"),
+    (
+        "people",
+        "M4 19v-1a5 5 0 0 1 10 0v1M6 8a3 3 0 1 0 6 0a3 3 0 1 0-6 0m10 4q4 0 4 5m-5-11q5 1 2 5",
+    ),
+    (
+        "settings",
+        "m10 3-.8 2.4-2.2 1L4.6 6 3.2 8.6l1.8 2v2.8l-1.8 2L4.6 18l2.4-.4 2.2 1L10 21h4l.8-2.4 2.2-1 2.4.4 1.4-2.6-1.8-2v-2.8l1.8-2L19.4 6l-2.4.4-2.2-1L14 3z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+    ),
+    (
+        "mic",
+        "M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6",
+    ),
+    (
+        "mic-off",
+        "m3 3 18 18M9 8v4a3 3 0 0 0 4.7 2.5m1.3-4V6a3 3 0 0 0-4.9-2.3M5 11v1a7 7 0 0 0 11.6 5.3M19 11v1m-7 7v3m-3 0h6",
+    ),
+    (
+        "headphones",
+        "M4 14v-2a8 8 0 0 1 16 0v2M4 13h3v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2zm16 0h-3v7h2a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2z",
+    ),
+    ("screen", "M3 4h18v13H3zM12 17v4m-4 0h8"),
+    ("leave", "M3 15q9-10 18 0l-2 3-4-2v-3m-6 0v3l-4 2z"),
+    ("join", "M3 10h11m-4-4 4 4-4 4m4-11h5v17h-5"),
+    ("send", "m3 4 18 8-18 8 3-8-3-8zm3 8h13"),
+    ("menu", "M4 6h16M4 12h16M4 18h16"),
+    ("plus", "M12 4v16M4 12h16"),
+    ("back", "m14 5-7 7 7 7"),
+    ("download", "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"),
+    ("mark", "M3 14v-4m4 8V6m5 15V3m5 13V8m4 5v-2"),
+    ("chat", "M3 4h18v13H9l-5 4v-4H3z"),
+];
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let Some((_, d)) = DRAWINGS.iter().find(|(k, _)| *k == path) else {
+            return Ok(None);
+        };
+        Ok(Some(Cow::Owned(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="{d}" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).into_bytes())))
+    }
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(DRAWINGS
+            .iter()
+            .map(|(k, _)| SharedString::from(*k))
+            .collect())
+    }
+}

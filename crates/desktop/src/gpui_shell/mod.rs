@@ -1,0 +1,519 @@
+//! The native renderer of the new workbench. Its actions operate on the existing authenticated
+//! session. The compatibility context below is for existing device/wake services, never painting.
+mod assets;
+mod input;
+mod storage;
+mod style;
+mod surface;
+use crate::{App as Session, Request, Space, egui};
+use eframe::{App as _, Storage as _};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Entity, KeyBinding, QuitMode, Render, SharedString,
+    TaskExt, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
+};
+use input::TextInput;
+use relayhush_desktop::{
+    Language, invite_link::SignInDestination, localized_notice, set_language, tr,
+};
+use std::time::Duration;
+use storage::Store;
+use style::{Colors, Layout};
+
+actions!(relay_shell, [TabNext, TabPrev, Submit, Escape]);
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Pane {
+    Conversation,
+    Contacts,
+    Settings,
+    Screen,
+    Updates,
+    Create,
+    Join,
+    AddFriend,
+}
+#[derive(Clone, Copy)]
+enum Intent {
+    Pane(Pane),
+    Nav,
+    Room(i64),
+    OpenDm(i64),
+    NewAccount,
+    Recover,
+    Remember,
+    Recall,
+    Forget,
+    CopyToken,
+    SignOut,
+    Submit,
+    CreateInvite,
+    CopyInvite,
+    Language,
+    Theme,
+    Motion,
+    CheckUpdates,
+    GetUpdate,
+    OpenUpdate,
+    CancelUpdate,
+    DiscardUpdate,
+    #[cfg(feature = "voice")]
+    Call,
+    #[cfg(feature = "voice")]
+    Leave,
+    #[cfg(feature = "voice")]
+    Mic,
+    #[cfg(feature = "voice")]
+    Deafen,
+    #[cfg(feature = "voice")]
+    ScreenList,
+    #[cfg(feature = "voice")]
+    ScreenStart(relayhush_platform::CaptureTarget),
+    #[cfg(feature = "voice")]
+    ScreenPublish,
+    #[cfg(feature = "voice")]
+    ScreenStop,
+    #[cfg(feature = "voice")]
+    ShareQuality(bool),
+    Respond(i64, bool),
+}
+struct Shell {
+    session: Session,
+    compat: egui::Context,
+    store: Store,
+    pane: Pane,
+    nav: bool,
+    advanced: bool,
+    origin: Entity<TextInput>,
+    name: Entity<TextInput>,
+    entry: Entity<TextInput>,
+    submitted: Option<(i64, String)>,
+    last_account: Option<i64>,
+    last_room: Option<i64>,
+    dark: bool,
+}
+impl Shell {
+    fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let compat = egui::Context::default();
+        let (wake, rx) = async_channel::bounded(1);
+        let session = Session::from_services(&compat, Some(&store));
+        // Existing workers call request_repaint. A non-rendering compatibility pass rearms
+        // that coalesced signal after each delivered wake; no eframe window is ever opened.
+        compat.set_request_repaint_callback(move |info| {
+            if info.delay.is_zero() {
+                let _ = wake.try_send(());
+            }
+        });
+        let dark = session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dark_theme;
+        let p = Colors::for_dark(dark);
+        let origin =
+            cx.new(|cx| TextInput::new(tr("Invitation link", "Ссылка-приглашение"), 2048, p, cx));
+        let name = cx.new(|cx| TextInput::new(tr("Your name", "Ваше имя"), 256, p, cx));
+        let entry =
+            cx.new(|cx| TextInput::new(tr("Write a message", "Написать сообщение"), 8192, p, cx));
+        for v in [&origin, &name, &entry] {
+            cx.observe(v, |_, _, cx| cx.notify()).detach();
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while rx.recv().await.is_ok() {
+                if this
+                    .update_in(cx, |s, w, c| {
+                        s.advance(w, c);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // Refresh authorized messages, leases and slow update operations on their own clocks.
+        // Never redraw a signed-out idle window each frame.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if this
+                    .update_in(cx, |s, w, c| {
+                        if s.session.account.is_some()
+                            || s.session.control.busy()
+                            || s.pane == Pane::Updates
+                        {
+                            s.advance(w, c)
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Shell {
+            session,
+            compat,
+            store,
+            pane: Pane::Conversation,
+            nav: false,
+            advanced: false,
+            origin,
+            name,
+            entry,
+            submitted: None,
+            last_account: None,
+            last_room: None,
+            dark,
+        }
+    }
+    fn persist(&mut self) {
+        self.session.save(&mut self.store);
+        self.store.flush();
+    }
+    fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.compat.run(egui::RawInput::default(), |_| {});
+        self.session.pulse(&self.compat);
+        self.store.flush();
+        let account = self.session.account.as_ref().map(|x| x.user_id);
+        if account != self.last_account {
+            self.last_account = account;
+            self.entry.update(cx, |e, c| e.reset(w, c));
+            self.origin.update(cx, |e, c| e.reset(w, c));
+            self.name.update(cx, |e, c| e.reset(w, c));
+            self.pane = Pane::Conversation;
+            self.submitted = None;
+            self.nav = account.is_some();
+        }
+        if self.last_room != self.session.selected {
+            self.last_room = self.session.selected;
+            self.submitted = None;
+            self.entry.update(cx, |e, c| e.reset(w, c));
+        }
+        if !self.session.control.busy()
+            && let Some((id, draft)) = self.submitted.take()
+            && self.session.selected == Some(id)
+            && self.session.draft.is_empty()
+            && self.entry.read(cx).value() == draft
+        {
+            self.entry.update(cx, |e, c| e.reset(w, c));
+        }
+        if self.session.appearance_dirty {
+            self.persist();
+            self.session.appearance_dirty = false;
+        }
+        cx.notify();
+    }
+    fn switch(&mut self, p: Pane, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == Pane::Screen && p != Pane::Screen {
+            self.session.hide_media_settings();
+        }
+        if self.pane != p {
+            self.entry.update(cx, |e, c| e.reset(w, c));
+            self.submitted = None;
+        }
+        self.pane = p;
+        if p == Pane::Contacts {
+            self.session.open_contacts();
+        }
+        self.nav = false;
+    }
+    fn action(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
+        let field = self.entry.read(cx).value().trim().to_owned();
+        match action {
+            Intent::Pane(p) => self.switch(p, w, cx),
+            Intent::Nav => self.nav = !self.nav,
+            Intent::Room(id) => {
+                self.switch(Pane::Conversation, w, cx);
+                self.session.select(id);
+            }
+            Intent::OpenDm(id) => {
+                self.session.start(Request::OpenDm(id));
+                self.switch(Pane::Conversation, w, cx);
+            }
+            Intent::NewAccount => {
+                self.session.endpoint_input = self.origin.read(cx).value().trim().into();
+                self.session.name = self.name.read(cx).value().trim().into();
+                let valid = SignInDestination::parse(self.session.connection_input())
+                    .is_ok_and(|d| self.advanced || matches!(d, SignInDestination::Invite(_)));
+                if valid && !self.session.name.is_empty() {
+                    self.session.login(true);
+                }
+            }
+            Intent::Recover => {
+                let raw = self.origin.read(cx).value().trim();
+                if !self.advanced {
+                    return;
+                }
+                let Ok(ep) = SignInDestination::parse(raw).and_then(|d| d.for_account_recovery())
+                else {
+                    self.session.notice = relayhush_desktop::invite_link::RECOVERY_LINK.into();
+                    cx.notify();
+                    return;
+                };
+                self.session.endpoint_input = ep.origin().into();
+                if let Some(token) = cx.read_from_clipboard().and_then(|c| c.text())
+                    && token.len() <= 1024
+                    && !token.trim().is_empty()
+                {
+                    self.session.token_input = token.trim().into();
+                    self.session.login(false);
+                }
+            }
+            Intent::Remember => {
+                if self.session.vault.available() {
+                    self.session.remember_after_login = !self.session.remember_after_login;
+                }
+            }
+            Intent::Recall => {
+                if let Some(origin) = self.session.remembered_origin.clone()
+                    && let Ok(ep) = relayhush_desktop::Endpoint::parse(&origin)
+                {
+                    self.session.endpoint_input = origin;
+                    self.session.vault.recall(ep);
+                }
+            }
+            Intent::Forget => {
+                if let Some(raw) = self.session.remembered_origin.as_ref()
+                    && let Ok(ep) = relayhush_desktop::Endpoint::parse(raw)
+                {
+                    self.session.vault.forget(ep);
+                }
+            }
+            Intent::CopyToken => {
+                if let Some(t) = &self.session.token {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                }
+            }
+            Intent::SignOut => {
+                self.session.reset();
+                self.switch(Pane::Conversation, w, cx);
+                self.persist();
+            }
+            Intent::Submit => {
+                if self.session.control.busy() {
+                    return;
+                }
+                if self.session.account.is_none() {
+                    self.action(Intent::NewAccount, w, cx);
+                    return;
+                }
+                match self.pane {
+                    Pane::Conversation => {
+                        if let Some(id) = self.session.selected
+                            && self.session.can_message(id)
+                            && !field.is_empty()
+                        {
+                            self.session.draft = field.clone();
+                            self.session.start(Request::Send(id, field.clone()));
+                            self.submitted = Some((id, field));
+                        }
+                    }
+                    Pane::Create if !field.is_empty() => {
+                        self.session.start(Request::Create(field));
+                        self.switch(Pane::Conversation, w, cx);
+                    }
+                    Pane::Join => {
+                        if let Some(ep) = self.session.endpoint.as_ref() {
+                            match relayhush_desktop::invite_link::Invitation::join_code_for(
+                                ep, &field,
+                            ) {
+                                Ok(code) => {
+                                    self.session.start(Request::Join(code));
+                                    self.switch(Pane::Conversation, w, cx)
+                                }
+                                Err(e) => self.session.notice = e.into(),
+                            }
+                        }
+                    }
+                    Pane::AddFriend => {
+                        if let Ok(id) = field.parse::<i64>()
+                            && id > 0
+                        {
+                            self.session.start(Request::FriendRequest(id));
+                            self.switch(Pane::Contacts, w, cx)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Intent::CreateInvite => {
+                if let Some(id) = self.session.parent_space
+                    && self.session.info(id).is_some_and(Space::can_invite)
+                {
+                    self.session.start(Request::Invite(id));
+                }
+            }
+            Intent::CopyInvite => {
+                if let (Some((code, _)), Some(ep)) = (&self.session.invite, &self.session.endpoint)
+                    && let Ok(i) = relayhush_desktop::invite_link::Invitation::from_code(ep, code)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(i.to_link()));
+                }
+            }
+            Intent::Respond(id, yes) => self.session.start(Request::FriendRespond(id, yes)),
+            Intent::Language | Intent::Theme | Intent::Motion => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                match action {
+                    Intent::Language => {
+                        p.language = if p.language == Language::Russian {
+                            Language::English
+                        } else {
+                            Language::Russian
+                        }
+                    }
+                    Intent::Theme => p.dark_theme = !p.dark_theme,
+                    _ => p.reduce_motion = !p.reduce_motion,
+                }
+                self.dark = p.dark_theme;
+                set_language(p.language);
+                drop(p);
+                let c = Colors::for_dark(self.dark);
+                for (f, n) in [
+                    (&self.origin, tr("Invitation link", "Ссылка-приглашение")),
+                    (&self.name, tr("Your name", "Ваше имя")),
+                    (&self.entry, tr("Write a message", "Написать сообщение")),
+                ] {
+                    f.update(cx, |e, cx| {
+                        e.appearance(c, n);
+                        cx.notify()
+                    });
+                }
+                self.persist();
+            }
+            Intent::CheckUpdates => self.session.update.check(),
+            Intent::GetUpdate => self.session.update.download(true),
+            Intent::OpenUpdate => self.session.update.open_folder(),
+            Intent::CancelUpdate => self.session.update.cancel(),
+            Intent::DiscardUpdate => self.session.update.discard(),
+            #[cfg(feature = "voice")]
+            Intent::Call => {
+                if let Some(id) = self.session.selected
+                    && self.session.can_call(id)
+                    && !self.session.control.busy()
+                    && self.session.call_space.is_none()
+                    && !self.session.peer.active()
+                {
+                    let is_dm = self.session.info(id).is_some_and(Space::is_dm);
+                    if is_dm {
+                        if let (Some(ep), Some(token), Some(account)) = (
+                            &self.session.endpoint,
+                            &self.session.token,
+                            &self.session.account,
+                        ) {
+                            let initial = self
+                                .session
+                                .info(id)
+                                .and_then(|s| s.peer_user_id)
+                                .and_then(|user| {
+                                    self.session.mix_scope().map(|s| {
+                                        (user, self.session.participant_mixer.get(&s, user).into())
+                                    })
+                                });
+                            self.session.peer_label = self.session.current_name(id);
+                            self.session.peer.start(
+                                ep.origin(),
+                                token.clone(),
+                                account.user_id,
+                                id,
+                                initial,
+                            );
+                        }
+                    } else {
+                        self.session.begin_call(id);
+                    }
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Leave => {
+                if self.session.peer.active() {
+                    self.session.peer.stop();
+                } else {
+                    self.session.end_call();
+                }
+                self.session.platform.stop_capture();
+            }
+            #[cfg(feature = "voice")]
+            Intent::Mic => {
+                if !self
+                    .session
+                    .prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_to_talk
+                {
+                    if self.session.peer.active() {
+                        self.session.peer.shell_mic();
+                    } else {
+                        self.session.voice.user_toggle_mic();
+                    }
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Deafen => {
+                if self.session.peer.active() {
+                    self.session.peer.shell_deafen();
+                } else {
+                    self.session.voice.user_toggle_deafen();
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenList => self.session.platform.shell_list(),
+            #[cfg(feature = "voice")]
+            Intent::ScreenStart(t) => self.session.platform.shell_preview(t),
+            #[cfg(feature = "voice")]
+            Intent::ScreenPublish => self.session.voice.shell_publish(&self.session.platform),
+            #[cfg(feature = "voice")]
+            Intent::ScreenStop => {
+                self.session.voice.stop_screen();
+                self.session.platform.stop_capture();
+            }
+            #[cfg(feature = "voice")]
+            Intent::ShareQuality(high) => {
+                self.session.platform.shell_quality(high);
+                self.session.voice.shell_quality(high);
+            }
+        }
+        cx.notify();
+    }
+}
+impl Drop for Shell {
+    fn drop(&mut self) {
+        self.persist();
+        self.session.platform.stop();
+        #[cfg(feature = "voice")]
+        {
+            self.session.voice.stop();
+            self.session.peer.stop();
+        }
+    }
+}
+pub(super) fn run() {
+    let store = Store::open();
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            input::bind(cx);
+            cx.bind_keys([
+                KeyBinding::new("tab", TabNext, None),
+                KeyBinding::new("shift-tab", TabPrev, None),
+                KeyBinding::new("enter", Submit, Some("RelayText")),
+                KeyBinding::new("escape", Escape, None),
+            ]);
+            let bounds = Bounds::centered(None, size(px(1100.), px(730.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(420.), px(420.))),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("Relayhush".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                |w, cx| cx.new(|cx| Shell::new(store, w, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}

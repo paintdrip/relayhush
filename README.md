@@ -12,6 +12,8 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 > **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
 
+**GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build, test and feature status](docs/GPUI-WORKBENCH.md). Existing downloads have not changed.
+
 ## Which download do I need? / Что скачать?
 
 **Joining a friend’s server?** In a build that supports [private invitations](docs/INVITATIONS.md), paste the owner’s invitation, check the server, enter your name, and join. On Windows the optional [remembered login](docs/REMEMBERED-CREDENTIAL.md) keeps the token in the current Windows user’s credential store, not a settings file. A member does not need to configure the control server or type TURN passwords when the administrator has [set up the private relay](deploy/README.md#managed-personal-call-relay-administrator-only).
