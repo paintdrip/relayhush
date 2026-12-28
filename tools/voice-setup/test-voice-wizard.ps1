@@ -8,6 +8,60 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or
 }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+# Inbox .NET Framework Forms can expose a button to UIAutomation without the
+# modern Toggle/Invoke pattern. Fall back only to the same already identified
+# real Win32 button (same PID, descendant of the owned form, exact caption).
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class RhOwnButton {
+    const uint WM_GETTEXT=13, BM_GETCHECK=0x00F0, BM_CLICK=0x00F5;
+    delegate bool Scan(IntPtr child, IntPtr context);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Scan proc,IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr child);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,StringBuilder cls,int len);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern IntPtr GetText(IntPtr w,uint msg,UIntPtr size,StringBuilder result,uint flags,uint timeout,out UIntPtr count);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",SetLastError=true)]
+    static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,UIntPtr wp,IntPtr lp,uint flags,uint timeout,out UIntPtr result);
+    static bool Pid(IntPtr window,int pid) {uint actual; return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out actual)!=0 && actual==(uint)pid;}
+    static bool Correct(IntPtr root,IntPtr child,int pid) {
+        if(!Pid(root,pid)||!Pid(child,pid)||!IsChild(root,child))return false;
+        StringBuilder type=new StringBuilder(160); GetClassName(child,type,type.Capacity);
+        string c=type.ToString(); return c.Equals("Button",StringComparison.OrdinalIgnoreCase)||c.StartsWith("WindowsForms10.BUTTON.",StringComparison.OrdinalIgnoreCase);
+    }
+    static string Caption(IntPtr child) {
+        StringBuilder text=new StringBuilder(512); UIntPtr count;
+        return GetText(child,WM_GETTEXT,(UIntPtr)text.Capacity,text,2,2000,out count)!=IntPtr.Zero ? text.ToString() : "";
+    }
+    public static IntPtr Find(IntPtr root,int pid,string name) {
+        if(!Pid(root,pid)) throw new InvalidOperationException("Not the owned window");
+        List<IntPtr> result=new List<IntPtr>();
+        EnumChildWindows(root,delegate(IntPtr child,IntPtr unused) {
+            if(Correct(root,child,pid)&&Caption(child)==name) result.Add(child); return true;
+        },IntPtr.Zero);
+        if(result.Count!=1) throw new InvalidOperationException("Missing or ambiguous own native button");
+        return result[0];
+    }
+    public static bool Checked(IntPtr root,IntPtr child,int pid) {
+        if(!Correct(root,child,pid))throw new InvalidOperationException("Unexpected control");
+        UIntPtr result;
+        if(SendMessageTimeout(child,BM_GETCHECK,UIntPtr.Zero,IntPtr.Zero,2,4000,out result)==IntPtr.Zero||result.ToUInt64()>1)
+            throw new InvalidOperationException("Unknown consent state");
+        return result.ToUInt64()==1;
+    }
+    public static void Click(IntPtr root,IntPtr child,int pid) {
+        if(!Correct(root,child,pid)||!IsWindowEnabled(child))throw new InvalidOperationException("Not an enabled owned button");
+        UIntPtr result;
+        if(SendMessageTimeout(child,BM_CLICK,UIntPtr.Zero,IntPtr.Zero,2,4000,out result)==IntPtr.Zero)
+            throw new InvalidOperationException("Owned button did not respond");
+    }
+}
+'@
 $root = (Get-Item -LiteralPath $env:RH_SOURCE_DIR).FullName
 if ((Get-Location).Path -ne $root -or (Test-Path -LiteralPath (Join-Path $root '.git'))) {
     throw 'Run the test only from the isolated, extracted release source directory'
@@ -26,12 +80,20 @@ function Find-OwnControl([string]$id, [string]$name) {
         [System.Windows.Automation.AutomationElement]::NameProperty, $name)
     $filter = [System.Windows.Automation.OrCondition]::new($idmatch, $named)
     $control = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $filter)
-    if (!$control) { throw "Own setup control not found: $id" }
-    return $control
+    $handle = [RhOwnButton]::Find($app.MainWindowHandle,$app.Id,$name)
+    return [PSCustomObject]@{ Element=$control; Handle=$handle }
 }
-function Use-Button($element) {
-    if (!$element.Current.IsEnabled) { throw 'Refusing to invoke a disabled real setup control' }
-    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+function Is-Enabled($control) {
+    return [RhOwnButton]::IsWindowEnabled($control.Handle)
+}
+function Use-Button($control) {
+    if (!(Is-Enabled $control)) { throw 'Refusing to invoke a disabled real setup control' }
+    $pattern = $null
+    if ($control.Element -and $control.Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+        $pattern.Invoke()
+    } else {
+        [RhOwnButton]::Click($app.MainWindowHandle,$control.Handle,$app.Id)
+    }
 }
 function Wait-Until([scriptblock]$condition,[int]$seconds,[string]$description) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
@@ -60,26 +122,29 @@ try {
     $consent = Find-OwnControl 'NetworkConsent' 'Разрешаю скачать официальный SDK (~114 МБ) и зависимости Cargo для этой сборки'
     $build = Find-OwnControl 'BuildAndVerify' '2. Собрать и проверить'
     $launch = Find-OwnControl 'LaunchVerified' '3. Открыть проверенный клиент'
-    $toggle = $consent.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off -or $build.Current.IsEnabled -or $launch.Current.IsEnabled) {
+    if ([RhOwnButton]::Checked($app.MainWindowHandle,$consent.Handle,$app.Id) -or (Is-Enabled $build) -or (Is-Enabled $launch)) {
         throw 'Fresh source unexpectedly allowed build/launch without prerequisite check and opt-in'
     }
     Use-Button $check
     Wait-Until {
         $app.Refresh()
         if ($app.MainWindowTitle -ceq 'Ошибка | Relayhush') {throw 'Actual offline prerequisite scan failed'}
-        return $app.MainWindowTitle -ceq 'Инструменты готовы | Relayhush' -and $check.Current.IsEnabled
+        return $app.MainWindowTitle -ceq 'Инструменты готовы | Relayhush' -and (Is-Enabled $check)
     } 135 'real offline prerequisite scan'
-    if ($build.Current.IsEnabled) { throw 'Prerequisite scan alone must not grant network consent' }
+    if ((Is-Enabled $build)) { throw 'Prerequisite scan alone must not grant network consent' }
     'WIZARD_PREREQUISITES_PASSED_BUILD_DISABLED_WITHOUT_CONSENT'
-    $toggle.Toggle()
-    Wait-Until { $build.Current.IsEnabled } 10 'explicit consent enabled Build and Verify'
+    $toggle=$null
+    if ($consent.Element -and $consent.Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) { $toggle.Toggle() }
+    else { [RhOwnButton]::Click($app.MainWindowHandle,$consent.Handle,$app.Id) }
+    if(![RhOwnButton]::Checked($app.MainWindowHandle,$consent.Handle,$app.Id)) {throw 'Opt-in checkbox failed to change'}
+
+    Wait-Until { (Is-Enabled $build) } 10 'explicit consent enabled Build and Verify'
     Use-Button $build
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Wait-Until {
         $app.Refresh()
         if ($app.MainWindowTitle -ceq 'Ошибка | Relayhush') { throw 'Real source build or authorization verification failed; examine the separate CLI verification step' }
-        return $launch.Current.IsEnabled -and $app.MainWindowTitle -ceq 'Голосовая сборка проверена | Relayhush'
+        return (Is-Enabled $launch) -and $app.MainWindowTitle -ceq 'Голосовая сборка проверена | Relayhush'
     } 2820 'real pinned private local build and authenticated verification'
     $timer.Stop()
     if (!(Test-Path -LiteralPath $desktopPath -PathType Leaf)) { throw 'Verified ready state with no private native executable' }
@@ -88,7 +153,9 @@ try {
     # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
     Write-Output ("WIZARD_SOURCE_BUILD_VERIFIED elapsed_seconds={0} (no desktop launch, no devices, no SFU control server deployment)" -f [int]$timer.Elapsed.TotalSeconds)
-    $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    $closing=$null
+    if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern,[ref]$closing)) { $closing.Close() }
+    else { $null=$app.CloseMainWindow() }
     if (!$cmd.WaitForExit(15000) -or $cmd.ExitCode -ne 0) {throw 'Owned wizard launcher did not finish cleanly'}
 } finally {
     # Never enumerate/stop unrelated sessions. These two explicit process objects belong to this isolated test.

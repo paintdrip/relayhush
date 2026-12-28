@@ -43,4 +43,9 @@ class WizardContract(unittest.TestCase):
             self.assertIn(title,ui); self.assertIn(title,probe)
         self.assertIn('MainWindowTitle',probe)
         self.assertNotIn("$log = Find-OwnControl 'BuildLog'",probe)
+    def test_inbox_winforms_provider_fallback_only_named_child_button_of_own_window(self):
+        lab=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
+        for marker in ('EnumChildWindows','GetWindowThreadProcessId','IsChild','SendMessageTimeout','BM_GETCHECK','BM_CLICK','TryGetCurrentPattern','WindowsForms10.BUTTON.'):
+            self.assertIn(marker,lab)
+        self.assertNotIn('SendKeys',lab)
 if __name__=='__main__':unittest.main()
