@@ -68,3 +68,39 @@ Primary references: [image 0.25.10 decoder limits](https://docs.rs/image/0.25.10
 [egui 0.31.1 texture loading](https://docs.rs/egui/0.31.1/egui/struct.Context.html#method.load_texture),
 [Axum 0.8 body caps](https://docs.rs/axum/0.8.9/axum/body/fn.to_bytes.html),
 [SQLite BLOB storage](https://www.sqlite.org/datatype3.html).
+
+## Actual two-client evidence (2026-12-28)
+
+[Hosted run 52259379199](https://github.com/paintdrip/relayhush/actions/runs/52259379199)
+at [source 29451c19e4639a2698171b306e0d5fd9d44ea357](https://github.com/paintdrip/relayhush/commit/29451c19e4639a2698171b306e0d5fd9d44ea357)
+passed both jobs: Linux formatting, all locked workspace tests, strict Clippy,
+compiled native text GUI, and the actual two-client Xvfb interaction; Windows
+avatar API tests (3 passed) and exact reviewed text scope collector
+(224 packages and pinned Rust toolchain notices). The Windows notice graph is
+unchanged; this was not Windows GUI, native voice, or a full PE package build.
+
+The real desktop selected and uploaded a synthetic solid magenta PNG from
+Morgan's profile, without directly uploading through the fixture API.
+The API returned the normalized 128×128 image. A separate Jules native
+desktop signed in, opened the contact window and private chat, and rendered
+the same pixels next to Morgan's messages. Morgan used the real profile
+controls to replace it with a cyan image and then remove it; the already-open
+Jules chat displayed cyan after cache revalidation and returned to initials
+after removal. Both clients were separate native processes, isolated profiles,
+fictional identities and one loopback server. We visually inspected the profile,
+contacts, chat, replacement and initials images; all are unedited dark-theme
+Linux/Xvfb captures, not physical Windows or media-device evidence.
+
+| Actual 1180×760 PNG | SHA-256 |
+| --- | --- |
+| [Morgan's updated profile](screenshots/avatar-profile-uploaded.png) | `6455c91a897674bd7caccce7da44870bb157fca601562eb406f4b3fd5c8e3fa6` |
+| [Jules sees Morgan in chat](screenshots/avatar-peer-chat.png) | `1ded96e6d8819495f7ee42b2412be80ef3dc9f3cb15064acf52f092a293838c0` |
+| [Jules sees replacement](screenshots/avatar-peer-changed.png) | `110b7d360e8462957305250f10a46a0dbb03bcedbf225ac742de9b0e1f04d121` |
+| [Jules sees initials after removal](screenshots/avatar-peer-removed.png) | `77b26db47b9cfc8b9fa51917aaca3427544014e25ced4d73776e02ee92298fa1` |
+
+The artifact also contains the actual contact image (SHA-256
+`c9585d7174abeb5795cbec2f3e25c1b452f1b93904ebefad2dab41cd8b2f321e`),
+profile before upload and pre-chat home. [Exact original artifact
+18035163189](https://github.com/paintdrip/relayhush/actions/runs/52259379199/artifacts/18035163189)
+SHA-256 `0d6fdcbb3dc1d1ae7d19f115347bdd9a3351cffedcbacee13ff10199bb9b8f2a`.
+No real faces or personal files were used.

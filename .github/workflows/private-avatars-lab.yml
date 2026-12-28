@@ -1,5 +1,6 @@
 name: Private avatar lab
 on:
+  workflow_call:
   push:
     branches: [desktop-private-avatars-20261228]
 permissions:

@@ -152,9 +152,22 @@ def main():
             assert first[16:24]==b'\0\0\0\x80\0\0\0\x80'
             eventual(lambda:author.pixels('#FB1378',output/'avatar-profile-uploaded.png')>100)
             peer=Client(jules,'peer')
-            peer.click_word('Contacts')
+            peer.capture(output/'avatar-peer-home.png')
+            # The mint Contacts CTA is OCR-unreliable. Its native sidebar
+            # geometry is verified by the earlier 1180x760 UX capture.
+            peer.click(130,83)
+            peer.wait_word('Friends')
             eventual(lambda:peer.pixels('#FB1378',output/'avatar-peer-contacts.png')>100)
-            peer.click_word('Message')
+            # If mint Message text is also unreadable, use the adjacent
+            # More control as a stable anchor; the chat proof below checks
+            # that the intended conversation really opened.
+            message=peer.find('Message')
+            if message:
+                peer.click(*message)
+            else:
+                x,y=peer.wait_word('More')
+                peer.click(x-72,y)
+            peer.wait_word('proof')
             eventual(lambda:peer.pixels('#FB1378',output/'avatar-peer-chat.png')>100)
             author.focus(); author.upload(cyan)
             changed=eventual(lambda:(data if (data:=api(avatar,token=token,raw=True))!=first else None))
