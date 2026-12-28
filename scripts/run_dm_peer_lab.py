@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import array
+import math
+import re
 import http.client
 import json
 import os
@@ -206,7 +209,7 @@ def run(server, cargo_json, host_inode, uid, gid):
                     penv=envs[r]|{'RH_LAB_ROLE':r,'RH_LAB_URL':f'http://127.0.0.1:{API_PORT}', 'RH_LAB_TOKEN':own['token'],
                                   'RH_LAB_USER':str(own['user_id']),'RH_LAB_OTHER':str(other['user_id']),'RH_LAB_SPACE':str(space),
                                   'RH_LAB_MARKERS':str(markers),'RH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp',
-                                  'RH_TURN_USER':turn_user,'RH_TURN_PASSWORD':turn_pass}
+                                  'RH_TURN_USER':turn_user,'RH_TURN_PASSWORD':turn_pass,'RELAYHUSH_PRIVATE_DM_AUDIO_DIAGNOSTICS':'1'}
                     logpath=cwd/'worker-private.log'
                     with logpath.open('wb') as log:
                         child=unpriv_spawn(processes,[str(peer_bin),'production_dm_worker','--exact','--ignored','--test-threads=1','--nocapture'],
@@ -281,7 +284,37 @@ def run(server, cargo_json, host_inode, uid, gid):
                 lab.wait_markers(markers,['a-active','b-active'],active,'DM_UNMUTE')
                 time.sleep(3)
                 pcm=lab.capture(root,envs,processes)
-                lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
+                try:
+                    lab.verify_audio(pcm['a'],700,400);lab.verify_audio(pcm['b'],400,700)
+                except LabError:
+                    # No audio or SDK data emitted: only synthetic signal magnitudes and endpoint counts.
+                    for r, values in pcm.items():
+                        samples=array.array('h');samples.frombytes(values)
+                        rms=round(math.sqrt(sum(v*v for v in samples)/len(samples)))
+                        def amplitude(freq):
+                            phase=2*math.pi*freq/lab.SAMPLE_RATE
+                            return round(math.hypot(sum(v*math.cos(phase*i) for i,v in enumerate(samples)),sum(v*math.sin(phase*i) for i,v in enumerate(samples)))*2/len(samples))
+                        print(f'DM_AUDIO_{r.upper()}_RMS_{rms}_400HZ_{amplitude(400)}_700HZ_{amplitude(700)}',flush=True)
+                        for endpoint_list, stream_list, index_key, allowed in [('sinks','sink-inputs','sink',('out','micfeed','altfeed')),('sources','source-outputs','source',('mic','alt','out.monitor','micfeed.monitor','altfeed.monitor'))]:
+                            def pa_list(what):
+                                result=subprocess.run(['pactl','-f','json','list',what],env=envs[r],cwd=root/r,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3,check=True)
+                                return json.loads(result.stdout)
+                            endpoints={row['index']:row['name'] for row in pa_list(endpoint_list)}
+                            counts={name:0 for name in allowed}
+                            for row in pa_list(stream_list):
+                                name=endpoints.get(row.get(index_key))
+                                if name in counts:
+                                    counts[name]+=1
+                            for name,count in counts.items():
+                                print(f'DM_PA_{r.upper()}_{name.upper().replace(".","_")}_{count}',flush=True)
+                    for child in children:
+                        with child.rh_private_log.open('rb') as log:
+                            data=log.read(262144).decode('utf-8','replace')
+                        stats=re.findall(r'^DM_LAB_RTP_SENT=([0-9]+);RECEIVED=([0-9]+);SOURCE_LEVEL=(true|false);SENDRECV=(true|false);SENDER_MATCH=(true|false);MIC_ENABLED=(true|false)$',data,re.M)
+                        if stats:
+                            sent,received,level,sendrecv,match,mic=stats[-1]
+                            print(f'DM_RTC_{child.rh_role}_SENT_{sent}_RECEIVED_{received}_SOURCE_{level}_SENDRECV_{sendrecv}_SENDER_MATCH_{match}_MIC_ENABLED_{mic}',flush=True)
+                    raise
                 print('DM_RELAY_DUPLEX_VIRTUAL_VOICE_VERIFIED',flush=True)
                 lab.mark(markers,'dm-voice-verified')
                 lab.wait_markers(markers,['a-muted'],active,'DM_MUTE')
