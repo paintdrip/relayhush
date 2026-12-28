@@ -568,12 +568,15 @@ impl App {
                     ui.label(RichText::new("Relayhush").size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.language_ui(ui, true);
-                        if ui.button(tr("Updates", "Обновления")).clicked() {
+                        if self
+                            .update
+                            .corner(ui)
+                            .unwrap_or_else(|| ui.button(tr("Updates", "Обновления")).clicked())
+                        {
                             self.updates_open = true;
                         }
                     });
                 });
-                self.update.banner(ui);
             });
         egui::CentralPanel::default().show(ctx, |ui| {
             let p = Palette::get(ui);
@@ -1147,6 +1150,12 @@ impl eframe::App for App {
                     theme::mark(ui, 28.0);
                     ui.label(RichText::new("Relayhush").size(21.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.update.corner(ui) == Some(true) {
+                            if self.settings && self.settings_page == SettingsPage::Screen {
+                                self.hide_media_settings();
+                            }
+                            self.show_settings(SettingsPage::Updates);
+                        }
                         if ui.button(tr("Settings", "Настройки")).clicked() && !self.settings
                         {
                             self.show_settings(SettingsPage::Account);
@@ -1159,7 +1168,6 @@ impl eframe::App for App {
                         }
                     });
                 });
-                self.update.banner(ui);
             });
         egui::TopBottomPanel::bottom("call-dock")
             .frame(

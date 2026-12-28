@@ -152,6 +152,37 @@ enum Status {
     Discarding,
     Opening,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CornerPhase {
+    Offer,
+    Progress,
+    Ready,
+    Retry,
+}
+
+// The release parser already checks version, platform, channel, flavor, URL and asset digest.
+// Never turn "could not contact GitHub" or an incompatible release into a notification.
+fn corner_state<'a>(
+    supported: bool,
+    status: Status,
+    offer: Option<&'a str>,
+    staged: Option<&'a str>,
+) -> Option<(CornerPhase, &'a str)> {
+    if !supported || status == Status::Discarding {
+        return None;
+    }
+    if let Some(v) = staged {
+        return Some((CornerPhase::Ready, v));
+    }
+    let v = offer?;
+    match status {
+        Status::Available => Some((CornerPhase::Offer, v)),
+        Status::Downloading => Some((CornerPhase::Progress, v)),
+        Status::Cancelled | Status::Error => Some((CornerPhase::Retry, v)),
+        _ => None,
+    }
+}
+
 struct Job {
     ticket: Ticket,
     cancel: Arc<AtomicBool>,
@@ -466,6 +497,14 @@ impl UpdateUi {
                 offer.asset_name(),
                 offer.size_bytes() as f64 / 1_048_576.0
             ));
+            // The updater constructs and validates this exact GitHub repository + version URL.
+            ui.hyperlink_to(
+                tr(
+                    "Official release and build evidence",
+                    "Официальный релиз и сведения о сборке",
+                ),
+                offer.release_url(),
+            );
             ui.small(tr(
                 "Only a newer package matching the current build may be downloaded.",
                 "Загрузить можно только более новую версию, соответствующую текущей сборке.",
@@ -643,35 +682,38 @@ impl UpdateUi {
         }
     }
 
-    /// Passive notification. No duplicated network work or automatic actions.
-    pub fn banner(&mut self, ui: &mut egui::Ui) {
-        if !supported() {
-            return;
-        }
-        if let Some(verified) = &self.verified {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{} {} · {}",
-                    tr("Update downloaded:", "Обновление загружено:"),
-                    verified.version(),
-                    tr(
-                        "manual installation in Settings",
-                        "ручная установка в настройках"
-                    )
-                ));
-            });
-        } else if self.status == Status::Available
-            && let Some(offer) = &self.offer
-        {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{} {} · {}",
-                    tr("Alpha update available:", "Доступно альфа-обновление:"),
-                    offer.version(),
-                    tr("see Settings", "смотрите настройки")
-                ));
-            });
-        }
+    /// One keyboard-accessible header action; clicking it only opens the existing panel.
+    /// No new worker, download, external URL or installation is started from the corner.
+    pub fn corner(&self, ui: &mut egui::Ui) -> Option<bool> {
+        let offer = self
+            .offer
+            .as_ref()
+            .filter(|o| o.flavor() == flavor())
+            .map(|o| o.version());
+        let (phase, version) = corner_state(
+            supported(),
+            self.status,
+            offer,
+            self.verified.as_ref().map(VerifiedDownload::version),
+        )?;
+        let label = match phase {
+            CornerPhase::Offer => tr("Update", "Обновление"),
+            CornerPhase::Progress => tr("Downloading", "Загрузка"),
+            CornerPhase::Ready => tr("Downloaded", "Загружено"),
+            CornerPhase::Retry => tr("Retry update", "Повторить"),
+        };
+        let p = crate::theme::Palette::get(ui);
+        let text = egui::RichText::new(format!("{label} {version}"))
+            .strong()
+            .color(p.accent_text);
+        Some(
+            ui.add(egui::Button::new(text).fill(p.accent).corner_radius(14))
+                .on_hover_text(tr(
+                    "Open update details. Nothing is installed automatically.",
+                    "Открыть обновление. Ничего не установится автоматически.",
+                ))
+                .clicked(),
+        )
     }
 }
 impl Drop for UpdateUi {
@@ -753,6 +795,43 @@ fn open_verified_folder(directory: PathBuf, archive: PathBuf) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_only_offers_relevant_compatible_updates_and_retains_recovery() {
+        use CornerPhase as P;
+        let name = "0.1.0-alpha.4";
+        let v = Some(name);
+        for status in [
+            Status::Idle,
+            Status::Checking,
+            Status::UpToDate,
+            Status::Error,
+        ] {
+            assert_eq!(corner_state(true, status, None, None), None);
+        }
+        assert_eq!(corner_state(false, Status::Available, v, None), None);
+        assert_eq!(
+            corner_state(true, Status::Available, v, None),
+            Some((P::Offer, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Downloading, v, None),
+            Some((P::Progress, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Error, v, None),
+            Some((P::Retry, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Cancelled, v, None),
+            Some((P::Retry, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Error, None, v),
+            Some((P::Ready, name))
+        );
+        assert_eq!(corner_state(true, Status::Discarding, v, None), None);
+    }
 
     #[test]
     fn rejects_duplicate_actions_until_worker_finishes() {

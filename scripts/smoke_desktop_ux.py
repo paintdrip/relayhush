@@ -101,6 +101,7 @@ def main():
 
             scratch=profile/'ocr.png'
             enlarged=profile/'ocr-large.png'
+            ocr_languages='rus+eng'
             def words():
                 capture(scratch)
                 # Native 14-point antialiased glyphs are too small for sparse OCR at 1x.
@@ -110,7 +111,7 @@ def main():
                 if level < 0.5:
                     cmd+=['-negate']
                 command(*cmd,str(enlarged))
-                result=command('tesseract',str(enlarged),'stdout','-l','eng+rus','--psm','11','tsv')
+                result=command('tesseract',str(enlarged),'stdout','-l',ocr_languages,'--psm','11','tsv')
                 return list(csv.DictReader(io.StringIO(result),delimiter='\t'))
 
             def click_text(word):
@@ -172,6 +173,7 @@ def main():
             confirm_theme(output/'ux-first-launch-ru-dark.png',False)
             # The compact native EN language switch is the rightmost control in the actual 1180px login.
             click_text('EN')
+            ocr_languages='eng'
             assert_text('Updates')
             capture(output/'ux-login-en.png')
             authenticate()
@@ -180,7 +182,9 @@ def main():
             click_text('general')
             assert_text('Welcome')
             capture(output/'ux-chat-en.png')
-            click_text('Write')
+            # Native sign-in/window size is pinned above. Real capture ux-chat-en.png
+            # places the text editor at (302, 585)..(1158, 641); verify server receipt below.
+            click_xy(440,610)
             command('xdotool','type','--clearmodifiers','Native composer smoke')
             command('xdotool','key','Return')
             for _ in range(20):
@@ -211,6 +215,7 @@ def main():
             confirm_theme(output/'ux-restarted-light-en.png',True)
             authenticate()
             click_xy(1125,27)
+            ocr_languages='rus+eng'
             click_text('Русский')
             assert_text('Оформление')
             click_text('Тёмная')

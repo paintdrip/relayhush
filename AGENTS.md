@@ -78,3 +78,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - One-click apply is deliberately unfinished: [report and exact future gates](docs/ONE-CLICK-APPLY-REPORT.md). Do not invoke downloaded binaries or apply a merely integrity-verified ZIP. Managed install and rollback are separate milestones after an audited runtime provenance verifier.
 
 - Exact alpha.2 hosted updater runtime lab passed on run 51834952536. Preserve workflow/reproduction in the repository, but its exact trigger branch is isolated and must not be re-pushed/re-run absent new authorization; evidence PR must use a different branch. Do not republish v0.1.0-alpha.2.
+
+- Update header: the existing single UpdateUi owns both signed-out and signed-in upper-right indicators. Render only an actually discovered compatible flavor or an owned staged ZIP (see corner_state tests); never install, swap or launch a downloaded executable from this affordance. [UX/limits](docs/UPDATER-UI.md); [official egui button](https://docs.rs/egui/0.31.1/egui/struct.Button.html).
