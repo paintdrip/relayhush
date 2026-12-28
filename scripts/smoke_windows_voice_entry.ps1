@@ -171,7 +171,19 @@ function Capture-Png([IntPtr]$h,[int]$ownerPid,[string]$path){
             throw 'Exact WGC witness failed'
         }
         $log=$wo.GetAwaiter().GetResult().Trim()
-        if($log -notmatch '^OWN_WGC_GPU_BGRA_PASS dimensions=\d+x\d+ colors=(\d+) Join-Path $env:RUNNER_TEMP ('rh-native-entry-' + [Guid]::NewGuid().ToString())
+        if($log -notmatch '^OWN_WGC_GPU_BGRA_PASS dimensions=\d+x\d+ colors=(\d+)$'){throw 'Expected actual WGC GPU readback marker'}
+        $colors=[int]$Matches[1];Write-Host $log
+        $img=[System.Drawing.Bitmap]::new($bmp)
+        try{$img.Save($path,[System.Drawing.Imaging.ImageFormat]::Png)}finally{$img.Dispose()}
+        return $colors
+    }finally{
+        if(!$w.HasExited){$w.Kill();$w.WaitForExit(5000)|Out-Null}
+        $w.Dispose()
+        if(Test-Path -LiteralPath $bmp){Remove-Item -LiteralPath $bmp -Force}
+    }
+}
+
+$dir = Join-Path $env:RUNNER_TEMP ('rh-native-entry-' + [Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $dir | Out-Null
 if(!$CaptureDir){$CaptureDir=Join-Path $root 'entry-captures'}
 $out=[IO.Path]::GetFullPath($CaptureDir)
