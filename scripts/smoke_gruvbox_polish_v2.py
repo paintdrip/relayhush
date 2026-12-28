@@ -89,6 +89,9 @@ def main():
                 cmd('xdotool','windowmove',wid,'0','0')
                 cmd('xdotool','windowfocus',wid)
                 time.sleep(.7)
+                geometry=cmd('xdotool','getwindowgeometry','--shell',wid)
+                fields=dict(line.split('=',1) for line in geometry.splitlines() if '=' in line)
+                assert int(fields['WIDTH'])==round(w*args.scale) and int(fields['HEIGHT'])==round(h*args.scale), 'Actual native window size mismatch'
             def click(x,y):
                 own()
                 cmd('xdotool','mousemove','--window',wid,str(x),str(y),'click','1')
@@ -164,6 +167,28 @@ def main():
                 wait_word('Theme')
                 mean(output/f'polish-settings-light-{w}.png',True)
                 cmd('xdotool','key','Escape');time.sleep(.4)
+            size(1400,900) if args.scale==1.0 else size(1000,700)
+            w=1400 if args.scale==1.0 else 1000
+            click(round((w-64)*args.scale),round(22*args.scale));wait_word('Theme')
+            # Modal left column is the only settings navigation; avoid chat Voice label.
+            def nav(label):
+                for ps in ('11','6'):
+                    for row in words(ps):
+                        x=(int(row['left'])+int(row['width'])//2)//2
+                        y=(int(row['top'])+int(row['height'])//2)//2
+                        left=(w-min(w-48,920))/2*args.scale
+                        if left<x<left+210*args.scale and row['text'].casefold().strip('#+:,.')==label.casefold():
+                            return (x,y)
+                return None
+            click(*eventually(lambda:nav('Voice'),15))
+            wait_word('devices')
+            capture(output/'polish-voice-settings.png')
+            click(*eventually(lambda:nav('Account'),15));wait_word('Theme')
+            lang='rus+eng';click_word('Русский');wait_word('Оформление')
+            capture(output/'polish-settings-light-ru.png')
+            cmd('xdotool','key','Escape');time.sleep(.4)
+            wait_word('Отправить')
+            capture(output/'polish-chat-light-ru.png')
             print('NATIVE_GRUVBOX_POLISH_PASS: owned window, actual composer delivery, visible theme switch, logical sizes and scale', args.scale)
         finally:
             for child in (gui,proc):

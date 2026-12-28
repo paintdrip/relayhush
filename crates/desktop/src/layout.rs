@@ -68,6 +68,15 @@ mod tests {
     }
 
     #[test]
+    fn settings_bounds_leave_the_window_chrome_visible_at_supported_widths() {
+        for (width, height) in [(760.0, 520.0), (1000.0, 700.0), (1600.0, 900.0)] {
+            let (w, h) = settings_size(width, height);
+            assert!(w <= width - 48.0 && h <= height - 72.0);
+            assert!((712.0..=920.0).contains(&w) && h <= 680.0);
+        }
+    }
+
+    #[test]
     fn reserve_covers_actual_frame_and_grows_with_font_size() {
         let inline = composer_reserve(true, 17.0, 5.0);
         assert!(inline >= 117.0);

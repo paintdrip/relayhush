@@ -1384,11 +1384,18 @@ impl App {
                     });
                     ui.separator();
                     ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("settings-section", self.settings_page as u8))
-                        .max_height(height-54.0)
-                        .auto_shrink([false,false])
-                        .show(ui, |ui| match self.settings_page {
+                    // ScrollArea inherits its parent's layout. Explicitly
+                    // give the content pane a bounded top-down child; using
+                    // the horizontal split as its parent lays sections out
+                    // in one long clipped row.
+                    let content_width=(width-224.0).max(120.0);
+                    ui.allocate_ui_with_layout(Vec2::new(content_width, height-54.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(content_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings-section", self.settings_page as u8))
+                            .max_height(height-54.0)
+                            .auto_shrink([false,false])
+                            .show(ui, |ui| match self.settings_page {
                         SettingsPage::Account => {
                             ui.heading(tr("Your appearance", "Оформление"));
                             ui.horizontal(|ui| {
@@ -1464,6 +1471,7 @@ impl App {
                             self.update.ui(ui);
                             self.prefs.lock().unwrap_or_else(|e|e.into_inner()).check_updates_on_startup=self.update.startup_check();
                         }
+                    });
                     });
                 });
             });
