@@ -2,11 +2,16 @@
 //! Real peer Worker, authenticated application-server lease and relay-only TURN test.
 use relayhush_media::direct_worker::{Command, IceServer, State, Status, Worker};
 use std::{
+    io::{self, Write},
     path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
 
+fn milestone(label: &str) {
+    println!("DM_MILESTONE_{label}");
+    io::stdout().flush().expect("flush safe milestone");
+}
 fn mark(dir: &Path, name: &str) {
     std::fs::write(dir.join(name), b"ok").expect("dm marker");
 }
@@ -22,6 +27,14 @@ fn status(worker: &Worker, predicate: impl Fn(Status) -> bool, allow_terminal: b
     loop {
         assert!(Instant::now() < deadline, "DM_WORKER_STATUS_TIMEOUT");
         if let Ok(s) = worker.statuses.recv_timeout(Duration::from_millis(300)) {
+            milestone(match s.state {
+                State::Waiting => "STATUS_WAITING",
+                State::Negotiating => "STATUS_NEGOTIATING",
+                State::Connected => "STATUS_CONNECTED",
+                State::SfuRequired => "STATUS_SFU_REQUIRED",
+                State::Stopped => "STATUS_STOPPED",
+                State::Failed => "STATUS_FAILED",
+            });
             if predicate(s) {
                 return s;
             }
@@ -36,6 +49,7 @@ fn status(worker: &Worker, predicate: impl Fn(Status) -> bool, allow_terminal: b
 #[test]
 #[ignore = "requires disposable isolated TURN and authenticated Relayhush server"]
 fn production_dm_worker() {
+    milestone("W0_TEST_ENTERED");
     let role = std::env::var("RH_LAB_ROLE").expect("role");
     assert!(matches!(role.as_str(), "a" | "b"));
     let marker_dir = std::env::var("RH_LAB_MARKERS").expect("marker path");
@@ -59,9 +73,12 @@ fn production_dm_worker() {
         username: std::env::var("RH_TURN_USER").expect("TURN user"),
         password: std::env::var("RH_TURN_PASSWORD").expect("TURN password"),
     };
+    milestone("W1_ENV_READ");
     let worker = Worker::spawn(&origin, token, user, space, vec![ice]).expect("DM_WORKER_SPAWN");
+    milestone("W2_WORKER_CREATED");
     let current = status(&worker, |s| s.state == State::Connected, false);
     assert!(!current.direct && current.muted && current.peer_id == Some(peer));
+    milestone("W3_CONNECTED");
     let deadline = Instant::now() + Duration::from_secs(10);
     let mic = loop {
         assert!(Instant::now() < deadline, "DM_VIRTUAL_INPUT_UNAVAILABLE");
@@ -73,6 +90,7 @@ fn production_dm_worker() {
             break mic;
         }
     };
+    milestone("W4_MIC_ENUMERATED");
     worker
         .control()
         .select_recording_device(&mic.id)
@@ -88,7 +106,9 @@ fn production_dm_worker() {
             break;
         }
     }
+    milestone("W5_MIC_SELECT_CONFIRMED");
     mark(dir, &format!("{role}-connected"));
+    milestone("W6_MARKER_WRITTEN");
     wait(dir, "start-dm");
     worker
         .send(Command::Mute(false))

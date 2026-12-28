@@ -147,6 +147,19 @@ pub fn sanitize_sdp(route: Route, sdp: &str) -> Result<String, PolicyError> {
             out.push_str(&sanitize_candidate(route, l)?);
         } else if route == Route::Relay && l.starts_with("a=rtcp:") {
             continue;
+        } else if route == Route::Relay && l.starts_with("o=") && l.ends_with(" IN IP4 127.0.0.1") {
+            // libwebrtc emits this standard, non-routing origin placeholder. Normalize
+            // only the exact anonymous numeric SDP origin; all arbitrary addresses remain rejected.
+            let fields: Vec<_> = l.split_ascii_whitespace().collect();
+            if fields.len() != 6
+                || fields[0] != "o=-"
+                || fields[1].parse::<u64>().is_err()
+                || fields[2].parse::<u64>().is_err()
+                || fields[3..] != ["IN", "IP4", "127.0.0.1"]
+            {
+                return Err(PolicyError);
+            }
+            out.push_str(&format!("o=- {} {} IN IP4 0.0.0.0", fields[1], fields[2]));
         } else if route == Route::Relay
             && (l.starts_with("a=remote-candidates:")
                 || ((l.starts_with("o=") || l.starts_with("c="))

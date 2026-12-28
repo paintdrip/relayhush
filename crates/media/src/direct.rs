@@ -421,13 +421,16 @@ impl PeerSession {
         self.intent.advance();
         self.intent.silence_if_stale();
         self.gate.mute();
-        if let Some(t) = self.mic.take() {
-            t.set_enabled(false);
-        }
-        let track_result = self.sender.set_track(None);
+        // The pinned libwebrtc 0.5.2 binding passes a null SharedPtr for None;
+        // webrtc-sys 0.4.2 RtpSender::set_track dereferences that pointer. Never
+        // detach via set_track(None). The sender may retain only a disabled old
+        // track until explicit unmute replaces it with a new disabled track.
+        // Stop/disable the native capture independently, even if disabling that
+        // track reports failure; the caller will close on any failed safeguard.
+        let disabled = self.mic.take().is_none_or(|t| t.set_enabled(false));
         let stop = !self.adm.0.recording_is_initialized() || self.adm.0.stop_recording();
         self.adm.0.set_adm_recording_enabled(false);
-        if stop && track_result.is_ok() {
+        if stop && disabled {
             Ok(())
         } else {
             Err(MediaError::DeviceOperation)
