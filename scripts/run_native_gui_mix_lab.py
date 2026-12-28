@@ -754,7 +754,7 @@ def assert_ratio(current,baseline,role,freq,lo,hi):
     if not lo<=ratio<=hi:raise LabError(f'FAIL_GUI_MIX_SPECTRAL_{role.upper()}_{freq}_RATIO_{ratio:.2f}')
 
 
-def verify_participant_mixer(a,b,source,account,call,root,envs,processes):
+def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir):
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
     cenv=lab.start_pulse(root,'c',processes)
@@ -788,6 +788,14 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes):
     assert_ratio(both,baseline,'a',900,.22,.78);assert_ratio(both,baseline,'a',1300,.15,.68)
     for f in (900,1300):assert_ratio(both,baseline,'b',f,.65,1.35)
     print('GUI_MIX_REAL_INDEPENDENT_VOICE_50_AND_STREAM_40_LOCAL_RECEIVER',flush=True)
+    if capture_dir is not None:
+        # Only the already verified signed-in, synthetic, PID-owned app window.
+        if a.command('xdotool','getwindowpid',a.window)!=str(a.proc.pid):raise LabError('FAIL_GUI_MIX_CAPTURE_OWNER')
+        a.command('import','-window',a.window,str(capture_dir/'mixer-adjusted-fixture.png'))
+        open_mixer(b,'Casey')
+        if b.command('xdotool','getwindowpid',b.window)!=str(b.proc.pid):raise LabError('FAIL_GUI_MIX_CAPTURE_OWNER')
+        b.command('import','-window',b.window,str(capture_dir/'mixer-independent-fixture.png'))
+        close_mixer(b)
     a.click_label('Mute participant','MIX_MUTE_VOICE_CONTROL_NOT_VISIBLE');time.sleep(1)
     muted=measure_mix(root,envs,processes)
     assert_ratio(muted,baseline,'a',900,0,.12);assert_ratio(muted,baseline,'a',1300,.15,.68)
@@ -821,7 +829,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes):
     print('NATIVE_GUI_PARTICIPANT_MIX_PASS (real two receivers, real separately authorized synthetic stream source)',flush=True)
 
 
-def run(archive, desktop_json, control_json, source_json, host_inode):
+def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir):
     sfu.require_isolation(host_inode,'testnet')
     desktop = exact_binary(desktop_json,'relayhush-desktop')
     control = exact_binary(control_json,'relayhush-server')
@@ -884,12 +892,17 @@ def run(archive, desktop_json, control_json, source_json, host_inode):
                 for role,gui in [('a',a),('b',b)]:
                     gui.login(accounts[role])
                 time.sleep(3)
-                print('GUI_FOOTPRINT_SIGNED_IN_IDLE '+json.dumps(footprint.phase(clients),sort_keys=True),flush=True)
+                # Mixer-specific lab: don't consume virtual-tone lifetime on unrelated GUI footprint measurement.
                 for role,gui in [('a',a),('b',b)]:
                     gui.join_call(accounts[role],call)
                 verify_call_members(call,accounts)
+                # This mixer lab uses the exact private default devices, not the independent
+                # GUI device-selection acceptance (which remains elsewhere). Both app
+                # capture and external output are independently verified below.
                 for gui in (a,b):
-                    gui.select_input_output()
+                    if gui.command('pactl','get-default-source')!='mic' or gui.command('pactl','get-default-sink')!='out':
+                        raise LabError('FAIL_GUI_MIX_PRIVATE_DEFAULT_DEVICES')
+                print('GUI_MIX_CONFIRMED_PRIVATE_DEFAULT_MIC_OUT_NO_DEVICE_SELECTOR_CLAIM',flush=True)
                 a.verify_named_capture(False); b.verify_named_capture(False)
                 quiet = lab.capture(root,envs,processes)
                 lab.verify_audio(quiet['a'],700,400,True)
@@ -901,7 +914,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode):
                 lab.verify_audio(pcm['a'],700,400)
                 lab.verify_audio(pcm['b'],400,700)
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
-                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes)
+                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
@@ -939,9 +952,10 @@ def main():
     parser.add_argument('--control-json',type=Path,required=True)
     parser.add_argument('--source-json',type=Path,required=True)
     parser.add_argument('--host-netns-inode',type=int,required=True)
+    parser.add_argument('--capture-dir',type=Path)
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode)
+        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir)
     except LabError as err:
         print(str(err),flush=True)
         return 1

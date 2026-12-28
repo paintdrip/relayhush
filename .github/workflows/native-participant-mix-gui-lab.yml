@@ -97,6 +97,7 @@ jobs:
           set -euo pipefail
           host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
           runner_user="$(id -un)"
+          mkdir -p "$GITHUB_WORKSPACE/mix-captures"
           # Only root sets up a new isolated network namespace. The actual lab,
           # LiveKit server and test executable run as the ordinary runner user.
           # If the runner cannot create a namespace, fail; do not use host networking.
@@ -111,8 +112,23 @@ jobs:
               ip addr add 192.0.2.1/32 dev rh-lab0
               ip link set rh-lab0 up
               exec runuser -u "$1" -- /usr/bin/python3 "$2" \
-                --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --source-json "$7"
+                --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --source-json "$7" --capture-dir "$8"
             ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_native_gui_mix_lab.py" \
               "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-desktop-build.jsonl" "$host_netns_inode" \
-              "$RUNNER_TEMP/relayhush-control-build.jsonl" "$RUNNER_TEMP/relayhush-source-build.jsonl"
-      # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.
+              "$RUNNER_TEMP/relayhush-control-build.jsonl" "$RUNNER_TEMP/relayhush-source-build.jsonl" "$GITHUB_WORKSPACE/mix-captures"
+      - name: Hash only the verified synthetic signed-in window pictures
+        if: always()
+        run: |
+          for picture in mixer-adjusted-fixture.png mixer-independent-fixture.png; do
+            if test -f "mix-captures/$picture"; then sha256sum "mix-captures/$picture"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-synthetic-participant-mixer-pictures
+          path: |
+            mix-captures/mixer-adjusted-fixture.png
+            mix-captures/mixer-independent-fixture.png
+          retention-days: 7
+          if-no-files-found: warn
+      # No executable, native SDK, raw audio, token, or general environment upload.
