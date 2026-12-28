@@ -2,7 +2,7 @@ name: Windows native DX12 voice desktop entry lab
 on:
   workflow_call:
   push:
-    branches: [windows-native-dx12-20261228]
+    branches: [windows-native-dx12-20261228, windows-gui-owned-input-20261228]
 permissions:
   contents: read
 jobs:
