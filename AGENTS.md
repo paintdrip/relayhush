@@ -84,3 +84,5 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - [Global call hotkeys](docs/GLOBAL-HOTKEYS.md) and [original local control cues](docs/LOCAL-CALL-CUES.md): both native routes share the same explicit-toggle reducer; only confirmed current-session user actions can enqueue a sound, never PTT, auto mute or teardown. The central voice-room CTA and bottom dock share one authenticated join implementation. Preserve independently verified Windows hotkey and device-safety gates.
 
 - Personal TURN acceptance proof: [production server + two production Worker processes, explicit device-open, measured real remote mute/deafen/revoke](https://github.com/paintdrip/relayhush/actions/runs/52254257399). Pin these conditions when updating SDK or authorization.
+
+- Release-gate local control feedback through the dedicated isolated Linux Pulse sink; require four distinct reference matches and silence when disabled. This is separate from network voice and the still-unverified physical Windows output. [Evidence, backend invariants and test commands](docs/LOCAL-CALL-CUES.md).

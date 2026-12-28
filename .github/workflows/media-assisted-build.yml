@@ -2,7 +2,8 @@ name: Windows assisted local media build
 on:
   workflow_call:
   push:
-    branches: [media-assisted-build-20261228]
+    branches: [media-assisted-build-20261228, media-release-integration-20261228]
+    paths: [tools/voice-setup/**, Cargo.lock, scripts/release_archive_guard.py, .github/workflows/media-assisted-build.yml]
 permissions:
   contents: read
 jobs:
@@ -33,6 +34,10 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $source 'Cargo.lock') -PathType Leaf) -or
               (Test-Path -LiteralPath (Join-Path $source '.git'))) { throw 'Expected an extracted release source tree without .git' }
           "RH_SOURCE_DIR=$source" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Public command checks the prerequisites inside the unpacked source ZIP
+        shell: pwsh
+        working-directory: ${{ env.RH_SOURCE_DIR }}
+        run: ./tools/voice-setup/voice-setup.ps1 -Action Check
       - name: Public command rejection tests
         shell: pwsh
         working-directory: ${{ env.RH_SOURCE_DIR }}

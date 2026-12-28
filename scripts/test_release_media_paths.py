@@ -14,7 +14,8 @@ class AuthenticatedCallPublication(unittest.TestCase):
         needs = re.search(r'^    needs: \[([^\]]+)\]', publish, re.M).group(1).split(', ')
         for gate, path in [('verify-authorized-group', 'authorized-two-peer-media-lab.yml'),
                            ('verify-personal-relay', 'dm-peer-media-lab.yml'),
-                           ('verify-global-hotkeys', 'native-hotkeys-lab.yml')]:
+                           ('verify-global-hotkeys', 'native-hotkeys-lab.yml'),
+                           ('verify-local-control-audio', 'local-cues-pulse.yml')]:
             with self.subTest(gate=gate):
                 self.assertIn(gate, needs)
                 self.assertRegex(main, rf'(?m)^  {gate}:\n    if: [^\n]*refs/heads/main[^\n]*\n    uses: \./\.github/workflows/{re.escape(path)}$')
@@ -34,8 +35,11 @@ class AuthenticatedCallPublication(unittest.TestCase):
 
     def test_windows_helper_runs_the_release_source_export_not_the_checkout(self):
         flow = (WF / 'media-assisted-build.yml').read_text(encoding='utf-8')
+        self.assertIn('media-release-integration-20261228', flow)
+        self.assertIn('.github/workflows/media-assisted-build.yml', flow)
         self.assertIn('git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/', flow)
         self.assertIn('scripts/release_archive_guard.py source', flow)
         self.assertIn('Expand-Archive -LiteralPath', flow)
         self.assertIn("Test-Path -LiteralPath (Join-Path $source '.git')", flow)
-        self.assertEqual(flow.count('working-directory: ${{ env.RH_SOURCE_DIR }}'), 3)
+        self.assertIn('voice-setup.ps1 -Action Check', flow)
+        self.assertEqual(flow.count('working-directory: ${{ env.RH_SOURCE_DIR }}'), 4)

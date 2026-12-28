@@ -3,8 +3,7 @@
 Native Windows and Linux voice builds include four original, short, non-pitched noise
 transients for microphone mute/unmute and deafen/undeafen. Each is generated
 from deterministic pseudo-random noise shaped by tapered envelopes at runtime.
-No recordings, external samples, downloaded sounds, recognizable application
-sounds, resource files, or additional third-party packages are used.
+No recordings, external samples, downloaded sounds, recognizable application sounds or bundled audio libraries are used. Linux uses the OS-provided optional PulseAudio client.
 
 ## Integration contract
 
@@ -19,12 +18,10 @@ sounds, resource files, or additional third-party packages are used.
   `CallCues::set_enabled` on load/change. Disabling invalidates pending cues;
   a cue already playing finishes (at most 151 ms audio).
 - Native voice enables the platform feature
-  `local-call-cues`. The Linux backend uses the system-provided /usr/bin/paplay (PulseAudio or pipewire-pulse): an explicit local playback-only process, absolute executable path, bounded lifetime and in-memory input. Only a single explicit local Unix-domain Pulse socket is accepted; remote/TCP, multi-endpoint, relative and unsupported settings are rejected. The OS may still independently route its chosen sink to external hardware. Relayhush never selects a remote server or opens a microphone for cues. Missing paplay disables local playback without affecting call controls. Other platforms and text-only builds have no local playback backend. The backend
-  uses the system default Windows waveform output, respecting Windows/session
+  `local-call-cues`. The Linux backend uses the system-provided /usr/bin/paplay (PulseAudio or pipewire-pulse): an explicit local playback-only process, absolute executable path, bounded lifetime and in-memory input. Only a single explicit local Unix-domain Pulse socket is accepted; remote/TCP, multi-endpoint, relative and unsupported settings are rejected. The OS may still independently route its chosen sink to external hardware. Relayhush never selects a remote server or opens a microphone for cues. Missing paplay disables local playback without affecting call controls. Other platforms and text-only builds have no local playback backend. On Windows, the backend uses the system default waveform output, respecting Windows/session
   volume and mute, independently from WebRTC voice playout and its deafen gate.
   It does not route PCM into microphone, voice, or screen-share media streams,
-  open capture endpoints, touch the mixer, request network access, or write WAV
-  files. A user's chosen loopback device or acoustic loudspeaker/mic coupling can
+  open capture endpoints, touch the mixer, request network access, or write WAV files. The Linux transport only starts one local output stream and adds 55 ms of silence before the unchanged PCM and 30 ms after: a newly opened sink cannot attenuate or truncate the short transient. A user's chosen loopback device or acoustic loudspeaker/mic coupling can
   still feed audible local sound into their own selected capture. This is not a
   guarantee against acoustic echo.
 - One shared lazy worker plays synchronous WinMM in-memory buffers off the
@@ -57,3 +54,5 @@ avoids adding an audio dependency or binding UI feedback to the RTC ADM.
 On [Windows hosted run 52253820487](https://github.com/paintdrip/relayhush/actions/runs/52253820487) format, platform tests and strict Clippy passed. The runner reported **zero** WinMM waveform-output endpoints, so its independent real-playback test correctly failed **before** calling PlaySoundW. No drivers, devices or OS settings were changed. This is not a hearing test.
 
 Linux end-to-end: the isolated workflow starts a private one-sink Pulse daemon with no hardware modules, runs the actual native dispatcher and measures each of the four expected signals in the virtual sink monitor. It also checks silence outside the four cues and never uploads private audio. [PulseAudio paplay](https://manpages.debian.org/bookworm/pulseaudio-utils/paplay.1.en.html). This does not substitute for testing a physical Windows endpoint.
+
+**Measured end-to-end:** on [run 52257251946](https://github.com/paintdrip/relayhush/actions/runs/52257251946), the four actual production dispatcher outputs were observed in order with normalized reference correlations of 1.000, 1.000, 1.000 and 1.000, and a quiet disabled/idle interval. An earlier unpadded implementation [failed the same unchanged ≥0.95 threshold](https://github.com/paintdrip/relayhush/actions/runs/52256485768). This is a private Linux virtual sink, not physical perception, an acoustic isolation test, or a successful Windows output-device test.

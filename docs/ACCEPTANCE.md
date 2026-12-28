@@ -83,3 +83,5 @@ Alpha.2 hosted PR/main and public package evidence now actual: [release record](
 
 - [Group SFU with three network-isolated native processes](THREE-PEER-MEDIA-LAB.md): the third receiver actually decoded two simultaneous tones and observed the changed remote screen. No NAT/uplink or human mic in this test.
 - After [reproducing the final repaint dropping](https://github.com/paintdrip/relayhush/actions/runs/52244236862), [the repaired Windows WGC path](https://github.com/paintdrip/relayhush/actions/runs/52244345949) passed both immediate and 254 ms delayed quadrant changes in one process. Source-ended took 46 and 27 ms on this host; same-title replacement and stale frame checks passed. Not a timing guarantee.
+
+Actual local audio feedback: [private Linux Pulse output accepted and matched four production control transients](https://github.com/paintdrip/relayhush/actions/runs/52257251946), with silence in disabled/idle windows. Original Windows WinMM playback remains unmeasured on a real endpoint. This check is a separate release requirement, not a substitute for remote-voice or hardware acceptance.

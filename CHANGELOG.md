@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.3 — native media development preview
+
+- Authenticated private TURN conversations, actual two- and three-client SFU audio and remote screen delivery tested in isolated hosted virtual devices. Explicit microphone, output, screen and friend-revocation paths; final-frame fix.
+- Redesigned native desktop with Russian-first and English UI, persistent dark/light appearance, separate background Windows mic/deafen shortcuts and four original local sounds.
+- Source-built voice user path on Windows and a separately audited portable text-only ZIP. Stable/physical/stock-linked native binary gates remain open. [Detailed acceptance and setup](docs/ALPHA-3-REPORT-RU.md).
+
 ## 0.1.0-alpha.1 (development alpha, 2026-12-25)
 
 - Native Rust desktop, real HTTP private spaces, SQLite persistence, invitation and bearer authentication.
