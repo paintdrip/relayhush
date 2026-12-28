@@ -1,5 +1,7 @@
 //! Fail-closed voice intent policy and optional native LiveKit transport.
+mod participant_mix;
 mod screen_delivery;
+pub use participant_mix::{ParticipantMix, participant_gain_supported};
 pub use screen_delivery::LatestScreenFrame;
 use std::{
     fmt,

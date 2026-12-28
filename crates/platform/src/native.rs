@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::HashMap;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows_capture::{
@@ -45,6 +46,82 @@ enum Detail {
     Window(Window),
     Monitor(Monitor),
 }
+/// Snapshot for validation only. Capture always uses the original bound
+/// GraphicsCaptureItem, never this numeric HWND to acquire a new target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WindowOwner {
+    hwnd: usize,
+    pid: u32,
+    thread: u32,
+}
+impl WindowOwner {
+    fn observe(hwnd: usize) -> Option<Self> {
+        if hwnd == 0 {
+            return None;
+        }
+        let mut pid = 0;
+        // SAFETY: this reads the owner of the input HWND into our stack only.
+        // On invalid/destroyed handles the documented return value is zero.
+        let thread = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                hwnd as _, &mut pid,
+            )
+        };
+        (thread != 0 && pid != 0).then_some(Self { hwnd, pid, thread })
+    }
+}
+
+/// A non-inheritable SYNCHRONIZE-only handle is acquired only for the one
+/// explicitly approved window, not for all enumerated sources. No process
+/// memory, executable path, injection, system input, or replacement lookup.
+struct SelectedWindow {
+    identity: WindowOwner,
+    process: OwnedHandle,
+}
+impl SelectedWindow {
+    fn bind(identity: WindowOwner) -> Result<Self, PlatformError> {
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+        // SAFETY: no elevated rights; the successful handle is immediately
+        // transferred exactly once to Rust's OwnedHandle and not inherited.
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, identity.pid) };
+        if raw.is_null() {
+            return Err(PlatformError::InvalidTarget);
+        }
+        let bound = Self {
+            identity,
+            process: unsafe { OwnedHandle::from_raw_handle(raw) },
+        };
+        if !bound.alive() {
+            return Err(PlatformError::InvalidTarget);
+        }
+        Ok(bound)
+    }
+    fn alive(&self) -> bool {
+        use windows_sys::Win32::{
+            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
+        };
+        // SAFETY: this is our own valid synchronization handle, never closed
+        // while in use, and a zero-duration wait; failure is fail-closed.
+        let state = unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) };
+        state == WAIT_TIMEOUT && WindowOwner::observe(self.identity.hwnd) == Some(self.identity)
+    }
+}
+struct CaptureLifetime {
+    closed: Arc<AtomicBool>,
+    window: Option<SelectedWindow>,
+}
+impl CaptureLifetime {
+    fn alive(&self) -> bool {
+        if self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        if self.window.as_ref().is_some_and(|window| !window.alive()) {
+            self.closed.store(true, Ordering::Release);
+            return false;
+        }
+        true
+    }
+}
 struct BoundInput {
     item: GraphicsCaptureItem,
     detail: Detail,
@@ -61,6 +138,7 @@ impl TryFrom<BoundInput> for GraphicsCaptureItemType {
 struct BoundSelection {
     item: GraphicsCaptureItem,
     detail: Detail,
+    owner: Option<WindowOwner>,
     closed: Arc<AtomicBool>,
     event_token: i64,
     created: Instant,
@@ -68,6 +146,13 @@ struct BoundSelection {
 }
 impl BoundSelection {
     fn new(detail: Detail, mta: Arc<MtaUsage>) -> Result<Self, PlatformError> {
+        let owner = match detail {
+            Detail::Window(w) => Some(
+                WindowOwner::observe(w.as_raw_hwnd() as usize)
+                    .ok_or(PlatformError::InvalidTarget)?,
+            ),
+            Detail::Monitor(_) => None,
+        };
         let converted: GraphicsCaptureItemType = match detail {
             Detail::Window(w) => w.try_into().map_err(os)?,
             Detail::Monitor(m) => m.try_into().map_err(os)?,
@@ -87,6 +172,7 @@ impl BoundSelection {
         Ok(Self {
             item,
             detail,
+            owner,
             closed,
             event_token,
             created: Instant::now(),
@@ -100,7 +186,11 @@ impl BoundSelection {
         }
     }
     fn available(&self) -> bool {
-        !self.closed.load(Ordering::Acquire) && self.created.elapsed() <= Duration::from_secs(60)
+        !self.closed.load(Ordering::Acquire)
+            && self
+                .owner
+                .is_none_or(|owner| WindowOwner::observe(owner.hwnd) == Some(owner))
+            && self.created.elapsed() <= Duration::from_secs(60)
     }
 }
 impl Drop for BoundSelection {
@@ -152,17 +242,17 @@ pub fn list_targets() -> Result<Vec<CaptureTargetInfo>, PlatformError> {
 struct Handler {
     source: FrameSource,
     quality: CaptureQuality,
-    closed: Arc<AtomicBool>,
+    lifetime: Arc<CaptureLifetime>,
 }
 impl GraphicsCaptureApiHandler for Handler {
-    type Flags = (FrameSource, CaptureQuality, Arc<AtomicBool>);
+    type Flags = (FrameSource, CaptureQuality, Arc<CaptureLifetime>);
     type Error = PlatformError;
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let (source, quality, closed) = ctx.flags;
+        let (source, quality, lifetime) = ctx.flags;
         Ok(Self {
             source,
             quality,
-            closed,
+            lifetime,
         })
     }
     fn on_frame_arrived(
@@ -170,7 +260,7 @@ impl GraphicsCaptureApiHandler for Handler {
         frame: &mut WgcFrame,
         control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
-        if self.closed.load(Ordering::Acquire) {
+        if !self.lifetime.alive() {
             self.source.close(CaptureStatus::Ended);
         }
         if self.source.status() != CaptureStatus::Running {
@@ -180,7 +270,7 @@ impl GraphicsCaptureApiHandler for Handler {
         let result = copy_frame(frame, self.quality);
         match result {
             Ok(frame) => {
-                if self.closed.load(Ordering::Acquire) {
+                if !self.lifetime.alive() {
                     self.source.close(CaptureStatus::Ended);
                     control.stop();
                 } else {
@@ -212,7 +302,8 @@ fn copy_frame(frame: &mut WgcFrame, quality: CaptureQuality) -> Result<Frame, Pl
 }
 pub struct NativeCapture {
     control: Option<CaptureControl<Handler, PlatformError>>,
-    selection: BoundSelection,
+    _selection: BoundSelection, // owns the original WinRT item + Closed subscription
+    lifetime: Arc<CaptureLifetime>,
     source: FrameSource,
 }
 impl NativeCapture {
@@ -249,6 +340,10 @@ impl NativeCapture {
             } else {
                 MinimumUpdateIntervalSettings::Default
             };
+        let lifetime = Arc::new(CaptureLifetime {
+            closed: selection.closed.clone(),
+            window: selection.owner.map(SelectedWindow::bind).transpose()?,
+        });
         let control = Handler::start_free_threaded(Settings::new(
             selection.input(),
             CursorCaptureSettings::Default,
@@ -257,22 +352,23 @@ impl NativeCapture {
             interval,
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
-            (source.clone(), quality, selection.closed.clone()),
+            (source.clone(), quality, lifetime.clone()),
         ))
         .map_err(os)?;
-        if selection.closed.load(Ordering::Acquire) {
+        if !lifetime.alive() {
             source.close(CaptureStatus::Ended);
             let _ = control.stop();
             return Err(PlatformError::InvalidTarget);
         }
         Ok(Self {
             control: Some(control),
-            selection,
+            _selection: selection,
+            lifetime,
             source,
         })
     }
     pub fn ended(&self) -> bool {
-        if self.selection.closed.load(Ordering::Acquire) {
+        if !self.lifetime.alive() {
             self.source.close(CaptureStatus::Ended);
             return true;
         }

@@ -1,0 +1,31 @@
+name: Attest exact independent native review source record
+on:
+  push:
+    branches: [media-native-review-20261228]
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+concurrency:
+  group: bounded-exact-native-review-record
+  cancel-in-progress: false
+jobs:
+  source-review-attestation:
+    if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.created == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      EXPECTED_REVIEW_SHA: ${{ github.event.after }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate independent immutable source-only record schema
+        shell: bash
+        run: python -I -B scripts/check_native_review_record.py --expected-sha "$EXPECTED_REVIEW_SHA"
+      - name: Keyless provenance of exact data record, not a legal decision
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: tools/native-notices/review-rendezvous/review-record.json
+      # No binary, source archive, private proof body or release asset upload.

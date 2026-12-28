@@ -1,6 +1,7 @@
 //! Operator-configured peer call; TURN-only until both users explicitly opt in.
 use crate::icons::{self, Icon};
 use crate::key_settings::SharedPreferences;
+use crate::participant_mix_ui::{self, Mix, MixScope, MixerView, ParticipantMixer, StreamAudio};
 use crate::theme::Palette;
 use eframe::egui;
 use relayhush_desktop::{HotkeyPoller, localized_error, tr, tr_format};
@@ -8,6 +9,7 @@ use relayhush_media::direct_worker::{
     Command, IceServer, PeerControl, PlayoutDevices, RecordingDevices, State, Status, Worker,
 };
 use relayhush_platform::call_cues::{CallCues, CallState};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 fn peer_state_label(state: State) -> &'static str {
@@ -76,6 +78,8 @@ pub struct PeerUi {
     running: Arc<std::sync::atomic::AtomicBool>,
     recording: Option<RecordingDevices>,
     playout: Option<PlayoutDevices>,
+    pending_mix: Option<(i64, Mix)>,
+    mix_error: bool,
 }
 impl PeerUi {
     pub fn new(prefs: SharedPreferences, ctx: egui::Context) -> Self {
@@ -155,6 +159,8 @@ impl PeerUi {
             running,
             recording: None,
             playout: None,
+            pending_mix: None,
+            mix_error: false,
         }
     }
 
@@ -229,7 +235,14 @@ impl PeerUi {
             ui.colored_label(Palette::get(ui).danger, localized_error(e));
         }
     }
-    pub fn start(&mut self, origin: &str, token: String, user: i64, room: i64) {
+    pub fn start(
+        &mut self,
+        origin: &str,
+        token: String,
+        user: i64,
+        room: i64,
+        initial_mix: Option<(i64, relayhush_media::ParticipantMix)>,
+    ) {
         if self.active() {
             return;
         }
@@ -261,23 +274,31 @@ impl PeerUi {
         };
         let cue_prefs = self.prefs.clone();
         let cues = CallCues::new();
-        match Worker::spawn_with_feedback(origin, token, user, room, ice, move |before, after| {
-            let enabled = cue_prefs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .call_feedback_sounds;
-            cues.confirmed_change(
-                enabled,
-                CallState {
-                    muted: before.muted,
-                    deafened: before.deafened,
-                },
-                CallState {
-                    muted: after.muted,
-                    deafened: after.deafened,
-                },
-            );
-        }) {
+        match Worker::spawn_with_feedback_and_mix(
+            origin,
+            token,
+            user,
+            room,
+            ice,
+            move |before, after| {
+                let enabled = cue_prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .call_feedback_sounds;
+                cues.confirmed_change(
+                    enabled,
+                    CallState {
+                        muted: before.muted,
+                        deafened: before.deafened,
+                    },
+                    CallState {
+                        muted: after.muted,
+                        deafened: after.deafened,
+                    },
+                );
+            },
+            initial_mix,
+        ) {
             Ok(w) => {
                 self.worker = Some(w);
                 self.room = Some(room);
@@ -302,6 +323,8 @@ impl PeerUi {
         }
     }
     pub fn stop(&mut self) {
+        self.pending_mix = None;
+        self.mix_error = false;
         if let Some(w) = self.worker.take() {
             let _ = w.send(Command::Stop);
         }
@@ -321,7 +344,12 @@ impl PeerUi {
         self.username.clear();
         self.group_required = false;
     }
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    pub fn tick(
+        &mut self,
+        ctx: &egui::Context,
+        mixer: &mut ParticipantMixer,
+        scope: Option<&MixScope>,
+    ) {
         if let Some(w) = &self.worker {
             while let Ok(devices) = w.recording_devices.try_recv() {
                 self.recording = Some(devices);
@@ -344,6 +372,30 @@ impl PeerUi {
                     Err(std::sync::mpsc::TryRecvError::Empty) => break false,
                 }
             };
+            while let Ok(ack) = w.participant_mix.try_recv() {
+                let requested = self.pending_mix.is_some_and(|(id, mix)| {
+                    id == ack.peer_id && relayhush_media::ParticipantMix::from(mix) == ack.mix
+                });
+                if !requested {
+                    continue;
+                }
+                let Some((id, mix)) = self.pending_mix.take() else {
+                    continue;
+                };
+                if !self.status.is_some_and(|status| {
+                    status.peer_id == Some(id) && status.state == State::Connected
+                }) {
+                    continue;
+                }
+                if ack.applied
+                    && let Some(scope) = scope
+                {
+                    mixer.set(scope, id, mix);
+                    self.mix_error = false;
+                } else if !ack.applied {
+                    self.mix_error = true;
+                }
+            }
             if let Some(status) = self.status
                 && let Ok(mut slot) = self.key_state.lock()
             {
@@ -388,7 +440,14 @@ impl PeerUi {
             }
         }
     }
-    pub fn bar(&mut self, ui: &mut egui::Ui, avatars: &mut crate::avatar_ui::AvatarUi) {
+    pub fn bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        avatars: &mut crate::avatar_ui::AvatarUi,
+        mixer: &ParticipantMixer,
+        scope: Option<&MixScope>,
+        names: &BTreeMap<i64, String>,
+    ) {
         if let Some(s) = self.status {
             ui.label(tr_format!(
                 "Peer: {} • {}",
@@ -401,8 +460,38 @@ impl PeerUi {
                 }
             ));
             if let Some(id) = s.peer_id {
-                avatars.show(ui, tr("Peer", "Собеседник"), id, 26.0);
-                ui.small(tr_format!("Peer account #{}", "Собеседник #{}", id));
+                let name = names
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| tr_format!("Peer account #{}", "Собеседник #{}", id));
+                avatars.show(ui, &name, id, 26.0);
+                ui.add(egui::Label::new(&name).truncate())
+                    .on_hover_text(&name);
+                if let Some(scope) = scope
+                    && s.state == State::Connected
+                    && let Some(mix) = participant_mix_ui::controls(
+                        ui,
+                        MixerView {
+                            name: &name,
+                            remote: id,
+                            mix: mixer.get(scope, id),
+                            stream: StreamAudio::Absent,
+                            deafened: self.deafened,
+                            ready: true,
+                            gain_supported: relayhush_media::participant_gain_supported(),
+                            pending: self.pending_mix.is_some(),
+                            above: true,
+                        },
+                    )
+                {
+                    if self.worker.as_ref().is_some_and(|w| {
+                        w.control().set_participant_mix_for(id, mix.into()).is_ok()
+                    }) {
+                        self.pending_mix = Some((id, mix));
+                    } else {
+                        self.mix_error = true;
+                    }
+                }
             }
             if s.state == State::Connected {
                 if !self
@@ -476,6 +565,15 @@ impl PeerUi {
         }
         if let Some(e) = &self.error {
             ui.colored_label(Palette::get(ui).danger, localized_error(e));
+        }
+        if self.mix_error {
+            ui.colored_label(
+                Palette::get(ui).danger,
+                tr(
+                    "Could not apply participant sound settings.",
+                    "Не удалось применить настройки звука участника.",
+                ),
+            );
         }
     }
 }

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 # No H264/H265 parser/stub blanket ban: those WebRTC objects can be present without
 # the OpenH264/FFmpeg code. External library names and C APIs are distinct.
@@ -187,7 +189,17 @@ def verify_local_map_demangle(raw,demangled):
         require(found==1,'exact local codec-list map symbol absent or ambiguous in actual COFF member and demangle')
     return True
 
-def relayhush_rlib(trace,cargo_target):
+def staged_webrtc_package_id(metadata,project):
+    root=project.resolve();manifest=root/'patched-upstream/webrtc-sys-0.4.2/Cargo.toml'
+    require(manifest.is_file() and manifest.resolve()==manifest,'staged WebRTC-sys manifest missing or redirected')
+    data=json.loads(metadata);rows=[p for p in data.get('packages',[]) if p.get('name')=='webrtc-sys' and p.get('version')=='0.4.2']
+    require(len(rows)==1 and rows[0].get('source') is None and Path(rows[0].get('manifest_path','')).resolve()==manifest,'actual locked path WebRTC-sys package not exact staged source')
+    package=rows[0].get('id','');require(package.startswith('path+file:'),'staged WebRTC-sys package ID type')
+    parsed=urlsplit(package.removeprefix('path+'))
+    require(parsed.scheme=='file' and not parsed.netloc and not parsed.query and parsed.fragment in ('webrtc-sys@0.4.2','0.4.2') and Path(url2pathname(parsed.path)).resolve()==manifest.parent,'staged WebRTC-sys package ID/path mismatch')
+    return package
+
+def relayhush_rlib(trace,cargo_target,*,package_id=WRTC_PACKAGE):
     # Cargo's exact compiler-artifact message identifies the real bundled Rust
     # archive. No guessed suffix or generic libwebrtc_sys wildcard is authorized.
     target=cargo_target.resolve()/'x86_64-pc-windows-msvc/release/deps'
@@ -199,7 +211,7 @@ def relayhush_rlib(trace,cargo_target):
         require(isinstance(item,dict),'malformed Cargo JSON build record')
         if item.get('reason')=='build-finished':
             require(item.get('success') is True,'Cargo build not successful');finished+=1
-        if item.get('reason')!='compiler-artifact' or item.get('package_id')!=WRTC_PACKAGE:continue
+        if item.get('reason')!='compiler-artifact' or item.get('package_id')!=package_id:continue
         kind=item.get('target',{})
         if kind.get('name')!='webrtc_sys' or 'lib' not in kind.get('kind',[]):continue
         require(item.get('fresh') is False,'fresh webrtc-sys compilation was not observed')
@@ -329,6 +341,8 @@ def main():
     p.add_argument('--gn-out',type=Path,required=True,help='actual GN output tree, for unique codec_vendor object/source origin')
     p.add_argument('--cargo-artifacts',type=Path,required=True,help='actual fresh optimized desktop Cargo compiler-artifact JSON')
     p.add_argument('--cargo-target',type=Path,required=True,help='actual fresh native desktop Cargo target root')
+    p.add_argument('--cargo-metadata',type=Path,help='actual locked staged desktop Cargo metadata')
+    p.add_argument('--staged-project',type=Path,help='exact verified staged project root for path-patched WebRTC source')
     p.add_argument('--map',type=Path,required=True,help='actual MSVC final app release linker map')
     p.add_argument('--imports',type=Path,required=True,help='actual dumpbin /IMPORTS and /DEPENDENTS output')
     a=p.parse_args()
@@ -348,7 +362,9 @@ def main():
         reviewed=verify_codec_list_demangle(raw,human)
         check_symbols(raw,reviewed=reviewed)
         check_undefined_symbols(run_tool(nm,'--undefined-only','--extern-only',lib),reviewed=reviewed)
-        rlib=relayhush_rlib(read(a.cargo_artifacts),a.cargo_target)
+        require(bool(a.cargo_metadata)==bool(a.staged_project),'staged WebRTC metadata/project must be paired')
+        package_id=staged_webrtc_package_id(read(a.cargo_metadata),a.staged_project) if a.staged_project else WRTC_PACKAGE
+        rlib=relayhush_rlib(read(a.cargo_artifacts),a.cargo_target,package_id=package_id)
         bundle_members=run_tool(ar,'t',rlib)
         alias,object_sha=prove_bundled_codec_member(lib,rlib,sdk_members,bundle_members,run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
         map_text=read(a.map)

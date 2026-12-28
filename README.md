@@ -192,3 +192,5 @@ Maintainers: the candidate member binary enables the [Windows DX12 rendering
 path](docs/WINDOWS-DX12-RENDERER.md). The [separate native dependency
 review](docs/NATIVE-RENDERER-DEPENDENCY-REVIEW.md) is not proof of standalone
 distribution rights for a future, as-yet unbuilt executable.
+
+**Member-local listening controls (development candidate):** [voice vs stream controls](docs/PARTICIPANT-MIX-UI.md), [SDK source and reproducible limited rebuild](docs/NATIVE-STAGED-BRIDGE-REVIEW.md). A stock developer SDK does not implement continuous per-track gain. The two capability lines in `relayhush-desktop --self-check` report separately whether the actual binary contains that gain bridge and the native Windows DX12 entry. This repository's published alpha.2 download is still a text preview, not that numbered member installer.

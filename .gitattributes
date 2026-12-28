@@ -18,3 +18,7 @@ tools/native-notices/native-source-notice-reference.json -text
 # The exact original patch/installer-tool identities are independently hashed before use on Windows.
 tools/native-sdk/patches/no-g722-builtins.patch -text
 tools/windows-installer/wix-toolchain-lock.json -text
+
+# The upstream gain edits and prospective legal model are independent byte identities.
+tools/participant-gain/patch-manifest.json -text
+tools/native-notices/staged-prospective-graph-delta.json -text

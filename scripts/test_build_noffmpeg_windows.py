@@ -12,7 +12,7 @@ class BuildPreparationTests(unittest.TestCase):
             with self.assertRaises(BuildError):scope(env|{k:v},'win32')
         with self.assertRaises(BuildError):scope(env,'linux')
     def test_clean_env_and_no_sdk_fallback(self):
-        env=clean_env({'PATH':'path','GITHUB_TOKEN':'secret','AWS_KEY':'secret','ACTIONS_RUNTIME_TOKEN':'secret','LK_CUSTOM_WEBRTC':'wrong','CXX':'wrong','DEPOT_TOOLS_UPDATE':'1','RUSTFLAGS':'wrong'})
+        env=clean_env({'PATH':'path','GITHUB_TOKEN':'secret','AWS_KEY':'secret','ACTIONS_RUNTIME_TOKEN':'secret','GITHUB_OUTPUT':'secret','GITHUB_ENV':'secret','GITHUB_PATH':'secret','GITHUB_STEP_SUMMARY':'secret','LK_CUSTOM_WEBRTC':'wrong','CXX':'wrong','DEPOT_TOOLS_UPDATE':'1','RUSTFLAGS':'wrong'})
         self.assertNotIn('secret',str(env));self.assertNotIn('wrong',str(env));self.assertEqual(env['DEPOT_TOOLS_UPDATE'],'0');self.assertEqual(env['GIT_TERMINAL_PROMPT'],'0')
     def test_bat_argv_is_fixed_and_rejects_shell_metacharacters(self):
         command=argv_for(['C:/lab/depot/gclient.bat','sync','-D','--no-history'],'cmd.exe')
