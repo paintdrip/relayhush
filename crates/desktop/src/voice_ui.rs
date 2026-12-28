@@ -1,5 +1,6 @@
 //! Explicit native SFU voice control. The worker owns the RTC session; mute invalidates queued activation.
 use crate::appaudio_ui::AppAudioUi;
+use crate::icons::{self, Icon};
 use crate::key_settings::SharedPreferences;
 use crate::platform_ui::{PlatformUi, ScreenFeed};
 use crate::safety_control::{ALL, APP_AUDIO, AUDIO, SCREEN, SafetyControl, VIEW};
@@ -772,11 +773,10 @@ impl VoiceUi {
         }
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if s.pending {
-            ui.spinner();
-            ui.weak(tr(
-                "Connecting native voice…",
-                "Подключение голосовой связи…",
-            ));
+            crate::motion::indicator(
+                ui,
+                tr("Connecting native voice…", "Подключение голосовой связи…"),
+            );
         }
         if s.connected {
             ui.colored_label(
@@ -793,7 +793,11 @@ impl VoiceUi {
                     },
                 );
                 if ui
-                    .button(tr("Stop sharing", "Остановить демонстрацию"))
+                    .add(icons::button(
+                        ui,
+                        Icon::screen(false),
+                        tr("Stop sharing", "Остановить демонстрацию"),
+                    ))
                     .clicked()
                 {
                     self.stop_screen();
@@ -805,21 +809,29 @@ impl VoiceUi {
                 .unwrap_or_else(|e| e.into_inner())
                 .push_to_talk
                 && ui
-                    .button(if s.muted {
-                        tr("Unmute", "Включить микрофон")
-                    } else {
-                        tr("Mute", "Выключить микрофон")
-                    })
+                    .add(icons::button(
+                        ui,
+                        Icon::microphone(s.muted),
+                        if s.muted {
+                            tr("Unmute", "Включить микрофон")
+                        } else {
+                            tr("Mute", "Выключить микрофон")
+                        },
+                    ))
                     .clicked()
             {
                 self.user_toggle_mic();
             }
             if ui
-                .button(if s.deafened {
-                    tr("Listen", "Включить звук")
-                } else {
-                    tr("Deafen", "Выключить звук и микрофон")
-                })
+                .add(icons::button(
+                    ui,
+                    Icon::headphones(s.deafened),
+                    if s.deafened {
+                        tr("Listen", "Включить звук")
+                    } else {
+                        tr("Deafen", "Выключить звук и микрофон")
+                    },
+                ))
                 .clicked()
             {
                 self.user_toggle_deafen();
@@ -968,10 +980,14 @@ impl VoiceUi {
             && ui
                 .add_enabled(
                     s.connected && platform.can_share() && !self.hardware_only,
-                    egui::Button::new(tr(
-                        "Share explicitly selected preview to SFU room",
-                        "Демонстрировать явно выбранный предпросмотр в комнате SFU",
-                    )),
+                    icons::button(
+                        ui,
+                        Icon::screen(true),
+                        tr(
+                            "Share explicitly selected preview to SFU room",
+                            "Демонстрировать явно выбранный предпросмотр в комнате SFU",
+                        ),
+                    ),
                 )
                 .clicked()
             && let Some((feed, _fps)) = platform.begin_share()

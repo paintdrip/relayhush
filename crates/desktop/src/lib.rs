@@ -607,6 +607,7 @@ pub struct Preferences {
     pub call_feedback_sounds: bool,
     pub push_to_talk: bool,
     pub dark_theme: bool,
+    pub reduce_motion: bool,
     pub hud_enabled: bool,
     pub hud_hide_during_share: bool,
     pub hud_x: i32,
@@ -622,6 +623,7 @@ impl Default for Preferences {
             call_feedback_sounds: true,
             push_to_talk: false,
             dark_theme: true,
+            reduce_motion: false,
             hud_enabled: false,
             hud_hide_during_share: true,
             hud_x: 36,
@@ -890,5 +892,19 @@ mod localization_preference_tests {
         assert_eq!(persisted["dark_theme"], false);
         assert_eq!(persisted["hud_x"], 42);
         assert_eq!(persisted["push_to_talk"], true);
+    }
+    #[test]
+    fn reduced_motion_preference_is_backwards_compatible() {
+        let old: Preferences =
+            serde_json::from_value(serde_json::json!({"dark_theme":false})).unwrap();
+        assert!(!old.reduce_motion);
+        let selected = Preferences {
+            reduce_motion: true,
+            ..old
+        };
+        let restored: Preferences =
+            serde_json::from_value(serde_json::to_value(selected).unwrap()).unwrap();
+        assert!(restored.reduce_motion);
+        assert!(!restored.dark_theme);
     }
 }

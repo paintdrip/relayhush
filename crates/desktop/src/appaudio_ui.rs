@@ -114,7 +114,7 @@ impl AppAudioUi {
             });
         }
         if self.pending {
-            ui.spinner();
+            crate::motion::spinner(ui);
         }
         if !self.notice.is_empty() {
             ui.colored_label(Palette::get(ui).danger, localized_error(&self.notice));

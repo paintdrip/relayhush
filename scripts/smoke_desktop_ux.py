@@ -4,6 +4,9 @@ from pathlib import Path
 import argparse
 import csv
 import io
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
 import json
 import os
 import subprocess
@@ -36,12 +39,37 @@ def main():
         profile = Path(tmp)
         env = {k:v for k,v in os.environ.items() if not k.startswith('RELAYHUSH_')}
         env.update(XDG_DATA_HOME=str(profile/'data'), XDG_CONFIG_HOME=str(profile/'config'),
-                   RELAYHUSH_BIND='127.0.0.1:8080', RELAYHUSH_DB=str(profile/'test.sqlite'),
+                   RELAYHUSH_BIND='127.0.0.1:8081', RELAYHUSH_DB=str(profile/'test.sqlite'),
                    LIBGL_ALWAYS_SOFTWARE='1', WINIT_X11_SCALE_FACTOR='1', XDG_RUNTIME_DIR=str(profile/'runtime'))
         (profile/'runtime').mkdir(mode=0o700)
         env.pop('WAYLAND_DISPLAY', None)
         server_process = subprocess.Popen([server], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         gui = None
+        delay_path = None
+        delayed = threading.Event()
+        class FixtureProxy(BaseHTTPRequestHandler):
+            def relay(self):
+                if self.command == 'GET' and self.path.split('?')[0] == delay_path and not delayed.is_set():
+                    delayed.set()
+                    time.sleep(3.0)
+                length = int(self.headers.get('Content-Length', 0))
+                conn = http.client.HTTPConnection('127.0.0.1', 8081, timeout=5)
+                try:
+                    conn.request(self.command, self.path, self.rfile.read(length) if length else None,
+                                 {k:v for k,v in self.headers.items() if k.lower() in ('authorization','content-type')})
+                    response = conn.getresponse(); data = response.read()
+                    self.send_response(response.status)
+                    self.send_header('Content-Type', response.getheader('Content-Type', 'application/json'))
+                    self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+                except (ConnectionError, TimeoutError, OSError):
+                    self.send_error(503)
+                finally:
+                    conn.close()
+            do_GET = do_POST = do_DELETE = do_PATCH = do_PUT = relay
+            def log_message(self, *_):
+                pass
+        proxy = ThreadingHTTPServer(('127.0.0.1',8080),FixtureProxy)
+        worker = threading.Thread(target=proxy.serve_forever,daemon=True); worker.start()
         try:
             for i in range(60):
                 try:
@@ -136,15 +164,15 @@ def main():
                 command('xdotool','mousemove','--window',window,str(x),str(y),'click','1')
                 time.sleep(.65)
 
-            def authenticate():
-                # Exact coordinates of the pinned 1180x760, 1x native login card;
+            def authenticate(scale=1.0):
+                # Exact logical coordinates of the pinned 1180x760 native login card;
                 # visually confirmed from previous actual runner capture 52243789331.
-                command('xdotool','windowsize',window,'1180','760')
-                click_xy(553,288)
-                click_xy(505,457)
+                command('xdotool','windowsize',window,str(round(1180*scale)),str(round(760*scale)))
+                click_xy(round(553*scale),round(288*scale))
+                click_xy(round(505*scale),round(457*scale))
                 # Session is synthetic, input is masked. Never print it.
                 command('xdotool','type','--clearmodifiers',token)
-                click_xy(590,507)
+                click_xy(round(590*scale),round(507*scale))
                 # The synthetic signed-in account label is reliably readable by OCR;
                 # mint CTA text itself is not. Previous run showed actual authenticated home.
                 assert_text('Morgan')
@@ -179,8 +207,13 @@ def main():
             authenticate()
             capture(output/'ux-home-en.png')
             click_text('Night')
+            delay_path = chat
             click_text('general')
+            if not delayed.wait(1):
+                raise RuntimeError('No real message request reached the local fixture')
+            capture(output/'ux-chat-loading-en.png')
             assert_text('Welcome')
+            delay_path = None
             capture(output/'ux-chat-en.png')
             # Native sign-in/window size is pinned above. Real capture ux-chat-en.png
             # places the text editor at (302, 585)..(1158, 641); verify server receipt below.
@@ -210,6 +243,8 @@ def main():
             click_text('Light')
             assert_text('Privacy')
             confirm_theme(output/'ux-settings-light-en.png',True)
+            click_text('Reduce')
+            capture(output/'ux-settings-reduced-motion-en.png')
             restart_same_profile()
             assert_text('Updates')
             confirm_theme(output/'ux-restarted-light-en.png',True)
@@ -235,8 +270,22 @@ def main():
             command('xdotool','windowsize',window,'950','650')
             time.sleep(.7)
             capture(output/'ux-login-125pct.png')
-            print('Actual native login captured with WINIT_X11_SCALE_FACTOR=1.25; this is Linux virtual DPI, not Windows DPI acceptance.')
+            click_text('EN')
+            ocr_languages='eng'
+            authenticate(1.25)
+            click_text('Night')
+            click_text('general')
+            assert_text('Welcome')
+            command('xdotool','windowsize',window,'950','650')
+            time.sleep(.8)
+            capture(output/'ux-chat-125pct-dark.png')
+            click_text('Settings')
+            click_text('Light')
+            time.sleep(.7)
+            confirm_theme(output/'ux-settings-125pct-light.png',True)
+            print('NATIVE_OUTLINE_COMPACT_PASS: actual signed-in chat and light settings captured at 125% logical scale; Linux virtual DPI, not Windows DPI acceptance.')
         finally:
+            proxy.shutdown(); proxy.server_close(); worker.join(timeout=3)
             for process in [gui, server_process]:
                 if process is not None and process.poll() is None:
                     process.terminate()

@@ -7,6 +7,9 @@ use relayhush_desktop::{
     Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
 };
 use std::time::{Duration, Instant};
+mod icons;
+mod motion;
+use icons::Icon;
 mod key_settings;
 mod layout;
 use layout::SettingsPage;
@@ -113,6 +116,7 @@ impl App {
         let worker = Worker::spawn(move || ctx.request_repaint());
         let current = *prefs.lock().unwrap_or_else(|e| e.into_inner());
         set_language(current.language);
+        motion::set_reduced(&cc.egui_ctx, current.reduce_motion);
         theme::install(&cc.egui_ctx, current.dark_theme);
         Self {
             worker,
@@ -507,7 +511,12 @@ impl App {
         if ui
             .add_enabled(
                 eligible,
-                theme::primary(tr("Join group call", "Групповой звонок"), Palette::get(ui)),
+                icons::primary(
+                    ui,
+                    Icon::Phone,
+                    tr("Join group call", "Групповой звонок"),
+                    Palette::get(ui),
+                ),
             )
             .on_hover_text(tr(
                 "Join this room with the microphone initially muted.",
@@ -589,11 +598,14 @@ impl App {
                     ui.label(RichText::new("Relayhush").size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.language_ui(ui, true);
-                        if self
-                            .update
-                            .corner(ui)
-                            .unwrap_or_else(|| ui.button(tr("Updates", "Обновления")).clicked())
-                        {
+                        if self.update.corner(ui).unwrap_or_else(|| {
+                            ui.add(icons::button(
+                                ui,
+                                Icon::Download,
+                                tr("Updates", "Обновления"),
+                            ))
+                            .clicked()
+                        }) {
                             self.updates_open = true;
                         }
                     });
@@ -644,9 +656,9 @@ impl App {
                             let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
                             let label=if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
                             let width=ui.available_width();
-                            let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,theme::primary(label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
+                            let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,icons::primary(ui,Icon::Join,label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
                             if clicked || (valid&&enter) { self.login(self.register_mode); }
-                            if busy { ui.horizontal(|ui|{ui.spinner();theme::muted(ui,tr("Connecting…","Подключение…"));}); }
+                            if busy { motion::indicator(ui,tr("Connecting…","Подключение…")); }
                             if !self.notice.is_empty() {ui.colored_label(p.danger,localized_notice(&self.notice));}
                             ui.add_space(10.0);
                             ui.separator();
@@ -816,7 +828,11 @@ impl App {
                     account.user_id
                 ));
                 if ui
-                    .button(tr("Copy my account ID", "Копировать мой ID"))
+                    .add(icons::button(
+                        ui,
+                        Icon::Copy,
+                        tr("Copy my account ID", "Копировать мой ID"),
+                    ))
                     .clicked()
                 {
                     ui.ctx().copy_text(account.user_id.to_string());
@@ -840,7 +856,12 @@ impl App {
                 if ui
                     .add_enabled(
                         !self.control.busy() && id.is_some(),
-                        theme::primary(tr("Send request", "Отправить запрос"), Palette::get(ui)),
+                        icons::primary(
+                            ui,
+                            Icon::Invite,
+                            tr("Send request", "Отправить запрос"),
+                            Palette::get(ui),
+                        ),
                     )
                     .clicked()
                     && let Some(id) = id
@@ -851,7 +872,11 @@ impl App {
             if ui
                 .add_enabled(
                     !self.control.busy(),
-                    egui::Button::new(tr("Refresh friend list", "Обновить список")),
+                    icons::button(
+                        ui,
+                        Icon::Refresh,
+                        tr("Refresh friend list", "Обновить список"),
+                    ),
                 )
                 .clicked()
             {
@@ -861,7 +886,17 @@ impl App {
             let mut action = None;
             ui.separator();
             ui.heading(tr("Friends", "Друзья"));
-            if people.friends.is_empty() {
+            let initial_contacts = self.control.busy()
+                && matches!(self.pending_request, Some(Request::Friends))
+                && people.friends.is_empty()
+                && people.incoming.is_empty()
+                && people.outgoing.is_empty()
+                && people.blocked.is_empty();
+            if motion::loading_visual(initial_contacts, people.friends.is_empty(), false)
+                == motion::LoadingVisual::Skeleton
+            {
+                motion::skeleton(ui, tr("Loading contacts…", "Загрузка контактов…"), 3);
+            } else if people.friends.is_empty() {
                 theme::muted(ui, tr("No friends yet", "Пока нет друзей"));
             }
             egui::ScrollArea::vertical()
@@ -875,7 +910,12 @@ impl App {
                                 theme::muted(ui, &format!("#{}", f.user_id));
                             });
                             if ui
-                                .add(theme::primary(tr("Message", "Написать"), Palette::get(ui)))
+                                .add(icons::primary(
+                                    ui,
+                                    Icon::Message,
+                                    tr("Message", "Написать"),
+                                    Palette::get(ui),
+                                ))
                                 .clicked()
                             {
                                 action = Some(Request::OpenDm(f.user_id));
@@ -889,7 +929,9 @@ impl App {
                                     ui.close_menu();
                                 }
                                 if ui
-                                    .add(theme::danger(
+                                    .add(icons::danger(
+                                        ui,
+                                        Icon::Close,
                                         tr("Block", "Заблокировать"),
                                         Palette::get(ui),
                                     ))
@@ -902,16 +944,22 @@ impl App {
                         });
                     }
                     ui.heading(tr("Incoming", "Входящие"));
-                    if people.incoming.is_empty() {
+                    if people.incoming.is_empty() && !initial_contacts {
                         theme::muted(ui, tr("No incoming requests", "Нет входящих запросов"));
                     }
                     for f in people.incoming {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(format!("{} · #{}", f.name, f.user_id));
-                            if ui.button(tr("Accept", "Принять")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Check, tr("Accept", "Принять")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRespond(f.user_id, true));
                             }
-                            if ui.button(tr("Reject", "Отклонить")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Close, tr("Reject", "Отклонить")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRespond(f.user_id, false));
                             }
                             if ui.button(tr("Block", "Заблокировать")).clicked() {
@@ -920,13 +968,16 @@ impl App {
                         });
                     }
                     ui.heading(tr("Outgoing", "Исходящие"));
-                    if people.outgoing.is_empty() {
+                    if people.outgoing.is_empty() && !initial_contacts {
                         theme::muted(ui, tr("No outgoing requests", "Нет исходящих запросов"));
                     }
                     for f in people.outgoing {
                         ui.horizontal(|ui| {
                             ui.label(format!("#{}", f.user_id));
-                            if ui.button(tr("Cancel", "Отменить")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Close, tr("Cancel", "Отменить")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRemove(f.user_id));
                             }
                         });
@@ -1029,13 +1080,20 @@ impl App {
                                 theme::install(ctx,dark);
                                 ctx.request_repaint();
                             }
+                            let mut reduce_motion=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion;
+                            if ui.checkbox(&mut reduce_motion,tr("Reduce motion","Уменьшить движение")).changed(){
+                                self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion=reduce_motion;
+                                self.appearance_dirty=true;
+                                motion::set_reduced(ctx,reduce_motion);
+                            }
+                            ui.small(tr("Static loading indicators and no animated transitions.","Статичные индикаторы загрузки и без анимированных переходов."));
                             ui.add_space(12.0);
                             ui.heading(tr("Privacy & session", "Приватность и сессия"));
                             theme::muted(ui,tr("Messages are readable by your server. End-to-end encryption is not available.","Сообщения доступны серверу. Сквозного шифрования нет."));
                             ui.checkbox(&mut self.show_session,tr("Reveal session token","Показать токен сессии"));
                             if let Some(token)=&self.token {
                                 if self.show_session {ui.label(token);}
-                                if ui.button(tr("Copy private token","Скопировать личный токен")).clicked(){
+                                if ui.add(icons::button(ui,Icon::Copy,tr("Copy private token","Скопировать личный токен"))).clicked(){
                                     ui.ctx().copy_text(token.clone());self.notice="Token copied; keep it private".into();
                                 }
                             }
@@ -1159,11 +1217,15 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .button(if self.navigation_open {
-                            tr("Hide menu", "Скрыть меню")
-                        } else {
-                            tr("Show menu", "Показать меню")
-                        })
+                        .add(icons::button(
+                            ui,
+                            Icon::Navigation,
+                            if self.navigation_open {
+                                tr("Hide menu", "Скрыть меню")
+                            } else {
+                                tr("Show menu", "Показать меню")
+                            },
+                        ))
                         .clicked()
                     {
                         self.navigation_open = !self.navigation_open;
@@ -1177,12 +1239,30 @@ impl eframe::App for App {
                             }
                             self.show_settings(SettingsPage::Updates);
                         }
-                        if ui.button(tr("Settings", "Настройки")).clicked() && !self.settings
+                        if ui
+                            .add(icons::button(
+                                ui,
+                                Icon::Settings,
+                                tr("Settings", "Настройки"),
+                            ))
+                            .clicked()
+                            && !self.settings
                         {
                             self.show_settings(SettingsPage::Account);
                         }
-                        if self.control.busy() {
-                            ui.spinner();
+                        if self.control.busy()
+                            && !matches!(
+                                self.pending_request,
+                                Some(
+                                    Request::Messages(_)
+                                        | Request::Friends
+                                        | Request::Spaces
+                                        | Request::Channels(_)
+                                        | Request::CallHeartbeat(..)
+                                )
+                            )
+                        {
+                            motion::indicator(ui, tr("Working…", "Выполняется…"));
                         }
                         if ui.available_width() > 200.0 {
                             theme::muted(ui, tr("Private workspace", "Приватное пространство"));
@@ -1222,7 +1302,7 @@ impl eframe::App for App {
                         }
                         self.voice.bar(ui);
                         if self.call_space.is_some() && self.voice.state().0 && cfg!(target_os = "windows")
-                            && ui.button(tr("Screen & sharing", "Экран и демонстрация")).clicked() {
+                            && ui.add(icons::button(ui,Icon::Screen,tr("Screen & sharing", "Экран и демонстрация"))).clicked() {
                                 self.show_settings(SettingsPage::Screen);
                         }
                         if let Some(id) = self.peer.room() {
@@ -1238,7 +1318,7 @@ impl eframe::App for App {
                         }
                         self.peer.bar(ui);
                         if self.call_space.is_some() {
-                            if ui.add(theme::danger(tr("Leave call", "Завершить звонок"), p)).clicked()
+                            if ui.add(icons::danger(ui,Icon::EndCall,tr("Leave call", "Завершить звонок"), p)).clicked()
                             {
                                 self.end_call();
                             }
@@ -1250,7 +1330,7 @@ impl eframe::App for App {
                             if ui
                                 .add_enabled(
                                     !self.control.busy(),
-                                    egui::Button::new(tr("Private call (P2P)", "Личный звонок (P2P)")),
+                                    icons::button(ui,Icon::Phone,tr("Private call (P2P)", "Личный звонок (P2P)")),
                                 )
                                 .on_hover_text(tr("TURN relay by default; both callers need configured temporary credentials", "По умолчанию через TURN; нужны временные учётные данные у обоих"))
                                 .clicked()
@@ -1300,7 +1380,7 @@ impl eframe::App for App {
                     };
                     if ui
                         .add(
-                            theme::primary(&contact_label, p)
+                            icons::primary(ui, Icon::Contacts, &contact_label, p)
                                 .min_size(Vec2::new(ui.available_width(), 36.0)),
                         )
                         .clicked()
@@ -1309,11 +1389,14 @@ impl eframe::App for App {
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button(tr("+ New group", "+ Группа")).clicked() {
+                        if ui
+                            .add(icons::button(ui, Icon::Plus, tr("New group", "Группа")))
+                            .clicked()
+                        {
                             self.dialog = Some(SpaceDialog::Create);
                         }
                         if ui
-                            .button(tr("Join", "Войти"))
+                            .add(icons::button(ui, Icon::Join, tr("Join", "Войти")))
                             .on_hover_text(tr("Join by invitation", "Войти по приглашению"))
                             .clicked()
                         {
@@ -1337,7 +1420,11 @@ impl eframe::App for App {
                                         if ui
                                             .add_enabled(
                                                 !self.control.busy(),
-                                                theme::subtle(tr("Refresh", "Обн.")),
+                                                icons::subtle(
+                                                    ui,
+                                                    Icon::Refresh,
+                                                    tr("Refresh", "Обн."),
+                                                ),
                                             )
                                             .on_hover_text(tr("Refresh groups", "Обновить группы"))
                                             .clicked()
@@ -1348,8 +1435,14 @@ impl eframe::App for App {
                                 );
                             });
                             for group in self.spaces.iter().filter(|s| !s.is_dm()) {
-                                if theme::nav_row(ui, &group.name, current == Some(group.id), p)
-                                    .clicked()
+                                if icons::nav_row(
+                                    ui,
+                                    Icon::Group,
+                                    &group.name,
+                                    current == Some(group.id),
+                                    p,
+                                )
+                                .clicked()
                                 {
                                     selected = Some(group.id);
                                 }
@@ -1370,7 +1463,11 @@ impl eframe::App for App {
                                     if ui
                                         .add_enabled(
                                             !self.control.busy(),
-                                            theme::subtle(tr("Invite", "Пригласить")),
+                                            icons::subtle(
+                                                ui,
+                                                Icon::Invite,
+                                                tr("Invite", "Пригласить"),
+                                            ),
                                         )
                                         .clicked()
                                     {
@@ -1379,7 +1476,11 @@ impl eframe::App for App {
                                     if ui
                                         .add_enabled(
                                             !self.control.busy(),
-                                            theme::subtle(tr("Refresh", "Обновить")),
+                                            icons::subtle(
+                                                ui,
+                                                Icon::Refresh,
+                                                tr("Refresh", "Обновить"),
+                                            ),
                                         )
                                         .clicked()
                                     {
@@ -1392,7 +1493,11 @@ impl eframe::App for App {
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             if ui
-                                                .add(theme::subtle("+"))
+                                                .add(icons::subtle(
+                                                    ui,
+                                                    Icon::Plus,
+                                                    tr("Add", "Добавить"),
+                                                ))
                                                 .on_hover_text(tr(
                                                     "Create channel (owner only)",
                                                     "Создать канал (владелец)",
@@ -1404,9 +1509,10 @@ impl eframe::App for App {
                                         },
                                     );
                                 });
-                                if theme::nav_row(
+                                if icons::nav_row(
                                     ui,
-                                    tr("#  Group chat", "#  Чат группы"),
+                                    Icon::Message,
+                                    tr("Group chat", "Чат группы"),
                                     self.selected == Some(id),
                                     p,
                                 )
@@ -1415,9 +1521,10 @@ impl eframe::App for App {
                                     selected = Some(id);
                                 }
                                 for channel in self.channels.iter().filter(|c| !c.is_voice()) {
-                                    if theme::nav_row(
+                                    if icons::nav_row(
                                         ui,
-                                        &format!("#  {}", channel.name),
+                                        Icon::Message,
+                                        &channel.name,
                                         self.selected == Some(channel.id),
                                         p,
                                     )
@@ -1440,8 +1547,9 @@ impl eframe::App for App {
                                     {
                                         let _ = &mut label;
                                     }
-                                    if theme::nav_row(
+                                    if icons::nav_row(
                                         ui,
+                                        Icon::Voice,
                                         &label,
                                         self.selected == Some(channel.id),
                                         p,
@@ -1462,8 +1570,14 @@ impl eframe::App for App {
                             ui.separator();
                             theme::caption(ui, tr("DIRECT MESSAGES", "ЛИЧНЫЕ ЧАТЫ"));
                             for dm in self.spaces.iter().filter(|s| s.is_dm()) {
-                                if theme::nav_row(ui, &dm.name, self.selected == Some(dm.id), p)
-                                    .clicked()
+                                if icons::nav_row(
+                                    ui,
+                                    Icon::Message,
+                                    &dm.name,
+                                    self.selected == Some(dm.id),
+                                    p,
+                                )
+                                .clicked()
                                 {
                                     selected = Some(dm.id);
                                 }
@@ -1505,20 +1619,20 @@ impl eframe::App for App {
                 ui.vertical_centered(|ui|{
                     theme::mark(ui,76.0);ui.add_space(15.0);ui.label(RichText::new(tr("Make yourself at home","Добро пожаловать")).size(29.0).strong());
                     theme::muted(ui,tr("Choose a group or a private chat from the menu, or start something new.","Выберите группу или личный чат в меню либо создайте новый."));ui.add_space(15.0);
-                    if ui.add(theme::primary(tr("Open contacts","Открыть контакты"),p).min_size(Vec2::new(184.0,40.0))).clicked(){self.open_contacts();}
-                    if ui.button(tr("Create a group","Создать группу")).clicked(){self.dialog=Some(SpaceDialog::Create);}
-                    if ui.add(theme::subtle(tr("Join with invitation","Войти по приглашению"))).clicked(){self.dialog=Some(SpaceDialog::Join);}
+                    if ui.add(icons::primary(ui,Icon::Contacts,tr("Open contacts","Открыть контакты"),p).min_size(Vec2::new(184.0,40.0))).clicked(){self.open_contacts();}
+                    if ui.add(icons::button(ui,Icon::Plus,tr("Create a group","Создать группу"))).clicked(){self.dialog=Some(SpaceDialog::Create);}
+                    if ui.add(icons::subtle(ui,Icon::Join,tr("Join with invitation","Войти по приглашению"))).clicked(){self.dialog=Some(SpaceDialog::Join);}
                 });return;
             };
             let title=self.current_name(id);let invite_allowed=self.info(id).is_some_and(Space::can_invite);let messaging=self.can_message(id);
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new((ui.available_width()-if invite_allowed{120.0}else{0.0}).max(100.0),0.0),egui::Layout::top_down(egui::Align::Min),|ui| {
                     theme::caption(ui,if self.info(id).is_some_and(Space::is_dm){tr("PRIVATE CONVERSATION","ЛИЧНЫЙ РАЗГОВОР")}else if messaging{tr("TEXT CHANNEL","ТЕКСТОВЫЙ КАНАЛ")}else{tr("VOICE CHANNEL","ГОЛОСОВОЙ КАНАЛ")});
-                    ui.add(egui::Label::new(RichText::new(format!("{}  {title}",if self.info(id).is_some_and(Space::is_dm){""}else if messaging{"#"}else{""})).size(25.0).strong()).truncate()).on_hover_text(&title);
+                    ui.add(egui::Label::new(RichText::new(&title).size(25.0).strong()).truncate()).on_hover_text(&title);
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if invite_allowed&&ui.add_enabled(!self.control.busy(),egui::Button::new(tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}});
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if invite_allowed&&ui.add_enabled(!self.control.busy(),icons::button(ui,Icon::Invite,tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}});
             });
-            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.button(tr("Copy code","Копировать код")).clicked(){ui.ctx().copy_text(code.clone());}});});}
+            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.add(icons::button(ui,Icon::Copy,tr("Copy code","Копировать код"))).clicked(){ui.ctx().copy_text(code.clone());}});});}
             ui.separator();
             if !messaging {
                 ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());#[cfg(feature="voice")] {
@@ -1538,7 +1652,7 @@ impl eframe::App for App {
             let remaining=(ui.available_height()-120.0).max(40.0);
             egui::ScrollArea::vertical().id_salt(("messages",id)).stick_to_bottom(true).auto_shrink([false,false]).max_height(remaining).show(ui,|ui|{
                 ui.set_width(ui.available_width());ui.add_space(8.0);
-                if self.messages.is_empty(){ui.add_space((remaining*0.15).min(70.0));ui.vertical_centered(|ui|{if self.control.busy(){ui.spinner();theme::muted(ui,tr("Loading conversation…","Загрузка переписки…"));}else{ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());theme::muted(ui,tr("Write the first message below.","Напишите первое сообщение внизу."));}});}
+                if self.messages.is_empty(){ui.add_space((remaining*0.15).min(70.0));ui.vertical_centered(|ui|{let pending=self.control.busy()&&matches!(self.pending_request,Some(Request::Messages(target)) if target==id);if motion::loading_visual(pending,true,false)==motion::LoadingVisual::Skeleton {motion::skeleton(ui,tr("Loading conversation…","Загрузка переписки…"),3);}else{ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());theme::muted(ui,tr("Write the first message below.","Напишите первое сообщение внизу."));}});}
                 for m in &self.messages {
                     ui.horizontal_top(|ui| {
                         theme::avatar(ui,&m.name,m.user_id,38.0);ui.vertical(|ui| {
@@ -1565,7 +1679,7 @@ impl eframe::App for App {
                     else if ui.available_width()>250.0{theme::muted(ui,tr("Enter to send · Shift + Enter for a new line","Enter — отправить · Shift + Enter — новая строка"));}
                     let enabled=theme::sendable(&self.draft,self.control.busy());
                     if send_key&&theme::blocked_by_request(&self.draft,self.control.busy()){self.notice="Wait for active network request".into();}
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add_enabled(enabled,theme::primary(tr("Send","Отправить"),p).min_size(Vec2::new(90.0,34.0))).clicked()||(enabled&&send_key){self.start(Request::Send(id,self.draft.clone()));}});
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add_enabled(enabled,icons::primary(ui,Icon::Send,tr("Send","Отправить"),p).min_size(Vec2::new(90.0,34.0))).clicked()||(enabled&&send_key){self.start(Request::Send(id,self.draft.clone()));}});
                 });
             });
         });
