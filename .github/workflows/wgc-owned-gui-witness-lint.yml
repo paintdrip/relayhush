@@ -1,0 +1,54 @@
+name: Owned GUI witness source-only acceptance
+on:
+  push:
+    branches: [windows-gui-owned-input-fmt-20261228]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+      - name: Pure final witness gates and local offline build from exact source
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p test_final_windows_owned_gui.py
+          if ($LASTEXITCODE -ne 0) { throw 'Pure final witness gates failed' }
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned cargo dependency fetch failed' }
+          @'
+          import os, sys, subprocess
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import final_windows_owned_gui as q
+          class Runner:
+              def __init__(self):
+                  self.env=dict(os.environ)
+              def run(self, label, args, cwd, seconds):
+                  log=fixture/(label+".jsonl")
+                  with log.open("xb") as out:
+                      subprocess.run(args,cwd=cwd,env=self.env,stdout=out,check=True,timeout=seconds)
+                  return log
+          fixture=Path(os.environ["RUNNER_TEMP"]).resolve()/"rh-owned-witness-pure"
+          fixture.mkdir()
+          w,h=q.build_witness(Runner(),Path.cwd(),fixture,"1.101.0","x86_64-pc-windows-msvc")
+          q.validate_witness(w,h)
+          print("FINAL_GUI_WGC_FRESH_OFFLINE_ARTIFACT_AND_HELD_HASH_PASS")
+          '@ | python -B -
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh offline witness artifact gate failed' }
+      - name: Exact source formatting and Windows-target Clippy
+        shell: pwsh
+        run: |
+          rustfmt --edition 2024 --check crates/platform/examples/owned_gui_wgc.rs
+          if ($LASTEXITCODE -ne 0) { throw 'Witness formatting failed' }
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'rh-owned-witness-pure/gui-wgc-target'
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo clippy --locked --offline --target x86_64-pc-windows-msvc --release -p relayhush-platform --example owned_gui_wgc -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Witness Clippy failed' }
