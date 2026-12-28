@@ -40,11 +40,11 @@ jobs:
       - name: Seed independent test workspace from exact project lock
         shell: pwsh
         run: |
-          cargo fetch --locked --target x86_64-pc-windows-msvc
+          cargo fetch --locked
           if ($LASTEXITCODE -ne 0) { throw 'Production lock fetch failed' }
           $lab = 'tools/windows-capture-lab/native-sink'
           Copy-Item Cargo.lock "$lab/Cargo.lock"
-          cargo metadata --manifest-path "$lab/Cargo.toml" --offline --format-version 1 | Out-Null
+          cargo metadata --manifest-path "$lab/Cargo.toml" --offline --filter-platform x86_64-pc-windows-msvc --format-version 1 | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Offline standalone metadata failed' }
           python "$lab/verify_lock_subset.py" Cargo.lock "$lab/Cargo.lock"
           if ($LASTEXITCODE -ne 0) { throw 'External lock subset check failed' }
