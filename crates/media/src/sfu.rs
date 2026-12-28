@@ -1,10 +1,10 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
-use crate::validate_app_audio_pcm;
 use crate::{
     AppAudioIntent, AppAudioPermit, IntentSignal, MediaError, MediaHealth, ScreenEncoder,
     ScreenGeometry, ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
     validate_credentials,
 };
+use crate::{ParticipantMix, validate_app_audio_pcm};
 use futures_util::StreamExt;
 use livekit::{
     prelude::*,
@@ -79,7 +79,7 @@ struct State {
     app_audio_intent: AppAudioIntent,
     listening_app_audio: Option<TrackSid>,
     receiving_screen: Option<(TrackSid, ScreenPermit)>,
-    muted_participants: std::collections::HashSet<ParticipantIdentity>,
+    participant_mix: std::collections::HashMap<ParticipantIdentity, ParticipantMix>,
 }
 struct ScreenState {
     permit: ScreenPermit,
@@ -162,29 +162,58 @@ fn apply_subscription(
     publication: &RemoteTrackPublication,
     identity: &ParticipantIdentity,
     state: &State,
-) {
-    // Microphones by default; screen video and scoped app audio require explicit selection.
+) -> bool {
+    let mix = state
+        .participant_mix
+        .get(identity)
+        .copied()
+        .unwrap_or_default();
+    let audio_kind = match (publication.kind(), publication.source()) {
+        (TrackKind::Audio, TrackSource::Microphone) => Some(false),
+        (TrackKind::Audio, TrackSource::ScreenshareAudio) => Some(true),
+        _ => None,
+    };
+    if let Some(stream) = audio_kind {
+        let gain = mix.effective(stream, !state.gate.can_receive() || state.signals.revoked());
+        let selected = !stream
+            || state
+                .listening_app_audio
+                .as_ref()
+                .is_some_and(|sid| sid == &publication.sid());
+        if gain == 0 || !selected {
+            if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                track.disable();
+                let _ = crate::participant_mix::apply_remote_gain(&track.rtc_track(), 0);
+            }
+            publication.set_enabled(false);
+            publication.set_subscribed(false);
+            return true;
+        }
+        if let Some(RemoteTrack::Audio(track)) = publication.track() {
+            // Apply bounded receiver-local gain before enabling an attached remote track.
+            if !crate::participant_mix::apply_remote_gain(&track.rtc_track(), gain) {
+                track.disable();
+                publication.set_enabled(false);
+                return false;
+            }
+            publication.set_subscribed(true);
+            publication.set_enabled(true);
+            track.enable();
+        } else {
+            publication.set_subscribed(true);
+        }
+        return true;
+    }
+    // Video remains independent of the two audio lanes and global deafen.
     let receive = !state.signals.revoked()
-        && ((state.gate.can_receive()
-            && !state.muted_participants.contains(identity)
-            && publication.kind() == TrackKind::Audio
-            && publication.source() == TrackSource::Microphone)
-            || (state.gate.can_receive()
-                && !state.muted_participants.contains(identity)
-                && publication.kind() == TrackKind::Audio
-                && publication.source() == TrackSource::ScreenshareAudio
-                && state
-                    .listening_app_audio
-                    .as_ref()
-                    .is_some_and(|sid| sid == &publication.sid()))
-            || (publication.kind() == TrackKind::Video
-                && publication.source() == TrackSource::Screenshare
-                && state
-                    .receiving_screen
-                    .as_ref()
-                    .is_some_and(|(sid, permit)| {
-                        sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
-                    })));
+        && publication.kind() == TrackKind::Video
+        && publication.source() == TrackSource::Screenshare
+        && state
+            .receiving_screen
+            .as_ref()
+            .is_some_and(|(sid, permit)| {
+                sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
+            });
     if receive {
         publication.set_subscribed(true);
         publication.set_enabled(true);
@@ -192,11 +221,12 @@ fn apply_subscription(
         publication.set_enabled(false);
         publication.set_subscribed(false);
     }
+    true
 }
 fn sync_subscriptions(room: &Room, state: &State) {
     for (identity, participant) in room.remote_participants() {
         for publication in participant.track_publications().values() {
-            apply_subscription(publication, &identity, state);
+            let _ = apply_subscription(publication, &identity, state);
         }
     }
 }
@@ -465,6 +495,20 @@ pub struct VoiceSession {
 }
 impl VoiceSession {
     pub async fn connect(endpoint: &str, token: &str) -> Result<Self, MediaError> {
+        Self::connect_with_participant_mix(endpoint, token, Vec::new()).await
+    }
+    pub async fn connect_with_participant_mix(
+        endpoint: &str,
+        token: &str,
+        initial: Vec<(String, ParticipantMix)>,
+    ) -> Result<Self, MediaError> {
+        if initial.len() > 512
+            || initial
+                .iter()
+                .any(|(id, _)| id.is_empty() || id.len() > 128)
+        {
+            return Err(MediaError::InvalidCredentials);
+        }
         validate_credentials(endpoint, token)?;
         let lease = Lease::acquire()?;
         let audio = Arc::new(PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?);
@@ -480,7 +524,13 @@ impl VoiceSession {
         .map_err(|_| MediaError::ConnectionFailed)?
         .map_err(|_| MediaError::ConnectionFailed)?;
         let room = Arc::new(room);
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            participant_mix: initial
+                .into_iter()
+                .map(|(id, mix)| (ParticipantIdentity::from(id), mix.checked()))
+                .collect(),
+            ..State::default()
+        }));
         state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -519,7 +569,7 @@ impl VoiceSession {
                         participant,
                         ..
                     } => {
-                        apply_subscription(&publication, &participant.identity(), &state);
+                        let _ = apply_subscription(&publication, &participant.identity(), &state);
                     }
                     RoomEvent::Reconnecting => {
                         state.gate.disconnected();
@@ -777,21 +827,54 @@ impl VoiceSession {
         identities.sort();
         identities
     }
-    pub fn set_participant_muted(&mut self, identity: &str, muted: bool) -> Result<(), MediaError> {
-        let identity = self
+    pub fn set_participant_mix(
+        &mut self,
+        identity: &str,
+        mix: ParticipantMix,
+    ) -> Result<(), MediaError> {
+        let (identity, participant) = self
             .room
             .remote_participants()
-            .into_keys()
-            .find(|id| id.as_str() == identity)
+            .into_iter()
+            .find(|(id, _)| id.as_str() == identity)
             .ok_or(MediaError::NotConnected)?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if muted {
-            state.muted_participants.insert(identity);
-        } else {
-            state.muted_participants.remove(&identity);
+        if state.signals.revoked() {
+            return Err(MediaError::NotConnected);
         }
-        sync_subscriptions(&self.room, &state);
-        Ok(())
+        let mix = mix.checked();
+        if !mix.supported() {
+            return Err(MediaError::DeviceUnavailable);
+        }
+        if state.participant_mix.len() >= 512 && !state.participant_mix.contains_key(&identity) {
+            return Err(MediaError::DeviceUnavailable);
+        }
+        state.participant_mix.insert(identity.clone(), mix);
+        let mut applied = true;
+        for publication in participant.track_publications().values() {
+            applied &= apply_subscription(publication, &identity, &state);
+        }
+        applied.then_some(()).ok_or(MediaError::DeviceOperation)
+    }
+    /// Compatibility with old combined local mute; new UI uses separate lanes.
+    pub fn set_participant_muted(&mut self, identity: &str, muted: bool) -> Result<(), MediaError> {
+        let prior = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .participant_mix
+            .iter()
+            .find(|(id, _)| id.as_str() == identity)
+            .map(|(_, m)| *m)
+            .unwrap_or_default();
+        self.set_participant_mix(
+            identity,
+            ParticipantMix {
+                voice_muted: muted,
+                stream_muted: muted,
+                ..prior
+            },
+        )
     }
     pub fn available_screens(&self) -> Vec<RemoteScreen> {
         let mut screens = Vec::new();

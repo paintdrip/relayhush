@@ -20,6 +20,7 @@ pub enum Command {
     Deafen(bool),
     UserMute(bool, Status),
     UserDeafen(bool, Status),
+    ParticipantMix(i64, crate::ParticipantMix),
     Stop,
 }
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -71,7 +72,22 @@ impl PeerControl {
             .try_send(id.into())
             .map_err(|_| "playout selection unavailable")
     }
+    pub fn set_participant_mix_for(
+        &self,
+        peer_id: i64,
+        mix: crate::ParticipantMix,
+    ) -> Result<(), &'static str> {
+        if self.intent.stopped() || peer_id <= 0 {
+            return Err("invalid participant mix target");
+        }
+        self.commands
+            .try_send((Command::ParticipantMix(peer_id, mix.checked()), 0))
+            .map_err(|_| "participant mix unavailable")
+    }
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
+        if let Command::ParticipantMix(peer, mix) = command {
+            return self.set_participant_mix_for(peer, mix);
+        }
         if matches!(command, Command::Stop | Command::Consent(false, _)) {
             self.intent.stop();
             return Ok(());
@@ -104,11 +120,18 @@ pub struct PlayoutDevices {
     pub devices: Vec<crate::AudioDevice>,
     pub selected: Option<String>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParticipantMixAck {
+    pub peer_id: i64,
+    pub mix: crate::ParticipantMix,
+    pub applied: bool,
+}
 pub struct Worker {
     control: PeerControl,
     pub statuses: Receiver<Status>,
     pub recording_devices: Receiver<RecordingDevices>,
     pub playout_devices: Receiver<PlayoutDevices>,
+    pub participant_mix: Receiver<ParticipantMixAck>,
 }
 impl Worker {
     /// `ice` must be explicitly configured by the operator. No public TURN/STUN defaults.
@@ -132,6 +155,20 @@ impl Worker {
         ice: Vec<IceServer>,
         feedback: impl Fn(Status, Status) + Send + 'static,
     ) -> Result<Self, &'static str> {
+        Self::spawn_with_feedback_and_mix(origin, token, user, space, ice, feedback, None)
+    }
+    pub fn spawn_with_feedback_and_mix(
+        origin: &str,
+        token: String,
+        user: i64,
+        space: i64,
+        ice: Vec<IceServer>,
+        feedback: impl Fn(Status, Status) + Send + 'static,
+        initial_mix: Option<(i64, crate::ParticipantMix)>,
+    ) -> Result<Self, &'static str> {
+        if initial_mix.is_some_and(|(id, _)| id <= 0 || id == user) {
+            return Err("invalid participant mix target");
+        }
         let origin = validate_origin(origin)?;
         if token.is_empty() || token.chars().any(char::is_whitespace) || user <= 0 || space <= 0 {
             return Err("invalid peer credentials");
@@ -143,6 +180,7 @@ impl Worker {
         let (playout_send, playout_recv) = mpsc::sync_channel(4);
         let (playout_status, playout_rx) = mpsc::sync_channel(8);
         let (status_send, status_recv) = mpsc::sync_channel(16);
+        let (mix_status, mix_rx) = mpsc::sync_channel(16);
         let intent = Arc::new(MicIntent::default());
         let worker_intent = intent.clone();
         let guard_intent = intent.clone();
@@ -161,13 +199,13 @@ impl Worker {
             .spawn(move || {
                 let _lease = lease;
                 let terminal = match run(
-                    (origin, token, user, space, ice),
+                    (origin, token, user, space, ice, initial_mix),
                     recv,
                     worker_intent.clone(),
                     (&status_send, &feedback),
                     device_recv,
                     &devices_status,
-                    (playout_recv, &playout_status),
+                    (playout_recv, &playout_status, &mix_status),
                 ) {
                     Ok(s) => s,
                     Err(_) => State::Failed,
@@ -197,6 +235,7 @@ impl Worker {
             statuses: status_recv,
             recording_devices: devices_rx,
             playout_devices: playout_rx,
+            participant_mix: mix_rx,
         })
     }
     pub fn control(&self) -> PeerControl {
@@ -399,17 +438,28 @@ fn peer_feedback_change(
 }
 
 fn run(
-    config: (String, String, i64, i64, Vec<IceServer>),
+    config: (
+        String,
+        String,
+        i64,
+        i64,
+        Vec<IceServer>,
+        Option<(i64, crate::ParticipantMix)>,
+    ),
     commands: Receiver<(Command, u64)>,
     intent: Arc<MicIntent>,
     feedback_sink: (&SyncSender<Status>, &dyn Fn(Status, Status)),
     device_commands: Receiver<String>,
     devices_status: &SyncSender<RecordingDevices>,
-    playout: (Receiver<String>, &SyncSender<PlayoutDevices>),
+    playout: (
+        Receiver<String>,
+        &SyncSender<PlayoutDevices>,
+        &SyncSender<ParticipantMixAck>,
+    ),
 ) -> Result<State, ()> {
-    let (origin, token, user, space, ice) = config;
+    let (origin, token, user, space, ice, mut selected_mix) = config;
     let (status, feedback) = feedback_sink;
-    let (playout_commands, playout_status) = playout;
+    let (playout_commands, playout_status, mix_status) = playout;
     let agent = ureq::Agent::new_with_config(
         ureq::config::Config::builder()
             .timeout_global(Some(Duration::from_secs(2)))
@@ -489,6 +539,20 @@ fn run(
             // No queued unmute can survive a mute/stop.
             loop {
                 match commands.try_recv() {
+                    Ok((Command::ParticipantMix(peer, mix), _)) => {
+                        let applied = session
+                            .as_mut()
+                            .filter(|s| s.recipient() == peer)
+                            .is_some_and(|s| s.set_participant_mix(mix).is_ok());
+                        if applied {
+                            selected_mix = Some((peer, mix));
+                        }
+                        let _ = mix_status.try_send(ParticipantMixAck {
+                            peer_id: peer,
+                            mix,
+                            applied,
+                        });
+                    }
                     Ok((Command::Stop, _)) => return Ok(State::Stopped),
                     Ok((Command::Consent(allow, observed), _)) => {
                         if !allow {
@@ -681,9 +745,14 @@ fn run(
                 } else {
                     ice.clone()
                 };
-                let mut s = PeerSession::new(snapshot, session_ice, deafened)
-                    .map_err(|_| ())?
-                    .with_intent(intent.clone());
+                let mix = selected_mix
+                    .filter(|(peer, _)| *peer == snapshot.peer())
+                    .map(|(_, mix)| mix)
+                    .unwrap_or_default();
+                let mut s =
+                    PeerSession::new_with_participant_mix(snapshot, session_ice, deafened, mix)
+                        .map_err(|_| ())?
+                        .with_intent(intent.clone());
                 if let Some(id) = selected_recording.as_ref() {
                     s.select_recording_device(id).map_err(|_| ())?;
                 }
