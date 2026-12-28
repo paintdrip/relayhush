@@ -177,3 +177,5 @@ Native Windows source review has produced an actual intermediary linked PE but n
 The source-only exact v0.2.0 Windows native candidate pipeline has a one-shot hosted build and a separate hash-bound independent review rendezvous. It is not a shipped product; no native binary is uploaded by the candidate workflow. See [final candidate/review contract](tools/native-sdk/README.md#exact-frozen-v020-candidate-and-independent-review-rendezvous-source-only-contract).
 
 The exact candidate's factual G.722 reference-delta review is separate from final legal/package review. It can update only independently reviewed actual source/graph/notice pins on the same held bytes; actual media/runtime and member MSI/portable evidence remain mandatory. No binary transfer is authorized by a source review.
+
+The final source candidate requires actual MSVC linker-selected runtime input evidence and never starts raw host Windows RTC sockets without a separately verified isolation boundary. These technical facts do not authorize native redistribution or prove Windows media transport.

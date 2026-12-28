@@ -191,6 +191,27 @@ def scoped_symbols(path,scope):
         clean.append(item)
     return {'raw':file_record(path),'lines':len(text.splitlines()),'forbidden_match_count':total,'scoped_rows':clean}
 
+def observed_link_library(row):
+    require(set(row)=={'root','relative_path','name','sha256','size'} and row['root'] in {'msvc','windows-sdk','clang','rust-toolchain'},'PUBLIC_LINK_LIBRARY_RECORD_SCHEMA')
+    relative_path=relative(row['relative_path']);name=token(row['name'],re.compile(r'[A-Za-z0-9_.+-]{1,180}\.lib'))
+    require(PurePosixPath(relative_path).name.lower()==name,'PUBLIC_LINK_LIBRARY_NAME_MISMATCH')
+    return {'root':row['root'],'relative_path':relative_path,'name':name,'sha256':hex64(row['sha256']),'size':count(row['size'])}
+
+def observed_link_inputs(value):
+    require(set(value)=={'desktop','server'},'PUBLIC_LINK_INPUT_ROLE_SET')
+    out={}
+    for role,row in value.items():
+        require(set(row)=={'selected_installed_libraries','map_runtime_alias_bindings','unclassified_library_input_count','input_path_count','raw_rsp'},'PUBLIC_LINK_INPUT_RECORD_SCHEMA')
+        libraries=[observed_link_library(x) for x in bounded(row['selected_installed_libraries'],2000)]
+        bindings=[]
+        for item in bounded(row['map_runtime_alias_bindings'],2000):
+            require(set(item)=={'alias','input','members'},'PUBLIC_LINK_RUNTIME_BINDING_SCHEMA')
+            alias=token(item['alias']);selected=observed_link_library(item['input'])
+            require(selected in libraries and selected['name'].removesuffix('.lib')==alias,'PUBLIC_LINK_RUNTIME_BINDING_MISMATCH')
+            bindings.append({'alias':alias,'input':selected,'members':[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]})
+        out[role]={'selected_installed_libraries':libraries,'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':count(row['unclassified_library_input_count']),'input_path_count':count(row['input_path_count']),'raw_rsp':record(row['raw_rsp'])}
+    return out
+
 def actual_map_runtime(path):
     if not path.is_file():return []
     rows=[]
@@ -253,6 +274,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
         observed=read_json(evidence/'native_toolchain_observed.json')
         toolchain={'status':token(observed['status']),'msvc_linker':{'version':token(observed['msvc_linker']['version']),'sha256':hex64(observed['msvc_linker']['sha256'])},'rustc_commit':hex40(observed['rustc_commit']),'desktop_features':feature(observed['desktop_features']),'desktop_rustflags':brief(observed['desktop_rustflags']),'server_rustflags':brief(observed['server_rustflags']),'target':token(observed['target']),'inspectors':{token(k):hex64(v) for k,v in observed['inspector_sha256'].items()}}
         for field in ('msvc_dumpbin_sha256','clang_sha256','ninja_sha256','gn_sha256'):toolchain[field]=hex64(observed[field])
+        if 'link_inputs' in observed:toolchain['link_inputs']=observed_link_inputs(observed['link_inputs'])
     runtime={}
     if (evidence/'package_runtime_acceptance.json').is_file():
         raw=read_json(evidence/'package_runtime_acceptance.json')

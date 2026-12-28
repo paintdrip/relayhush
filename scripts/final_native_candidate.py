@@ -159,7 +159,9 @@ def run_private_gui(project,root,desktop,server,pins,end):
         require_same_bytes(pins,desktop,server)
         r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
         argv=['pwsh','-NoLogo','-NoProfile','-File',script,'-DesktopExe',desktop,'-ServerExe',server,'-ExpectedDesktopSha256',pins[desktop.name]['sha256']]
-        argv+=['-CaptureDir',root/'evidence/final-gui-captures']
+        capture=Path(os.environ['RUNNER_TEMP']).resolve()/('rh-final-'+os.environ['GITHUB_RUN_ID']+'-gui-captures')
+        require(not capture.exists(),'FINAL_GUI_CAPTURE_PATH_EXISTED')
+        argv+=['-CaptureDir',capture]
         log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,4*60))
         text=log.read_text(encoding='utf-8-sig')
         markers=('EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS','NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS')
@@ -378,7 +380,7 @@ def main():
                 try:checks['private-server-auth-text']=auth_text_smoke(desktop,server,root,pins)
                 except (FinalError,builder.BuildError,OSError,TimeoutError,subprocess.SubprocessError,KeyError,ValueError):checks['private-server-auth-text']={'status':'failed','evidence':'exact candidate private auth/text smoke failed'}
             else:checks['private-server-auth-text']={'status':'blocked','evidence':'native build/verification failed; did not run candidate executables'}
-            checks['actual-opus-audio-duplex']={'status':'candidate-sdk-only' if code==0 and exact_features else 'blocked','evidence':'separate device-free raw native candidate RTP test, not exact desktop-binary media proof'}
+            checks['actual-opus-audio-duplex']={'status':'blocked','evidence':'raw Windows RTC not executed without verified network isolation; exact desktop-binary media proof unavailable'}
             checks['actual-vp8-screen-evidence']={'status':'blocked','evidence':'exact candidate Windows decoded screen media proof unavailable'}
             checks['privacy-revocation']={'status':'blocked','evidence':'exact candidate Windows media privacy/revocation proof unavailable'}
             checks['windows-normal-gui-flow']=run_private_gui(project,root,desktop,server,pins,end) if code==0 and exact_features else {'status':'blocked','evidence':'native build/verification failed'}
