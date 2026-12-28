@@ -1,0 +1,176 @@
+{
+  "entries": [
+    {
+      "packages": [
+        "bmrng-0.5.2"
+      ],
+      "repository": "https://github.com/oguzbilgener/bmrng",
+      "revision": "df2fd941eace1b9d46e0fcb55429f8c705f7eba8",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE",
+      "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "local_path": "notice-sources/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE"
+    },
+    {
+      "packages": [
+        "bmrng-0.5.2"
+      ],
+      "repository": "https://github.com/oguzbilgener/bmrng",
+      "revision": "df2fd941eace1b9d46e0fcb55429f8c705f7eba8",
+      "upstream_path": "LICENSE-MIT",
+      "url": "https://raw.githubusercontent.com/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE-MIT",
+      "sha256": "4f82f091759974aebe65301f903c66daca725b10fe03fdd9994e84d9a2036ae7",
+      "local_path": "notice-sources/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE-MIT"
+    },
+    {
+      "packages": [
+        "bmrng-0.5.2"
+      ],
+      "repository": "https://github.com/oguzbilgener/bmrng",
+      "revision": "df2fd941eace1b9d46e0fcb55429f8c705f7eba8",
+      "upstream_path": "LICENSE-APACHE",
+      "url": "https://raw.githubusercontent.com/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE-APACHE",
+      "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+      "local_path": "notice-sources/oguzbilgener/bmrng/df2fd941eace1b9d46e0fcb55429f8c705f7eba8/LICENSE-APACHE"
+    },
+    {
+      "packages": [
+        "device-info-0.1.1"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "db06213ede5227c406116a27b3c08f4f6089b2d9",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/db06213ede5227c406116a27b3c08f4f6089b2d9/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/livekit/rust-sdks/db06213ede5227c406116a27b3c08f4f6089b2d9/LICENSE"
+    },
+    {
+      "packages": [
+        "device-info-0.1.1"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "db06213ede5227c406116a27b3c08f4f6089b2d9",
+      "upstream_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/db06213ede5227c406116a27b3c08f4f6089b2d9/NOTICE",
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "local_path": "notice-sources/livekit/rust-sdks/db06213ede5227c406116a27b3c08f4f6089b2d9/NOTICE"
+    },
+    {
+      "packages": [
+        "libwebrtc-0.5.2",
+        "livekit-0.15.0",
+        "livekit-common-0.2.4",
+        "livekit-data-stream-0.3.4",
+        "livekit-datatrack-0.5.0",
+        "livekit-protocol-0.13.0",
+        "livekit-rpc-0.4.4",
+        "livekit-signaling-0.4.3",
+        "webrtc-sys-0.4.2"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "3e9c6ef26537d11623a56729ffb56f42cccfe2a0",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/livekit/rust-sdks/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/LICENSE"
+    },
+    {
+      "packages": [
+        "libwebrtc-0.5.2",
+        "livekit-0.15.0",
+        "livekit-common-0.2.4",
+        "livekit-data-stream-0.3.4",
+        "livekit-datatrack-0.5.0",
+        "livekit-protocol-0.13.0",
+        "livekit-rpc-0.4.4",
+        "livekit-signaling-0.4.3",
+        "webrtc-sys-0.4.2"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "3e9c6ef26537d11623a56729ffb56f42cccfe2a0",
+      "upstream_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/NOTICE",
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "local_path": "notice-sources/livekit/rust-sdks/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/NOTICE"
+    },
+    {
+      "packages": [
+        "livekit-net-0.2.1"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "7c1db582186a030c9a766fa8b9fb3d05fd403124",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/7c1db582186a030c9a766fa8b9fb3d05fd403124/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/livekit/rust-sdks/7c1db582186a030c9a766fa8b9fb3d05fd403124/LICENSE"
+    },
+    {
+      "packages": [
+        "livekit-net-0.2.1"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "7c1db582186a030c9a766fa8b9fb3d05fd403124",
+      "upstream_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/7c1db582186a030c9a766fa8b9fb3d05fd403124/NOTICE",
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "local_path": "notice-sources/livekit/rust-sdks/7c1db582186a030c9a766fa8b9fb3d05fd403124/NOTICE"
+    },
+    {
+      "packages": [
+        "livekit-region-0.1.2"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "2a6809013a85f75f3bc3e8767213059e7634f59e",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/2a6809013a85f75f3bc3e8767213059e7634f59e/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/livekit/rust-sdks/2a6809013a85f75f3bc3e8767213059e7634f59e/LICENSE"
+    },
+    {
+      "packages": [
+        "livekit-region-0.1.2"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "2a6809013a85f75f3bc3e8767213059e7634f59e",
+      "upstream_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/2a6809013a85f75f3bc3e8767213059e7634f59e/NOTICE",
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "local_path": "notice-sources/livekit/rust-sdks/2a6809013a85f75f3bc3e8767213059e7634f59e/NOTICE"
+    },
+    {
+      "packages": [
+        "pbjson-0.9.0",
+        "pbjson-build-0.9.0",
+        "pbjson-types-0.9.0"
+      ],
+      "repository": "https://github.com/influxdata/pbjson",
+      "revision": "48ee5989564e0ace82ad71b87736d3d1b2e0e1cd",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/influxdata/pbjson/48ee5989564e0ace82ad71b87736d3d1b2e0e1cd/LICENSE",
+      "sha256": "791a00933f2ea7e512856361e026998362241c3918d7be948c24d29441033b55",
+      "local_path": "notice-sources/influxdata/pbjson/48ee5989564e0ace82ad71b87736d3d1b2e0e1cd/LICENSE"
+    },
+    {
+      "packages": [
+        "webrtc-sys-build-0.3.22"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "505e01afc625ccc18dd49ed6542d7afb8e74c772",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "local_path": "notice-sources/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/LICENSE"
+    },
+    {
+      "packages": [
+        "webrtc-sys-build-0.3.22"
+      ],
+      "repository": "https://github.com/livekit/rust-sdks",
+      "revision": "505e01afc625ccc18dd49ed6542d7afb8e74c772",
+      "upstream_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/NOTICE",
+      "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+      "local_path": "notice-sources/livekit/rust-sdks/505e01afc625ccc18dd49ed6542d7afb8e74c772/NOTICE"
+    }
+  ]
+}
