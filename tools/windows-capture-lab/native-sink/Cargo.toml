@@ -1,0 +1,23 @@
+[package]
+name = "relayhush-wgc-native-sink-lab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+# Deliberately separate test-only workspace: never adds a native SDK
+# dependency to the production workspace's normal text-only tests.
+[workspace]
+resolver = "2"
+
+# Preserve the production workspace's exact source-only compatibility patch.
+[patch.crates-io]
+from_variants = { path = "../../../crates/relayhush-enum-compat" }
+
+[target.'cfg(windows)'.dependencies]
+relayhush-platform = { path = "../../../crates/platform" }
+relayhush-media = { path = "../../../crates/media", features = ["sfu", "vp8-only-screen"] }
+livekit = { version = "=0.15.0", features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+futures-util = "0.3"
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
