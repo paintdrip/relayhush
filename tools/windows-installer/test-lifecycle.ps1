@@ -93,8 +93,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class FixtureMsi {
     [DllImport("msi.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-    public static extern uint MsiGetProductInfoExW(string product, string sid, uint context,
+    private static extern uint MsiGetProductInfoExW(string product, string sid, uint context,
         string property, StringBuilder value, ref uint length);
+    public static uint Query(string product, string sid, uint context, StringBuilder value, ref uint length) {
+        return MsiGetProductInfoExW(product, context == 4 ? null : sid, context, "InstalledProductName", value, ref length);
+    }
 }
 '@
     function Installed-Product {
@@ -103,8 +106,7 @@ public static class FixtureMsi {
             foreach ($context in 1,2,4) {
                 [uint32]$capacity = 512
                 $name = [Text.StringBuilder]::new(512)
-                $owner = if ($context -eq 4) { $null } else { $sid }
-                $status = [FixtureMsi]::MsiGetProductInfoExW($code,$owner,$context,'InstalledProductName',$name,[ref]$capacity)
+                $status = [FixtureMsi]::Query($code,$sid,$context,$name,[ref]$capacity)
                 Write-Host "MSI registered product=$code context=$context status=$status name=[$name]"
                 if ($status -eq 0) {
                     Assert ($context -eq 2 -and $name.ToString() -eq $fixtureName) 'product is not registered per-user unmanaged'
