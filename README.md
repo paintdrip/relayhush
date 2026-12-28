@@ -20,39 +20,18 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 ## A look inside
 
-![Relayhush alpha.2 native text workspace in English](docs/screenshots/alpha2-chat-en.png)
+![Current Relayhush desktop chatting in a private channel](docs/screenshots/ux-chat-en.png)
 
-*Actual alpha.2 Linux text-preview desktop, running against an isolated local server with fictional names and messages. A native interface, not a mockup. Windows visual/DPI and voice device acceptance are separate gates. [Exact screenshot provenance](docs/screenshots/README.md).*
-
-<details>
-<summary>Russian interface · Русский интерфейс</summary>
-
-![Relayhush alpha.2 chat in Russian](docs/screenshots/alpha2-chat-ru.png)
-
-![Relayhush alpha.2 sign-in in Russian](docs/screenshots/alpha2-login-ru.png)
-
-</details>
+Actual native desktop against an isolated server, not a design mockup. The [eight screenshots with verification details](docs/screenshots/UX-2026-12-28.md) include controls before sign-in, contacts, settings in Russian, 760×520 compact mode and a login at 125% scale. Only fictional fixtures appear in these captures.
 
 <details>
-<summary>Sign-in, compact layout and keyboard focus</summary>
+<summary>Настройки на русском · компактное окно · прошлые версии</summary>
 
-![Relayhush alpha.2 sign-in](docs/screenshots/alpha2-login-en.png)
+![Settings in Russian](docs/screenshots/ux-settings-ru.png)
 
-![Signed-out update panel on Linux](docs/screenshots/alpha2-updates-signed-out.png)
+![Compact chat with the sidebar folded](docs/screenshots/ux-compact-collapsed-en.png)
 
-![Actual compact native window in English](docs/screenshots/alpha2-compact-en.png)
-
-![Visible focus on native composer](docs/screenshots/alpha2-composer-focus.png)
-
-</details>
-
-<details>
-<summary>Before: previous alpha.1 actual screenshots</summary>
-
-![Previous alpha.1 private chat](docs/screenshots/private-chat.png)
-
-![Previous alpha.1 sign-in](docs/screenshots/sign-in.png)
-
+[Historical alpha.2 screenshots](docs/screenshots/README.md)
 </details>
 
 ## Download the development alpha

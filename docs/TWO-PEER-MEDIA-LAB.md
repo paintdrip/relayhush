@@ -42,3 +42,16 @@ TWO_PEER_MEDIA_PASS (isolated same-host, two processes; virtual audio and synthe
 The first successful attempt finished at 06:53:33 UTC. All claims remain limited to the virtual/synthetic production-adapter scope described above. The later private-DBus hardening keeps system/session DBus addresses explicitly directed at absent private socket paths; it requires a fresh run, not an assumption that the first run covers the later source revision. In the restricted Dot cloud shell a separate private PulseAudio readiness attempt could not open UNIX sockets (`Operation not permitted`), consistent with the earlier network lab restriction. Hosted runner results, not this blocked local attempt, establish the media proof.
 
 The hardened exact commit `c66940f88d9c5897206523666a82e61441c6d691` independently passed again on [run 52243420884](https://github.com/paintdrip/relayhush/actions/runs/52243420884), job `161557914938`, on 2026-12-28 at 06:58:51 UTC. Native test compile, repository Rustfmt, strict Clippy for the new integration test, all preparation tests, and all eight final stage markers were fetched and checked. Both the original and the private-DBus-isolated rerun succeeded.
+
+## Additional regression for a static shared window
+
+Windows WGC and SFU transport are independently tested. Between them the desktop
+keeps just the newest pending captured frame: hitting a frame-rate limit or a
+negative SDK submission result must not consume the last repaint. An inactive,
+stopped or replaced selection cannot submit its queued pixels. The two-peer
+test additionally requires the receiver to decode a distinct final green frame
+generated only once, immediately after a red baseline, with no later source
+callbacks. The new fixed successful-run marker is
+`TWO_PEER_FINAL_SINGLE_REPAINT_DECODED_NO_NEW_CAPTURE_CALLBACK`. Earlier runs
+pre-date this assertion. The network input is still intentionally generated,
+not a physical Windows monitor.

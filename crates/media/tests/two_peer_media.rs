@@ -1,6 +1,6 @@
 #![cfg(all(feature = "sfu", target_os = "linux"))]
 //! Two independent processes use the real app's VoiceSession and virtual PulseAudio endpoints.
-use relayhush_media::{ScreenGeometry, VoiceSession};
+use relayhush_media::{LatestScreenFrame, ScreenGeometry, VoiceSession};
 use std::{path::Path, time::Duration};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -131,7 +131,7 @@ async fn production_session_peer() {
         mark(dir, "a-screen-started");
         let start = Instant::now();
         let mut accepted = 0;
-        while !dir.join("b-screen-verified").is_file() {
+        while !dir.join("b-moving-verified").is_file() {
             assert!(
                 start.elapsed() < Duration::from_secs(35),
                 "screen verification deadline"
@@ -146,6 +146,41 @@ async fn production_session_peer() {
             sleep(Duration::from_millis(125)).await;
         }
         assert!(accepted >= 2);
+        // The subscriber has already received moving pixels. A change-driven
+        // source now produces a single final green frame, immediately after a
+        // successfully delivered red frame, then NO additional callbacks.
+        let cadence = Duration::from_millis(100);
+        let mut slot = LatestScreenFrame::default();
+        slot.replace(bgra(true));
+        let send = |frame: &Vec<u8>| session.push_screen_bgra(share, frame, WIDTH * 4);
+        let accepted_at = timeout(Duration::from_secs(8), async {
+            loop {
+                let t = std::time::Instant::now();
+                if slot.deliver(t, cadence, send).unwrap() {
+                    break t;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("last red baseline accepted");
+        slot.replace([8u8, 230, 24, 255].repeat((WIDTH * HEIGHT) as usize));
+        assert!(
+            !slot
+                .deliver(accepted_at + Duration::from_millis(1), cadence, send)
+                .unwrap()
+        );
+        timeout(Duration::from_secs(8), async {
+            while slot.has_pending() {
+                sleep(Duration::from_millis(20)).await;
+                slot.deliver(std::time::Instant::now(), cadence, send)
+                    .unwrap();
+            }
+        })
+        .await
+        .expect("final capture did not survive native backpressure");
+        wait_for(dir, "b-screen-verified").await;
+
         let screen_health = session.media_health().await.screen;
         assert!(screen_health.bytes_sent.unwrap_or(0) > 0);
         assert!(screen_health.packets_sent.unwrap_or(0) > 0);
@@ -195,6 +230,22 @@ async fn production_session_peer() {
         })
         .await
         .expect("both changing decoded remote colors");
+        mark(dir, "b-moving-verified");
+        timeout(Duration::from_secs(12), async {
+            loop {
+                let Ok(Some(frame)) = receiver.next_frame().await else {
+                    continue;
+                };
+                let px = &frame.bgra[((WIDTH * HEIGHT / 2 + WIDTH / 2) * 4) as usize..];
+                if px[1] > 170 && px[0] < 60 && px[2] < 80 {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("single final green repaint was not decoded remotely");
+        mark(dir, "b-final-green-decoded");
+
         session
             .mute_handle()
             .stop_viewing_now()

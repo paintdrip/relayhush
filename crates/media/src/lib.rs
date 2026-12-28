@@ -1,4 +1,6 @@
 //! Fail-closed voice intent policy and optional native LiveKit transport.
+mod screen_delivery;
+pub use screen_delivery::LatestScreenFrame;
 use std::{
     fmt,
     sync::atomic::{AtomicU64, Ordering},

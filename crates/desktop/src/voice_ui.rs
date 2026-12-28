@@ -10,10 +10,10 @@ use relayhush_desktop::{
     CaptureEpoch, HotkeyPoller, localized_error, localized_notice, tr, tr_format,
 };
 use relayhush_media::{
-    AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MediaHealth,
-    MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen, ScreenPermit, ScreenPlan,
-    ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit, VP8_ONLY_SCREEN,
-    VoiceSession,
+    AppAudioPermit, AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame,
+    LatestScreenFrame, MediaHealth, MuteHandle, QualityLevel, RemoteAppAudio, RemoteScreen,
+    ScreenPermit, ScreenPlan, ScreenProfile, ScreenQualityController, ScreenReceiver, UnmutePermit,
+    VP8_ONLY_SCREEN, VoiceSession,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -81,7 +81,7 @@ struct ActiveShare {
     controller: ScreenQualityController,
     started: bool,
     require_hardware: bool,
-    last_frame: Instant,
+    frames: LatestScreenFrame<relayhush_platform::Frame>,
 }
 impl ActiveShare {
     fn plan(&self) -> ScreenPlan {
@@ -322,11 +322,13 @@ impl VoiceUi {
                                     if last_health.elapsed()>=Duration::from_secs(2){last_health=Instant::now();let health=s.media_health().await;{let mut q=shared.lock().unwrap_or_else(|e|e.into_inner());q.health=health.clone();}if let Some(active)=&mut share && active.started {
                                         let severe=health.audio.loss_fraction.is_some_and(|v|v>=0.12)||health.audio.rtt_ms.is_some_and(|v|v>=500.0);
                                         if (severe&&active.plan().level()==QualityLevel::P480_15)||(active.require_hardware&&health.screen.encoder_hardware==Some(false)){ended=true;share_error=Some("Video paused to protect voice / hardware-only constraint".into());}
-                                        else if let Some(next)=active.controller.observe(&health){if active.feed.active(){match s.mute_handle().request_screen_share(){Ok(permit)=>{active.permit=permit;match s.start_screen_share_with_plan(next,permit).await{Ok(_) if active.feed.active()=>{active.controller.commit_transition(next);active.last_frame=Instant::now();},_=>{ended=true;share_error=Some("Could not apply same-source quality transition".into());}}},Err(_)=>ended=true}}else{ended=true;}}
+                                        else if let Some(next)=active.controller.observe(&health){if active.feed.active(){match s.mute_handle().request_screen_share(){Ok(permit)=>{active.permit=permit;match s.start_screen_share_with_plan(next,permit).await{Ok(_) if active.feed.active()=>{active.controller.commit_transition(next);},_=>{ended=true;share_error=Some("Could not apply same-source quality transition".into());}}},Err(_)=>ended=true}}else{ended=true;}}
                                     }ctx.request_repaint();}
                                     if let Some(active)=&mut share {
                                         if !active.feed.active()||!s.is_connected(){ended=true;}
-                                        else if !ended && let Some(f)=active.feed.take(){
+                                        else if !ended {
+                                            if let Some(frame)=active.feed.take(){active.frames.replace(frame);}
+                                            if active.frames.has_pending() {
                                             let mut plan=active.plan();if !active.started {
                                                 match s.start_screen_share_with_plan(plan,active.permit).await {
                                                     Ok(_) => active.started=true,
@@ -338,11 +340,21 @@ impl VoiceUi {
                                             }
                                             if !ended&&active.feed.active()&&active.started {
                                                 let geometry=active.plan().geometry();let interval=Duration::from_secs_f64(1.0/f64::from(geometry.fps()));
-                                                if active.last_frame.elapsed()>=interval {
-                                                    let fitted=if f.width==geometry.width()&&f.height==geometry.height(){Ok(f)}else{relayhush_desktop::letterbox_bgra(&f,geometry.width(),geometry.height())};
-                                                    match fitted{Ok(f)=>{if let Err(e)=s.push_screen_bgra(active.permit,&f.bgra,f.width*4){share_error=Some(e.to_string());ended=true;}active.last_frame=Instant::now();},Err(_)=>{ended=true;share_error=Some("Unsupported capture geometry".into());}}
-                                                }
+                                                let permit=active.permit;
+                                                let result=active.frames.deliver(Instant::now(),interval,|captured| {
+                                                    if !active.feed.active(){return Err(relayhush_media::MediaError::ScreenUnavailable);}
+                                                    if captured.width==geometry.width()&&captured.height==geometry.height(){
+                                                        s.push_screen_bgra(permit,&captured.bgra,captured.width*4)
+                                                    }else{
+                                                        let fitted=relayhush_desktop::letterbox_bgra(captured,geometry.width(),geometry.height())
+                                                            .map_err(|_| relayhush_media::MediaError::InvalidScreenFrame)?;
+                                                        if !active.feed.active(){return Err(relayhush_media::MediaError::ScreenUnavailable);}
+                                                        s.push_screen_bgra(permit,&fitted.bgra,fitted.width*4)
+                                                    }
+                                                });
+                                                if let Err(e)=result {share_error=Some(e.to_string());ended=true;}
                                             }else{ended=true;}
+                                            }
                                         }
                                     }
                                     if ended {if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.mute_handle().stop_app_audio_now();let _=s.stop_app_audio().await;let _=s.mute_handle().stop_screen_now();let _=s.stop_screen_share().await;}
@@ -479,7 +491,7 @@ impl VoiceUi {
                                     Command::Deafen(on) => s.set_deafened(on).await,
                                     Command::Input(id) => s.select_recording_device(&id).await,
                                     Command::Output(id) => s.select_playout_device(&id),
-                                    Command::Share(feed,profile,require_hardware,permit)=>{if let Some(old)=share.take(){old.feed.stop();}let hw=s.hardware_video_available();if require_hardware{feed.stop();Err(relayhush_media::MediaError::ScreenUnavailable)}else{share=Some(ActiveShare{feed,permit,controller:ScreenQualityController::new(profile,hw),started:false,require_hardware,last_frame:Instant::now()});Ok(())}},
+                                    Command::Share(feed,profile,require_hardware,permit)=>{if let Some(old)=share.take(){old.feed.stop();}let hw=s.hardware_video_available();if require_hardware{feed.stop();Err(relayhush_media::MediaError::ScreenUnavailable)}else{share=Some(ActiveShare{feed,permit,controller:ScreenQualityController::new(profile,hw),started:false,require_hardware,frames:LatestScreenFrame::default()});Ok(())}},
                                     Command::StopShare=>{if let Some(active)=share.take(){active.feed.stop();}app_audio.take();let _=s.stop_app_audio().await;s.stop_screen_share().await},
                                     Command::AppAudio(process,permit)=>{if !share.as_ref().is_some_and(|a|a.started&&a.feed.active()){drop(process);Err(relayhush_media::MediaError::AppAudioUnavailable)}else{app_audio=Some((process,permit,false));Ok(())}},
                                     Command::StopAppAudio=>{app_audio.take();s.stop_app_audio().await},

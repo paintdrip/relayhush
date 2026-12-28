@@ -193,7 +193,7 @@ def wait_markers(dir, names, children, stage):
                                         (b'select virtual mic', 'INPUT_SELECT'), (b'select virtual output', 'OUTPUT_SELECT'),
                                         (b'publish virtual mic', 'MIC_PUBLISH'), (b'production mute', 'MIC_MUTE'),
                                         (b'publish production screen', 'SCREEN_PUBLISH'), (b'explicit production screen selection', 'SCREEN_SELECT'),
-                                        (b'both changing decoded remote colors', 'SCREEN_DECODE'), (b'production rejoin', 'REJOIN')):
+                                        (b'both changing decoded remote colors', 'SCREEN_DECODE'), (b'single final green repaint was not decoded remotely', 'SCREEN_FINAL_REPAINT'), (b'production rejoin', 'REJOIN')):
                         if hint in data:
                             raise LabError('FAIL_PEER_' + label)
                 raise LabError('FAIL_PEER_EXIT_' + stage)
@@ -271,7 +271,8 @@ def run(archive, cargo_json, host_inode):
                 verify_audio(pcm['b'], 400, 700)
                 mark(markers, 'reactivation-verified')
                 print('TWO_PEER_SELECTOR_REACTIVATION_VERIFIED', flush=True)
-                wait_markers(markers, ['a-screen-started', 'b-screen-verified', 'a-screen-stopped', 'b-screen-unpublished'], active, 'SCREEN')
+                wait_markers(markers, ['a-screen-started', 'b-screen-verified', 'b-final-green-decoded', 'a-screen-stopped', 'b-screen-unpublished'], active, 'SCREEN')
+                print('TWO_PEER_FINAL_SINGLE_REPAINT_DECODED_NO_NEW_CAPTURE_CALLBACK', flush=True)
                 print('TWO_PEER_CHANGING_ENCODED_SCREEN_AND_STOP_VERIFIED', flush=True)
                 wait_markers(markers, ['a-left', 'b-left'], active, 'LEAVE')
                 mark(markers, 'rejoin')

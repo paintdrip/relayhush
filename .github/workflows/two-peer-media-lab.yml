@@ -2,7 +2,8 @@ name: Production two-peer media lab
 on:
   workflow_call:
   push:
-    branches: [media-network-evidence-20261228]
+    branches: [media-network-evidence-20261228, media-release-integration-20261228]
+    paths: ['crates/media/**', 'crates/desktop/src/voice_ui.rs', 'scripts/run_two_peer_media_lab.py', '.github/workflows/two-peer-media-lab.yml']
 permissions:
   contents: read
 jobs:
