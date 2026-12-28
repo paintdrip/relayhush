@@ -1,7 +1,7 @@
 name: Windows per-user MSI lifecycle (fixture only)
 on:
   push:
-    branches: [windows-user-installer-20261228]
+    branches: [windows-user-installer-20261228, media-release-integration-20261228]
     paths:
       - 'tools/windows-installer/**'
       - '.github/workflows/windows-user-installer-lab.yml'

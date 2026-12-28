@@ -76,6 +76,7 @@ jobs:
           cargo test -p relayhush-media --features sfu --locked --lib intent_tests
           cargo clippy -p relayhush-media --features sfu --locked --test participant_mix_media -- -D warnings
           cargo test -p relayhush-desktop --features voice --locked --bin relayhush-desktop participant_mix_ui
+          cargo test -p relayhush-desktop --features voice --locked --bin relayhush-desktop safety_control::tests
           cargo clippy -p relayhush-desktop --features voice --all-targets --locked -- -D warnings
       - name: Run three production peers over isolated veth bridge and separate client namespaces
         shell: bash

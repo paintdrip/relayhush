@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [media-native-gui-central-final-20261228, media-release-integration-20261228]
-    paths: ['scripts/run_native_gui_voice_lab.py', 'scripts/gui_lab_footprint.py', 'crates/desktop/src/main.rs', 'crates/desktop/src/voice_ui.rs', '.github/workflows/native-gui-voice-lab.yml']
+    paths: ['scripts/run_native_gui_voice_lab.py', 'scripts/run_isolated_native_gui_voice.sh', 'scripts/gui_lab_footprint.py', 'crates/desktop/src/main.rs', 'crates/desktop/src/voice_ui.rs', '.github/workflows/native-gui-voice-lab.yml']
 permissions:
   contents: read
 jobs:
@@ -76,6 +76,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Build exact GUI voice executable and control server
+        id: compiled
         shell: bash
         run: |
           set -euo pipefail
@@ -83,28 +84,16 @@ jobs:
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"
-      - name: Run two actual GUI voice clients in isolated TEST-NET namespace
+      - name: Fresh native users call and rejoin with their existing system device defaults
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
+        env:
+          GUI_DEVICE_MODE: system-default
         shell: bash
-        run: |
-          set -euo pipefail
-          host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
-          runner_user="$(id -un)"
-          # Only root sets up a new isolated network namespace. The actual lab,
-          # LiveKit server and test executable run as the ordinary runner user.
-          # If the runner cannot create a namespace, fail; do not use host networking.
-          timeout --signal=TERM --kill-after=20s 600s \
-            sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
-              test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
-              ip link set lo up
-              # Kernel dummy has no peer or host uplink. Documentation-only /32.
-              ip link add rh-lab0 type dummy
-              ip link set rh-lab0 addrgenmode none
-              sysctl -qw net.ipv6.conf.rh-lab0.disable_ipv6=1
-              ip addr add 192.0.2.1/32 dev rh-lab0
-              ip link set rh-lab0 up
-              exec runuser -u "$1" -- /usr/bin/python3 "$2" \
-                --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6"
-            ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_native_gui_voice_lab.py" \
-              "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-desktop-build.jsonl" "$host_netns_inode" \
-              "$RUNNER_TEMP/relayhush-control-build.jsonl"
+        run: bash scripts/run_isolated_native_gui_voice.sh
+      - name: Independently choose actual non-default named devices then call and rejoin
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
+        env:
+          GUI_DEVICE_MODE: named
+        shell: bash
+        run: bash scripts/run_isolated_native_gui_voice.sh
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.

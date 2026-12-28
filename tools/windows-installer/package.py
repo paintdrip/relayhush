@@ -249,21 +249,95 @@ def render_wix(payload, names, version, mode, fail_upgrade=False):
     feat = add(prod, 'Feature', Id='ProductFeature', Title=name, Level='1', Absent='disallow')
     for cid in component_ids + ['shortcutComponent']:
         add(feat, 'ComponentRef', Id=cid)
-    add(prod, 'UIRef', Id='WixUI_Minimal')
-    add(prod, 'WixVariable', Id='WixUILicenseRtf', Value=str(Path(__file__).with_name('welcome-license.txt').resolve()))
-    add(prod, 'Property', Id='WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT', Value='Open ' + name)
-    add(prod, 'Property', Id='WIXUI_EXITDIALOGOPTIONALTEXT', Value='Your settings and private server data are not removed when you uninstall.')
-    # Type 18 immediate EXE action: existing installed file, local user, no shell,
-    # no elevation. It is reachable only from the successful interactive UI.
+    add(prod, 'Property', Id='ARPNOMODIFY', Value='1')
+    add(prod, 'Property', Id='DefaultUIFont', Value='MemberFont')
+    add(prod, 'Property', Id='ErrorDialog', Value='MemberError')
+    add(prod, 'EnsureTable', Id='ListBox')
+    # Type 18 immediate EXE action: installed first-party file, local user, no
+    # shell or elevation. Reachable only from successful interactive Finish.
     add(prod, 'CustomAction', Id='LaunchClient', FileKey='clientexe', ExeCommand='', Execute='immediate', Return='asyncNoWait', Impersonate='yes')
     if fail_upgrade:
         add(prod, 'CustomAction', Id='FixtureAbort', Error='Intentional fixture-only rollback test failure.')
         sequence = add(prod, 'InstallExecuteSequence')
         add(sequence, 'Custom', 'NOT Installed', Action='FixtureAbort', After='InstallFiles')
-    ui = add(prod, 'UI')
-    add(ui, 'Publish', 'WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed', Dialog='ExitDialog', Control='Finish',
-        Event='DoAction', Value='LaunchClient', Order='1')
+    member_ui(prod, add, name)
     return ET.tostring(wix, encoding='unicode')
+
+
+def member_ui(prod, add, name):
+    """Original, text-only Relayhush dialogs using Windows Installer controls.
+
+    No WixUIExtension, images, bound UI assets, foreign custom actions or copied
+    stock UI authoring. Dialog/control semantics follow the Windows Installer
+    schema and ICE20 requirements, while copy/layout are first-party.
+    """
+    ui = add(prod,'UI')
+    add(ui,'TextStyle',Id='MemberFont',FaceName='Segoe UI',Size='9')
+    add(ui,'TextStyle',Id='MemberTitle',FaceName='Segoe UI',Size='13',Bold='yes')
+    def dialog(id, title, *, width=360, height=205, **attrs):
+        return add(ui,'Dialog',Id=id,Width=str(width),Height=str(height),Title=title,**attrs)
+    def text(d,id,x,y,width,height,copy,**attrs):
+        return add(d,'Control',Id=id,Type='Text',X=str(x),Y=str(y),Width=str(width),Height=str(height),Text=copy,**attrs)
+    def button(d,id,label,x,y=173,*,width=68,default=False,cancel=False,event='EndDialog',value='Return',condition='1'):
+        attrs={'Default':'yes'} if default else {}
+        if cancel:attrs['Cancel']='yes'
+        control=add(d,'Control',Id=id,Type='PushButton',X=str(x),Y=str(y),Width=str(width),Height='18',Text=label,**attrs)
+        add(control,'Publish',condition,Event=event,Value=value)
+        return control
+    def heading(d,copy,body):
+        text(d,'Heading',18,17,324,27,'{\\MemberTitle}'+copy)
+        text(d,'Detail',18,53,324,86,body)
+    title=name+' Setup'
+    welcome=dialog('MemberWelcome',title)
+    heading(welcome,'Install '+name,'Install the desktop client for your Windows account. The application uses your existing private server. No service is installed and no administrator access is requested. Close any running client before continuing.')
+    button(welcome,'Install','Install',198,default=True)
+    button(welcome,'Cancel','Cancel',278,cancel=True,event='SpawnDialog',value='MemberCancel')
+    already=dialog('MemberAlreadyInstalled',title)
+    heading(already,'This version is already installed','Use Windows Settings to uninstall, or start a newer setup file to update. This installer will not overwrite an identical installed version.')
+    button(already,'Close','Close',278,default=True,cancel=True,value='Exit')
+    remove=dialog('MemberRemove',title)
+    heading(remove,'Remove '+name,'Remove the installed client and its Start menu shortcut? Settings and private server data remain untouched.')
+    button(remove,'Remove','Remove',198,default=True)
+    button(remove,'Cancel','Cancel',278,cancel=True,event='SpawnDialog',value='MemberCancel')
+    progress=dialog('MemberProgress',title,Modeless='yes')
+    heading(progress,'Working on your installation','Please wait while Windows Installer completes the requested operation.')
+    bar=add(progress,'Control',Id='ProgressBar',Type='ProgressBar',X='18',Y='116',Width='324',Height='12')
+    add(bar,'Subscribe',Event='SetProgress',Attribute='Progress')
+    button(progress,'Cancel','Cancel',278,cancel=True,event='SpawnDialog',value='MemberCancel')
+    cancel=dialog('MemberCancel','Cancel setup?',width=285,height=125)
+    text(cancel,'Question',16,15,253,45,'Cancel the current operation? Windows Installer will undo incomplete changes.')
+    button(cancel,'Continue','Keep going',120,90,default=True,cancel=True,value='Return')
+    button(cancel,'CancelSetup','Cancel setup',197,90,value='Exit')
+    finish=dialog('MemberFinish',title)
+    heading(finish,'Setup completed','Windows Installer completed the requested operation. Your settings and private server data remain separate from application files.')
+    opt=add(finish,'Control',Id='OpenClient',Type='CheckBox',X='18',Y='126',Width='324',Height='18',Property='MEMBER_LAUNCH',CheckBoxValue='1',Text='Open '+name)
+    add(opt,'Condition','Installed',Action='hide');add(opt,'Condition','NOT Installed',Action='show')
+    done=add(finish,'Control',Id='Finish',Type='PushButton',X='278',Y='173',Width='68',Height='18',Text='Finish',Default='yes',Cancel='yes')
+    add(done,'Publish','MEMBER_LAUNCH = 1 AND NOT Installed',Event='DoAction',Value='LaunchClient',Order='1')
+    add(done,'Publish','1',Event='EndDialog',Value='Return',Order='2')
+    for id,headline,body in [('MemberCancelled','Setup cancelled','The operation was cancelled. No new installation was completed.'),('MemberFatal','Setup could not complete','Windows Installer reported a failure. Close the setup and resolve the reported problem before trying again.'),('MemberAdminDone','Operation completed','Windows Installer completed the requested operation.')]:
+        d=dialog(id,title);heading(d,headline,body);button(d,'Close','Close',278,default=True,cancel=True)
+    files=dialog('FilesInUse',title)
+    text(files,'Occupied',18,16,324,35,'Close the applications using the files below, then select Retry. You can also cancel the operation.')
+    add(files,'Control',Id='OpenProcesses',Type='ListBox',X='18',Y='55',Width='324',Height='95',Property='FileInUseProcess')
+    button(files,'Ignore','Continue',122,value='Ignore')
+    button(files,'Retry','Retry',198,default=True,value='Retry')
+    button(files,'Exit','Cancel',278,cancel=True,value='Exit')
+    # ICE20-required system error button IDs. MSI displays and positions the
+    # applicable responses; all have identical width, height and Y coordinate.
+    error=dialog('MemberError','Windows Installer',width=330,height=145,ErrorDialog='yes')
+    text(error,'ErrorText',16,12,298,80,'Windows Installer reported a problem.',TabSkip='no')
+    for id,label,arg in [('A','Abort','ErrorAbort'),('C','Cancel','ErrorCancel'),('I','Ignore','ErrorIgnore'),('N','No','ErrorNo'),('O','OK','ErrorOk'),('R','Retry','ErrorRetry'),('Y','Yes','ErrorYes')]:
+        button(error,id,label,16,112,width=56,value=arg)
+    sequence=add(ui,'InstallUISequence')
+    for id,condition in [('MemberWelcome','NOT Installed'),('MemberRemove','Installed AND REMOVE = "ALL"'),('MemberAlreadyInstalled','Installed AND NOT (REMOVE = "ALL")')]:
+        add(sequence,'Show',condition,Dialog=id,After='CostFinalize')
+    add(sequence,'Show','1',Dialog='MemberProgress',Before='ExecuteAction')
+    for result,id in [('success','MemberFinish'),('cancel','MemberCancelled'),('error','MemberFatal')]:
+        add(sequence,'Show','1',Dialog=id,OnExit=result)
+    admin=add(ui,'AdminUISequence')
+    for result,id in [('success','MemberAdminDone'),('cancel','MemberCancelled'),('error','MemberFatal')]:
+        add(admin,'Show','1',Dialog=id,OnExit=result)
 
 
 def main():

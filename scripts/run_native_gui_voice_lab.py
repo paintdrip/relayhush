@@ -208,6 +208,26 @@ def distinct_renewed_leases(before,after):
                 len(old)==len(before) and len(new)==len(after) and not old.intersection(new))
 
 
+def expected_virtual_defaults(mode):
+    if mode=='named':return ('alt','altfeed')
+    if mode=='system-default':return ('mic','out')
+    raise LabError('FAIL_GUI_UNKNOWN_DEVICE_POLICY')
+
+
+def choose_owned_fixture_defaults(env,mode):
+    # start_pulse already creates the two private UNIX servers and validates
+    # their entire endpoint sets. Configure only that server before either
+    # desktop launches, never a global host device, and verify both outcomes.
+    if not env.get('PULSE_SERVER','').startswith('unix:/tmp/rhgui-'):
+        raise LabError('FAIL_GUI_UNEXPECTED_PULSE_SOCKET')
+    source,sink=expected_virtual_defaults(mode)
+    for kind,expected in [('source',source),('sink',sink)]:
+        if mode=='system-default':
+            subprocess.run(['/usr/bin/pactl','set-default-'+kind,expected],env=env,check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
+        reply=subprocess.run(['/usr/bin/pactl','get-default-'+kind],env=env,capture_output=True,check=True,timeout=3)
+        if reply.stdout.decode('ascii').strip()!=expected:
+            raise LabError('FAIL_GUI_DEFAULT_ROUTE_MISMATCH')
 def verify_gui_endpoint_names(env):
     # start_pulse already proves that the only devices are our private fixtures.
     for plural,name,want in [('sources','mic','Juniper'),('sinks','out','Cobalt')]:
@@ -648,6 +668,10 @@ class Gui:
                 headers={k:label_boxes(rows,name) for k,name in [('in','Input device'),('out','Output device')]}
                 kind='in' if label=='Juniper' else 'out'
                 choices=named_device_in_section(label_boxes(rows,label),headers,kind,rect)
+                if i in (0,5,12):
+                    # Only allowlisted fixed laboratory labels/coordinates; never log raw OCR.
+                    print('GUI_'+self.role.upper()+'_DEVICE_SCOPE '+str({'rect':rect,'headers':headers,
+                          'expected_'+kind:label_boxes(rows,label),'accepted':choices}),flush=True)
                 # Both the default alias and a monitor can include a device name.
                 # A clean standalone button starts along the native device-button column;
                 # crop the left side to exclude unrelated outer panes. The remote waveform
@@ -771,7 +795,8 @@ def wait_revoked(call,accounts):
 
 
 
-def run(archive, desktop_json, control_json, host_inode):
+def run(archive, desktop_json, control_json, host_inode, device_policy='named'):
+    expected_virtual_defaults(device_policy)
     sfu.require_isolation(host_inode,'testnet')
     desktop = exact_binary(desktop_json,'relayhush-desktop')
     control = exact_binary(control_json,'relayhush-server')
@@ -817,7 +842,10 @@ def run(archive, desktop_json, control_json, host_inode):
                 accounts, call = setup_members()
                 print('GUI_PRIVATE_FIXTURES_REGISTERED_NO_CALLS_MINTED',flush=True)
                 envs = {role:lab.start_pulse(root,role,processes,gui_names=True) for role in ('a','b')}
-                for env in envs.values(): verify_gui_endpoint_names(env)
+                for env in envs.values():
+                    verify_gui_endpoint_names(env)
+                    choose_owned_fixture_defaults(env,device_policy)
+                print('GUI_DEVICE_POLICY_VERIFIED '+device_policy,flush=True)
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 lab.tone(root,'a',envs['a'],processes,400,seconds=560)
                 lab.tone(root,'b',envs['b'],processes,700,seconds=560)
@@ -837,8 +865,8 @@ def run(archive, desktop_json, control_json, host_inode):
                 for role,gui in [('a',a),('b',b)]:
                     gui.join_call(accounts[role],call)
                 first_leases=verify_call_members(call,accounts)
-                for gui in (a,b):
-                    gui.select_input_output()
+                if device_policy=='named':
+                    for gui in (a,b):gui.select_input_output()
                 a.verify_named_capture(False); b.verify_named_capture(False)
                 quiet = lab.capture(root,envs,processes)
                 lab.verify_audio(quiet['a'],700,400,True)
@@ -905,7 +933,7 @@ def run(archive, desktop_json, control_json, host_inode):
                 # two same known non-default devices with explicit user actions.
                 for gui in (a,b):
                     gui.verify_named_capture(False)
-                    gui.select_input_output()
+                    if device_policy=='named':gui.select_input_output()
                     gui.verify_named_capture(False)
                 quiet=lab.capture(root,envs,processes)
                 lab.verify_audio(quiet['a'],700,400,True)
@@ -937,9 +965,10 @@ def main():
     parser.add_argument('--desktop-json',type=Path,required=True)
     parser.add_argument('--control-json',type=Path,required=True)
     parser.add_argument('--host-netns-inode',type=int,required=True)
+    parser.add_argument('--device-policy',choices=('named','system-default'),required=True)
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode)
+        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode,args.device_policy)
     except LabError as err:
         print(str(err),flush=True)
         return 1

@@ -42,7 +42,7 @@ def inspect(path):
         actions=rows('SELECT `Action`,`Type`,`Source`,`Target` FROM `CustomAction`',4);files=rows('SELECT `File`,`FileName` FROM `File`',2)
         embedded=dict(rows('SELECT `Name`,`Data` FROM `Binary`',1,True)) if 'Binary' in names else {}
         custom_names={row[0] for row in actions}
-        launch_controls=[row for row in rows('SELECT `Dialog_`,`Control_`,`Event`,`Argument`,`Condition` FROM `ControlEvent`',5) if row[2:4]==['DoAction','LaunchClient']]
+        launch_controls=[row for row in rows('SELECT `Dialog_`,`Control_`,`Event`,`Argument`,`Condition` FROM `ControlEvent`',5) if row[2] in {'DoAction','MsiLaunchApp'}]
         scheduled=[[table,*row] for table in sorted(names & {'InstallExecuteSequence','InstallUISequence','AdminExecuteSequence','AdminUISequence','AdvtExecuteSequence'}) for row in rows('SELECT `Action`,`Condition` FROM `'+table+'`',2) if row[0] in custom_names]
         media=rows('SELECT `Cabinet` FROM `Media`',1);s=U();check(summ(h,None,0,C.byref(s)))
         try:
@@ -58,12 +58,12 @@ def verify(data,proof):
     s=data['summary'];require(s['template'].lower()=='x64;1033' and s['word_count']&10==10 and s['page_count']>=500,'MSI architecture or LUA summary mismatch')
     require(any(r[0]=='installFolder' and r[1]=='LocalAppDataFolder' and r[2].split('|')[-1]=='Relayhush Program' for r in data['directories']),'MSI install path mismatch')
     require(any(r[0]=='clientexe' and r[1].split('|')[-1]=='relayhush-desktop.exe' for r in data['files']) and not any(r[1].split('|')[-1].lower().endswith(('.dll','.exe')) and r[0]!='clientexe' for r in data['files']),'MSI unexpected executable')
-    require(data['binary_streams']==proof['binary_streams'],'actual WiX embedded stream inventory differs from signed independent review')
+    require(data['binary_streams']==proof['binary_streams']=={},'first-party member MSI must have zero embedded Binary streams')
     require(any(r[0]=='LaunchClient' and r[1]=='210' and r[2]=='clientexe' and not r[3] for r in data['actions']) and not any(r[0]=='FixtureAbort' for r in data['actions']),'MSI unexpected launch identity or fixture fault')
-    require(sorted(data['actions'])==proof['custom_actions'],'MSI custom actions differ from independently reviewed exact set')
+    require(sorted(data['actions'])==proof['custom_actions']==[['LaunchClient','210','clientexe','']],'only first-party installed file launch is permitted')
     require(data['scheduled_custom_actions']==[],'automatic MSI custom-action scheduling forbidden')
-    require(data['launch_controls']==[['ExitDialog','Finish','DoAction','LaunchClient','WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed']],'client launch must require the optional interactive Finish checkbox')
-    require(all(row[0].startswith('#') for row in data['media']) and not any(x in data['tables'] for x in ('ServiceInstall','ServiceControl','RemoveRegistry','Environment','IniFile','MoveFile')),'MSI unsupported install behavior')
+    require(data['launch_controls']==[['MemberFinish','Finish','DoAction','LaunchClient','MEMBER_LAUNCH = 1 AND NOT Installed']],'client launch must require the optional interactive Finish checkbox')
+    require(all(row[0].startswith('#') for row in data['media']) and not any(x in data['tables'] for x in ('ServiceInstall','ServiceControl','RemoveRegistry','Environment','IniFile','MoveFile','Icon','MsiEmbeddedChainer')),'MSI unsupported install behavior')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--msi',type=Path,required=True);p.add_argument('--proof',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();d=inspect(a.msi);verify(d,json.loads(a.proof.read_text(encoding='utf-8-sig')))

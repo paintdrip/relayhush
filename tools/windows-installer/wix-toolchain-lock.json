@@ -1,10 +1,9 @@
 {
   "version": "3.14.1.8722",
   "runner_image": "windows-2025-vs2026 20261213.340.1",
-  "source": "https://github.com/wixtoolset/wix3/tree/wix3141rtm",
+  "source": "https://github.com/wixtoolset/wix3/tree/b40e9a32c24033e11b77baf2c91a704382f898ed",
   "sha256": {
     "candle.exe": "a464676e2a2191d58e6ca643e89505bfb9628d3e721873a14994d3f4667987e5",
-    "light.exe": "8ee3d7fa5592511152a4d1fc605780eae1b27ac7b41d75d518c958515de39529",
-    "WixUIExtension.dll": "c6b8227782a7268b54c0c161ca300fae869a53ce9889d19c16b6b900ac468dc3"
+    "light.exe": "8ee3d7fa5592511152a4d1fc605780eae1b27ac7b41d75d518c958515de39529"
   }
 }

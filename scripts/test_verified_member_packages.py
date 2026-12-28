@@ -41,11 +41,31 @@ class Admission(unittest.TestCase):
 
     def test_toolchain_rights_must_be_exact_signed_material(self):
         rights=self.support/'proofs/wix-rights.txt';rights.write_text('reviewed evidence fixture')
-        value={'wix_toolchain_lock_sha256':'a'*64,'custom_actions':[['LaunchClient','210','clientexe','']],'binary_streams':{'WixUI_Bmp_Banner':{'size':10,'sha256':'b'*64}},'rights_proof':{'path':'proofs/wix-rights.txt',**mod.record(rights)}}
+        value={'wix_toolchain_lock_sha256':'a'*64,'custom_actions':[['LaunchClient','210','clientexe','']],'binary_streams':{},'rights_proof':{'path':'proofs/wix-rights.txt',**mod.record(rights)}}
         self.tool.write_text(json.dumps(value));self.rec['files']['proofs/wix-rights.txt']=mod.record(rights)
         self.assertEqual(mod.tool_review(self.rec,self.support),value)
         rights.write_text('altered');
         with self.assertRaises(ValueError):mod.tool_review(self.rec,self.support)
+    def test_foreign_msi_code_is_rejected_even_in_signed_record(self):
+        rights=self.support/'proofs/wix-rights.txt';rights.write_text('reviewed evidence fixture')
+        value={'wix_toolchain_lock_sha256':'a'*64,'custom_actions':[['LaunchClient','210','clientexe','']],'binary_streams':{'WixUIWixca':{'size':10,'sha256':'b'*64}},'rights_proof':{'path':'proofs/wix-rights.txt',**mod.record(rights)}}
+        self.rec['files']['proofs/wix-rights.txt']=mod.record(rights)
+        self.tool.write_text(json.dumps(value))
+        with self.assertRaises(ValueError):mod.tool_review(self.rec,self.support)
+        value['binary_streams']={}
+        value['custom_actions'].append(['WixUIPrintEula','65','WixUIWixca','PrintEula'])
+        self.tool.write_text(json.dumps(value))
+        with self.assertRaises(ValueError):mod.tool_review(self.rec,self.support)
+
+    def test_actual_msi_inspection_rejects_foreign_stream_action_and_other_launch(self):
+        import inspect_member_msi as inspector
+        data={'properties':{'ProductName':'Relayhush','Manufacturer':'Relayhush','ProductVersion':'0.2.0','UpgradeCode':'{ac98289c-74c5-430d-9423-e55d033b0913}','ProductCode':'{c13d2f84-951a-5473-ab63-a9ced515d518}'},'summary':{'template':'x64;1033','word_count':10,'page_count':500},'directories':[['installFolder','LocalAppDataFolder','Relayhush Program']],'files':[['clientexe','relayhush-desktop.exe']],'binary_streams':{},'actions':[['LaunchClient','210','clientexe','']],'scheduled_custom_actions':[],'launch_controls':[['MemberFinish','Finish','DoAction','LaunchClient','MEMBER_LAUNCH = 1 AND NOT Installed']],'media':[['#cab1.cab']],'tables':[]}
+        proof={'binary_streams':{},'custom_actions':[['LaunchClient','210','clientexe','']]}
+        inspector.verify(data,proof)
+        for field,val in [('binary_streams',{'WixUIWixca':{'sha256':'a'*64,'size':1}}),('actions',[['LaunchClient','210','clientexe',''],['Print','65','WixUIWixca','PrintEula']]),('launch_controls',[['MemberWelcome','Install','MsiLaunchApp','clientexe','1']]),('scheduled_custom_actions',[['InstallExecuteSequence','LaunchClient','1']])]:
+            changed=copy.deepcopy(data);changed[field]=val
+            with self.assertRaises(ValueError):inspector.verify(changed,proof)
+
     def test_portable_zip_exact_member_set_and_hash(self):
         archive=self.root/'fixture.zip';name='relayhush-lifecycle.exe';data=b'exact'
         expected={name:{'size':len(data),'sha256':hashlib.sha256(data).hexdigest()}}

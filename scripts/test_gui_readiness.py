@@ -19,6 +19,15 @@ class Display(unittest.TestCase):
                     {'in':[(310,230),(555,230)],'out':[(316,356)]},
                     {'in':[(310,230)],'out':[(840,356)]}):
             self.assertIsNone(gui.device_list_rect(bad,1400,900))
+    def test_configured_default_and_deliberately_unselected_device_runs_are_independent(self):
+        for mode,expected in [('system-default',('mic','out')),('named',('alt','altfeed'))]:
+            self.assertEqual(gui.expected_virtual_defaults(mode),expected)
+        with self.assertRaises(gui.LabError):gui.expected_virtual_defaults('fallback-on-error')
+        workflow=(Path(__file__).resolve().parents[1]/'.github'/'workflows'/'native-gui-voice-lab.yml').read_text()
+        self.assertIn('GUI_DEVICE_MODE: system-default',workflow)
+        self.assertIn('GUI_DEVICE_MODE: named',workflow)
+        self.assertGreaterEqual(workflow.count('run_isolated_native_gui_voice.sh'),2)
+        self.assertNotIn('continue-on-error',workflow)
     def test_exact_device_must_be_inside_input_or_output_section_not_a_repeated_word(self):
         r=(300,100,600,500)
         h={'in':[(390,155)],'out':[(395,290)]}

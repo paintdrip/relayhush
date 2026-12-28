@@ -2,7 +2,7 @@ name: Inert MSI UI stream and assembly source fixture
 on:
   push:
     branches: [media-release-integration-20261228]
-    paths: ['scripts/build_verified_member_packages.py','scripts/inspect_member_msi.py','scripts/inventory_wix_ui_fixture.ps1','scripts/test_verified_member_packages.py','.github/workflows/member-assembly-fixture.yml']
+    paths: ['scripts/build_verified_member_packages.py','scripts/inspect_member_msi.py','scripts/inventory_wix_ui_fixture.ps1','scripts/test_verified_member_packages.py','tools/windows-installer/**','.github/workflows/member-assembly-fixture.yml']
 permissions:
   contents: read
 jobs:

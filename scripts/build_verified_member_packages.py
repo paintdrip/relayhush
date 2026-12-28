@@ -60,8 +60,8 @@ def tool_review(rec,support):
     review=read_json(support/PROOFS[2]);require(set(review)=={'wix_toolchain_lock_sha256','binary_streams','custom_actions','rights_proof'},'missing independently reviewed WiX streams and rights')
     rights=review['rights_proof'];require(set(rights)=={'path','sha256','size'} and rights['path'].startswith('proofs/') and rights['path'] in rec['files'],'WiX rights proof missing')
     require(record(support/rights['path'])==rec['files'][rights['path']]=={k:rights[k] for k in ('sha256','size')},'WiX rights proof changed')
-    streams=review['binary_streams'];require(isinstance(streams,dict) and len(streams)<=64 and all(re.fullmatch(r'[A-Za-z0-9_.-]{1,72}',k) and HEX.fullmatch(v['sha256']) and 0<v['size']<=16*1024*1024 for k,v in streams.items()),'unreviewed WiX embedded stream inventory')
-    actions=review['custom_actions'];require(isinstance(actions,list) and len(actions)<=64 and all(isinstance(row,list) and len(row)==4 and all(isinstance(v,str) and len(v)<=1024 for v in row) for row in actions) and sorted(actions)==actions and len({row[0] for row in actions})==len(actions),'invalid independently reviewed MSI custom-action set')
+    require(review['binary_streams']=={},'first-party client MSI must contain no embedded Binary streams')
+    require(review['custom_actions']==[['LaunchClient','210','clientexe','']],'only explicit first-party launch action may be reviewed')
     return review
 
 def clean_env():

@@ -32,13 +32,53 @@ struct StreamStopJob {
     result: Arc<AtomicU8>,
     ctx: eframe::egui::Context,
 }
+/// Replaceable single-slot work with a capacity-one wake. Saturation is NOT
+/// loss: when the wake is full the worker already has a notification, and it
+/// will take the latest stored job. The worker never holds the slot over SDK work.
+struct LatestMailbox<T> {
+    slot: Arc<Mutex<Option<T>>>,
+    wake: mpsc::SyncSender<()>,
+}
+impl<T> Clone for LatestMailbox<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            wake: self.wake.clone(),
+        }
+    }
+}
+impl<T> LatestMailbox<T> {
+    fn new() -> (Self, mpsc::Receiver<()>) {
+        let (wake, rx) = mpsc::sync_channel(1);
+        (
+            Self {
+                slot: Arc::new(Mutex::new(None)),
+                wake,
+            },
+            rx,
+        )
+    }
+    fn publish<R>(&self, replace: impl FnOnce(Option<T>) -> (T, R)) -> (R, bool) {
+        let result = {
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            let (new, result) = replace(slot.take());
+            *slot = Some(new);
+            result
+        };
+        let scheduled = !matches!(
+            self.wake.try_send(()),
+            Err(mpsc::TrySendError::Disconnected(_))
+        );
+        (result, scheduled)
+    }
+}
 #[derive(Clone)]
 pub struct SafetyControl {
     pending: Arc<Mutex<Option<(MuteHandle, u8)>>>,
     wake: mpsc::SyncSender<()>,
     // Independent sleeping receiver-only safety lane. Never waits for a sender
     // capture/device cleanup or the serialized async RTC command worker.
-    receive_stop: mpsc::SyncSender<StreamStopJob>,
+    receive_stop: LatestMailbox<StreamStopJob>,
 }
 impl SafetyControl {
     pub fn new() -> Self {
@@ -68,16 +108,23 @@ impl SafetyControl {
                 }
             }
         });
-        let (receive_stop, receive_jobs) = mpsc::sync_channel::<StreamStopJob>(4);
+        let (receive_stop, receive_jobs) = LatestMailbox::<StreamStopJob>::new();
+        let receive_slot = receive_stop.slot.clone();
         std::thread::spawn(move || {
-            while let Ok(job) = receive_jobs.recv() {
-                let result = if job.guard.stop_app_audio_listening_now(job.stop).is_ok() {
-                    1
-                } else {
-                    2
-                };
-                job.result.store(result, Ordering::Release);
-                job.ctx.request_repaint();
+            while receive_jobs.recv().is_ok() {
+                let job = receive_slot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(job) = job {
+                    let result = if job.guard.stop_app_audio_listening_now(job.stop).is_ok() {
+                        1
+                    } else {
+                        2
+                    };
+                    job.result.store(result, Ordering::Release);
+                    job.ctx.request_repaint();
+                }
             }
         });
         Self {
@@ -94,17 +141,30 @@ impl SafetyControl {
         // Synchronous cancellation is only one monotonic atomic update. Native
         // exact-track cleanup and receipt occur off the rendering callback.
         let stop = guard.cancel_app_audio_listening_now();
-        let result = Arc::new(AtomicU8::new(0));
-        if self
-            .receive_stop
-            .try_send(StreamStopJob {
-                guard,
-                stop,
-                result: result.clone(),
-                ctx: ctx.clone(),
-            })
-            .is_err()
-        {
+        let (result, scheduled) = self.receive_stop.publish(|previous| {
+            let result = match previous {
+                Some(job) if job.guard.same_receiver_session(&guard) => job.result,
+                Some(job) => {
+                    // A distinct guard implies the previous VoiceSession released
+                    // its process-wide Lease only after fail-closed teardown. Do
+                    // not report a superseded old receipt as a native stop success.
+                    job.result.store(2, Ordering::Release);
+                    job.ctx.request_repaint();
+                    Arc::new(AtomicU8::new(0))
+                }
+                None => Arc::new(AtomicU8::new(0)),
+            };
+            (
+                StreamStopJob {
+                    guard,
+                    stop,
+                    result: result.clone(),
+                    ctx: ctx.clone(),
+                },
+                result,
+            )
+        });
+        if !scheduled {
             result.store(2, Ordering::Release);
             ctx.request_repaint();
         }
@@ -131,5 +191,30 @@ impl SafetyControl {
             *slot = Some((g, previous | flags));
         }
         let _ = self.wake.try_send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saturated_receive_mailbox_keeps_latest_native_work_scheduled() {
+        let (mailbox, wake) = LatestMailbox::<u64>::new();
+        // Consumer deliberately busy: bounded memory and one wake retain every
+        // latest intent even after the channel is full.
+        for epoch in 1..=128 {
+            let (_, scheduled) = mailbox.publish(|_| (epoch, ()));
+            assert!(scheduled);
+        }
+        assert_eq!(wake.try_recv(), Ok(()));
+        assert_eq!(mailbox.slot.lock().unwrap().take(), Some(128));
+        assert_eq!(wake.try_recv(), Err(mpsc::TryRecvError::Empty));
+        // A stop arrives while the worker is executing its previous native job.
+        for epoch in 129..=256 {
+            assert!(mailbox.publish(|_| (epoch, ())).1);
+        }
+        assert_eq!(wake.try_recv(), Ok(()));
+        assert_eq!(mailbox.slot.lock().unwrap().take(), Some(256));
+        assert_eq!(wake.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 }

@@ -50,9 +50,36 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(shortcut.attrib['Target'], '[#clientexe]')
         self.assertEqual(prod.find('w:CustomAction', NS).attrib['FileKey'], 'clientexe')
         self.assertFalse(prod.findall('.//w:ServiceInstall', NS))
-        self.assertNotIn('ARPNOMODIFY', [p.attrib['Id'] for p in prod.findall('w:Property', NS)]) # supplied by pinned WixUI_Minimal
+        self.assertIn('ARPNOMODIFY', [p.attrib['Id'] for p in prod.findall('w:Property', NS)]) # first-party authored
         self.assertFalse(prod.findall('.//w:RemoveFile', NS))
         self.assertEqual(prod.find('w:MajorUpgrade', NS).attrib['Schedule'], 'afterInstallInitialize')
+
+    def test_release_ui_is_first_party_and_uses_standard_dialogs(self):
+        root = ET.fromstring(package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0', 'native'))
+        prod = root.find('w:Product', NS)
+        self.assertFalse(prod.findall('w:UIRef', NS))
+        self.assertFalse(prod.findall('.//w:Binary', NS))
+        self.assertFalse(prod.findall('.//w:WixVariable', NS))
+        props = {p.attrib['Id']:p.attrib['Value'] for p in prod.findall('w:Property', NS)}
+        self.assertEqual(props['ARPNOMODIFY'], '1')
+        self.assertNotIn('MEMBER_LAUNCH', props) # unchecked by default
+        ui = prod.find('w:UI', NS)
+        dialogs = {d.attrib['Id']:d for d in ui.findall('w:Dialog', NS)}
+        self.assertTrue({'MemberWelcome','MemberProgress','MemberFinish','MemberCancel','MemberFatal','MemberCancelled','MemberError','FilesInUse'} <= dialogs.keys())
+        self.assertEqual(dialogs['MemberProgress'].attrib['Modeless'],'yes')
+        actions = prod.findall('.//w:CustomAction', NS)
+        self.assertEqual([a.attrib['Id'] for a in actions], ['LaunchClient'])
+        launch = ui.findall('.//w:Publish[@Value="LaunchClient"]', NS)
+        self.assertEqual(len(launch), 1)
+        self.assertEqual(launch[0].text, 'MEMBER_LAUNCH = 1 AND NOT Installed')
+        self.assertEqual(ui.find('w:Dialog[@Id="MemberFinish"]/w:Control[@Id="Finish"]/w:Publish[@Value="LaunchClient"]', NS), launch[0])
+        self.assertIsNotNone(ui.find('w:InstallUISequence/w:Show[@Dialog="MemberFinish"][@OnExit="success"]', NS))
+        self.assertFalse(prod.findall('.//w:Custom[@Action="LaunchClient"]', NS))
+        for table in ('InstallUISequence','AdminUISequence'):
+            self.assertEqual({row.attrib['OnExit'] for row in ui.findall(f'w:{table}/w:Show', NS) if 'OnExit' in row.attrib}, {'success','cancel','error'})
+        self.assertEqual({c.attrib['Id'] for c in dialogs['MemberError'].findall('w:Control', NS)}, {'ErrorText','A','C','I','N','O','R','Y'})
+        self.assertEqual({e.attrib['Value'] for e in dialogs['FilesInUse'].findall('.//w:Publish', NS)}, {'Ignore','Retry','Exit'})
+        self.assertNotIn('WixUI', ET.tostring(prod, encoding='unicode'))
 
     def test_normal_numbered_native_version_is_supported(self):
         root = ET.fromstring(package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0', 'native'))
