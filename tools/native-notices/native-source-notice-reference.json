@@ -1,0 +1,587 @@
+{
+  "components": {
+    "abseil-cpp": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "abseil-cpp/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/abseil-cpp/LICENSE"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "abseil-cpp/AUTHORS",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "1fd39030c119b4c97014f59e0ad0ed65f23475bbdf55a52740f31eb82b34b4ee",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/abseil-cpp/AUTHORS"
+        }
+      ],
+      "terms": "Apache-2.0"
+    },
+    "boringssl": {
+      "files": [
+        {
+          "checkout": "third_party/boringssl/src",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "f91f1447397c6719f9774dfb8e67329378e1f3d3",
+          "root": "webrtc",
+          "sha256": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
+          "source": "https://boringssl.googlesource.com/boringssl.git",
+          "url": "https://boringssl.googlesource.com/boringssl.git/+/f91f1447397c6719f9774dfb8e67329378e1f3d3/LICENSE"
+        }
+      ],
+      "terms": "mixed full upstream terms"
+    },
+    "compiler-rt": {
+      "files": [
+        {
+          "checkout": "third_party/compiler-rt/src",
+          "generator_primary": true,
+          "path": "LICENSE.TXT",
+          "revision": "b7f9fa6b211b362d3ca07ab2043419ebaf75d1d0",
+          "root": "webrtc",
+          "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git/+/b7f9fa6b211b362d3ca07ab2043419ebaf75d1d0/LICENSE.TXT"
+        }
+      ],
+      "terms": "Apache-2.0 WITH LLVM-exception + legacy notices"
+    },
+    "dav1d": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "dav1d/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "2da4494d2a8b5c742afbb905b10621e40129284c977ac138e3081ed0d9d83aed",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/dav1d/LICENSE"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "dav1d/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "e5dd900645b96dec9a75608e965651c276293440986f6908ffbcd1ea1b334570",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/dav1d/README.chromium"
+        },
+        {
+          "checkout": "third_party/dav1d/libdav1d",
+          "generator_primary": false,
+          "path": "COPYING",
+          "revision": "1718ff9aded99f0a89f5c7940d6afb8948301e33",
+          "root": "webrtc",
+          "sha256": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5",
+          "source": "https://chromium.googlesource.com/external/github.com/videolan/dav1d.git",
+          "url": "https://chromium.googlesource.com/external/github.com/videolan/dav1d.git/+/1718ff9aded99f0a89f5c7940d6afb8948301e33/COPYING"
+        }
+      ],
+      "terms": "BSD-2-Clause; wrapper and upstream terms"
+    },
+    "fft": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "modules/third_party/fft/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "6fdbabd2c95c5efc6f1e46175278239afb9343120a3022ed0e0cb04267a6aeb3",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/fft/LICENSE"
+        }
+      ],
+      "terms": "custom permissive with full attribution"
+    },
+    "fiat": {
+      "files": [
+        {
+          "checkout": "third_party/boringssl/src",
+          "generator_primary": true,
+          "path": "third_party/fiat/LICENSE",
+          "revision": "f91f1447397c6719f9774dfb8e67329378e1f3d3",
+          "root": "webrtc",
+          "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f",
+          "source": "https://boringssl.googlesource.com/boringssl.git",
+          "url": "https://boringssl.googlesource.com/boringssl.git/+/f91f1447397c6719f9774dfb8e67329378e1f3d3/third_party/fiat/LICENSE"
+        }
+      ],
+      "terms": "full upstream Fiat notice"
+    },
+    "g711": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "modules/third_party/g711/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "b29c8f13f91feb2dab7d6655444369fa9f29c0d7121a52dab90ff97e40343a85",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/g711/LICENSE"
+        }
+      ],
+      "terms": "author public domain dedication; retain attribution"
+    },
+    "g722": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "modules/third_party/g722/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "61862327fd00d6a4deb2c1276577782c2500f4fe103e072018fc369d8e37e876",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/g722/LICENSE"
+        },
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "modules/third_party/g722/README.chromium",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "e0d7a24ab30fb0fd49165e0f30c1171be418cec109997e2152f3b3daf1bba589",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/third_party/g722/README.chromium"
+        }
+      ],
+      "terms": "UNRESOLVED: Underwood dedicates own contributions only; CMU 1993 rights not established"
+    },
+    "libaom": {
+      "files": [
+        {
+          "checkout": "third_party/libaom/source/libaom",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "root": "webrtc",
+          "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/LICENSE"
+        },
+        {
+          "checkout": "third_party/libaom/source/libaom",
+          "generator_primary": false,
+          "path": "PATENTS",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "root": "webrtc",
+          "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/PATENTS"
+        },
+        {
+          "checkout": "third_party/libaom/source/libaom",
+          "generator_primary": false,
+          "path": "AUTHORS",
+          "revision": "c213343c8d32bcae729fe09fcba16e1f371cb23b",
+          "root": "webrtc",
+          "sha256": "1bf4faf64255fc1ffe1428e56f58f36050eeaac47a6401e532ca15823d21e9ac",
+          "source": "https://aomedia.googlesource.com/aom.git",
+          "url": "https://aomedia.googlesource.com/aom.git/+/c213343c8d32bcae729fe09fcba16e1f371cb23b/AUTHORS"
+        }
+      ],
+      "terms": "BSD-style and AOM patent grant"
+    },
+    "libjpeg_turbo": {
+      "files": [
+        {
+          "checkout": "third_party/libjpeg_turbo",
+          "generator_primary": true,
+          "path": "LICENSE.md",
+          "revision": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+          "root": "webrtc",
+          "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/640f254ad0fa03f6b1f29f89b7dd9366f2f6e533/LICENSE.md"
+        },
+        {
+          "checkout": "third_party/libjpeg_turbo",
+          "generator_primary": false,
+          "path": "README.ijg",
+          "revision": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+          "root": "webrtc",
+          "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+          "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git/+/640f254ad0fa03f6b1f29f89b7dd9366f2f6e533/README.ijg"
+        }
+      ],
+      "terms": "IJG, BSD-style, zlib; complete README.ijg attribution"
+    },
+    "libsrtp": {
+      "files": [
+        {
+          "checkout": "third_party/libsrtp",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e",
+          "root": "webrtc",
+          "sha256": "8e19d42a1eec9561f3f347253ddf2e385c55f392f025bb0fd41b88dbf38db5ae",
+          "source": "https://chromium.googlesource.com/chromium/deps/libsrtp.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/libsrtp.git/+/cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e/LICENSE"
+        }
+      ],
+      "terms": "BSD-3-Clause"
+    },
+    "libvpx": {
+      "files": [
+        {
+          "checkout": "third_party/libvpx/source/libvpx",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "root": "webrtc",
+          "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/LICENSE"
+        },
+        {
+          "checkout": "third_party/libvpx/source/libvpx",
+          "generator_primary": false,
+          "path": "PATENTS",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "root": "webrtc",
+          "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/PATENTS"
+        },
+        {
+          "checkout": "third_party/libvpx/source/libvpx",
+          "generator_primary": false,
+          "path": "AUTHORS",
+          "revision": "31af37b1bd2774d11a932c1cd9a3849328375f64",
+          "root": "webrtc",
+          "sha256": "fd2d1ac03d9d3c864bd98c2042de2d8f7fbd78b298c8d9c506076b6c6a9de889",
+          "source": "https://chromium.googlesource.com/webm/libvpx.git",
+          "url": "https://chromium.googlesource.com/webm/libvpx.git/+/31af37b1bd2774d11a932c1cd9a3849328375f64/AUTHORS"
+        }
+      ],
+      "terms": "BSD-style and WebM additional IP grant"
+    },
+    "libyuv": {
+      "files": [
+        {
+          "checkout": "third_party/libyuv",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "de63bd90f4396313f864ad58b65279e7894451a9",
+          "root": "webrtc",
+          "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f",
+          "source": "https://chromium.googlesource.com/libyuv/libyuv.git",
+          "url": "https://chromium.googlesource.com/libyuv/libyuv.git/+/de63bd90f4396313f864ad58b65279e7894451a9/LICENSE"
+        },
+        {
+          "checkout": "third_party/libyuv",
+          "generator_primary": false,
+          "path": "PATENTS",
+          "revision": "de63bd90f4396313f864ad58b65279e7894451a9",
+          "root": "webrtc",
+          "sha256": "4da84211f947c6f9f7dd8fbce513e1522e01833407ae732b8c9a2bbb75fed495",
+          "source": "https://chromium.googlesource.com/libyuv/libyuv.git",
+          "url": "https://chromium.googlesource.com/libyuv/libyuv.git/+/de63bd90f4396313f864ad58b65279e7894451a9/PATENTS"
+        }
+      ],
+      "terms": "BSD-style and additional IP grant"
+    },
+    "livekit-build-wrapper": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "LICENSE",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "root": "wrapper",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/LICENSE"
+        },
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "NOTICE",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "root": "wrapper",
+          "sha256": "6d0f7c5e0deb284362296c5da110dd353831da2e67ca77cb5abc051b951b0fac",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/NOTICE"
+        },
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "webrtc-sys/NOTICE.md",
+          "revision": "ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6",
+          "root": "wrapper",
+          "sha256": "d6aea75749fea86fda6bf81453bfb507a005de04d21d8a77ef9625fd19c39cc7",
+          "source": "https://github.com/livekit/rust-sdks",
+          "url": "https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/webrtc-sys/NOTICE.md"
+        }
+      ],
+      "terms": "Apache-2.0 with original NOTICE/third-party notices"
+    },
+    "nasm": {
+      "files": [
+        {
+          "checkout": "third_party/nasm",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "525a09a813be0f75b646ee93fc2a31c27b87d722",
+          "root": "webrtc",
+          "sha256": "7436a7c46b6e4d969b41e1ce387885ae4ced25710662189ff2983665253729ac",
+          "source": "https://chromium.googlesource.com/chromium/deps/nasm.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/nasm.git/+/525a09a813be0f75b646ee93fc2a31c27b87d722/LICENSE"
+        },
+        {
+          "checkout": "third_party/nasm",
+          "generator_primary": false,
+          "path": "AUTHORS",
+          "revision": "525a09a813be0f75b646ee93fc2a31c27b87d722",
+          "root": "webrtc",
+          "sha256": "8a7bd0cc6c517a220265548bf2ecf62fe89bf682b6a9938afb7521008679149e",
+          "source": "https://chromium.googlesource.com/chromium/deps/nasm.git",
+          "url": "https://chromium.googlesource.com/chromium/deps/nasm.git/+/525a09a813be0f75b646ee93fc2a31c27b87d722/AUTHORS"
+        }
+      ],
+      "terms": "BSD-2-Clause"
+    },
+    "ooura": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "common_audio/third_party/ooura/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "25b7731b70c77ecd5f3bb19303fbaa99be18860f81d44f71da670fdcd04829db",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/common_audio/third_party/ooura/LICENSE"
+        }
+      ],
+      "terms": "custom permissive; retain reference and attribution"
+    },
+    "opus": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "opus/src/COPYING",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/src/COPYING"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "opus/src/AUTHORS",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/src/AUTHORS"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "opus/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "e09b127a9a06d41673a98357ed758d6a6628621189961565f90bf368c6c88dff",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/opus/README.chromium"
+        }
+      ],
+      "terms": "BSD-3-Clause; additional patent grant references"
+    },
+    "perfetto": {
+      "files": [
+        {
+          "checkout": "third_party/perfetto",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "82ad4b69cbaf64e26c639061b1712756a9cc5e20",
+          "root": "webrtc",
+          "sha256": "9a682a56cffc9524dfa9b0b1c0dca9cb81a19e96d5bd0793aaf02c08a95ee7ca",
+          "source": "https://chromium.googlesource.com/external/github.com/google/perfetto.git",
+          "url": "https://chromium.googlesource.com/external/github.com/google/perfetto.git/+/82ad4b69cbaf64e26c639061b1712756a9cc5e20/LICENSE"
+        }
+      ],
+      "terms": "Apache-2.0 plus included third-party terms"
+    },
+    "pffft": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "pffft/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "a46200592eb193853527250da098e6bb0c75424e7a2c7db8da526c4f301c3d88",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/pffft/LICENSE"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "pffft/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "6d53a57a94467b529def637e84fe00969f088394749a95ccf77d7dcc6e0bb5e7",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/pffft/README.chromium"
+        }
+      ],
+      "terms": "custom permissive; retain full license and attribution"
+    },
+    "protobuf": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "protobuf/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/protobuf/LICENSE"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "protobuf/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "c0608351e42dd0e988565e04a0db25d1be4a243ad1379310a6ca37838a926bf8",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/protobuf/README.chromium"
+        }
+      ],
+      "terms": "BSD-3-Clause"
+    },
+    "rnnoise": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "rnnoise/COPYING",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "e2f59ff41d9d03adc3dcf3deff170f8c8cf4a6eb4a9b174762a7656d23200ffa",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/rnnoise/COPYING"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "rnnoise/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "396a75a64c73e0348967bc08460b19fab2829b04368088f8cd61dfed47d4d7eb",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/rnnoise/README.chromium"
+        }
+      ],
+      "terms": "BSD-3-Clause plus model/source review"
+    },
+    "spl_sqrt_floor": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "common_audio/third_party/spl_sqrt_floor/LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "41d791701e3e1c1073470403de7e342442d1e6a2af72681023b13a2f45f2125c",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/common_audio/third_party/spl_sqrt_floor/LICENSE"
+        }
+      ],
+      "terms": "author public domain dedication; preserve original correspondence"
+    },
+    "webrtc": {
+      "files": [
+        {
+          "checkout": "",
+          "generator_primary": true,
+          "path": "LICENSE",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/LICENSE"
+        },
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "PATENTS",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/PATENTS"
+        },
+        {
+          "checkout": "",
+          "generator_primary": false,
+          "path": "AUTHORS",
+          "revision": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+          "root": "webrtc",
+          "sha256": "0d111130ece163ae3d65918344ebdbdba5072135c0447eed1d71804753e1b9cd",
+          "source": "https://github.com/webrtc-sdk/webrtc",
+          "url": "https://github.com/webrtc-sdk/webrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/AUTHORS"
+        }
+      ],
+      "terms": "BSD-style plus WebRTC Additional IP Rights Grant"
+    },
+    "zlib": {
+      "files": [
+        {
+          "checkout": "third_party",
+          "generator_primary": true,
+          "path": "zlib/LICENSE",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/zlib/LICENSE"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "zlib/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "18f3b809738eb94ac818546ca8a67563691697aecaa77f052610264dee8ba5b7",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/zlib/README.chromium"
+        }
+      ],
+      "terms": "Zlib"
+    }
+  },
+  "observed_graphs": {
+    "gn_default_deps.stdout": {
+      "sha256": "8954e406604fad20e2b84ddb710a4ab7c91cf4027844b1e147f33fc35dc9c7ef",
+      "targets": 1243
+    },
+    "gn_webrtc_deps.stdout": {
+      "sha256": "65a7f8696768ab6d6e72edce6b1d40a67f479d71b8131aad6c38bcfbf22e5276",
+      "targets": 1242
+    }
+  },
+  "observed_run": 52256404059,
+  "observed_sdk_license_sha256": "b20f90fa07f82ffc6287fc1869bbe2d3e3c4ac4aa869465c7505de8e571e28d6",
+  "status": "known original notices; independent candidate approval absent"
+}

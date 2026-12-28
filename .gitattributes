@@ -6,3 +6,8 @@ docs/screenshots/*.png -text
 
 # Preserve exact inherited native diagnostic notice bytes.
 tools/native-notices/notice-sources/** -text
+
+# Exact independent native graph baseline and verified original legal snapshots.
+tools/native-notices/evidence/*.json -text
+tools/native-notices/expected-native-graph-reference.json -text
+tools/native-notices/native-source-notice-reference.json -text

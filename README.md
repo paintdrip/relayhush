@@ -169,3 +169,7 @@ Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](doc
 ### Isolated alpha.2 updater runtime lab
 
 A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
+
+### Native Windows redistribution review (independent audit branch)
+
+The [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) records the verified custom SDK checkpoint, actual generated native notice headings, exact upstream legal references and remaining copyright/patent/runtime proof. It is not approval for publication. The existing text-only package and local source-build workflow remain distinct; no voice binary is redistributed by this branch.

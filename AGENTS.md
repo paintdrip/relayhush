@@ -70,3 +70,7 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - One-click apply is deliberately unfinished: [report and exact future gates](docs/ONE-CLICK-APPLY-REPORT.md). Do not invoke downloaded binaries or apply a merely integrity-verified ZIP. Managed install and rollback are separate milestones after an audited runtime provenance verifier.
 
 - Exact alpha.2 hosted updater runtime lab passed on run 51834952536. Preserve workflow/reproduction in the repository, but its exact trigger branch is isolated and must not be re-pushed/re-run absent new authorization; evidence PR must use a different branch. Do not republish v0.1.0-alpha.2.
+
+## Separate native distribution-review specification (audit branch only)
+
+Read [private native candidate gate](docs/NATIVE-PRIVATE-CANDIDATE-GATE.md) before considering redistribution of source-built Windows voice. `tools/native-notices/native_package_evidence.py` rechecks the exact actual custom SDK, GN/source closure, Cargo/PE/notice proof; only a separate documented independent review lock and exact stage can permit a private ZIP check. No approving lock, no stock fallback, no production release workflow changes. `derive_expected_graph.py` reconstructs the independently modeled exact Windows graph; a changed application lock/feature/version must be re-audited. Run `python -m unittest discover -s tools/native-notices -v`.
