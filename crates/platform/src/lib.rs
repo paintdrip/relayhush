@@ -448,3 +448,6 @@ mod paced_source_tests {
 }
 
 pub mod call_cues;
+
+#[cfg(windows)]
+pub mod avatar_picker;

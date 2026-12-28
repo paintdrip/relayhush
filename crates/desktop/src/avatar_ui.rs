@@ -43,6 +43,11 @@ struct Mutation {
     operation: Change,
 }
 enum Answer {
+    #[cfg(windows)]
+    Picked {
+        generation: u64,
+        result: Result<Option<PathBuf>, relayhush_platform::avatar_picker::PickerUnavailable>,
+    },
     Image {
         generation: u64,
         epoch: u64,
@@ -56,6 +61,8 @@ enum Answer {
 }
 #[derive(Clone, Copy)]
 enum Notice {
+    #[cfg(windows)]
+    PickerUnavailable,
     Saved,
     Removed,
     InvalidFile,
@@ -65,6 +72,11 @@ enum Notice {
 impl Notice {
     fn label(self) -> &'static str {
         match self {
+            #[cfg(windows)]
+            Self::PickerUnavailable => tr(
+                "File picker unavailable; paste a local PNG path instead.",
+                "Не удалось открыть выбор файла; вставьте путь к локальному PNG.",
+            ),
             Self::Saved => tr("Avatar updated", "Аватар обновлён"),
             Self::Removed => tr("Avatar removed", "Аватар удалён"),
             Self::InvalidFile => tr(
@@ -165,6 +177,14 @@ fn local_drive(_path: &Path) -> bool {
     true
 }
 
+fn apply_selected_png(current: &mut String, selected: Option<PathBuf>) -> bool {
+    if let Some(path) = selected.filter(|p| png_local(p)) {
+        *current = path.to_string_lossy().into_owned();
+        true
+    } else {
+        false
+    }
+}
 fn read_selected(path: &Path) -> Option<Vec<u8>> {
     if !png_local(path) {
         return None;
@@ -226,6 +246,8 @@ pub struct AvatarUi {
     fetch: SyncSender<Fetch>,
     mutations: SyncSender<Mutation>,
     results: Receiver<Answer>,
+    #[cfg(windows)]
+    picker_output: SyncSender<Answer>,
     current: Arc<AtomicU64>,
     session: Option<Session>,
     epoch: u64,
@@ -233,12 +255,15 @@ pub struct AvatarUi {
     selected_path: String,
     notice: Option<Notice>,
     changing: bool,
+    picking: bool,
 }
 impl AvatarUi {
     pub fn new(ctx: egui::Context) -> Self {
         let (fetch, fetch_rx) = mpsc::sync_channel::<Fetch>(6);
         let (mutations, mutation_rx) = mpsc::sync_channel::<Mutation>(1);
         let (out, results) = mpsc::sync_channel::<Answer>(8);
+        #[cfg(windows)]
+        let picker_output = out.clone();
         let current = Arc::new(AtomicU64::new(0));
         let current_fetch = current.clone();
         let wake = ctx.clone();
@@ -288,6 +313,8 @@ impl AvatarUi {
             fetch,
             mutations,
             results,
+            #[cfg(windows)]
+            picker_output,
             current,
             session: None,
             epoch: 0,
@@ -295,6 +322,7 @@ impl AvatarUi {
             selected_path: String::new(),
             notice: None,
             changing: false,
+            picking: false,
         }
     }
     pub fn open(&mut self, endpoint: Endpoint, token: String, id: i64) {
@@ -314,6 +342,7 @@ impl AvatarUi {
         self.selected_path.clear();
         self.notice = None;
         self.changing = false;
+        self.picking = false;
     }
     /// Invalidate immediately on observed permission/relationship changes. An
     /// in-flight old response may never recreate an invalidated texture.
@@ -327,6 +356,21 @@ impl AvatarUi {
                 continue;
             };
             match answer {
+                #[cfg(windows)]
+                Answer::Picked { generation, result } if generation == session.generation => {
+                    self.picking = false;
+                    match result {
+                        Ok(None) => {} // cancel preserves selection, existing image and notice
+                        Ok(Some(path)) => {
+                            if apply_selected_png(&mut self.selected_path, Some(path)) {
+                                self.notice = None;
+                            } else {
+                                self.notice = Some(Notice::InvalidFile);
+                            }
+                        }
+                        Err(_) => self.notice = Some(Notice::PickerUnavailable),
+                    }
+                }
                 Answer::Image {
                     generation,
                     epoch,
@@ -447,6 +491,33 @@ impl AvatarUi {
             self.notice = Some(Notice::Busy);
         }
     }
+    #[cfg(windows)]
+    fn pick(&mut self, ui: &egui::Ui) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Some(owner) = relayhush_platform::avatar_picker::active_owner() else {
+            self.notice = Some(Notice::PickerUnavailable);
+            return;
+        };
+        let generation = session.generation;
+        let output = self.picker_output.clone();
+        let ctx = ui.ctx().clone();
+        let title = tr("Choose a PNG avatar", "Выберите PNG для аватара");
+        self.picking = true;
+        if std::thread::Builder::new()
+            .name("relayhush-avatar-picker".into())
+            .spawn(move || {
+                let result = relayhush_platform::avatar_picker::choose_png(owner, title);
+                let _ = output.send(Answer::Picked { generation, result });
+                ctx.request_repaint();
+            })
+            .is_err()
+        {
+            self.picking = false;
+            self.notice = Some(Notice::PickerUnavailable);
+        }
+    }
     pub fn settings(&mut self, ui: &mut egui::Ui, name: &str, id: i64) {
         if !self.session.as_ref().is_some_and(|s| s.id == id) {
             return;
@@ -466,10 +537,8 @@ impl AvatarUi {
                 .filter_map(|f| f.path.clone())
                 .find(|p| png_local(p))
         });
-        if let Some(path) = dropped {
-            self.selected_path = path.to_string_lossy().into_owned();
-        }
-        ui.add_enabled_ui(!self.changing, |ui| {
+        apply_selected_png(&mut self.selected_path, dropped);
+        ui.add_enabled_ui(!self.changing && !self.picking, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.selected_path)
                     .hint_text(tr(
@@ -479,6 +548,10 @@ impl AvatarUi {
                     .desired_width(ui.available_width()),
             );
             ui.horizontal_wrapped(|ui| {
+                #[cfg(windows)]
+                if ui.button(tr("Choose file…", "Выбрать файл…")).clicked() {
+                    self.pick(ui);
+                }
                 if ui
                     .add_enabled(
                         png_local(Path::new(&self.selected_path)),
@@ -493,7 +566,7 @@ impl AvatarUi {
                 }
             });
         });
-        if self.changing {
+        if self.changing || self.picking {
             ui.spinner();
         }
         if let Some(notice) = self.notice {
@@ -534,4 +607,22 @@ mod tests {
         assert!(is_fresh(t, t + Duration::from_secs(1)));
         assert!(!is_fresh(t + Duration::from_secs(1), t));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cancelling_native_selection_does_not_change_previous_png_path() {
+    let path = std::env::temp_dir().join("avatar-fixture.png");
+    let mut selected = path.to_string_lossy().into_owned();
+    let original = selected.clone();
+    assert!(!apply_selected_png(&mut selected, None));
+    assert_eq!(selected, original);
+    assert!(!apply_selected_png(
+        &mut selected,
+        Some(path.with_extension("svg"))
+    ));
+    assert_eq!(selected, original);
+    let next = path.with_file_name("new-avatar.png");
+    assert!(apply_selected_png(&mut selected, Some(next.clone())));
+    assert_eq!(selected, next.to_string_lossy());
 }
