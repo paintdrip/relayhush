@@ -85,7 +85,7 @@ def spawn(all_processes, argv, env, cwd, stdin=subprocess.DEVNULL, stdout=subpro
     return proc
 
 
-def start_pulse(root, role, processes):
+def start_pulse(root, role, processes, *, gui_names=False):
     parent = root / role
     parent.mkdir(mode=0o700)
     socket_path = parent / 'pulse.sock'
@@ -104,6 +104,10 @@ def start_pulse(root, role, processes):
         'load-module module-remap-source source_name=alt master=altfeed.monitor source_properties=device.description=RH_LAB_ALT\n'
         'set-default-sink out\nset-default-source mic\n'
         f'load-module module-native-protocol-unix socket={socket_path} auth-anonymous=1\n')
+    if gui_names:
+        # Only fixed first-party virtual fixture module descriptions change; the actual
+        # source/sink IDs, private Unix routing and non-GUI test defaults remain intact.
+        conf.write_text(conf.read_text().replace('device.description=RH_LAB_MIC\n','device.description=Juniper\n').replace('device.description=RH_LAB_OUT\n','device.description=Cobalt\n'))
     client_conf = parent / 'client.conf'
     client_conf.write_text('autospawn = no\n')
     env['PULSE_CLIENTCONFIG'] = str(client_conf)

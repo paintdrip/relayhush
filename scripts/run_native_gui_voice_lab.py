@@ -151,6 +151,17 @@ def label_boxes(rows, target, min_y=0, max_y=10000):
     return list(dict.fromkeys(result))
 
 
+def verify_gui_endpoint_names(env):
+    # start_pulse already proves that the only devices are our private fixtures.
+    for plural,name,want in [('sources','mic','Juniper'),('sinks','out','Cobalt')]:
+        reply=subprocess.run(['/usr/bin/pactl','-f','json','list',plural],env=env,
+                             check=True,capture_output=True,timeout=3)
+        rows=[r for r in json.loads(reply.stdout) if r.get('name')==name]
+        if len(rows)!=1 or rows[0].get('description')!=want:
+            raise LabError('FAIL_GUI_PRIVATE_NAMED_ENDPOINT')
+    print('GUI_PRIVATE_FIXTURE_DISPLAY_NAMES_CONFIRMED',flush=True)
+
+
 def startup_category(data):
     lower = bytes(data).lower()
     for hints,label in (
@@ -359,7 +370,7 @@ class Gui:
         labels={'join_group_call':'Join group call','join':'Join','group':'group','call':'call',
                 'voice_room':'Voice room','lobby':'Lobby','private_call':'Private call',
                 'sfu_voice':'SFU voice','unmute':'Unmute','devices':'Voice & devices',
-                'mic':'RH_LAB_MIC','output':'RH_LAB_OUT','settings':'Settings'}
+                'mic':'Juniper','output':'Cobalt','input_section':'Input device','output_section':'Output device','settings':'Settings'}
         known=','.join(key for key,label in labels.items() if label_boxes(last,label)) or 'none'
         bottom=','.join(key for key,label in labels.items() if label_boxes(last,label,height-140)) or 'none'
         coords=';'.join(key+':'+str(label_boxes(last,word)) for key,word in labels.items() if label_boxes(last,word))
@@ -500,20 +511,38 @@ class Gui:
         self.click_xy(*choices[0])
         self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
         heading=self.locate('Voice & devices','VOICE_SETTINGS_HEADING_NOT_VISIBLE',topmost=True)
-        for label,stage in [('RH_LAB_MIC','EXPLICIT_VIRTUAL_MIC_NOT_VISIBLE'),
-                            ('RH_LAB_OUT','EXPLICIT_VIRTUAL_OUTPUT_NOT_VISIBLE')]:
+        for label,stage in [('Juniper','EXPLICIT_VIRTUAL_MIC_NOT_VISIBLE'),
+                            ('Cobalt','EXPLICIT_VIRTUAL_OUTPUT_NOT_VISIBLE')]:
             found=None
-            for i in range(5):
+            width,height=self.dimensions()
+            x=max(0,heading[0]-155);y=max(0,heading[1]-8)
+            rect=(x,y,min(600,width-x),min(560,height-y-30))
+            for i in range(13):
                 rows=self.words(invert=i%2==0)
-                choices=label_boxes(rows,label)
+                choices=[pt for pt in label_boxes(rows,label) if x<=pt[0]<x+rect[2] and y<=pt[1]<y+rect[3]]
+                # Both the default alias and a monitor can include a device name.
+                # A clean standalone button starts along the native device-button column;
+                # crop the left side to exclude unrelated outer panes. The remote waveform
+                # is independently measured after the click; an OCR hit is not acceptance.
                 if len(choices)==1:
                     found=choices[0];break
-                # Scroll only within this verified own settings surface.
+                section_height=rect[3]
+                for mode in (False,True):
+                    candidates=self.crop_read(rect,label,mode,11)
+                    if len(candidates)==1:
+                        found=candidates[0];break
+                if found is not None:break
+                print('GUI_'+self.role.upper()+'_FIND_DEVICE_'+label.upper()+
+                      '_SCROLL_'+str(i)+'_EXACT_MATCHES_'+str(len(choices))+
+                      '_IN_HEADER_'+str(bool(label_boxes(rows,'Input device')))+
+                      '_OUT_HEADER_'+str(bool(label_boxes(rows,'Output device'))),flush=True)
+                # Own verified settings surface only; never click another window or
+                # select a different/dummy device merely to make the test pass.
                 self.command('xdotool','mousemove','--window',self.window,
-                             str(heading[0]+120),str(heading[1]+180),'click','5')
-                time.sleep(.3)
+                             str(min(width-10,x+210)),str(min(height-30,y+section_height//2)),'click','5')
+                time.sleep(.25)
             if found is None:
-                found=self.locate(label,stage,retries=3)
+                found=self.locate(label,stage,retries=2)
             self.click_xy(*found)
         print('GUI_' + self.role.upper() + '_EXPLICIT_MIC_AND_OUT_CLICKED',flush=True)
 
@@ -585,7 +614,8 @@ def run(archive, desktop_json, control_json, host_inode):
                     raise LabError('FAIL_GUI_CONTROL_READY')
                 accounts, call = setup_members()
                 print('GUI_PRIVATE_FIXTURES_REGISTERED_NO_CALLS_MINTED',flush=True)
-                envs = {role:lab.start_pulse(root,role,processes) for role in ('a','b')}
+                envs = {role:lab.start_pulse(root,role,processes,gui_names=True) for role in ('a','b')}
+                for env in envs.values(): verify_gui_endpoint_names(env)
                 lab.tone(root,'a',envs['a'],processes,400)
                 lab.tone(root,'b',envs['b'],processes,700)
                 a = Gui('a',desktop,root,envs['a'],processes)

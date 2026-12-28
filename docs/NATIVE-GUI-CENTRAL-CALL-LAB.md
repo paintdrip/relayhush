@@ -35,3 +35,5 @@ not physical devices, Windows app GUI, WAN/TURN, direct DM or screen
 share proof. No integration/production edit or release.
 
 Earlier central-CTA candidate [52255335422](https://github.com/paintdrip/relayhush/actions/runs/52255335422) did not compile (native desktop exit 101, one compiler error); runtime was skipped. This corrected integration base is tested independently.
+
+[Run 52256860367](https://github.com/paintdrip/relayhush/actions/runs/52256860367) opened two native GUIs, selected English from each actual login, clicked the central group call on each, acquired independently verified new real SFU leases and observed both initially muted. Its OCR later failed to select the first private fixture mic, so duplex through these GUIs was not yet proven by that run. Use simple OS-verified synthetic device labels and tightly cropped native controls for the same unchanged peer-signal acceptance.
