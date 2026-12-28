@@ -48,4 +48,9 @@ class WizardContract(unittest.TestCase):
         for marker in ('EnumChildWindows','GetWindowThreadProcessId','IsChild','SendMessageTimeout','BM_GETCHECK','BM_CLICK','TryGetCurrentPattern','WindowsForms10.BUTTON.'):
             self.assertIn(marker,lab)
         self.assertNotIn('SendKeys',lab)
+    def test_owner_drawn_consent_is_proved_by_live_build_enable_disable_enable(self):
+        lab=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
+        for marker in ('WM_LBUTTONDOWN','WM_LBUTTONUP','CheckBoxClick','WIZARD_OPT_IN_REVOCATION_CONFIRMED'):
+            self.assertIn(marker,lab)
+        self.assertNotIn("throw 'Opt-in checkbox failed to change'",lab)
 if __name__=='__main__':unittest.main()

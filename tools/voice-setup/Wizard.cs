@@ -134,7 +134,7 @@ internal sealed class VoiceWizard : Form
         Link(links,"Скопировать команду Rust",delegate{Clipboard.SetText("rustup toolchain install 1.101.0-x86_64-pc-windows-msvc"); Mark("Команда rustup скопирована.");});
         FlowLayoutPanel toolrow=Row(); page.Controls.Add(toolrow); toolrow.Controls.Add(ActionButton(check,"CheckTools","1. Проверить инструменты"));
         check.Click+=delegate { StartPhase("Check"); };
-        Id(consent,"NetworkConsent","Разрешаю скачать официальный SDK (~114 МБ) и зависимости Cargo для этой сборки"); consent.AutoSize=true; consent.Checked=false; consent.Margin=new Padding(3,10,3,5);
+        Id(consent,"NetworkConsent","Разрешаю скачать официальный SDK (~114 МБ) и зависимости Cargo для этой сборки"); consent.AutoSize=true; consent.FlatStyle=FlatStyle.System; consent.Checked=false; consent.Margin=new Padding(3,10,3,5);
         consent.CheckedChanged+=delegate{ControlsForState();}; page.Controls.Add(consent);
         FlowLayoutPanel actions=Row(); page.Controls.Add(actions);
         actions.Controls.Add(ActionButton(build,"BuildAndVerify","2. Собрать и проверить"));

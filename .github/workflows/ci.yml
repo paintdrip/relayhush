@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, portable-publisher-adoption-20261228]
   pull_request:
 permissions:
   contents: read
@@ -136,18 +136,18 @@ jobs:
           $target = 'target/text-preview/x86_64-pc-windows-msvc/release'
           Copy-Item "$target/relayhush-desktop.exe","$target/relayhush-server.exe",LICENSE,docs/WINDOWS-TEXT-PREVIEW.md $package
           Copy-Item dist/text-preview-audit/*.reviewed-dlls.txt $package
-          python scripts/collect_notices.py "$package/third-party" --scope text --platform x86_64-pc-windows-msvc
+          python scripts/collect_portable_provenance_notices.py "$package/third-party" --audit-output dist/text-preview-audit/optional-scope-lock.json
           if ($LASTEXITCODE -ne 0) { throw 'Notice audit blocked: do not upload binary' }
           if ((Get-ChildItem $package -Recurse -File | Where-Object Extension -in '.dll','.lib','.a','.so').Count -ne 0) { throw 'Unexpected bundled native or runtime library' }
           Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip"
           # Bind the ZIP to the earlier independently inspected build and exact notice manifest.
           Copy-Item dist/text-preview-audit/build-sha256.json dist/BUILD-PE-EVIDENCE.json
-          python scripts/release_archive_guard.py text "dist/$namespace.zip" --evidence dist/BUILD-PE-EVIDENCE.json
+          python scripts/release_archive_guard.py text "dist/$namespace.zip" --evidence dist/BUILD-PE-EVIDENCE.json --portable-provenance
           if ($LASTEXITCODE -ne 0) { throw 'Final text archive guard failed; do not upload' }
           $hash = (Get-FileHash "dist/$namespace.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $namespace.zip" | Set-Content -Encoding ascii dist/SHA256-TEXT.txt
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/portable-publisher-adoption-20261228')
         with:
           name: relayhush-windows-text-preview
           path: |
@@ -185,9 +185,33 @@ jobs:
   verify-private-avatars:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/private-avatars-lab.yml
+  verify-portable-publisher:
+    if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/portable-publisher-adoption-20261228')
+    uses: ./.github/workflows/portable-publisher-verifier-lab.yml
+  verify-adoption-exact-zip:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/portable-publisher-adoption-20261228' && github.repository == 'paintdrip/relayhush'
+    needs: [core-and-desktop, windows-text-preview, verify-portable-publisher]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare identical source export for final release guard
+        run: |
+          set -euo pipefail
+          grep -Fx 'version = "0.1.0-alpha.3"' Cargo.toml
+          mkdir publish
+          git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/ "$GITHUB_SHA" > publish/relayhush-0.1.0-alpha.3-source.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: relayhush-windows-text-preview
+          path: publish
+      - run: bash scripts/verify_final_text_release.sh publish
+      # No release, tag, attestation, or publisher permissions on this branch.
   publish-alpha:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
-    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars]
+    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars, verify-portable-publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -253,21 +277,7 @@ jobs:
         if: steps.release-guard.outputs.exists == 'false'
         shell: bash
         run: |
-          set -euo pipefail
-          cd publish
-          # Refuse even a stray file/directory instead of using a permissive publish glob.
-          python -c 'from pathlib import Path; import re; entries=list(Path(".").iterdir()); expected={"relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip","SHA256-TEXT.txt","BUILD-PE-EVIDENCE.json"}; exit(0 if {p.name for p in entries}==expected and all(p.is_file() and not p.is_symlink() for p in entries) and re.fullmatch(r"[a-f0-9]{64}  relayhush-0\.1\.0-alpha\.3-windows-x64-text-preview\.zip\n",Path("SHA256-TEXT.txt").read_text(encoding="ascii")) else "unexpected publish staging/checksum manifest")'
-          sha256sum -c SHA256-TEXT.txt
-          rm SHA256-TEXT.txt
-          python ../scripts/release_archive_guard.py source relayhush-0.1.0-alpha.3-source.zip --prefix relayhush-0.1.0-alpha.3
-          python ../scripts/release_archive_guard.py text relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip --evidence BUILD-PE-EVIDENCE.json
-          unzip -t relayhush-0.1.0-alpha.3-source.zip
-          unzip -t relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip >/dev/null
-          unzip -Z1 relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip | grep -Fx 'relayhush-desktop.exe'
-          unzip -Z1 relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip | grep -Fx 'relayhush-server.exe'
-          sha256sum BUILD-PE-EVIDENCE.json
-          rm BUILD-PE-EVIDENCE.json # Internal CI evidence, not a public release asset.
-          sha256sum relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip > SHA256SUMS.txt
+          bash scripts/verify_final_text_release.sh publish
       - name: Create official GitHub keyless artifact attestations
         if: steps.release-guard.outputs.exists == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

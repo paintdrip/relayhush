@@ -17,7 +17,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class RhOwnButton {
-    const uint WM_GETTEXT=13, BM_GETCHECK=0x00F0, BM_CLICK=0x00F5;
+    const uint WM_GETTEXT=13, BM_GETCHECK=0x00F0, BM_CLICK=0x00F5, WM_LBUTTONDOWN=0x0201, WM_LBUTTONUP=0x0202;
     delegate bool Scan(IntPtr child, IntPtr context);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent,Scan proc,IntPtr data);
     [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
@@ -53,6 +53,17 @@ public static class RhOwnButton {
         if(SendMessageTimeout(child,BM_GETCHECK,UIntPtr.Zero,IntPtr.Zero,2,4000,out result)==IntPtr.Zero||result.ToUInt64()>1)
             throw new InvalidOperationException("Unknown consent state");
         return result.ToUInt64()==1;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out Rect bounds);
+    public static void CheckBoxClick(IntPtr root,IntPtr child,int pid) {
+        if(!Correct(root,child,pid)||!IsWindowEnabled(child))throw new InvalidOperationException("Not the enabled owned checkbox");
+        Rect rect; if(!GetClientRect(child,out rect)||rect.Right<16||rect.Bottom<8)throw new InvalidOperationException("Checkbox has no visible client area");
+        // Real left press/release at the checkbox square; not global input or a state setter.
+        IntPtr xy=new IntPtr((rect.Bottom/2<<16)|8); UIntPtr result;
+        if(SendMessageTimeout(child,WM_LBUTTONDOWN,(UIntPtr)1,xy,2,4000,out result)==IntPtr.Zero ||
+           SendMessageTimeout(child,WM_LBUTTONUP,UIntPtr.Zero,xy,2,4000,out result)==IntPtr.Zero)
+            throw new InvalidOperationException("Owned checkbox did not accept the click");
     }
     public static void Click(IntPtr root,IntPtr child,int pid) {
         if(!Correct(root,child,pid)||!IsWindowEnabled(child))throw new InvalidOperationException("Not an enabled owned button");
@@ -133,12 +144,20 @@ try {
     } 135 'real offline prerequisite scan'
     if ((Is-Enabled $build)) { throw 'Prerequisite scan alone must not grant network consent' }
     'WIZARD_PREREQUISITES_PASSED_BUILD_DISABLED_WITHOUT_CONSENT'
-    $toggle=$null
-    if ($consent.Element -and $consent.Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) { $toggle.Toggle() }
-    else { [RhOwnButton]::Click($app.MainWindowHandle,$consent.Handle,$app.Id) }
-    if(![RhOwnButton]::Checked($app.MainWindowHandle,$consent.Handle,$app.Id)) {throw 'Opt-in checkbox failed to change'}
-
-    Wait-Until { (Is-Enabled $build) } 10 'explicit consent enabled Build and Verify'
+    function Toggle-Consent {
+        $toggle=$null
+        if ($consent.Element -and $consent.Element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) { $toggle.Toggle() }
+        else { [RhOwnButton]::CheckBoxClick($app.MainWindowHandle,$consent.Handle,$app.Id) }
+    }
+    # The real Build button is the authoritative externally observable consent gate,
+    # even when an owner-drawn provider returns a stale BM_GETCHECK value.
+    Toggle-Consent
+    Wait-Until { Is-Enabled $build } 10 'explicit consent enabled Build and Verify'
+    Toggle-Consent
+    Wait-Until { !(Is-Enabled $build) } 10 'revoking consent disabled Build and Verify'
+    'WIZARD_OPT_IN_REVOCATION_CONFIRMED'
+    Toggle-Consent
+    Wait-Until { Is-Enabled $build } 10 'user explicitly restored consent before build'
     Use-Button $build
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Wait-Until {

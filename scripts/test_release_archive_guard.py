@@ -70,10 +70,23 @@ class ArchiveTests(unittest.TestCase):
                     'rust_toolchain':[{'path':name,'sha256':sha(copyright)} for name in ('COPYRIGHT.html','COPYRIGHT-library.html')]}
         self.audit={'rustc':{'release':'1.101.0','commit-hash':'abc'},'packages':[{'name':'demo','version':'1.0.0','checksum':'a'*64,'license':'MIT'}],'host_graph_variants':{guard.TARGET:{'add':[],'remove':[]}}}
         self.evidence={'schema':1,'executables':{name:{'sha256':sha(self.payload[name]),'size':len(self.payload[name])} for name in guard.EXES}}
-    def text(self, extras=()):
+    def text(self, extras=(), *, portable=False):
         entries={**self.payload,'third-party/crate-notice-index.json':json.dumps(self.index).encode()}
-        with zipfile_for([*entries.items(),*extras]) as z:guard.verify_text(z,self.evidence,self.audit)
+        with zipfile_for([*entries.items(),*extras]) as z:guard.verify_text(z,self.evidence,self.audit,portable_provenance=portable)
     def test_text_valid(self):self.text()
+    def test_portable_requires_actual_pinned_snap_notice(self):
+        from pathlib import Path
+        from collect_portable_provenance_notices import SNAP_ENTRY, NOTICE_SHA
+        with self.assertRaises(ValueError):self.text(portable=True)
+        raw=(Path(__file__).parent/SNAP_ENTRY['files'][0]['local_path']).read_bytes()
+        self.audit['packages'].append({k:SNAP_ENTRY[k] for k in ('name','version','checksum','license')})
+        self.index['packages'].append({'name':'snap','version':'1.1.1','crate_checksum':SNAP_ENTRY['checksum'],'license_expression':'BSD-3-Clause','notice_files':[{'path':'COPYING','sha256':NOTICE_SHA}]})
+        path='third-party/rust/snap-1.1.1/COPYING'
+        self.payload[path]=raw
+        self.text(portable=True)
+        self.payload[path]=b'forged notice and matching index hash'
+        self.index['packages'][-1]['notice_files'][0]['sha256']=sha(self.payload[path])
+        with self.assertRaises(ValueError):self.text(portable=True)
     def test_text_swapped_pe(self):
         self.payload[guard.EXES[0]]=pe(b'replaced')
         with self.assertRaises(ValueError):self.text()

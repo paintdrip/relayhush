@@ -5,3 +5,6 @@ scripts/notice-sources/** -text
 docs/screenshots/*.png -text
 # Stock Windows CMD and first-party locally compiled setup source.
 SETUP-VOICE-WINDOWS.cmd text eol=crlf
+
+# Optional publisher scope derives from exact audited portable JSON bytes; preserve LF on Windows.
+scripts/notice-scope-lock.json -text
