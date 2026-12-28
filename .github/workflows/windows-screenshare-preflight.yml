@@ -1,0 +1,45 @@
+name: Windows screenshare isolation preflight
+on:
+  push:
+    branches: [windows-e2e-screenshare-20261228]
+    paths:
+      - '.github/workflows/windows-screenshare-preflight.yml'
+      - 'tools/windows-capture-lab/SFU-PREFLIGHT.md'
+permissions:
+  contents: read
+jobs:
+  isolated-topology:
+    if: github.ref == 'refs/heads/windows-e2e-screenshare-20261228'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Read-only topology audit; no capture or listeners
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Only inspect the ordinary default compartment used by host processes.
+          # Do not log addresses, interface names, routes, gateways or credentials.
+          try {
+            $routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop)
+            $interfaces = @(Get-NetIPInterface -PolicyStore ActiveStore -ErrorAction Stop)
+            $compartments = @(Get-NetCompartment -ErrorAction Stop)
+            $addresses = @(Get-NetIPAddress -PolicyStore ActiveStore -ErrorAction Stop)
+            $defaultRoutes = @($routes | Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0','::/0') })
+            $connected = @($interfaces | Where-Object { $_.ConnectionState -eq 'Connected' } | Select-Object -ExpandProperty InterfaceIndex -Unique)
+            $connectedNonLoopbackAddresses = @($addresses | Where-Object {
+              $_.InterfaceIndex -in $connected -and ![System.Net.IPAddress]::IsLoopback([System.Net.IPAddress]::Parse($_.IPAddress))
+            })
+          } catch {
+            Write-Host 'BLOCKED_TOPOLOGY_INSPECTION_UNAVAILABLE'
+            exit 1
+          }
+          Write-Host "WINDOWS_SFU_PREFLIGHT os=$([System.Environment]::OSVersion.VersionString) interactive=$([Environment]::UserInteractive) compartments=$($compartments.Count) default_route_count=$($defaultRoutes.Count) connected_nonloopback_address_count=$($connectedNonLoopbackAddresses.Count)"
+          if ($defaultRoutes.Count -gt 0) {
+            Write-Host 'BLOCKED_DEFAULT_COMPARTMENT_HAS_UPLINK_ROUTE'
+            exit 1
+          }
+          # Absence of a default route alone does not establish a dedicated
+          # TEST-NET compartment, no peer link, route constraints or the
+          # network compartment of every native child. No start is allowed.
+          Write-Host 'BLOCKED_ISOLATION_NOT_PROVEN'
+          exit 1
