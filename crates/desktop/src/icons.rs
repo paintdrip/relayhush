@@ -342,7 +342,7 @@ pub fn danger(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
             image(ui, icon, p.danger),
             RichText::new(text).color(p.danger).strong(),
         )
-        .stroke(Stroke::new(1.0, p.danger))
+        .stroke(Stroke::new(1.0_f32, p.danger))
         .fill(p.raised),
     )
 }
@@ -361,7 +361,7 @@ pub fn nav_row(
         )
         .fill(if active { p.selected } else { p.panel })
         .stroke(if active {
-            Stroke::new(1.0, p.accent)
+            Stroke::new(1.0_f32, p.accent)
         } else {
             Stroke::NONE
         })
