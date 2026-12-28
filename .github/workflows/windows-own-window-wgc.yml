@@ -29,9 +29,16 @@ jobs:
           Write-Host "Process session ID: $((Get-Process -Id $PID).SessionId)"
           Write-Host "UserInteractive: $([Environment]::UserInteractive)"
       - name: Platform tests including verifier self-check (never captures)
+        id: platform
         run: cargo test -p relayhush-platform --locked
-      - name: Own-window native WGC acceptance (no network or pixel artifacts)
+      - name: Fast WGC regression in its own process (no network or pixel artifacts)
         shell: pwsh
         env:
           RELAYHUSH_WGC_OWN_WINDOW: '1'
-        run: cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_ -- --ignored --nocapture --test-threads=1
+        run: cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_fast_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1
+      - name: Slow WGC control in an independent process
+        if: always() && steps.platform.outcome == 'success' && !cancelled()
+        shell: pwsh
+        env:
+          RELAYHUSH_WGC_OWN_WINDOW: '1'
+        run: cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_slow_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1

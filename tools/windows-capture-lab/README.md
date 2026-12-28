@@ -26,7 +26,8 @@ Run only on this lab branch, in an interactive Windows terminal:
 cargo test -p relayhush-platform --locked
 $env:RELAYHUSH_WGC_OWN_WINDOW = '1'
 try {
-    cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_ -- --ignored --nocapture --test-threads=1
+    cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_fast_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1
+    cargo test -p relayhush-platform --locked --test own_window_wgc native_wgc_slow_selected_window_pixels_and_closed -- --ignored --nocapture --test-threads=1
 } finally {
     Remove-Item Env:RELAYHUSH_WGC_OWN_WINDOW
 }
@@ -42,6 +43,8 @@ The normal platform suite runs only the pure verifier self-tests, not WGC.
 - [52243465761](https://github.com/paintdrip/relayhush/actions/runs/52243465761): control test waited 250 ms before the one second-phase repaint. Both actual frame patterns passed; closure Ended in 29 ms, no further frames for 1 s with replacement window. This supports the diagnosis that the production per-arrival FPS throttle discards a lone final static update.
 - Proposed, NOT implemented in this isolated lab: preserve latest incoming WGC frame in the bounded slot and pace consuming reads instead of discarding arrivals. Early reads would retain the pending frame, closure would clear it atomically, and no source permissions would change. This needs separate production review and CPU measurements.
 - Native regression runs both immediate transition at P480_15 and 250 ms control at P720_30, then closure and same-title replacement in both cases. Each phase has one repaint, no repeated rescue redraw.
+
+- [52243844263](https://github.com/paintdrip/relayhush/actions/runs/52243844263): the standalone fast test at P480_15 captured phase A, repainted phase B at 0ms, and again received zero new frames for 10s. The following slow case in the **same test process**, after fast test failure unwound, created its own window but the process exited with `0xc0000005 STATUS_ACCESS_VIOLATION` before announcing WGC startup. Cause unestablished; do not assume production or fixture fault. The diagnostic workflow now runs each cadence in a separate process, including slow after fast failed, so that one failed test cannot prevent the independent control. This is not a fix or dismissal of the same-process failure; repeated native session lifecycle/cleanup needs independent investigation.
 
 ## Evidence required
 
