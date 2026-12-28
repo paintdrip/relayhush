@@ -51,8 +51,9 @@ impl Icon {
     }
 }
 const MASK_SIZE: usize = 64;
-const SIZE: f32 = 16.0;
-const STROKE: f32 = 1.65;
+const SIZE: f32 = 20.0;
+const ROW: f32 = 34.0;
+const STROKE: f32 = 1.8;
 type Point = [f32; 2];
 type Segment = (Point, Point);
 
@@ -271,7 +272,26 @@ fn distance(p: Point, (a, b): Segment) -> f32 {
     (ap[0] - scale * ab[0]).hypot(ap[1] - scale * ab[1])
 }
 fn raster(icon: Icon) -> egui::ColorImage {
-    let segments = glyph(icon);
+    let mut segments = glyph(icon);
+    // Equal optical span and centered baselines, with a consistent stroke.
+    let mut lo = [24.0_f32; 2];
+    let mut hi = [0.0_f32; 2];
+    for (a, b) in &segments {
+        for p in [a, b] {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(p[axis]);
+                hi[axis] = hi[axis].max(p[axis]);
+            }
+        }
+    }
+    let scale = 19.5 / (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    for (a, b) in &mut segments {
+        for p in [a, b] {
+            for axis in 0..2 {
+                p[axis] = (p[axis] - (lo[axis] + hi[axis]) * 0.5) * scale + 12.0;
+            }
+        }
+    }
     let mut image = egui::ColorImage::new([MASK_SIZE, MASK_SIZE], Color32::TRANSPARENT);
     let pixel = 24.0 / MASK_SIZE as f32;
     let half = STROKE * 24.0 / SIZE / 2.0;
@@ -291,7 +311,7 @@ fn raster(icon: Icon) -> egui::ColorImage {
 }
 fn image(ui: &egui::Ui, icon: Icon, color: Color32) -> egui::Image<'static> {
     let ctx = ui.ctx();
-    let id = egui::Id::new(("relayhush-outline-v1", icon));
+    let id = egui::Id::new(("relayhush-outline-v2", icon));
     let existing = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let texture = existing.unwrap_or_else(|| {
         let t = ctx.load_texture(
@@ -307,7 +327,7 @@ fn image(ui: &egui::Ui, icon: Icon, color: Color32) -> egui::Image<'static> {
 pub struct Action(egui::Button<'static>);
 impl Action {
     pub fn min_size(self, size: Vec2) -> Self {
-        Self(self.0.min_size(size))
+        Self(self.0.min_size(Vec2::new(size.x, size.y.max(ROW))))
     }
 }
 impl Widget for Action {
@@ -323,12 +343,17 @@ pub fn button(ui: &egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Action 
         egui::Button::image_and_text(image(ui, icon, p.muted), text)
             .fill(p.panel)
             .stroke(Stroke::NONE)
-            .corner_radius(4),
+            .corner_radius(4)
+            .min_size(Vec2::new(0.0, ROW)),
     )
 }
 pub fn subtle(ui: &egui::Ui, icon: Icon, text: impl Into<WidgetText>) -> Action {
     let p = Palette::get(ui);
-    Action(egui::Button::image_and_text(image(ui, icon, p.muted), text).frame(false))
+    Action(
+        egui::Button::image_and_text(image(ui, icon, p.muted), text)
+            .frame(false)
+            .min_size(Vec2::new(0.0, ROW)),
+    )
 }
 pub fn primary(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
     Action(
@@ -338,7 +363,8 @@ pub fn primary(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
         )
         .fill(p.primary_fill)
         .stroke(Stroke::NONE)
-        .corner_radius(4),
+        .corner_radius(4)
+        .min_size(Vec2::new(0.0, ROW)),
     )
 }
 pub fn danger(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
@@ -349,7 +375,8 @@ pub fn danger(ui: &egui::Ui, icon: Icon, text: &str, p: Palette) -> Action {
         )
         .stroke(Stroke::new(1.0_f32, p.danger))
         .fill(p.panel)
-        .corner_radius(4),
+        .corner_radius(4)
+        .min_size(Vec2::new(0.0, ROW)),
     )
 }
 pub fn nav_row(
@@ -367,7 +394,7 @@ pub fn nav_row(
         )
         .fill(if active { p.selected } else { p.panel })
         .stroke(Stroke::NONE)
-        .min_size(Vec2::new(ui.available_width(), 28.0))
+        .min_size(Vec2::new(ui.available_width(), ROW))
         .corner_radius(4)
         .truncate(),
     ))
@@ -408,6 +435,20 @@ mod tests {
             assert!(image.pixels.iter().any(|p| p.a() == 255));
             assert!(image.pixels.iter().any(|p| p.a() > 0 && p.a() < 255));
             assert!(image.pixels.iter().filter(|p| p.a() == 0).count() > MASK_SIZE * MASK_SIZE / 2);
+            let ink: Vec<_> = image
+                .pixels
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.a() > 127)
+                .map(|(i, _)| (i % MASK_SIZE, i / MASK_SIZE))
+                .collect();
+            for axis in [0, 1] {
+                let coord = |p: &(usize, usize)| if axis == 0 { p.0 } else { p.1 };
+                let min = ink.iter().map(coord).min().unwrap();
+                let max = ink.iter().map(coord).max().unwrap();
+                assert!(min > 0 && max < MASK_SIZE - 1);
+                assert!((min + max).abs_diff(MASK_SIZE - 1) <= 2);
+            }
         }
         for (on, off) in [
             (Icon::Mic, Icon::MicOff),

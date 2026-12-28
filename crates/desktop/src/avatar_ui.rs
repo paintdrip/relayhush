@@ -550,8 +550,8 @@ impl AvatarUi {
         }
         ui.heading(tr("Profile avatar", "Аватар профиля"));
         ui.horizontal(|ui| {
-            self.show(ui, name, id, 58.0);
-            ui.label(name);
+            self.show(ui, name, id, 64.0);
+            ui.label(egui::RichText::new(name).strong());
         });
         ui.small(tr("PNG only · up to 2 MB and 2048 × 2048. Center-cropped. Visible to you, friends and shared private groups (except blocks).","Только PNG · до 2 МБ и 2048 × 2048. Обрезается по центру. Виден вам, друзьям и участникам общих приватных групп (кроме блокировок)."));
         // Only while the profile controls are open; selecting a file never
@@ -565,19 +565,26 @@ impl AvatarUi {
         });
         apply_selected_png(&mut self.selected_path, dropped);
         ui.add_enabled_ui(!self.changing && !self.picking, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.selected_path)
-                    .hint_text(tr(
-                        "Drop PNG here or paste full local path",
-                        "Перетащите PNG сюда или вставьте полный локальный путь",
-                    ))
-                    .desired_width(ui.available_width()),
+            #[cfg(not(windows))]
+            ui.label(tr("Drop a PNG here", "Перетащите PNG сюда"));
+            #[cfg(windows)]
+            if ui.button(tr("Choose file…", "Выбрать файл…")).clicked() {
+                self.pick(ui);
+            }
+            ui.collapsing(
+                tr("Or enter a file path", "Или указать путь к файлу"),
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.selected_path)
+                            .hint_text(tr("Path to PNG", "Путь к PNG"))
+                            .desired_width(ui.available_width()),
+                    );
+                },
             );
+            if let Some(name) = Path::new(&self.selected_path).file_name() {
+                ui.label(name.to_string_lossy());
+            }
             ui.horizontal_wrapped(|ui| {
-                #[cfg(windows)]
-                if ui.button(tr("Choose file…", "Выбрать файл…")).clicked() {
-                    self.pick(ui);
-                }
                 if ui
                     .add_enabled(
                         png_local(Path::new(&self.selected_path)),

@@ -889,7 +889,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     theme::mark(ui, 28.0);
-                    ui.label(RichText::new("Relayhush").size(17.0).strong());
+                    ui.label(RichText::new("Relayhush").size(18.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.language_ui(ui, true);
                         if self.update.corner(ui).unwrap_or_else(|| {
@@ -919,7 +919,7 @@ impl App {
                             ui.horizontal(|ui| { theme::mark(ui,36.0); ui.vertical(|ui| {
                                 ui.label(RichText::new("Relayhush").size(27.0).strong());
                             }); });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.label(RichText::new(if self.register_mode {tr("Paste an invitation from your friend to join their server.", "Вставьте приглашение от друга, чтобы войти на его сервер.")} else {tr("Sign in to your server with your private token.", "Войдите на свой сервер с помощью личного токена.")}).size(15.0).color(p.muted));
                             ui.add_space(14.0);
                             ui.horizontal(|ui| {
@@ -1350,34 +1350,45 @@ impl App {
             .unwrap_or_else(|e| e.into_inner())
             .hotkey_capture;
         let mut close_clicked = false;
+        let screen = ctx.screen_rect();
+        let (width, height) = layout::settings_size(screen.width(), screen.height());
         egui::Window::new(tr("Settings", "Настройки"))
             .id(egui::Id::new("settings-window"))
-            .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
-            .resizable(true)
-            .default_width(560.0)
-            .default_height(440.0)
+            .resizable(false)
+            .fixed_size(Vec2::new(width, height))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 let p = Palette::get(ui);
-                ui.horizontal_wrapped(|ui| {
-                    for (page, label) in [
-                        (SettingsPage::Account, tr("Account & appearance", "Аккаунт и оформление")),
-                        (SettingsPage::Voice, tr("Voice", "Голос")),
-                        (SettingsPage::Screen, tr("Screen", "Экран")),
-                        (SettingsPage::Updates, tr("Updates", "Обновления")),
-                    ] {
-                        if ui.selectable_label(self.settings_page == page, label).clicked() {
-                            self.settings_page = page;
-                        }
-                    }
-                    close_clicked=ui.small_button(tr("Close settings","Закрыть настройки"))
-                        .on_hover_text(tr("Return to the app (Esc)","Вернуться в приложение (Esc)")).clicked();
+                ui.horizontal(|ui| {
+                    ui.heading(tr("Settings", "Настройки"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close_clicked = ui.add(icons::button(ui, Icon::Close, tr("Close settings", "Закрыть настройки")))
+                            .on_hover_text(tr("Return to the app (Esc)", "Вернуться в приложение (Esc)")).clicked();
+                    });
                 });
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt(("settings-section", self.settings_page as u8))
-                    .max_height((ctx.screen_rect().height()-155.0).max(180.0))
-                    .show(ui, |ui| match self.settings_page {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(192.0, height-54.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        for (page, icon, label) in [
+                            (SettingsPage::Account, Icon::Contacts, tr("Account", "Аккаунт")),
+                            (SettingsPage::Voice, Icon::Voice, tr("Voice", "Голос")),
+                            (SettingsPage::Screen, Icon::Screen, tr("Screen", "Экран")),
+                            (SettingsPage::Updates, Icon::Download, tr("Updates", "Обновления")),
+                        ] {
+                            if icons::nav_row(ui, icon, label, self.settings_page == page, p).clicked() {
+                                self.settings_page = page;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("settings-section", self.settings_page as u8))
+                        .max_height(height-54.0)
+                        .auto_shrink([false,false])
+                        .show(ui, |ui| match self.settings_page {
                         SettingsPage::Account => {
                             ui.heading(tr("Your appearance", "Оформление"));
                             ui.label(tr("Language", "Язык"));
@@ -1453,6 +1464,7 @@ impl App {
                             self.prefs.lock().unwrap_or_else(|e|e.into_inner()).check_updates_on_startup=self.update.startup_check();
                         }
                     });
+                });
             });
         let (escape, focused) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
         if layout::dismiss_settings(
@@ -1576,7 +1588,7 @@ impl eframe::App for App {
             .frame(
                 egui::Frame::new()
                     .fill(p.rail)
-                    .inner_margin(egui::Margin::symmetric(12, 5)),
+                    .inner_margin(egui::Margin::symmetric(16, 5)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1595,7 +1607,7 @@ impl eframe::App for App {
                         self.navigation_open = !self.navigation_open;
                     }
                     theme::mark(ui, 20.0);
-                    ui.label(RichText::new("Relayhush").size(17.0).strong());
+                    ui.label(RichText::new("Relayhush").size(18.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.update.corner(ui) == Some(true) {
                             if self.settings && self.settings_page == SettingsPage::Screen {
@@ -1639,7 +1651,7 @@ impl eframe::App for App {
             .frame(
                 egui::Frame::new()
                     .fill(p.rail)
-                    .inner_margin(egui::Margin::symmetric(12, 4)),
+                    .inner_margin(egui::Margin::symmetric(16, 6)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1794,7 +1806,7 @@ impl eframe::App for App {
                 .frame(
                     egui::Frame::new()
                         .fill(p.panel)
-                        .inner_margin(egui::Margin::symmetric(8, 8)),
+                        .inner_margin(egui::Margin::symmetric(12, 8)),
                 )
                 .show(ctx, |ui| {
                     let mut selected = None;
@@ -1816,7 +1828,7 @@ impl eframe::App for App {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .add(icons::subtle(ui, Icon::Plus, tr("New group", "Группа")))
+                            .add(icons::subtle(ui, Icon::Plus, tr("New", "Создать")))
                             .clicked()
                         {
                             self.dialog = Some(SpaceDialog::Create);
@@ -1830,14 +1842,14 @@ impl eframe::App for App {
                         }
                     });
                     ui.separator();
-                    let height = (ui.available_height() - 58.0).max(48.0);
+                    let height = (ui.available_height() - 64.0).max(48.0);
                     egui::ScrollArea::vertical()
                         .id_salt("workspace-nav-scroll")
                         .auto_shrink([false, false])
                         .max_height(height)
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.spacing_mut().interact_size.y = 28.0;
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.spacing_mut().interact_size.y = 34.0;
                             ui.horizontal(|ui| {
                                 theme::caption(ui, tr("Groups", "Группы"));
                                 ui.with_layout(
@@ -1849,7 +1861,7 @@ impl eframe::App for App {
                                                 icons::subtle(
                                                     ui,
                                                     Icon::Refresh,
-                                                    tr("Refresh", "Обн."),
+                                                    tr("Refresh", "Обновить"),
                                                 ),
                                             )
                                             .on_hover_text(tr("Refresh groups", "Обновить группы"))
@@ -1883,7 +1895,7 @@ impl eframe::App for App {
                                 );
                             }
                             if let Some(id) = self.parent_space {
-                                ui.add_space(5.0);
+                                ui.add_space(8.0);
                                 ui.separator();
                                 ui.horizontal_wrapped(|ui| {
                                     if ui
@@ -1992,7 +2004,7 @@ impl eframe::App for App {
                                     );
                                 }
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.separator();
                             theme::caption(ui, tr("Direct messages", "Личные чаты"));
                             for dm in self.spaces.iter().filter(|s| s.is_dm()) {
@@ -2021,7 +2033,7 @@ impl eframe::App for App {
                     ui.separator();
                     if let Some(a) = &self.account {
                         ui.horizontal(|ui| {
-                            self.avatars.show(ui, &a.name, a.user_id, 30.0);
+                            self.avatars.show(ui, &a.name, a.user_id, 36.0);
                             ui.vertical(|ui| {
                                 ui.add(
                                     egui::Label::new(RichText::new(&a.name).strong()).truncate(),
@@ -2067,7 +2079,7 @@ impl eframe::App for App {
             else{tr("Voice channel","Голосовой канал")};
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(
-                    Vec2::new((ui.available_width()-if invite_allowed{124.0}else{0.0}).max(100.0),0.0),
+                    Vec2::new((ui.available_width()-if invite_allowed{152.0}else{0.0}).max(100.0),0.0),
                     egui::Layout::top_down(egui::Align::Min),|ui|{
                         ui.horizontal_wrapped(|ui|{
                             if let Some(parent)=self.parent_space.filter(|parent|*parent!=id){
@@ -2132,7 +2144,7 @@ impl eframe::App for App {
                     }
                     for m in &self.messages {
                         ui.horizontal_top(|ui| {
-                            self.avatars.show(ui,&m.name,m.user_id,32.0);
+                            self.avatars.show(ui,&m.name,m.user_id,36.0);
                             ui.vertical(|ui|{
                                 ui.set_max_width(layout::message_measure(ui.available_width()));
                                 ui.horizontal_wrapped(|ui|{
@@ -2140,10 +2152,10 @@ impl eframe::App for App {
                                     let minute=m.created_at.div_euclid(60).rem_euclid(1440);
                                     ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(12.0).color(p.muted));
                                 });
-                                ui.add(egui::Label::new(RichText::new(&m.text).size(14.0).color(p.text)).wrap());
+                                ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
                             });
                         });
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                     }
                 });
             ui.separator();
