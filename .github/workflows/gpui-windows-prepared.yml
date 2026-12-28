@@ -45,7 +45,13 @@ jobs:
         run: |
           Set-Location "$env:RUNNER_TEMP/gpui-gain/source"
           if(Test-Path target){throw 'Staged target must be fresh'}
-          cargo build --locked -p relayhush-desktop -p relayhush-server --features relayhush-desktop/stable-client
+          # The verified stock native SDK is /MT, as is the independently prepared final SDK.
+          # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo build --locked -p relayhush-desktop --features stable-client
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          Remove-Item Env:RUSTFLAGS
+          cargo build --locked -p relayhush-server
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
         shell: pwsh

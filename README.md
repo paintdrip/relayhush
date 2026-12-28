@@ -8,11 +8,11 @@
   <a href="https://github.com/paintdrip/relayhush/releases"><img alt="Development alpha" src="https://img.shields.io/badge/status-development%20alpha-eea867"></a>
 </p>
 
-Relayhush is a self-hostable desktop client and server for small private groups. It uses a native egui interface and Rust services, without a Chromium web shell. WebRTC voice, privacy-aware peer routes, SFU calls, selected-source sharing and a non-injecting Windows HUD are under active development. Independent original project, not affiliated with Discord.
+Relayhush is a self-hostable desktop client and server for small private groups. The new member client uses GPUI; the published text-only alpha uses the older egui interface. Both use Rust services, without a Chromium web shell. WebRTC voice, privacy-aware peer routes, SFU calls, selected-source sharing and a non-injecting Windows HUD are under active development. Independent original project, not affiliated with Discord.
 
 > **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
 
-**GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build, test and feature status](docs/GPUI-WORKBENCH.md). Existing downloads have not changed.
+**GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [real GPUI calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). Existing downloads have not changed.
 
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). The source workbench now includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 

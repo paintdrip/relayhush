@@ -9,6 +9,19 @@ Use one verified executable for each claim. Verification on a previous egui buil
 | Fresh, separately staged Linux GPUI+native voice+real receiver gain diagnostic (unoptimized, 202,416,024 B, SHA-256 `3ed9dae27f972df61a18d831650467055d068ae6f6709f1c55f1df3395a660a5`). | Each compiled-feature marker true after the two pinned source patches and a clean Cargo build. This executable was not uploaded. | ZIP/MSI size, call delivery, right to distribute the SDK. |
 | [GPUI license/source delta](GPUI-WINDOWS-SOURCE-AUDIT.md): 126 newly selected registry archives independently rehashed. | Source graph and original upstream notice inputs. | Final Windows linker/asset/notice review. |
 
-**Open engineering proof:** the latest native member end-to-end automation must finish the invite, authenticated message round trip, settings and clean close on both OSes. The new native gain and voice labs separately exercise normal controls and actual audio received by other isolated processes; report PASS only from their real exit/results. A new prepared Windows workflow checks voice/gain markers and reports resident working set, private committed bytes and CPU per one logical core; do not compare these short hosted **idle** measurements with calls, another machine or Discord.
+**Actual two-client duplex voice (Linux).** [Private-virtual-device run and per-phase results](https://github.com/paintdrip/relayhush/actions/runs/52406405157/job/162107378778) passed twice on the ordinary GPUI executable: untouched system devices, then independently selected nondefault inputs/outputs. Normal UI sign-in and call join, genuinely received opposite 400/700 Hz tones via SFU/Opus, mute-to-silence, forced transport interruption, clean rejoin requiring fresh microphone consent, and exit revocation were observed. This was not a physical headset, Windows or a WAN measurement. The unoptimized diagnostic executable for this run was 201,926,352 bytes, SHA-256 `3ab9b636cd28475010c2afdb4a9b113a319d7d26e357571a54a194e54ba58f18`; it was not distributed.
+
+| Linux software-rendered GPUI; p95 samples across 20 s (21 samples) | Default devices, A / B | Selected devices, A / B |
+| --- | --- | --- |
+| Idle RSS (MiB) | 236.56 / 233.29 | 233.19 / 232.26 |
+| Idle CPU (% of one logical core) | 1.30 / 1.35 | 1.25 / 1.20 |
+| Duplex RSS (MiB) | 259.12 / 254.60 | 256.54 / 255.74 |
+| Duplex CPU (% of one logical core) | 5.90 / 5.95 | 6.15 / 6.10 |
+
+Do not infer a Windows GPU measurement, memory improvement over the previous UI, or a Discord comparison from these numbers.
+
+**Independent local mixer (Linux).** [Verified from separately recorded frequencies on two actual GPUI clients](https://github.com/paintdrip/relayhush/actions/runs/52406785946/job/162108647014), with a third synthetic publisher. Receiver A measured 0.40 voice/0.35 stream, B remained at 1.00/1.00. Voice and stream mute/restore, global deafen, late republish requiring fresh per-receiver consent and final restoration all passed. This proves received sound, not video, external WAN or physical devices.
+
+**Open engineering proof:** The [Linux member run](https://github.com/paintdrip/relayhush/actions/runs/52406405294/job/162107379173) submitted a real invitation, verified the resulting message on the server and switched theme/language; its restart coordinate check failed, so it was not a complete passing run. Evaluate the corrected normal Linux/Windows member workflows, per-receiver mixer and remote-view walkthrough individually. A separate prepared Windows workflow measures resident working set, private committed bytes and CPU per one logical core; a hosted idle sample is not a consumer Windows call.
 
 **Still mandatory for release:** exact no-FFmpeg/no-G722 SDK and final PE/installer notices, ordinary Windows install/update/rollback plus [two physical Windows machines with separate networks and independent privacy review](ACCEPTANCE.md). Do not publish a candidate's media binaries (including public CI artifacts) before its redistribution gates. The public alpha remains the old text release.

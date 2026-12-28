@@ -891,6 +891,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     grant=api('POST',call+'/token',{'lease':lease,'mode':'sfu'},account['token'])
     marker=root/'c'
     source_env=cenv|{'RH_GUI_SOURCE_URL':grant['url'],'RH_GUI_SOURCE_TOKEN':grant['token'],'RH_GUI_SOURCE_DIR':str(marker)}
+    if getattr(a,'gpui_mix',False):source_env['RH_GUI_FIXTURE_VIDEO']='1'
     publisher=lab.spawn(processes,[str(source),'synthetic_gui_stream_source','--ignored','--exact'],source_env,marker)
     deadline=time.monotonic()+25
     while not (marker/'stream-ready').is_file():
@@ -909,6 +910,13 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     heart=threading.Thread(target=keep_fixture_lease,daemon=True)
     heart.start()
     try:
+        if getattr(a,'gpui_mix',False):
+            a.verify_remote_picture();b.verify_remote_picture()
+            (marker/'stop-fixture-video').touch()
+            until=time.monotonic()+6
+            while not (marker/'fixture-video-stopped').is_file():
+                if publisher.poll() is not None or time.monotonic()>until:raise LabError('FAIL_GPUI_SOURCE_VIDEO_STOP')
+                time.sleep(.1)
         for gui in (a,b):
             gui.mixer_capture_dir=capture_dir
             listen_source(gui,identity)

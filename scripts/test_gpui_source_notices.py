@@ -58,6 +58,6 @@ class GpuiNotices(unittest.TestCase):
             digest=pack('toy-1.0.0/LICENSE')
             self.assertEqual(source.archive_inventory(p.parent,'toy','1.0.0',digest)[0]['sha256'],hashlib.sha256(b'fixture notice').hexdigest())
             with self.assertRaisesRegex(ValueError,'hash mismatch'):source.archive_inventory(p.parent,'toy','1.0.0','0'*64)
-            for name in ['toy-1.0.0/../LICENSE','not-this-crate/LICENSE','toy-1.0.0//LICENSE']:
+            for name in ['toy-1.0.0/../LICENSE','not-this-crate/LICENSE','toy-1.0.0//LICENSE','toy-1.0.0/src//LICENSE','toy-1.0.0/src/./LICENSE','toy-1.0.0/C:/LICENSE',r'toy-1.0.0/src\LICENSE']:
                 digest=pack(name)
                 with self.assertRaisesRegex(ValueError,'member path'):source.archive_inventory(p.parent,'toy','1.0.0',digest)

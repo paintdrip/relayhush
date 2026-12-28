@@ -32,9 +32,12 @@ def archive_inventory(cache,name,version,expected):
         for member in tf:
             if not member.isfile():continue
             if not member.name.startswith(prefix):raise ValueError('unexpected member path')
-            local=member.name[len(prefix):];path=Path(local)
-            if path.is_absolute() or '..' in path.parts:raise ValueError('unexpected member path')
-            label=path.name.upper()
+            local=member.name[len(prefix):];parts=local.split('/')
+            # A tar has POSIX names even on Windows. Do not lose leading slashes,
+            # empty/dot components or accept a Windows drive/backslash spelling.
+            if any(part in ('','.','..') for part in parts) or any(c in local for c in ('\\',':')):
+                raise ValueError('unexpected member path')
+            label=parts[-1].upper()
             if not (label.startswith(('LICENSE','LICENCE','COPYING','NOTICE','OFL.')) or label in ('COPYRIGHT','AUTHORS')):continue
             if label.endswith(('.RS','.CPP','.H','.PY','.JS','.TS','.JSON')):continue
             if member.size>4_000_000:raise ValueError('unexpected oversized notice')

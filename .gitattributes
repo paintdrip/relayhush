@@ -22,3 +22,8 @@ tools/windows-installer/wix-toolchain-lock.json -text
 # The upstream gain edits and prospective legal model are independent byte identities.
 tools/participant-gain/patch-manifest.json -text
 tools/native-notices/staged-prospective-graph-delta.json -text
+
+# These are original notice bytes (not text for checkout conversion) and their evidence.
+tools/native-notices/gpui-referenced-notices/** -text
+tools/native-notices/gpui-source-delta.json -text
+docs/gpui-screens/*.png -text

@@ -13,7 +13,7 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 - For GPUI changes, check [Windows source audit and exact reproduction](docs/GPUI-WINDOWS-SOURCE-AUDIT.md), `scripts/test_gpui_source_notices.py` and both the ordinary Windows/X11 GUI fixture and the isolated two-client audio fixture. Source evidence, virtual media and physical acceptance are distinct.
 
-- Carry forward the [GPUI evidence ledger](docs/GPUI-VERIFICATION.md). Real HWND/open/close, painted pixels, authenticated chat, received PCM/video, approved executable licensing, and independent physical review are separate requirements.
+- Carry forward the [GPUI evidence ledger](docs/GPUI-VERIFICATION.md). Real HWND/open/close, painted pixels, authenticated chat, received PCM/video, approved executable licensing, and independent physical review are separate requirements. Match the Windows desktop CRT to the upstream native SDK; never suppress MSVC RuntimeLibrary mismatches. The synthetic video check samples only two 7×7 marker regions inside each private receiver frame.
 
 ## Continuing the 2026-12 native media work
 

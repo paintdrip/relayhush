@@ -1,11 +1,50 @@
 """Actual native GPUI mixer fixture. No private state writes, simulated ACKs or other windows."""
+import subprocess as sp
 import time
 import pyatspi
 from gpui_fixture_controls import GpuiGui
+from gpui_fixture_picture import expected_pixel_boxes, has_marker
 from run_native_gui_voice_lab import LabError
 
 class NativeMix(GpuiGui):
     gpui_mix=True
+    def image_absent(self,wait):
+        deadline=time.monotonic()+wait
+        while time.monotonic()<deadline:
+            try:self.node('Экран собеседника',role_type='image',timeout=.45)
+            except LabError as e:
+                if str(e)=='FAIL_GPUI_REQUIRED_OWNED_CONTROL':return
+                raise
+            time.sleep(.15)
+        raise LabError('FAIL_GPUI_REMOTE_FRAME_RETAINED')
+    def verify_remote_picture(self):
+        # Consent is per track. Watching does not start the independently offered stream sound.
+        self.press('Демонстрация экрана');self.node('Смотреть экран: Casey')
+        self.image_absent(2);self.node('Слушать трансляцию: Casey')
+        self.press('Смотреть экран: Casey')
+        self.node('Перестать смотреть');self.node('Слушать трансляцию: Casey')
+        deadline=time.monotonic()+18
+        while time.monotonic()<deadline:
+            n=self.node('Экран собеседника',role_type='image',timeout=10)
+            r=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid):
+                raise LabError('FAIL_GPUI_PICTURE_IDENTITY')
+            if not self.env.get('XAUTHORITY','').startswith(str(self.root)) or not self.env.get('DISPLAY','').startswith(':'):
+                raise LabError('FAIL_GPUI_PICTURE_PRIVATE_DISPLAY')
+            try:boxes=expected_pixel_boxes((r.x,r.y,r.width,r.height),self.dimensions())
+            except ValueError as e:raise LabError('FAIL_GPUI_PICTURE_NOT_IN_OWNED_WINDOW') from e
+            matches=[]
+            for (x,y),rgb in zip(boxes,((216,49,157),(43,167,90))):
+                # The isolated X server has only this owned fullscreen work area. No files or full screen grab.
+                pick=sp.run(['import','-silent','-window','root','-crop',f'7x7+{x}+{y}','+repage','-depth','8','rgb:-'],
+                             cwd=self.root,env=self.env,stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=4)
+                matches.append(pick.returncode==0 and has_marker(pick.stdout,rgb))
+            if all(matches):break
+            time.sleep(.15)
+        else:raise LabError('FAIL_GPUI_ACTUAL_REMOTE_PRESENTED_BARS')
+        self.press('Перестать смотреть');self.node('Смотреть экран: Casey');self.image_absent(7)
+        self.node('Слушать трансляцию: Casey');self.press('Назад');self.node('Участники и громкость')
+        print('GPUI_REMOTE_SCREEN_TWO_ACTUAL_MARKERS_EXPLICIT_CONSENT_SEPARATE_FROM_SOUND_AND_CLEAR_'+self.role.upper(),flush=True)
     def open_mix(self,name):
         if name!='Casey':raise LabError('FAIL_MIX_UNEXPECTED_FIXTURE')
         self.press('Участники и громкость');self.press(name)

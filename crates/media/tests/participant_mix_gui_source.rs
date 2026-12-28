@@ -1,6 +1,6 @@
 #![cfg(all(feature = "sfu", target_os = "linux"))]
 //! Private synthetic stream publisher for the two real GUI receiver clients.
-use relayhush_media::VoiceSession;
+use relayhush_media::{ScreenGeometry, VoiceSession};
 use std::{path::PathBuf, time::Duration};
 
 #[tokio::test]
@@ -42,6 +42,25 @@ async fn synthetic_gui_stream_source() {
         .start_app_audio_with_permit(permit)
         .await
         .expect("separate synthetic app audio publication");
+    // Separate opt-in fixture for real GPUI receivers. No capture API is involved.
+    let mut picture = if std::env::var("RH_GUI_FIXTURE_VIDEO").as_deref() == Ok("1") {
+        let permit = session
+            .start_screen_share(ScreenGeometry::new(320, 240, 8).expect("fixture geometry"))
+            .await
+            .expect("separately publish fixture video");
+        let bars: Vec<u8> = (0..320 * 240)
+            .flat_map(|i| {
+                if i % 320 < 160 {
+                    [157, 49, 216, 255]
+                } else {
+                    [90, 167, 43, 255]
+                }
+            })
+            .collect();
+        Some((permit, bars))
+    } else {
+        None
+    };
     std::fs::write(dir.join("stream-ready"), b"ok").expect("ready marker");
     let pcm: Vec<i16> = (0..480)
         .flat_map(|i| {
@@ -55,7 +74,25 @@ async fn synthetic_gui_stream_source() {
     tokio::time::timeout(Duration::from_secs(480), async {
         let mut stopped = false;
         let mut republished = false;
+        let mut next_frame = tokio::time::Instant::now();
         while !dir.join("finish-stream").is_file() {
+            if picture.is_some() && dir.join("stop-fixture-video").is_file() {
+                session
+                    .stop_screen_share()
+                    .await
+                    .expect("withdraw fixture video");
+                picture = None;
+                std::fs::write(dir.join("fixture-video-stopped"), b"ok")
+                    .expect("fixture video stopped");
+            }
+            if let Some((permit, bars)) = &picture
+                && tokio::time::Instant::now() >= next_frame
+            {
+                session
+                    .push_screen_bgra(*permit, bars, 320 * 4)
+                    .expect("synthetic bars");
+                next_frame = tokio::time::Instant::now() + Duration::from_millis(125);
+            }
             if dir.join("stop-stream").is_file() && !stopped {
                 session
                     .stop_app_audio()
