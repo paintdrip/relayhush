@@ -93,6 +93,9 @@ fn russian_notice(source: &str) -> Option<String> {
         "Couldn't copy the invitation. Try Copy invitation again." => {
             "Не удалось скопировать приглашение. Нажмите «Скопировать ссылку» ещё раз."
         }
+        "If the link doesn’t paste, choose Copy again." => {
+            "Если ссылка не вставилась, нажмите «Скопировать снова»."
+        }
         "Invitation copied. Create a new one for the next person." => {
             "Ссылка скопирована. Для другого друга создайте новую."
         }

@@ -176,6 +176,17 @@ def main():
                 m=re.fullmatch(re.escape(origin.encode())+b'/invite#([A-Za-z0-9_-]{43})',result.stdout) if result.returncode==0 else None
                 return m.group(1).decode('ascii') if m else None
             codes.append(until(copied_private_invite,'locally generated invitation copied to owned clipboard',5))
+            if i==0:
+                target('Если ссылка не вставилась, нажмите «Скопировать снова».')
+                target('Скопировать снова',buttons)
+                # Take the private selection away only after the actual prior copy. The app
+                # never reads that other selection. Retry must restore exactly the same code.
+                other=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                other.communicate(b'relayhush-independent-owner',timeout=4)
+                if other.returncode or copied_private_invite() is not None:raise RuntimeError('private selection did not change')
+                click('Скопировать снова',buttons)
+                if until(copied_private_invite,'same invitation after explicit retry',5)!=codes[0]:raise RuntimeError('retry minted or chose a different invitation')
+                print('GPUI_PRIVATE_SELECTION_REPLACED_SAME_OWNER_LINK_RESTORED_ON_EXPLICIT_CLICK',flush=True)
             print('GPUI_NATIVE_PRIVATE_INVITE_COPIED index='+str(i+1),flush=True)
         if codes[0]==codes[1]:raise RuntimeError('a spent single-use link would be shared twice')
         # Both outstanding codes still work after issuing the next one; verify

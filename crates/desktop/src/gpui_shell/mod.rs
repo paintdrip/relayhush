@@ -866,19 +866,30 @@ impl Shell {
                     let result = invite_copy::write_ready(&mut self.session.invite, |invite| {
                         #[cfg(windows)]
                         {
-                            relayhush_platform::copy_member_invitation(&invite.link.to_link())
+                            Some(relayhush_platform::copy_member_invitation(
+                                &invite.link.to_link(),
+                            ))
                         }
                         #[cfg(not(windows))]
                         {
                             cx.write_to_clipboard(ClipboardItem::new_string(invite.link.to_link()));
-                            true
+                            None // GPUI returns unit even if X11/Wayland could not write.
                         }
                     });
-                    if let Some(ok) = result {
-                        self.session.notice = if ok {
-                            "Invitation copied. Create a new one for the next person."
-                        } else {
-                            "Couldn't copy the invitation. Try Copy invitation again."
+                    if let Some(receipt) = result {
+                        self.session.notice = match receipt {
+                            invite_copy::Receipt::Confirmed => {
+                                "Invitation copied. Create a new one for the next person."
+                            }
+                            invite_copy::Receipt::Refused => {
+                                "Couldn't copy the invitation. Try Copy invitation again."
+                            }
+                            invite_copy::Receipt::Unconfirmed => {
+                                if let Some(invite) = self.session.invite.as_mut() {
+                                    invite.clipboard_submitted = true;
+                                }
+                                "If the link doesn’t paste, choose Copy again."
+                            }
                         }
                         .into();
                     }

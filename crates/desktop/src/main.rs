@@ -81,6 +81,9 @@ struct PreparedGroupInvite {
     group_id: i64,
     label: String,
     link: Invitation,
+    // Scope and lifespan are exactly those of this locally held invite, never preferences.
+    #[cfg(feature = "gpui-shell")]
+    clipboard_submitted: bool,
 }
 impl PreparedGroupInvite {
     fn matches(&self, group: Option<&Space>, endpoint: Option<&Endpoint>) -> bool {
@@ -836,6 +839,8 @@ impl App {
                                     group_id,
                                     label: format!("{} (#{group_id})", self.current_name(group_id)),
                                     link,
+                                    #[cfg(feature = "gpui-shell")]
+                                    clipboard_submitted: false,
                                 });
                                 self.notice = "Invitation created".into();
                             }
@@ -2402,6 +2407,8 @@ mod main_ui_tests {
             group_id: 7,
             label: "Rook team".into(),
             link: crate::Invitation::from_code(&ep, &"a".repeat(43)).unwrap(),
+            #[cfg(feature = "gpui-shell")]
+            clipboard_submitted: false,
         };
         let mut group = crate::Space {
             id: 7,

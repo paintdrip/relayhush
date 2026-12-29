@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- On platforms where GPUI cannot confirm clipboard ownership, an explicit **Copy again** restores the same one-use group invitation without reading the clipboard. The next friend can still get a distinct link. Windows continues to use its verifiable Unicode transfer and separate busy-clipboard retry.
+
 - Windows now keeps a one-use invitation on a failed clipboard write; only actual OS acceptance retires it. No-call device guidance and action notices expose the same text to screen readers. A held private clipboard is a required negative control.
 
 - The visible Voice and audio row now works before sign-in and returns to Settings. The game HUD differentiates microphone-only mute from global sound-off, including when sharing; its privacy preference still hides both sharing states.

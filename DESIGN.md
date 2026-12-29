@@ -178,3 +178,7 @@ The account strip is an actual “My profile” button, keeping the avatar/name 
 **Shortcut editor focus.** Recording is local to the selected shortcut row, with its normal focus ring and no application-wide Esc/Close/Tab side effects. Esc cancels and preserves the prior assignment without leaving Settings. Confirmation requires both visible independent chords to survive a true process restart.
 
 **Participant faders:** preserve the row, its reported last-confirmed percentage and native focus while awaiting a real local media receipt. Do not remove the two sliders or stream stop action, shift keyboard focus to another member, or show an unconfirmed percentage as applied. The additional member identity belongs in the accessible name, not a row of decorative badges.
+
+### One invitation, two decisions
+
+Keep fresh group issuance in the conversation header. If the OS cannot report whether the clipboard accepted a copy, the unobtrusive action below the conversation says **Copy again / Скопировать снова**. Repeating is never a new invitation. Use the existing focusable text-button, status role and theme tokens; no persistent banner, celebratory animation or clipboard inspection.

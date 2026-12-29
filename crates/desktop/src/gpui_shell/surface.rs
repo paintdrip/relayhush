@@ -717,27 +717,33 @@ impl Shell {
             .and_then(|id| self.session.info(id))
             .is_some_and(Space::can_invite)
         {
-            header = header.child(if self.session.current_invitation().is_some() {
-                btn(
-                    "copy-invite",
-                    tr("Copy invitation", "Скопировать ссылку"),
-                    Some("people"),
-                    Intent::CopyInvite,
-                    p,
-                    cx,
-                    Look::Plain,
-                )
-            } else {
-                btn(
-                    "invite",
-                    tr("Invite", "Пригласить"),
-                    Some("people"),
-                    Intent::CreateInvite,
-                    p,
-                    cx,
-                    Look::Plain,
-                )
-            });
+            header = header.child(
+                if self
+                    .session
+                    .current_invitation()
+                    .is_some_and(|i| !i.clipboard_submitted)
+                {
+                    btn(
+                        "copy-invite",
+                        tr("Copy invitation", "Скопировать ссылку"),
+                        Some("people"),
+                        Intent::CopyInvite,
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                } else {
+                    btn(
+                        "invite",
+                        tr("Invite", "Пригласить"),
+                        Some("people"),
+                        Intent::CreateInvite,
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                },
+            );
         }
         let mut body = div()
             .id("content-body")
@@ -827,16 +833,41 @@ impl Shell {
                 );
             }
         }
-        if !self.session.notice.is_empty() {
-            let notice = localized_notice(&self.session.notice);
-            body = body.child(
-                fine(notice.clone(), p)
-                    .id("member-action-feedback")
-                    .role(Role::Status)
-                    .aria_label(notice)
-                    .px(px(16.))
-                    .py(px(5.)),
-            );
+        let repeat_invite = self.pane == Pane::Conversation
+            && self
+                .session
+                .current_invitation()
+                .is_some_and(|i| i.clipboard_submitted);
+        if !self.session.notice.is_empty() || repeat_invite {
+            let mut feedback = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(16.))
+                .py(px(5.));
+            if !self.session.notice.is_empty() {
+                let notice = localized_notice(&self.session.notice);
+                feedback = feedback.child(
+                    fine(notice.clone(), p)
+                        .id("member-action-feedback")
+                        .role(Role::Status)
+                        .aria_label(notice)
+                        .min_w_0()
+                        .flex_1(),
+                );
+            }
+            if repeat_invite {
+                feedback = feedback.child(btn(
+                    "repeat-owner-link",
+                    tr("Copy again", "Скопировать снова"),
+                    None,
+                    Intent::CopyInvite,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            body = body.child(feedback);
         }
         body.into_any_element()
     }
