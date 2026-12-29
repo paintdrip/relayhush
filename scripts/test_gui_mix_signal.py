@@ -1,7 +1,7 @@
 import array
 import math
 import unittest
-from gui_mix_signal import trace, check
+from gui_mix_signal import trace, check, capture_summary
 
 def signal(amplitudes, freq=400, flip=False):
     a=array.array('h')
@@ -26,3 +26,12 @@ class MixSignal(unittest.TestCase):
         self.assertFalse(check(trace(signal([1000]*7+[0]*3),400),ref,.65,1.35))
         self.assertFalse(check(trace(signal([1000]*10,900),400),ref,.65,1.35))
         self.assertFalse(check(trace(signal([1000]*10),400),trace(signal([0]*10),400),.65,1.35))
+
+class PrivateCaptureSummary(unittest.TestCase):
+    def test_only_exact_synthetic_mic_and_launched_process_count(self):
+        sources=[{'index':8,'name':'mic'},{'index':9,'name':'out.monitor'}]
+        mine={'source':8,'properties':{'application.process.id':'51'},'mute':False,'corked':False}
+        other=dict(mine,properties={'application.process.id':'63'})
+        self.assertEqual(capture_summary(sources,[other,dict(mine,source=9),mine],51),(1,0,0))
+        self.assertEqual(capture_summary(sources,[dict(mine,mute=True,corked=True)],51),(1,1,1))
+        self.assertEqual(capture_summary(sources,[other],51),(0,0,0))

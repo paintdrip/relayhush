@@ -44,3 +44,10 @@ def check(current, reference, lo, hi):
     # attenuate one 100 ms estimate, but must retain measurable target audio.
     return (lo<=median(samples)<=hi and min(samples)>=.20*lo
             and sum(lo<=v<=hi for v in samples)>=COUNT-1)
+
+def capture_summary(sources, outputs, pid):
+    """Only booleans/counts for the known synthetic 'mic' and launched app PID."""
+    ids={s.get('index') for s in sources if s.get('name')=='mic'}
+    rows=[r for r in outputs if r.get('source') in ids and
+          str((r.get('properties') or {}).get('application.process.id',''))==str(pid)]
+    return len(rows),sum(r.get('mute') in (True,'yes') for r in rows),sum(r.get('corked') in (True,'yes') for r in rows)

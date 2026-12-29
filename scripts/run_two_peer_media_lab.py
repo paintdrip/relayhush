@@ -169,7 +169,7 @@ def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False):
                 # The only additional recorder is the monitor of the generated
                 # test-tone null sink in this role's own private Pulse server.
                 socket_path=root/role/'pulse.sock'
-                if (role not in ('a','b') or socket_path.resolve()!=socket_path
+                if (role not in ('a','b','c') or socket_path.resolve()!=socket_path
                         or not socket_path.is_socket() or env.get('PULSE_SERVER')!='unix:'+str(socket_path)):
                     raise LabError('FAIL_MIX_SYNTHETIC_INPUT_SCOPE')
                 sources.append((role+'_input','micfeed.monitor'))

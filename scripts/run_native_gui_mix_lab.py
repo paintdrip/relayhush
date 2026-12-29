@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two real native egui receiver clients plus one synthetic source, private X11/Pulse/TEST-NET only."""
+"""Two real native GUI receiver clients plus one independent synthetic publisher/receiver, private X11/Pulse/TEST-NET only."""
 from __future__ import annotations
 
 import argparse
@@ -879,6 +879,16 @@ def assert_ratio(current,baseline,role,freq,lo,hi):
         levels=(f'min={min(r):.2f} median={median(r):.2f} max={max(r):.2f}' if r else 'invalid-baseline')
         raise LabError(f'FAIL_GUI_MIX_SPECTRAL_{role.upper()}_{freq} {levels}')
 
+def report_capture_after_failure(gui,root):
+    from gui_mix_signal import capture_summary
+    if gui.env.get('PULSE_SERVER')!='unix:'+str(root/gui.role/'pulse.sock'):
+        raise LabError('FAIL_GUI_DIAGNOSTIC_PRIVATE_SOCKET')
+    def lists(what):
+        proc=subprocess.run(['/usr/bin/pactl','-f','json','list',what],env=gui.env,check=True,capture_output=True,timeout=3)
+        return json.loads(proc.stdout)
+    count,muted,corked=capture_summary(lists('sources'),lists('source-outputs'),gui.proc.pid)
+    print(f'GUI_MIX_AFTER_FAILURE_{gui.role.upper()} exact_pid_named_mic={count} muted={muted} corked={corked}',flush=True)
+
 def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir):
     from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
@@ -919,8 +929,13 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             gui.mixer_capture_dir=capture_dir
             listen_source(gui,identity)
         time.sleep(2)
-        baseline=measure_mix(root,envs,processes)
-        if any(min(baseline[r][f])<40 for r,f in [('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)]):
+        # C's already selected, private speaker independently hears A and B. No
+        # operation below changes subscriptions/levels or uses any real input.
+        witness_envs={**envs,'c':cenv}
+        baseline=measure_mix(root,witness_envs,processes)
+        required=[('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400),('c',400),('c',700)]
+        if any(min(baseline[r][f])<40 for r,f in required):
+            print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
         print('GUI_MIX_BOTH_DISTINCT_REMOTE_TRACKS_AND_INDEPENDENT_RECEIVER_BASELINE',flush=True)
 
@@ -928,23 +943,34 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             if heartbeat_failed.is_set() or publisher.poll() is not None:
                 raise LabError('FAIL_GUI_MIX_FIXTURE_LIFETIME')
             time.sleep(.8)
-            pcm=measure_mix(root,envs,processes)
+            pcm=measure_mix(root,witness_envs,processes)
             def limits(value):
                 return (0,.12) if value==0 else (.65,1.35) if value==100 else (.5*value/100,1.65*value/100)
             for sender,freq in [('a_input',400),('b_input',700)]:
                 assert_ratio(pcm,baseline,sender,freq,*limits(100))
             # Diagnostic stage name and bounded ratios only. No raw PCM is retained.
             print(f'GUI_MIX_GENERATED_INPUTS_PRESENT {name}',flush=True)
-            assert_ratio(pcm,baseline,'a',900,*limits(voice))
-            assert_ratio(pcm,baseline,'a',1300,*limits(stream))
-            assert_ratio(pcm,baseline,'a',700,*limits(0 if deaf else 100))
-            assert_ratio(pcm,baseline,'b',900,*limits(100))
-            assert_ratio(pcm,baseline,'b',1300,*limits(0 if republished else 100))
-            assert_ratio(pcm,baseline,'b',400,*limits(0 if mic_muted else 100))
+            try:
+                assert_ratio(pcm,baseline,'a',900,*limits(voice))
+                assert_ratio(pcm,baseline,'a',1300,*limits(stream))
+                assert_ratio(pcm,baseline,'a',700,*limits(0 if deaf else 100))
+                assert_ratio(pcm,baseline,'b',900,*limits(100))
+                assert_ratio(pcm,baseline,'b',1300,*limits(0 if republished else 100))
+                assert_ratio(pcm,baseline,'b',400,*limits(0 if mic_muted else 100))
+                assert_ratio(pcm,baseline,'c',400,*limits(0 if mic_muted else 100))
+                assert_ratio(pcm,baseline,'c',700,*limits(100))
+            except LabError:
+                from gui_mix_signal import ratios as intervals
+                for role,freq in [('a_input',400),('b',400),('c',400),('b_input',700),('a',700),('c',700)]:
+                    levels=intervals(pcm[role][freq],baseline[role][freq])
+                    if levels:print(f'GUI_MIX_TWO_RECEIVERS {name} {role}{freq} min={min(levels):.2f} median={median(levels):.2f} max={max(levels):.2f}',flush=True)
+                for gui in (a,b):report_capture_after_failure(gui,root)
+                raise
             ratios=' '.join(f'{r}{f}={median(pcm[r][f])/max(1.0,median(baseline[r][f])):.2f}'
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
             print(f'GUI_MIX_PHASE_VERIFIED {name} {ratios}',flush=True)
 
+        phase('STEADY_NO_MIXER_INTERACTION',100,100)
         open_mixer(a,'Casey')
         verify_levels(a,100,100)
         set_level(a,'Participant volume',100,40)
