@@ -1,6 +1,8 @@
 # Relayhush design system — Gruvbox workbench
 
 ## GPUI member interface
+
+A conversation gets one owner action for invitations: **Invite → Copy invitation → Invite**. After copying, a short status explains how to invite the next person. Do not add a sharing panel, automatically request another code, or expose a private link in status text. Each action keeps the same position in both languages and themes.
 64 logical px space rail, 226 px channel pane, 56 px conversation header, 42 px native text inputs and 52 px anchored call dock. Below 760 logical pixels, the user switches between navigation and conversation rather than shrinking the editor away. Only actual account, room, participant, message and operation state is rendered. The [GPUI migration](docs/GPUI-WORKBENCH.md) retains the Gruvbox palette, using one amber action and 14–15 px control / message type. Do not copy Discord assets or use the previous egui screenshots as GPUI evidence.
 
 The update corner names the actual version, never a generic promotional badge. One short status, one primary action and a separate quiet publisher section distinguish downloading a package from running a temporary verifier. Hide controls with no channel; show real byte progress only for the active job. Keep both languages and narrow layouts scrollable.

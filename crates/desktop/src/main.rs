@@ -76,6 +76,19 @@ fn channel_reply_matches(active: Option<i64>, pending: &Option<Request>) -> bool
     matches!(pending,Some(Request::Channels(parent)|Request::CreateChannel(parent,..)) if channel_parent_active(active,*parent))
 }
 
+// Deliberately not Debug or Serialize: a ready invitation is a one-use credential.
+struct PreparedGroupInvite {
+    group_id: i64,
+    label: String,
+    link: Invitation,
+}
+impl PreparedGroupInvite {
+    fn matches(&self, group: Option<&Space>, endpoint: Option<&Endpoint>) -> bool {
+        group.is_some_and(|group| group.id == self.group_id && group.can_invite())
+            && endpoint == Some(self.link.endpoint())
+    }
+}
+
 struct App {
     worker: Worker,
     avatars: avatar_ui::AvatarUi,
@@ -108,7 +121,7 @@ struct App {
     draft: String,
     new_space: String,
     join_code: String,
-    invite: Option<(String, String)>,
+    invite: Option<PreparedGroupInvite>,
     notice: String,
     next_poll: Instant,
     settings: bool,
@@ -385,6 +398,12 @@ impl App {
             .iter()
             .chain(self.channels.iter())
             .find(|s| s.id == id)
+    }
+    fn current_invitation(&self) -> Option<&PreparedGroupInvite> {
+        let group = self.parent_space.and_then(|id| self.info(id));
+        self.invite
+            .as_ref()
+            .filter(|invite| invite.matches(group, self.endpoint.as_ref()))
     }
     fn current_name(&self, id: i64) -> String {
         self.info(id).map_or_else(
@@ -806,12 +825,25 @@ impl App {
                     self.select(space.id);
                 }
                 Ok(Reply::Invite(v)) => {
-                    if let Some(Request::Invite(destination)) = pending {
-                        self.invite = Some((
-                            v.code,
-                            format!("{} (#{destination})", self.current_name(destination)),
-                        ));
-                        self.notice = "Invitation created".into();
+                    if let Some(Request::Invite(group_id)) = pending
+                        && self.parent_space == Some(group_id)
+                        && self.info(group_id).is_some_and(Space::can_invite)
+                        && let Some(endpoint) = &self.endpoint
+                    {
+                        match Invitation::from_code(endpoint, &v.code) {
+                            Ok(link) => {
+                                self.invite = Some(PreparedGroupInvite {
+                                    group_id,
+                                    label: format!("{} (#{group_id})", self.current_name(group_id)),
+                                    link,
+                                });
+                                self.notice = "Invitation created".into();
+                            }
+                            Err(problem) => {
+                                self.invite = None;
+                                self.notice = problem.into();
+                            }
+                        }
                     }
                 }
                 Ok(Reply::Messages(items)) => {
@@ -2121,8 +2153,8 @@ impl eframe::App for App {
                     if invite_allowed&&ui.add_enabled(!self.control.busy(),icons::button(ui,Icon::Invite,tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}
                 });
             });
-            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(4).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if let Some(link)=self.endpoint.as_ref().and_then(|e|Invitation::from_code(e,code).ok()) && ui.add(icons::button(ui,Icon::Copy,tr("Copy invitation link","Скопировать приглашение"))).on_hover_text(tr("One use; valid for 24 hours. Send privately.","Действует 24 часа, на один вход. Отправьте лично.")).clicked(){ui.ctx().copy_text(link.to_link());}
-              if ui.small_button(tr("Code only","Только код")).clicked(){ui.ctx().copy_text(code.clone());}});});}
+            if let Some(invite)=self.current_invitation() {let destination=&invite.label;let link=&invite.link;egui::Frame::new().fill(p.selected).corner_radius(4).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.add(icons::button(ui,Icon::Copy,tr("Copy invitation link","Скопировать приглашение"))).on_hover_text(tr("One use; valid for 24 hours. Send privately.","Действует 24 часа, на один вход. Отправьте лично.")).clicked(){ui.ctx().copy_text(link.to_link());}
+              if ui.small_button(tr("Code only","Только код")).clicked() && let Ok(code)=link.code_on(link.endpoint()){ui.ctx().copy_text(code);}});});}
             ui.separator();
             if !messaging {
                 ui.add_space(18.0);
@@ -2361,6 +2393,36 @@ fn run_legacy() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod main_ui_tests {
+
+    #[test]
+    fn outbound_invite_belongs_to_this_owner_group_and_actual_server() {
+        let ep = crate::Endpoint::parse("https://one.invalid").unwrap();
+        let other = crate::Endpoint::parse("https://two.invalid").unwrap();
+        let item = crate::PreparedGroupInvite {
+            group_id: 7,
+            label: "Rook team".into(),
+            link: crate::Invitation::from_code(&ep, &"a".repeat(43)).unwrap(),
+        };
+        let mut group = crate::Space {
+            id: 7,
+            name: "Rook team".into(),
+            kind: "space".into(),
+            can_manage: true,
+            peer_user_id: None,
+        };
+        assert!(item.matches(Some(&group), Some(&ep)));
+        assert!(!item.matches(Some(&group), Some(&other)));
+        assert!(!item.matches(None, Some(&ep)));
+        assert!(!item.matches(Some(&group), None));
+        group.id = 8;
+        assert!(!item.matches(Some(&group), Some(&ep)));
+        group.id = 7;
+        group.can_manage = false;
+        assert!(!item.matches(Some(&group), Some(&ep)));
+        group.can_manage = true;
+        group.kind = "dm".into();
+        assert!(!item.matches(Some(&group), Some(&ep)));
+    }
     use super::*;
 
     #[test]

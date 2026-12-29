@@ -721,7 +721,7 @@ impl Shell {
             .and_then(|id| self.session.info(id))
             .is_some_and(Space::can_invite)
         {
-            header = header.child(if self.session.invite.is_some() {
+            header = header.child(if self.session.current_invitation().is_some() {
                 btn(
                     "copy-invite",
                     tr("Copy invitation", "Скопировать ссылку"),

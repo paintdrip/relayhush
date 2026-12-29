@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Group owners can copy a separate one-use invitation for each friend without switching conversations. The previously copied link still works once; clipboard access alone never sends an invitation or signs anyone in.
+
 - Added an independent full-window group speech check alongside, not instead of, the original cold and prearmed scenarios. It verifies source, permitted listeners, silence, all thirds and relative gain on three real GPUI processes with synthetic devices. It does not change call processing or clear the outstanding tone, device, rights or release gates.
 
 - GPUI lets members explicitly verify the publisher of their already downloaded update without downloading the package twice. Stable ZIP/MSI and historical text now share one truthful verifier eligibility rule; integrity-only files no longer prompt installation. No stable delivery or automatic apply is implied.

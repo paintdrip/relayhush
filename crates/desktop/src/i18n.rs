@@ -90,6 +90,9 @@ fn russian_notice(source: &str) -> Option<String> {
         "Your sign-in expired. Sign in again." => "Срок входа истёк. Войдите снова.",
         "Disconnected locally" => "Локальное подключение закрыто",
         "Invitation created" => "Приглашение создано",
+        "Invitation copied. Create a new one for the next person." => {
+            "Ссылка скопирована. Для другого друга создайте новую."
+        }
         "Media engine unavailable in this build" => "Медиафункции недоступны в этой сборке",
         "Wait for active network request" => "Дождитесь окончания текущего сетевого запроса",
         "Token copied; keep it private" => "Токен скопирован. Не передавайте его другим",
