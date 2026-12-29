@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, ProxyHandler, Request
 
 import build_noffmpeg_windows as builder
-import final_windows_owned_gui as own_gui
+import final_gpui_contract as gpui_contract
 import final_native_review_rendezvous as rendezvous
 from final_windows_media_evidence import run_exact_contained_media
 
@@ -151,34 +151,25 @@ def remaining(end,seconds):
     require(available>0,'FINAL_PRIVATE_DEADLINE')
     return available
 
-def normal_gui_markers(text):
-    # The old GDI-only markers are insufficient for a DX12-rendered client.
-    return own_gui.markers(text)
-
 def run_private_gui(project,staged,root,desktop,server,pins,end):
-    # Exact agent-owned entrypoint, no fallback to old target paths or a mock.
-    script=project/'scripts/smoke_windows_voice_entry.ps1'
-    if not script.is_file():return {'status':'blocked','evidence':'exact Windows normal-UI candidate runner not integrated'}
-    source=script.read_text(encoding='utf-8-sig')
-    if not all(token in source for token in ('ExpectedDesktopSha256','DesktopExe','ServerExe','CaptureDir','WgcExe','OWN_WGC_LANGUAGE_BODY_CHANGED','OWN_WGC_SETTINGS_BODY_CHANGED','OWN_WGC_ENGLISH_RESTART_BODY_PASS','EXACT_STAGED_VOICE_HASH_AND_FEATURE_PASS','NATIVE_WINDOWS_VOICE_ENTRY_PAINT_INTERACTION_CLOSE_PASS')):return {'status':'blocked','evidence':'exact Windows UI contract not integrated'}
+    # The egui/DX12 witness is history, never evidence for this GPUI/D3D11 PE.
+    # Check the held PEs again inside the child before first launch and after restart.
     try:
+        regular(project/'scripts/smoke_gpui_windows.ps1')
+        regular(project/'scripts/windows_gpui_owned_pattern.cs')
         require_same_bytes(pins,desktop,server)
+        build=sys.getwindowsversion().build
+        d=pins[desktop.name]['sha256'];s=pins[server.name]['sha256']
         r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
-        witness,held=own_gui.build_witness(r,staged,root,builder.RUST,builder.TARGET,seconds=remaining(end,8*60))
-        own_gui.validate_witness(witness,held)
+        argv=['pwsh','-NoLogo','-NoProfile','-File',project/'scripts/smoke_gpui_windows.ps1','-Executable',desktop,'-ServerExecutable',server,'-RequireVoice','-RequireGain','-CheckOwnedWgc','-ExpectedDesktopSha256',d,'-ExpectedServerSha256',s]
+        if build<26100:argv.append('-ExpectLegacyWindowRefusal')
+        log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,5*60))
+        require(gpui_contract.markers(log.read_text(encoding='utf-8-sig'),d,s,build),'FINAL_GPUI_MEMBER_ROUTE_INCOMPLETE')
         require_same_bytes(pins,desktop,server)
-        argv=['pwsh','-NoLogo','-NoProfile','-File',script,'-DesktopExe',desktop,'-ServerExe',server,'-ExpectedDesktopSha256',pins[desktop.name]['sha256'],'-WgcExe',witness]
-        capture=Path(os.environ['RUNNER_TEMP']).resolve()/('rh-final-'+os.environ['GITHUB_RUN_ID']+'-gui-captures')
-        require(not capture.exists(),'FINAL_GUI_CAPTURE_PATH_EXISTED')
-        argv+=['-CaptureDir',capture]
-        log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,4*60))
-        text=log.read_text(encoding='utf-8-sig')
-        require(normal_gui_markers(text),'FINAL_NORMAL_GUI_SUCCESS_MARKERS_MISSING')
-        own_gui.validate_witness(witness,held)
-        require_same_bytes(pins,desktop,server)
-        return {'status':'passed','evidence':'actual normal desktop Main, owned HWND/pixels, DX12 adapter, WGC center pixels changed after language/settings clicks, English retained after full restart, exact before/after PE hashes; witness SHA-256 '+held+'; log SHA-256 '+sha(log)}
+        capture=('pre-26100 OS: isolated-window selection correctly refused, no pixels, publishing or wider fallback' if build<26100 else 'owned synthetic WGC selected in normal UI, both expected colors inside actual preview, gone after source close')
+        return {'status':'passed','evidence':'actual held GPUI/D3D11 desktop and server, real invite and server-confirmed message, painted Gruvbox palettes, real native close and persisted English/light after process restart; '+capture+'; private log SHA-256 '+sha(log)}
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
-        return {'status':'failed','evidence':'same-byte normal Windows GUI runner failed; private log retained where available'}
+        return {'status':'failed','evidence':'same-byte normal Windows GPUI member flow failed; private log retained where available'}
 
 def stage_participant_source(project,root,expected_source,end):
     stage=root.parent/(root.name+'-source-stage');require(not stage.exists(),'FINAL_PARTICIPANT_STAGE_EXISTED')

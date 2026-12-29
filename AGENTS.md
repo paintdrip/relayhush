@@ -4,6 +4,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 Selected-window capture must refuse if Windows cannot exclude secondary windows; never silently fall back to a monitor. CI separates the pre-26100 refusal from the 26100+ real-preview-and-source-close test. See the [OS capability and device verification notes](docs/GPUI-WORKBENCH.md).
 
+The private final candidate uses `scripts/final_gpui_contract.py` and the normal Windows GPUI UI on the exact held desktop/server digests. The legacy egui/DX12 witness is historical only. An older Windows refusal cannot stand for positive same-byte 24H2/headset/WAN release acceptance.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

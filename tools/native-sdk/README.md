@@ -1,5 +1,8 @@
 # Native SDK validation
 
+**Current frontend contract (GPUI).** Older DX12 evidence below is historical. The final GPUI self-check requires Windows D3D11 and explicitly rejects the old DX12 marker. The normal UI must run the same held desktop/server before and after restart, exercise invite/chat, prove visible palettes plus EN persistence, and report only what that OS proves about isolated window capture. [Exact current verification and limitations](../../docs/GPUI-WORKBENCH.md).
+
+
 ## GN on the hosted Windows candidate runner
 
 The previous [hosted build](https://github.com/paintdrip/relayhush/actions/runs/52243283755)

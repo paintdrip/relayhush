@@ -1,7 +1,16 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$ExpectLegacyWindowRefusal)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path $Executable).Path
+$server=if($ServerExecutable){(Resolve-Path $ServerExecutable).Path}else{$null}
+if([bool]$ExpectedDesktopSha256 -ne [bool]$ExpectedServerSha256){throw 'Both exact PE digests are required together'}
+function Confirm-HeldBytes {
+  if(!$ExpectedDesktopSha256){return}
+  if(!$server -or $ExpectedDesktopSha256 -cnotmatch '^[a-f0-9]{64}$' -or $ExpectedServerSha256 -cnotmatch '^[a-f0-9]{64}$' -or $ExpectedDesktopSha256 -ceq $ExpectedServerSha256){throw 'Refused invalid held pair'}
+  if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedServerSha256){throw 'Held GPUI application or server bytes changed'}
+}
+Confirm-HeldBytes
 $flavor=(& $exe --self-check) | Out-String
+if($LASTEXITCODE -ne 0){throw 'Exact GPUI binary self-check failed'}
 if($flavor -notlike '*GPUI workbench compiled: true*' -or $flavor -notlike '*Windows GPUI D3D11 renderer selected: true*'){throw 'Wrong renderer'}
 if($RequireVoice -and $flavor -notlike '*native voice compiled: true*'){throw 'Expected real native voice feature'}
 if($RequireGain -and $flavor -notlike '*Subscriber-local voice/stream gain compiled: true*'){throw 'Expected actual reviewed local receiver gain'}
@@ -18,7 +27,7 @@ function Measure-OwnedFootprint([Diagnostics.Process]$process,[string]$phase) {
   $cpu=100.0*($process.TotalProcessorTime.TotalSeconds-$start)/$seconds
   $ws=($samples|Sort-Object)[7];$priv=($committed|Sort-Object)[7]
   $inv=[Globalization.CultureInfo]::InvariantCulture
-  Write-Host ('WINDOWS_GPUI_DIAGNOSTIC phase='+$phase+' exe_bytes='+(Get-Item $exe).Length+' working_set_p95_bytes='+$ws+' private_committed_p95_bytes='+$priv+' cpu_percent_one_core='+$cpu.ToString('F2',$inv)+' elapsed_s='+$seconds.ToString('F2',$inv)+' samples=8 debug_without_symbols; private_commit_is_not_resident_RAM')
+  Write-Host ('WINDOWS_GPUI_DIAGNOSTIC phase='+$phase+' exe_bytes='+(Get-Item $exe).Length+' working_set_p95_bytes='+$ws+' private_committed_p95_bytes='+$priv+' cpu_percent_one_core='+$cpu.ToString('F2',$inv)+' elapsed_s='+$seconds.ToString('F2',$inv)+' samples=8 observed_process_only; private_commit_is_not_resident_RAM')
 }
 Add-Type -TypeDefinition @'
 using System;
@@ -47,6 +56,7 @@ public static class RelayGpuiWindow {
   }
   [StructLayout(LayoutKind.Sequential)] struct Pos {public int x,y;}
   [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Pos p);
+  [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
@@ -67,9 +77,9 @@ public static class RelayGpuiWindow {
   public static int OwnedPixel(IntPtr top,int target,int x,int y) {
     if(!OwnedForeground(top,target))return -1;
     var at=WindowFromPoint(new Pos{x=x,y=y});uint owner;
-    if(at==IntPtr.Zero || GetWindowThreadProcessId(at,out owner)==0 || owner!=(uint)target)return -1;
+    if(at==IntPtr.Zero || GetAncestor(at,2)!=top || GetWindowThreadProcessId(at,out owner)==0 || owner!=(uint)target)return -1;
     var dc=GetDC(IntPtr.Zero); if(dc==IntPtr.Zero)return -1;
-    try{uint c=GetPixel(dc,x,y);return c==0xffffffff ? -1 : (int)c;}finally{ReleaseDC(IntPtr.Zero,dc);}
+    try{uint c=GetPixel(dc,x,y);return c==0xffffffff || !OwnedForeground(top,target) || WindowFromPoint(new Pos{x=x,y=y})!=at ? -1 : (int)c;}finally{ReleaseDC(IntPtr.Zero,dc);}
   }
   public static bool Close(IntPtr h,int target){return Member(h,target)&&PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);}
 }
@@ -81,17 +91,19 @@ $ownedPattern=$null
 if($ServerExecutable -and $env:GITHUB_ACTIONS -ne 'true'){throw 'Interactive fixture is gated to an ephemeral Actions runner'}
 $ctrl=$null; $fixture=$null
 if($ServerExecutable){
-  $server=(Resolve-Path $ServerExecutable).Path
   $fixture=Join-Path $env:RUNNER_TEMP ("relayhush-gpui-"+[guid]::NewGuid().ToString("N"))
   $null=New-Item $fixture -ItemType Directory
   $env:APPDATA=Join-Path $fixture 'roaming';$env:LOCALAPPDATA=Join-Path $fixture 'local'
   $null=New-Item $env:APPDATA,$env:LOCALAPPDATA -ItemType Directory
-  $addr='http://127.0.0.1:18745'
-  $env:RELAYHUSH_BIND='127.0.0.1:18745';$env:RELAYHUSH_DB=Join-Path $fixture 'fixture.sqlite'
+  $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+  $listener.Start();try{$port=$listener.LocalEndpoint.Port}finally{$listener.Stop()}
+  $env:RELAYHUSH_BIND="127.0.0.1:${port}";$addr="http://$env:RELAYHUSH_BIND";$env:RELAYHUSH_DB=Join-Path $fixture 'fixture.sqlite'
   $ctrl=Start-Process -FilePath $server -WorkingDirectory $fixture -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $fixture 'service.log') -RedirectStandardError (Join-Path $fixture 'service.err')
   $until=(Get-Date).AddSeconds(10);$ready=$false
   do{try{$ready=((Invoke-RestMethod "$addr/health" -NoProxy -TimeoutSec 2).status -eq 'ok')}catch{Start-Sleep -Milliseconds 100};if($ctrl.HasExited){throw 'Isolated control service exited'}}while(-not $ready -and (Get-Date) -lt $until)
   if(-not $ready){throw 'Isolated control service did not start'}
+  $bound=@(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction Stop)
+  if($bound.Count -ne 1 -or $bound[0].OwningProcess -ne $ctrl.Id){throw 'Expected only the fresh isolated server to own its loopback endpoint'}
   function RequestFixture([string]$path,$token,$body){
     $opts=@{Uri=$addr+$path;NoProxy=$true;TimeoutSec=4}
     if($token){$opts.Headers=@{Authorization='Bearer '+$token}}
@@ -106,13 +118,17 @@ if($ServerExecutable){
 # -NoNewWindow prevents a debugging console from being mistaken for the GUI.
 $p=Start-Process -FilePath $exe -PassThru -NoNewWindow
 try {
-  $until=(Get-Date).AddSeconds(30); $h=[IntPtr]::Zero
-  do {Start-Sleep -Milliseconds 150;$p.Refresh();if($p.HasExited){throw "GPUI exited: $($p.ExitCode)"};$h=[RelayGpuiWindow]::Find($p.Id)}
-  while($h -eq [IntPtr]::Zero -and (Get-Date) -lt $until)
-  if($h -eq [IntPtr]::Zero){throw 'No visible GPUI top-level window with exact title belonging to this child process'}
+  function Get-OwnedRoot([Diagnostics.Process]$process) {
+    $until=(Get-Date).AddSeconds(30); $hw=[IntPtr]::Zero
+    do {Start-Sleep -Milliseconds 150;$process.Refresh();if($process.HasExited){throw "GPUI exited: $($process.ExitCode)"};$hw=[RelayGpuiWindow]::Find($process.Id)}
+    while($hw -eq [IntPtr]::Zero -and (Get-Date) -lt $until)
+    if($hw -eq [IntPtr]::Zero){throw 'Missing the native GPUI window owned by the exact process'}
+    $el=[System.Windows.Automation.AutomationElement]::FromHandle($hw)
+    if($el.Current.ProcessId -ne $process.Id -or $el.Current.Name -ne 'Relayhush'){throw 'UIA and HWND ownership disagree'}
+    return @{hw=$hw;ui=$el}
+  }
   Add-Type -AssemblyName UIAutomationClient
-  $element=[System.Windows.Automation.AutomationElement]::FromHandle($h)
-  if($element.Current.ProcessId -ne $p.Id -or $element.Current.Name -ne 'Relayhush'){throw 'UIA and HWND ownership disagree'}
+  $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
   Measure-OwnedFootprint $p 'fresh-window-idle'
   if($ServerExecutable){
     Add-Type -AssemblyName System.Windows.Forms,UIAutomationTypes
@@ -133,6 +149,30 @@ try {
       if(-not [RelayGpuiWindow]::Click($h,$p.Id,[int]($b.Left+$b.Width/2),[int]($b.Top+$b.Height/2))){throw 'Refused click outside the confirmed app'}
     }
     function KeysOwn([string]$keys){if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused keys outside the confirmed app'};[System.Windows.Forms.SendKeys]::SendWait($keys)}
+    function Test-OwnedPalette([string]$kind) {
+      # 117 sparse, foreground/HWND/PID-checked samples. Never store a bitmap or inspect a non-app pixel.
+      $palette=if($kind -ceq 'dark'){@(0x1d2021,0x242526,0x282828,0x32302f,0x3c3836)}else{@(0xe4d7ba,0xf0e3c6,0xf9eed6,0xfff6e1,0xe2d3b2)}
+      $until=(Get-Date).AddSeconds(8)
+      do {
+        $null=[RelayGpuiWindow]::Activate($h,$p.Id);Start-Sleep -Milliseconds 120
+        $bounds=$element.Current.BoundingRectangle
+        if($element.Current.ProcessId -ne $p.Id -or $bounds.IsEmpty -or $bounds.Width -lt 400 -or $bounds.Height -lt 300){throw 'Missing actual owned GPUI paint area'}
+        $count=0;$seen=[Collections.Generic.HashSet[int]]::new()
+        for($iy=1;$iy -le 9;$iy++){for($ix=1;$ix -le 13;$ix++){
+          $x=[int]($bounds.Left+$bounds.Width*$ix/14.0);$y=[int]($bounds.Top+$bounds.Height*$iy/10.0)
+          $c=[RelayGpuiWindow]::OwnedPixel($h,$p.Id,$x,$y);if($c -lt 0){continue}
+          $rgb=(($c -band 255) -shl 16) -bor ($c -band 65280) -bor (($c -shr 16) -band 255)
+          foreach($tone in $palette){
+            $dr=[math]::Abs((($rgb -shr 16) -band 255)-(($tone -shr 16) -band 255))
+            $dg=[math]::Abs((($rgb -shr 8) -band 255)-(($tone -shr 8) -band 255))
+            $db=[math]::Abs(($rgb -band 255)-($tone -band 255))
+            if($dr -le 3 -and $dg -le 3 -and $db -le 3){$count++;$null=$seen.Add($tone);break}
+          }
+        }}
+        if($count -ge 18 -and $seen.Count -ge 2){return $count}
+      }while((Get-Date) -lt $until)
+      throw ('Expected two actually painted owned Gruvbox surfaces: '+$kind)
+    }
     function PasteOwn([string]$name,[string]$value){
       ClickOwn $name 'ControlType.Edit'
       Set-Clipboard -Value $value
@@ -161,8 +201,10 @@ try {
     $sent=$false;$until=(Get-Date).AddSeconds(12)
     do {$list=RequestFixture ($path+'/messages') $owner $null; $sent=@($list|Where-Object {$_.name -eq 'Rook' -and $_.text -eq 'On my way.'}).Count -eq 1;if(!$sent){Start-Sleep -Milliseconds 150}}while(!$sent -and (Get-Date) -lt $until)
     if(!$sent){throw 'Authenticated message from the real GPUI client did not reach the private server'}
-    ClickOwn 'Настройки' 'ControlType.Button';ClickOwn 'Тема: Тёмная' 'ControlType.Button';ClickOwn 'Язык: Русский' 'ControlType.Button'
-    $null=FindOwn 'Theme: Light' 'ControlType.Button'
+    ClickOwn 'Настройки' 'ControlType.Button'
+    $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
+    ClickOwn 'Тема: Тёмная' 'ControlType.Button';ClickOwn 'Язык: Русский' 'ControlType.Button'
+    $null=FindOwn 'Theme: Light' 'ControlType.Button';$lightHits=Test-OwnedPalette 'light'
     'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
     if($CheckOwnedWgc){
@@ -233,5 +275,16 @@ try {
     Set-Clipboard -Value ''
   }
   if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Ordinary WM_CLOSE did not produce a clean shutdown'}
+  if($ServerExecutable){
+    Confirm-HeldBytes
+    $p=Start-Process -FilePath $exe -PassThru -NoNewWindow
+    $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
+    $null=FindOwn 'Other sign-in options' 'ControlType.Button';ClickOwn 'Settings' 'ControlType.Button'
+    $null=FindOwn 'Theme: Light' 'ControlType.Button';$restartHits=Test-OwnedPalette 'light'
+    if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Restarted exact GPUI did not close normally'}
+    "WINDOWS_GPUI_PAINTED_PALETTES_AND_RESTART_PASS dark_hits=$darkHits light_hits=$lightHits restart_hits=$restartHits"
+  }
+  Confirm-HeldBytes
+  if($ExpectedDesktopSha256){"WINDOWS_GPUI_EXACT_HELD_DESKTOP_SERVER_PASS desktop=$ExpectedDesktopSha256 server=$ExpectedServerSha256"}
   'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
 } finally {if($ownedPattern -and !$ownedPattern.HasExited){$ownedPattern.Kill();$ownedPattern.WaitForExit()};if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($ctrl -and -not $ctrl.HasExited){$ctrl.Kill();$ctrl.WaitForExit()};if($ServerExecutable){Set-Clipboard -Value ''}}

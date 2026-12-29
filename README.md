@@ -12,7 +12,7 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 > **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
 
-**Windows window sharing:** isolating one chosen window requires Windows 11 24H2 (build 26100) or later. On older Windows the app reports that nothing was captured; it will not silently switch to a monitor. This is not a requirement for chat or voice. [Capture policy and OS API](docs/GPUI-WORKBENCH.md).
+**Windows window sharing:** isolating one chosen window requires Windows 11 24H2 (build 26100) or later. On older Windows the app reports that nothing was captured; it will not silently switch to a monitor. This is not a requirement for chat or voice. [Capture policy, exact-client checks and OS API](docs/GPUI-WORKBENCH.md).
 
 **GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [verified invitation/chat on both OSes, native calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). Existing downloads have not changed.
 
