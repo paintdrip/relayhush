@@ -14,14 +14,33 @@ class GeneratedReference(unittest.TestCase):
             with self.assertRaises(ValueError):stimulus(bad)
 
     def test_only_a_flushed_pipe_of_an_already_stopped_owned_player_is_ignored(self):
-        import subprocess,sys,threading
+        import errno,subprocess,sys,threading
         from gui_tone_transfer_control import finish_player
         done=threading.Thread(target=lambda:None);done.start();done.join()
-        # Real closed pipe; BufferedWriter.close() flushes the pending byte to the reaped process.
-        child=subprocess.Popen([sys.executable,'-c','pass'],stdin=subprocess.PIPE)
-        child.stdin.write(b'x');child.wait(timeout=5)
-        finish_player(done,child)
+        # Establish the kernel/CRT's actual failure on a separately reaped control. Windows
+        # can use EINVAL rather than EPIPE. Only the latter is ignorable in the Linux lab.
+        def reaped():
+            child=subprocess.Popen([sys.executable,'-c','pass'],stdin=subprocess.PIPE)
+            child.stdin.write(b'x');child.wait(timeout=5)
+            return child
+        control=reaped()
+        with self.assertRaises(OSError) as observed:control.stdin.close()
+        self.assertTrue(control.stdin.closed)
+        child=reaped()
+        if isinstance(observed.exception,BrokenPipeError):
+            finish_player(done,child)
+        else:
+            self.assertEqual((sys.platform,observed.exception.errno),('win32',errno.EINVAL))
+            with self.assertRaises(OSError) as reported:finish_player(done,child)
+            self.assertEqual(reported.exception.errno,errno.EINVAL)
         self.assertTrue(child.stdin.closed)
+        class Invalid:
+            def close(self):raise OSError(errno.EINVAL,'not an exempt error')
+        class InvalidFlush:
+            stdin=Invalid()
+            def poll(self):return 0
+        with self.assertRaises(OSError) as invalid:finish_player(done,InvalidFlush())
+        self.assertEqual(invalid.exception.errno,errno.EINVAL)
         class Broken:
             def close(self): raise PermissionError('different error remains a real failure')
         class Stopped:
