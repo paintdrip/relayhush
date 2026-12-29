@@ -1024,6 +1024,9 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                     if levels:print(f'GUI_MIX_TWO_RECEIVERS {name} {role}{freq} min={min(levels):.2f} median={median(levels):.2f} max={max(levels):.2f}',flush=True)
                 report_without_replacing_failure()
                 original_frequency_witness('ORIGINAL_'+name,raw_measurement)
+                if getattr(a,'gpui_mix',False) and not any((deaf,mic_muted,b_deaf,b_mic_off)):
+                    from gui_speech_witness import while_both_open
+                    while_both_open(root,witness_envs,processes,(a,b),supplemental=True)
                 raise
             ratios=' '.join(f'{r}{f}={median(pcm[r][f])/max(1.0,median(baseline[r][f])):.2f}'
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
@@ -1139,6 +1142,9 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         set_level(a,'Participant volume',40,100)
         verify_levels(a,100,100)
         phase('FINAL_RESTORE_DEFAULTS',100,100)
+        if getattr(a,'gpui_mix',False):
+            from gui_speech_witness import while_both_open
+            while_both_open(root,witness_envs,processes,(a,b),supplemental=False)
         close_mixer(a)
         (marker/'finish-stream').write_text('ok')
         if publisher.wait(timeout=15)!=0:raise LabError('FAIL_GUI_SYNTHETIC_SOURCE_CLEANUP')

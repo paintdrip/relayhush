@@ -148,6 +148,9 @@ def run(desktop_json,control_json,host_inode,scenario):
                                           f'windows={now["windows"]}',flush=True)
                         except (ValueError,TypeError,KeyError,ArithmeticError):
                             print('GPUI_DM_SPECTRUM_UNKNOWN_ORIGINAL_FAILURE_RETAINED',flush=True)
+                        if a_hears and b_hears:
+                            from gui_speech_witness import while_both_open
+                            while_both_open(root,envs,processes,clients.values(),supplemental=True)
                         raise LabError('FAIL_GPUI_DM_'+which+'_'+wrong[0].upper())
                     print('GPUI_DM_RECEIVED_'+which,flush=True)
                 a,b=clients['a'],clients['b']
@@ -156,6 +159,8 @@ def run(desktop_json,control_json,host_inode,scenario):
                 a.press('Включить звук');a.node('Включить микрофон');a.verify_named_capture(False)
                 phase('LISTEN_ONLY_NEVER_REOPENS_MIC',True,False)
                 a.unmute();phase('EXPLICIT_MIC_RESUMES_DUPLEX',True,True)
+                from gui_speech_witness import while_both_open
+                while_both_open(root,envs,processes,clients.values(),supplemental=False)
                 a.mute();phase('INDIVIDUAL_MUTE_OTHER_SIDE_STILL_AUDIBLE',True,False)
                 # The worker may disconnect the peer on the first leave; never press a stale button.
                 a.press('Завершить звонок');a.node('Войти в звонок')
