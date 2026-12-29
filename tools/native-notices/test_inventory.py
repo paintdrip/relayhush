@@ -13,6 +13,14 @@ class InventoryTests(unittest.TestCase):
     def test_graph_error(self):
         with self.assertRaises(ValueError):
             inventory.graph_keys('relayhush-desktop v0.1.0-alpha.2\nunexpected output')
+    def test_ansi_duplication_marker_and_non_manifest_flags_are_not_cargo_features(self):
+        colored='demo v1.0.0| \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m'
+        with self.assertRaisesRegex(ValueError,'plain'):inventory.graph_keys(colored)
+        with self.assertRaises(ValueError):inventory.graph_keys('demo v1.0.0|not a feature')
+        self.assertEqual(inventory.graph_keys('demo v1.0.0| (*)'),{('demo','1.0.0'):['']})
+        inventory.declared_activations(['','a','a,b'],{'features':{'a':[],'b':['a']}})
+        with self.assertRaises(ValueError):inventory.declared_activations(['a,bogus'],{'features':{'a':[]}})
+        with self.assertRaises(ValueError):inventory.declared_activations(['a,'],{'features':{'a':[]}})
     def test_graph_selects_package_feature_instances(self):
         self.assertEqual(inventory.graph_keys('abc v1.0.0|foo,bar\nabc v1.0.0|baz (*)\n'), {('abc','1.0.0'): ['bar,foo','baz']})
     def test_gated_licenses(self):

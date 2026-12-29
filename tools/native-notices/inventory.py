@@ -34,14 +34,25 @@ def graph_keys(output):
     for line in output.splitlines():
         # cargo tree --prefix none --format '{p}|{f}' includes workspace path
         # and a trailing deduplication marker; all non-record lines must be known.
-        if line.strip() in ('','[build-dependencies]'): continue
+        require(all(ord(c)>=32 and ord(c)!=127 for c in line),'Cargo tree must be plain source metadata, not colored terminal presentation')
+        if line in ('','[build-dependencies]'): continue
         match=re.fullmatch(r'([^ ]+) v([^ |]+)(?: \([^|]*\))?\|([^|]*?)(?: \(\*\))?',line)
         require(match is not None, 'unexpected cargo tree output: '+line)
         name,version,features=match.groups()
+        require(not any(c.isspace() or c in '()[]' for c in features) and
+                (not features or all(features.split(','))),'invalid rendered Cargo feature token')
         normalized=','.join(sorted(filter(None,features.split(','))))
         rows.setdefault((name,version),set()).add(normalized)
     require(rows,'empty graph')
     return {key:sorted(features) for key,features in rows.items()}
+
+def declared_activations(instances,package):
+    declared=package.get('features')
+    require(isinstance(declared,dict),'missing original Cargo package feature declarations')
+    for instance in instances:
+        flags=instance.split(',') if instance else []
+        require(all(f and f in declared for f in flags) and len(flags)==len(set(flags)),
+                'resolved feature not declared in the actual Cargo package metadata')
 
 def license_terms(expression):
     # This is intentionally a restrictive diagnostic filter, not an SPDX parser
@@ -179,7 +190,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
     require(feature in ('voice','voice-vp8-only','voice-vp8-only,windows-native-renderer','voice-vp8-only,windows-native-renderer,portable-provenance','stable-client','stable-client,voice-vp8-only'),'unexpected feature')
     qualified=','.join('relayhush-desktop/'+f for f in feature.split(','))
     common_args=['--locked','--offline','--no-default-features','--features',qualified]
-    tree=call(project,'cargo','tree',*common_args,'--target',TARGET,*[arg for p in ROOTS for arg in ('-p',p)],'-e','normal,build','--prefix','none','--format','{p}|{f}')
+    tree=call(project,'cargo','tree','--color','never',*common_args,'--target',TARGET,*[arg for p in ROOTS for arg in ('-p',p)],'-e','normal,build','--prefix','none','--format','{p}|{f}')
     graph=graph_keys(tree)
     metadata=json.loads(call(project,'cargo','metadata',*common_args,'--format-version','1'))
     lockbytes=(project/'Cargo.lock').read_bytes()
@@ -210,6 +221,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
     blocked=[]
     for key,package in sorted(packages.items()):
         name,version=key
+        declared_activations(graph[key],package)
         if package['source'] is None:
             if renderer is not None and name=='gpui':
                 candidates=[p for p in lock['package'] if (p['name'],p['version'])==key]
