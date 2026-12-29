@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Added a separately pinned GPUI Windows source alternative that no longer needs `seahash` for optional clipboard metadata. It leaves normal plain-text behavior and the protected acceptance policy intact; the prepared-app test checks Cyrillic, accents and emoji through native clipboard and authenticated chat. Nothing is distributed by this diagnostic.
+
 - The Windows source-wizard smoke now distinguishes observing the actual member interface from a successful clean close. A separate same-file virtual-output control found a delayed recorder start even with no WebRTC or member app; earlier audio failures remain recorded.
 
 - The Windows developer source wizard now selects the GPUI/D3D11 voice client by default, rejects a stale text/egui build, and holds the verified client and server files until launch or a new operation. The old DX12 lab is explicitly separate. Ordinary members still have no published 0.2.0 installer; the README puts the actual text-only Windows download first.

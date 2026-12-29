@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/gpui-windows-prepared.yml'
       - 'scripts/smoke_gpui_windows.ps1'
+      - 'scripts/prepare_gpui_member_sources.py'
+      - 'scripts/test_gpui_member_clipboard.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
@@ -42,10 +44,10 @@ jobs:
           $sdk = Join-Path $destination 'win-x64-release'
           if (!(Test-Path "$sdk/LICENSE.md")) { throw 'SDK layout mismatch' }
           "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
-      - name: Stage only the exact pinned local-gain sources
+      - name: Stage exact local-gain sources and diagnostic GPUI clipboard; compare both locked Windows graphs
         shell: pwsh
         run: |
-          python scripts/prepare_participant_gain_source.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --source-commit "$env:GITHUB_SHA"
+          python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --source-commit "$env:GITHUB_SHA"
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
         run: |
@@ -70,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
-          $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true}
+          $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true; VerifyUnicodeClipboard=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
           $options.ExpectedServerSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.ServerExecutable).Hash.ToLowerInvariant()
           if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}

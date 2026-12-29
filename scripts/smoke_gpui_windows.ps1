@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
 $shortcutProblem=$false
@@ -321,6 +321,19 @@ try {
     $sent=$false;$until=(Get-Date).AddSeconds(12)
     do {$list=RequestFixture ($path+'/messages') $owner $null; $sent=@($list|Where-Object {$_.name -eq 'Rook' -and $_.text -eq 'On my way.'}).Count -eq 1;if(!$sent){Start-Sleep -Milliseconds 150}}while(!$sent -and (Get-Date) -lt $until)
     if(!$sent){throw 'Authenticated message from the real GPUI client did not reach the private server'}
+    if($VerifyUnicodeClipboard){
+      # Entirely invented test value on this disposable hosted Windows profile. The member app
+      # must paste, select and copy using its actual field; the private server is independent.
+      $plain='Рысь • café 🎧'
+      PasteOwn 'Написать сообщение' $plain;KeysOwn '{ENTER}'
+      $received=$false;$until=(Get-Date).AddSeconds(12)
+      do {$rows=RequestFixture ($path+'/messages') $owner $null
+          $received=@($rows|Where-Object {$_.name -ceq 'Rook' -and $_.text -ceq $plain}).Count -eq 1
+          if(!$received){Start-Sleep -Milliseconds 150}
+      }while(!$received -and (Get-Date) -lt $until)
+      if(!$received){throw 'Private server did not receive the exact Unicode clipboard text from the verified member'}
+      'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'
+    }
     ClickOwn 'Настройки' 'ControlType.Button'
     $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
     if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'ru'}
