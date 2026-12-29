@@ -901,7 +901,7 @@ def report_capture_after_failure(gui,root):
     print(f'GUI_MIX_PULSE_GAIN_{gui.role.upper()} source_muted={source_mute} source_pct={device_percent} capture_stream_pct={stream_percent}',flush=True)
     print(f'GUI_MIX_AFTER_FAILURE_{gui.role.upper()} exact_pid_named_mic={count} muted={muted} corked={corked}',flush=True)
 
-def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness):
+def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness,control_arm=None):
     from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
@@ -1057,6 +1057,14 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
             print(f'GUI_MIX_PHASE_VERIFIED {name} {ratios}',flush=True)
 
+        if control_arm is not None:
+            from gui_carrier_control import run as fixed_control
+            good=fixed_control(control_arm,a,b,root,witness_envs,processes,observer,baseline)
+            (marker/'finish-stream').write_text('ok')
+            if publisher.wait(timeout=15)!=0:raise LabError('FAIL_GUI_SYNTHETIC_SOURCE_CLEANUP')
+            api('POST',call+'/leave',{'lease':lease},account['token'])
+            return good
+
         phase('STEADY_NO_MIXER_INTERACTION',100,100)
         open_mixer(a,'Casey')
         verify_levels(a,100,100)
@@ -1182,7 +1190,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
 
 def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones'):
     sfu.require_isolation(host_inode,'testnet')
-    if workload not in ('tones','speech') or workload=='speech' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
+    if workload not in ('tones','speech','carrier-sham','carrier-toggle') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
     if renderer=='gpui':
         from gpui_fixture_controls import start_private_accessibility
         from gpui_mix_fixture import NativeMix
@@ -1285,7 +1293,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
                 from gui_mix_witness import ParticipantWitness
                 witness=ParticipantWitness(creds,ports.signal,call,accounts)
-                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness)
+                control_ok=verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness,workload if workload.startswith("carrier-") else None)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
@@ -1304,6 +1312,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 else:
                     raise LabError('FAIL_GUI_CONTROL_LEAVE_NOT_OBSERVED')
                 print('GUI_REAL_LEAVE_LEASES_REVOKED',flush=True)
+                if control_ok is False:raise LabError('FAIL_CARRIER_CONTROL_FIXED_BOUNDS')
             finally:
                 for sig in previous:
                     signal.signal(sig,signal.SIG_IGN)
@@ -1325,7 +1334,7 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
-    parser.add_argument('--workload',choices=('tones','speech'),default='tones')
+    parser.add_argument('--workload',choices=('tones','speech','carrier-sham','carrier-toggle'),default='tones')
     args=parser.parse_args()
     try:
         run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload)

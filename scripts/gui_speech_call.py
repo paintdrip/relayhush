@@ -46,7 +46,7 @@ def judge_turn(sender,reference,pcm,heard,*,report=True):
     return rows
 
 
-def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None):
+def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None,prearmed=None):
     if (set(people)!=MEMBERS or set(open_mics)!=MEMBERS or any(type(v) is not bool for v in open_mics.values())
             or sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values())
             or (not open_mics[sender] and any(heard.values()))):
@@ -57,7 +57,16 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_liste
     time.sleep(.45)  # let the first-party local mute/deafen cue finish before the distinct speech experiment
     from gui_capture_clock import DeliveryClock
     clock=DeliveryClock()
-    sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock)
+    sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock,prearmed=prearmed)
+    if prearmed is not None:
+        if after_listen is None or clock.origin is None:raise LabError('FAIL_PRIVATE_PREARM_MISSING_LISTEN_EDGE')
+        delay=round(1000*(clock.origin-after_listen));lead=round(1000*(after_listen-prearmed.clock.ready_at))
+        if not 1900<=lead<=2300 or not 350<=delay<=1100:raise LabError('FAIL_PRIVATE_PREARM_UNMATCHED_LISTEN_TIMING')
+        print(f'GPUI_PREARMED_LISTEN sender={sender} readers_before_click_ms={lead} player_after_click_ms={delay} original_scripted_silence_ms=1250',flush=True)
+        for r in [sender+'_input',*sorted(heard)]:
+            from gui_speech_witness import section_matches
+            row=match(sample,pcm[r]);parts=section_matches(sample,pcm[r]);timing=prearmed.clock.summary(r,len(pcm[r]))
+            print(f'GPUI_PREARMED_ORIGINAL {sender}_to_{r} whole={row["score"]:.2f} foil={row["foil"]:.2f} first_bytes_ms={timing[1]} parts='+','.join(f'{v["score"]:.2f}' for v in parts),flush=True)
     try:return judge_turn(sender,sample,pcm,heard)
     except LabError:
         if after_listen is not None and clock.origin is not None:
@@ -98,9 +107,9 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
         raise LabError('FAIL_SPEECH_NO_CARRIER_INITIAL_SILENCE')
     open_mics={r:False for r in 'abc'}
-    def turn(stage,sender,*,after_listen=None,**heard):
+    def turn(stage,sender,*,after_listen=None,prearmed=None,**heard):
         print('GPUI_SPEECH_ONLY_PHASE '+stage,flush=True)
-        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen)
+        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen,prearmed=prearmed)
     a,b,c=(people[r] for r in 'abc')
     turn('ALL_JOIN_MUTED','a',b=False,c=False)
     for r,g in people.items():g.unmute();open_mics[r]=True
@@ -120,9 +129,18 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         g.click_label('Deafen','DEAFEN');open_mics[who]=False
         turn(tag+'_DEAFEN_STOPS_OWN_VOICE',who,**{r:False for r in MEMBERS-{who}})
         turn(tag+'_DEAFEN_BLOCKS_INCOMING',other,**{who:False,'c':True})
-        since=time.monotonic() # Before the native click, never a promise that a track is attached.
-        g.click_label('Listen','LISTEN')
-        turn(tag+'_LISTEN_ONLY',other,after_listen=since,**{who:True,'c':True})
+        from gui_ready_capture import ContinuousCapture
+        # All six read-only synthetic pipes are open while the receiving client is still deaf.
+        # No added post-click wait. Use their whole original record; do not redo acquisition.
+        for r in sorted(MEMBERS):people[r].verify_named_capture(open_mics[r])
+        reader=ContinuousCapture(root,envs,seconds=10,inputs=True)
+        try:
+            ready=reader.arm()
+            # Keep the SAME ~2 s pre-click reading interval proven in the cold known-file control.
+            # It is on the deaf side of the transition. Nothing waits after the real Listen click.
+            time.sleep(max(0.,ready+2.-time.monotonic()));since=time.monotonic();g.click_label('Listen','LISTEN')
+            turn(tag+'_LISTEN_ONLY',other,after_listen=since,prearmed=reader,**{who:True,'c':True})
+        finally:reader.close()
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})

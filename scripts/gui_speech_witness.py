@@ -113,7 +113,7 @@ def check_scope(root,envs):
             raise LabError('FAIL_GUI_SPEECH_PRIVATE_PULSE')
 
 
-def acquire(root,envs,processes,sender,*,delivery_clock=None):
+def acquire(root,envs,processes,sender,*,delivery_clock=None,prearmed=None):
     import run_two_peer_media_lab as lab
     from run_sfu_loopback_lab import LabError,terminate_group
     check_scope(root,envs)
@@ -128,7 +128,8 @@ def acquire(root,envs,processes,sender,*,delivery_clock=None):
                                  '--format=s16le','--device=micfeed','--latency-msec=100'],
                        envs[sender],root/sender,stdin=original)
         try:
-            pcm=lab.capture(root,envs,processes,seconds=seconds,include_fixture_inputs=True,delivery_clock=delivery_clock)
+            pcm=(lab.capture(root,envs,processes,seconds=seconds,include_fixture_inputs=True,delivery_clock=delivery_clock)
+                 if prearmed is None else prearmed.finish())
             if talk.wait(timeout=3)!=0:raise LabError('FAIL_GUI_SPEECH_FIXTURE_PLAYBACK')
         finally:
             terminate_group(talk);processes.remove(talk)

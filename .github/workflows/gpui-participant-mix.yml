@@ -1,37 +1,124 @@
-name: Disposable known-waveform output-observer control (no app, no WebRTC, never releasable)
+name: Disposable GPUI three-arm control (no released native artifacts)
 on:
   push:
     branches: [gpui-device-processing-lab-20261229]
 permissions:
   contents: read
 jobs:
-  measure-generated-output:
+  isolated-native-participant-mix:
     if: github.repository == 'paintdrip/relayhush'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install public Linux fixture dependencies before isolation
-        run: |
-          sudo apt-get -qq update
-          sudo apt-get -qq install --no-install-recommends pulseaudio pulseaudio-utils espeak-ng python3-numpy iproute2
-      - name: Prove source restrictions and immutable case matrix
-        run: |
-          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_playout_observer_control.py'
-          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
-          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_capture_clock.py'
-          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech_witness.py'
-      - name: Original and prearmed fresh private null-output measurements (never export audio)
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+      - name: Install build dependencies (before network isolation)
         shell: bash
         run: |
           set -euo pipefail
-          host="$(stat -Lc %i /proc/self/ns/net)"
-          user="$(id -un)"
-          test "$(id -u)" -ne 0
-          timeout --signal=TERM --kill-after=8s 240s sudo unshare --net -- bash -euc '
-            ip link set lo up
-            exec runuser -u "$1" -- /usr/bin/python3 -B "$2" --host-inode "$3"
-          ' -- "$user" "$GITHUB_WORKSPACE/scripts/playout_observer_control.py" "$host"
-      # No permissions to write repository changes, packaging, native SDK or artifacts.
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy espeak-ng pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils xclip libfontconfig-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers libxcb1-dev at-spi2-core python3-pyatspi dbus-x11 fonts-dejavu-core xvfb xauth xdotool imagemagick tesseract-ocr x11-utils
+      - name: Verify the offline speech probe and its negative controls before native work
+        run: |
+          /usr/bin/python3 -c 'import numpy'
+          espeak-ng --version
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech*.py'
+      - name: Check then install known desktop-X11 runtime prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils; do
+            if dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null | grep -q '^ii'; then
+              echo "GUI_RUNTIME_PACKAGE_PRESENT $pkg"
+            else
+              echo "GUI_RUNTIME_PACKAGE_MISSING $pkg"
+            fi
+          done
+          sudo apt-get install -y libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
+      - name: Verify pinned Linux SDK and Clang (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/relayhush-lab-clang" "$RUNNER_TEMP/relayhush-lab-webrtc"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' \
+            -o "$RUNNER_TEMP/relayhush-lab-clang.tar.xz"
+          echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-lab-clang.tar.xz" | sha256sum -c -
+          tar xJf "$RUNNER_TEMP/relayhush-lab-clang.tar.xz" -C "$RUNNER_TEMP/relayhush-lab-clang"
+          echo "CC=$RUNNER_TEMP/relayhush-lab-clang/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$RUNNER_TEMP/relayhush-lab-clang/bin/clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-linux-x64-release.zip' \
+            -o "$RUNNER_TEMP/relayhush-lab-webrtc.zip"
+          echo 'f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa  '"$RUNNER_TEMP/relayhush-lab-webrtc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/relayhush-lab-webrtc.zip" -d "$RUNNER_TEMP/relayhush-lab-webrtc"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/LICENSE.md"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/lib/libwebrtc.a"
+          echo "LK_CUSTOM_WEBRTC=$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release" >> "$GITHUB_ENV"
+      - name: Verify official LiveKit 1.14.1 server archive (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+            'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz' \
+            -o "$RUNNER_TEMP/relayhush-lab-server.tar.gz"
+          echo '29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  '"$RUNNER_TEMP/relayhush-lab-server.tar.gz" | sha256sum -c -
+      - name: Offline lab preparation unit tests
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_gui_capture_clock.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_mix_bracket.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
+          python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
+          python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
+      - name: Stage reviewed upstream receiver-gain source bridge
+        run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit "$GITHUB_SHA"
+      - name: Build exact staged GUI voice executable, control server, and private stream fixture
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
+          cargo build -p relayhush-desktop --features gpui-shell,voice --locked --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
+          cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-control-build.jsonl"
+          cargo test -p relayhush-media --features sfu --locked --lib --no-run --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-source-build.jsonl"
+      - name: Strict voice-feature lint and scoped component tests
+        id: strict
+        run: |
+          cargo fmt --all -- --check
+          cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
+          cargo test -p relayhush-desktop --features gpui-shell,voice --locked --bin relayhush-desktop participant_mix_ui
+          cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
+          cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
+          cargo test -p relayhush-media --features sfu --locked --lib same_rtp_stream_timing_counters
+          cargo test -p relayhush-media --features sfu --locked --lib mixer_subscription_scope_tests
+          cargo test -p relayhush-media --features sfu --locked --lib pending_health::tests
+          cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
+      - name: Confirm fixed reference expectation and private prearmed reader contract
+        run: |
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_carrier_control.py'
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
+      - name: Independently observed fixed unchanged controls with no mute click
+        run: bash scripts/run_isolated_gpui_mix.sh carrier-sham
+      - name: Identical timings with real local stream-mute and restore clicks in a fresh room
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh carrier-toggle
+      - name: Three ordinary members with continuously open virtual observers over both Listen transitions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech
+      # No source audio, device, binary, credentials, packet, log, screenshot or artifact uploads.
