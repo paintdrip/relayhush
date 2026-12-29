@@ -18,7 +18,13 @@ def owned_control_class(key):
     # Fixed allowlist. Names, member IDs, clipboard, and arbitrary accessible text never leave the fixture.
     named={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS',
            'Мой профиль':'OWN_PROFILE','Вставить путь к PNG':'PHOTO_PATH','Загрузить это фото':'PHOTO_CONFIRM',
-           'Удалить моё фото':'PHOTO_REMOVE'}
+           'Удалить моё фото':'PHOTO_REMOVE','Демонстрация экрана':'SCREEN_PANEL','Экран собеседника':'SCREEN_IMAGE',
+           'Перестать смотреть':'SCREEN_STOP','Назад':'BACK','Участники и громкость':'MIXER',
+           'Выключить звук':'DEAFEN','Включить звук':'LISTEN','Выключить голос':'VOICE_MUTE','Включить голос':'VOICE_RESTORE',
+           'Приглушить трансляцию':'STREAM_MUTE','Вернуть звук трансляции':'STREAM_RESTORE'}
+    for prefix,label in (('Настроить громкость: ','MEMBER_MIX'),('Голос #','VOICE_GAIN'),('Звук трансляции #','STREAM_GAIN'),
+                         ('Смотреть экран: ','WATCH'),('Слушать трансляцию','STREAM_LISTEN'),('Остановить прослушивание','STREAM_STOP')):
+        if key.startswith(prefix):return label
     if key.startswith('Открыть личный чат: '):return 'CONTACT_ROW'
     return named.get(key,'OTHER')
 

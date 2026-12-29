@@ -81,6 +81,7 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     envs['c']=lab.start_pulse(root,'c',processes,gui_names=True)
     verify_gui_endpoint_names(envs['c']);choose_owned_fixture_defaults(envs['c'],'system-default')
     people={r:controls(r,desktop,root,envs[r],processes) for r in 'abc'}
+    for gui in people.values():gui.bind_mixer_member(accounts['c']['user_id'])
     if len({g.proc.pid for g in people.values()})!=3:raise LabError('FAIL_SPEECH_DISTINCT_OWNED_GPUI_APPS')
     for role,g in people.items():g.login(accounts[role]);g.join_call(accounts[role],call)
     verify_call_members(call,accounts)
@@ -116,6 +117,10 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})
+    extra_error=None
+    try:a.verify_assisted_level()
+    except (LabError,RuntimeError,ValueError,TypeError):
+        extra_error=LabError('FAIL_GPUI_NATIVE_ASSISTIVE_RANGE_OR_RETAINED_FOCUS')
     for g in people.values():g.leave();g.verify_named_capture(False)
     deadline=time.monotonic()+15
     while time.monotonic()<deadline:
@@ -125,3 +130,4 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         except LabError:time.sleep(.2)
     else:raise LabError('FAIL_SPEECH_OWNED_LEASE_TEARDOWN')
     print('GPUI_SPEECH_ONLY_THREE_REAL_CLIENTS_PASS no_continuous_carriers consent_mixer_duplex_both_resumes_leases_revoked virtual_not_WAN',flush=True)
+    if extra_error:raise extra_error

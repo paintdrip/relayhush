@@ -20,6 +20,8 @@ A local mixer edit may change only the relevant audio lane; do not renew an alre
 
 Use the single-flight `VoiceSession::poll_media_health()` path in a media control/frame loop. Raw RTC reports never cross its result queue; compare exact source epochs, two-second age and counter-history revision, and abort outstanding work at disconnect. Never reintroduce a wait for telemetry ahead of microphone or screen commands.
 
+Keep local faders mounted on pending receipts, with epoch-/member-/lane-specific IDs. Check the real native range action and retained slider focus just as strictly as the received gain; [member workbench](docs/GPUI-WORKBENCH.md). Never address a participant by a bare display name in a native control test.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

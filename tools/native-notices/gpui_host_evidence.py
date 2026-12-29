@@ -15,6 +15,28 @@ from gpui_source_delta import read_tree
 
 TARGET='x86_64-pc-windows-msvc'
 
+# Original complete 430-row manifest: b328e924cc1cef4db729a6aadad62cc40a2b48a4b397567b369aeae9f2c627e9
+# from Windows job 162113136361. Never substitute a count for the row-by-row identity below.
+ORIGINAL_LF='1eb9ccd776242c1c6725ad6c012957de1016e7b5a389f0e0aaf35482012812d5'
+CURRENT_LF='a61a9a25e0662818924704cbfb445365c0db43b612932eb483e1b2fef3d4d48c'
+WINDOWS_ROWS='5602346d59fcf618cde4dfcf8380dffef7fc7df23a2a90f1b98021f94f3ddc8f'
+
+def known_lock_pair(raw):
+    # The recorded historical report used the old bytes: never rewrite its hashes.
+    anchor=b'[[package]]\nname = "relayhush-desktop"\nversion = "0.2.0"\ndependencies = [\n'
+    edge=anchor+b' "accesskit 0.24.1",\n'
+    if raw.count(edge)!=1 or hashlib.sha256(raw).hexdigest()!=CURRENT_LF:
+        raise ValueError('Unreviewed current LF lock or direct accessibility source edge')
+    old=raw.replace(edge,anchor,1)
+    if hashlib.sha256(old).hexdigest()!=ORIGINAL_LF:
+        raise ValueError('Historical Windows lock preimage does not match')
+    return old
+
+def require_package_rows(rows):
+    serialized=json.dumps(rows,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()
+    if len(rows)!=430 or hashlib.sha256(serialized).hexdigest()!=WINDOWS_ROWS:
+        raise ValueError('Actual Windows package identities, licenses or registry digests differ from the audited source snapshot')
+
 def record(root,store):
     if sys.platform!='win32' or platform.machine().lower() not in ('amd64','x86_64'):
         raise ValueError('ordinary Windows x64 host required')
@@ -27,6 +49,7 @@ def record(root,store):
     lock=root/'Cargo.lock'
     committed=subprocess.check_output(['git','-C',str(root),'show','HEAD:Cargo.lock'])
     if lock.read_bytes()!=committed:raise ValueError('working Cargo.lock differs from committed bytes')
+    known_lock_pair(committed)
     packages=tomllib.loads(committed.decode('utf-8'))['package']
     locked={(x['name'],x['version']):x for x in packages}
     with tempfile.TemporaryDirectory() as d:
@@ -44,6 +67,7 @@ def record(root,store):
         rows.append({'name':name,'version':ver,'declared_license':lic,'registry_sha256':r.get('checksum')})
     required={'gpui','gpui_platform_windows','gpui_renderer_d3d11'}
     if not required<={r['name'] for r in rows}:raise ValueError('expected GPUI D3D11 project graph')
+    require_package_rows(rows)
     report={'schema':1,'scope':'Actual Windows x64 host, Cargo normal + build dependency graph; not a linked PE, native SDK or redistribution approval',
             'features':['stable-client'],'target':TARGET,'cargo':version[1],'source_revision':git,'lock_sha256':hashlib.sha256(lock.read_bytes()).hexdigest(),'packages':rows}
     store.write_text(json.dumps(report,indent=2,ensure_ascii=True,sort_keys=True)+'\n',encoding='utf-8')

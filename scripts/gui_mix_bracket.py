@@ -3,6 +3,7 @@ from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from gui_mix_witness import validated_receiver_stats
@@ -14,6 +15,7 @@ def covered(ack_ms,elapsed_ms,tail_ms):
 
 class CaptureBrackets:
     def __init__(self,directory):
+        if sys.platform!='linux':raise LabError('FAIL_MIX_BRACKET_LINUX_ONLY')
         self.dir=Path(directory);root=self.dir.parent;self.seq=0;self.latest=None
         if (self.dir.name!='c' or root.parent!=Path('/tmp') or not root.name.startswith('rhgui-')
                 or self.dir.resolve()!=self.dir or not self.dir.is_dir()

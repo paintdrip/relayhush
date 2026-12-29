@@ -6073,6 +6073,7 @@ version = "0.2.0"
 name = "relayhush-desktop"
 version = "0.2.0"
 dependencies = [
+ "accesskit 0.24.1",
  "async-channel",
  "axum",
  "eframe",

@@ -114,6 +114,42 @@ pub(super) fn gain_from_pointer(x: f32, left: f32, width: f32) -> Option<u8> {
     Some((((x - left) / width).clamp(0., 1.) * 100.).round() as u8)
 }
 
+/// The value is confirmed by the active media session (or a pointer preview).
+/// Never claim an unacknowledged second change or send a no-op at a boundary.
+#[derive(Clone, Copy)]
+pub(super) struct GainReading {
+    pub(super) level: u8,
+    pub(super) pending: bool,
+}
+impl GainReading {
+    pub(super) fn at_value(self, value: f64) -> Option<u8> {
+        if self.pending
+            || !value.is_finite()
+            || !(0.0..=100.0).contains(&value)
+            || value.fract() != 0.
+        {
+            return None;
+        }
+        let v = value as u8;
+        (v != self.level).then_some(v)
+    }
+    pub(super) fn key(self, key: &str) -> Option<u8> {
+        if self.pending {
+            return None;
+        }
+        let n = match key {
+            "left" | "down" => self.level.saturating_sub(1),
+            "right" | "up" => self.level.saturating_add(1).min(100),
+            "pageup" => self.level.saturating_add(10).min(100),
+            "pagedown" => self.level.saturating_sub(10),
+            "home" => 0,
+            "end" => 100,
+            _ => return None,
+        };
+        (n != self.level).then_some(n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +168,54 @@ mod tests {
         assert!(view.image().is_none());
         view.update(None, Some(make()));
         assert!(view.image().is_none());
+    }
+    #[test]
+    fn pending_slider_never_claims_an_edit_and_limits_do_not_resend() {
+        let settled = GainReading {
+            level: 40,
+            pending: false,
+        };
+        let applying = GainReading {
+            pending: true,
+            ..settled
+        };
+        for key in [
+            "left", "right", "up", "down", "pageup", "pagedown", "home", "end",
+        ] {
+            assert_eq!(applying.key(key), None);
+        }
+        assert_eq!(settled.key("right"), Some(41));
+        assert_eq!(settled.key("pagedown"), Some(30));
+        assert_eq!(settled.key("home"), Some(0));
+        assert_eq!(settled.key("escape"), None);
+        assert_eq!(
+            GainReading {
+                level: 0,
+                ..settled
+            }
+            .key("left"),
+            None
+        );
+        assert_eq!(
+            GainReading {
+                level: 100,
+                ..settled
+            }
+            .key("end"),
+            None
+        );
+    }
+    #[test]
+    fn native_range_action_only_accepts_a_finite_exact_supported_percentage() {
+        let v = GainReading {
+            level: 40,
+            pending: false,
+        };
+        assert_eq!(v.at_value(41.), Some(41));
+        for n in [40., f64::NAN, f64::INFINITY, -1., 101., 40.2] {
+            assert_eq!(v.at_value(n), None);
+        }
+        assert_eq!(GainReading { pending: true, ..v }.at_value(41.), None);
     }
     #[test]
     fn slider_bounds_are_in_logical_pixels_and_never_overshoot() {

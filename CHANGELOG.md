@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- GPUI mixer controls remain in the native accessibility tree while the media worker confirms a change. Specific member/lane labels, keyboard focus and screen-reader range actions do not alter global deafen or other listeners. A [three-window stock diagnostic](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) independently passed 19 speech turns but still caught simultaneous lower carrier levels at two receivers.
+
 - Slow RTC statistics no longer hold up the actual call-control or frame loop. Only one read is pending; stale source/session values and failed reads cannot reuse old quality or speaking indicators. Device and WAN acceptance are unchanged.
 
 - A participant's local voice/stream fader no longer revisits unrelated publications or sends a new subscribe for a wanted attached track. Mute, deafen, stop and explicit opt-in still have independent fail-closed paths. [Two different outstanding group-audio failures](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) are not treated as resolved by this change.

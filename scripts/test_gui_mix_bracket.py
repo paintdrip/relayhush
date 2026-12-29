@@ -1,4 +1,5 @@
 """Private-counter timing only. A late/missing RTC report is never contemporaneous evidence."""
+import sys
 import unittest
 from run_sfu_loopback_lab import LabError
 
@@ -9,6 +10,13 @@ class CaptureBracketWindow(unittest.TestCase):
         for a,b,c in [(None,2120,100),(701,2100,24),(-1,2100,24),(120,1250,20),
                        (120,3801,20),(120,2220,801),(120,2220,-1),(True,2100,30)]:
             self.assertFalse(covered(a,b,c))
+    def test_non_linux_rejects_before_any_fixture_filesystem_touch(self):
+        from unittest.mock import patch
+        from gui_mix_bracket import CaptureBrackets
+        with patch('sys.platform','win32'), patch('pathlib.Path.resolve',side_effect=AssertionError('unexpected path access')):
+            with self.assertRaisesRegex(LabError,'FAIL_MIX_BRACKET_LINUX_ONLY'):
+                CaptureBrackets('unused')
+    @unittest.skipUnless(sys.platform=='linux','actual private Linux ownership/mode and no-uplink fixture')
     def test_private_target_is_explicitly_owned_and_a_missing_observer_does_not_replace_primary(self):
         from gui_mix_bracket import CaptureBrackets
         from pathlib import Path
@@ -23,6 +31,7 @@ class CaptureBracketWindow(unittest.TestCase):
             self.assertTrue((private/'rtc-1-begin').is_file())
             self.assertTrue((private/'rtc-1-end').is_file())
             self.assertIsNone(obs.summary(wait=0))
+    @unittest.skipUnless(sys.platform=='linux','actual private Linux ownership/mode and no-uplink fixture')
     def test_reads_matching_numeric_result_only_after_the_original_end(self):
         from gui_mix_bracket import CaptureBrackets
         from pathlib import Path

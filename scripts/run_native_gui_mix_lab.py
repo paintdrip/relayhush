@@ -1243,6 +1243,8 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 bounded_gui_tone(root,'b',envs['b'],processes,700)
                 a = controls('a',desktop,root,envs['a'],processes)
                 b = controls('b',desktop,root,envs['b'],processes)
+                if renderer=='gpui':
+                    for g in (a,b):g.bind_mixer_member(publisher_account['user_id'])
                 if a.proc.pid == b.proc.pid:
                     raise LabError('FAIL_GUI_CLIENT_PROCESS_DISTINCT')
                 clients={'a':a.proc,'b':b.proc}
