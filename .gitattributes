@@ -34,3 +34,6 @@ tools/native-notices/gpui-windows-host-difference.json -text
 
 # Source ZIP admits only this exact test-window implementation.
 scripts/windows_gpui_owned_pattern.cs -text
+
+# Reconstruct the independent prepared-GPUI registry model from exact source metadata.
+tools/native-notices/gpui-prepared-source-model.json -text
