@@ -4,6 +4,9 @@ use relayhush_media::{ScreenGeometry, VoiceSession};
 use std::path::Path;
 #[path = "support/participant_mix_source.rs"]
 mod runner;
+fn launch_bracket_observer(_: &VoiceSession, _: &Path) {
+    panic!("acquisition counters require the isolated library test fixture");
+}
 fn launch_witness(_: &VoiceSession, _: &Path) {
     panic!("receiver counters require the isolated library test fixture");
 }

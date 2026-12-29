@@ -1,6 +1,7 @@
-> **Disposable experiment only.** This branch is not the product or a release candidate. Do not package, publish or use it for a personal call. [Protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
-
 <p align="center">
+
+**DISPOSABLE B-DEVICE RESEARCH REF: Never merge, release, upload native artifacts, or use these temporary capture-settings overrides in a member package.** [Predeclared five-room protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
     <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="344">
@@ -21,7 +22,9 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 **Windows window sharing:** isolating one chosen window requires Windows 11 24H2 (build 26100) or later. On older Windows the app reports that nothing was captured; it will not silently switch to a monitor. This is not a requirement for chat or voice. [Capture policy, exact-client checks and OS API](docs/GPUI-WORKBENCH.md).
 
-**GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [verified invitation/chat on both OSes, native calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). A [three-member audio measurement sometimes loses the microphone reference at two receivers](docs/GPUI-VERIFICATION.md); this remains a release blocker. Existing downloads have not changed.
+**GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [verified invitation/chat on both OSes, native calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). A [three-member audio measurement sometimes loses the microphone reference at two receivers](docs/GPUI-VERIFICATION.md); this remains a release blocker. Existing downloads have not changed. An [independent speech-only run in three actual member windows](https://github.com/paintdrip/relayhush/actions/runs/52427705803/job/162179201214) passed all 19 turns; the separate carrier/stream test on the same source did not.
+
+[Controlled group-call diagnosis](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) distinguishes a listener missing part of an utterance after turning sound back on from a separate loss at two listeners. The source now keeps local fader edits off unrelated SFU tracks and reads connection statistics without blocking the call's control/frame loop. Neither change is yet proof of a stable Windows call. Native member faders now remain in place while applying a change and support keyboard and screen-reader range actions; [controls and limits](docs/GPUI-WORKBENCH.md).
 
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). Select your own avatar in the channel strip (or **Settings → Edit profile photo**) to change your picture. The source workbench also includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 
@@ -105,6 +108,8 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 **Stable member updates (candidate):** a packaged Windows client checks only its own installation type (MSI or portable). An available newer version appears in the top-right corner. Download and cancel are explicit; the app verifies GitHub SHA-256 metadata, its checksum manifest, and ZIP contents or native Windows Installer identity. Optional independent publisher verification is a separate consent step. Manual final installation is deliberate; no process silently replaces files. A developer voice binary without its packaging marker does not offer a member update. [Details and current verification limits](docs/superpowers/plans/2026-12-28-stable-updates.md).
 
 **Receiver-only stop (candidate):** cancelling reception of a selected screen-share audio lane does not have to wait behind a source/device/publish command. The UI distinguishes stopping from the actual local track-disabled receipt. It is not a server unsubscribe ACK or a guarantee about physical endpoint buffers. [Source contract and test](docs/RECEIVER-STREAM-STOP.md).
+
+[Как назначить отдельные клавиши микрофона и звука в GPUI](docs/GLOBAL-HOTKEYS.md). Выход из режима «без звука» не включает микрофон.
 
 ## Preliminary footprint
 

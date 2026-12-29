@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
-          $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true}
+          $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
           $options.ExpectedServerSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.ServerExecutable).Hash.ToLowerInvariant()
           if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}

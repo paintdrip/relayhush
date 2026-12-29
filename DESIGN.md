@@ -13,6 +13,8 @@ both themes. The brief pins the Gruvbox workbench world and first surface.
 
 The wordmark uses the same parchment, charcoal and amber theme tokens as the workbench, including GitHub’s light appearance. It is an original relay pulse, not a copied service logo. Avatars expose distinct named photo/initials states through stable per-placement identities, following the [GPUI accessibility interface](https://gpui.rs/docs/app/accessibility/); screen readers need not infer whether a profile photo is present from its colors.
 
+The two participant faders mean “on my computer”: lowering a friend's voice must not subscribe again, change a video, or resubmit the stream lane. A repeated edit after a failed native apply may reconcile both local audio lanes; it still cannot authorize a screen or start the microphone.
+
 ## Critique of the incumbent actual native screenshots
 The earlier verified dark/light images in `docs/screenshots/` show useful
 labels, but equal rounded controls make the high-priority action hard to scan;
@@ -164,3 +166,7 @@ Preferences use 36-logical-pixel rows within a 580-pixel reading column. Labels 
 
 
 The account strip is an actual “My profile” button, keeping the avatar/name composition intact. Its dedicated pane makes the ordinary photo action reachable without scrolling past sound and hotkey options. Narrow workbenches have the same photo entry in Settings. Selecting is local; upload is separate. Recovery credentials and sign-out stay in Settings, away from routine photo changes.
+
+**Shortcut editor focus.** Recording is local to the selected shortcut row, with its normal focus ring and no application-wide Esc/Close/Tab side effects. Esc cancels and preserves the prior assignment without leaving Settings. Confirmation requires both visible independent chords to survive a true process restart.
+
+**Participant faders:** preserve the row, its reported last-confirmed percentage and native focus while awaiting a real local media receipt. Do not remove the two sliders or stream stop action, shift keyboard focus to another member, or show an unconfirmed percentage as applied. The additional member identity belongs in the accessible name, not a row of decorative badges.

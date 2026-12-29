@@ -66,6 +66,9 @@ async fn read(room: &Room, who: &str) -> Reading {
     r.packets = x.received.packets_received;
     r.bytes = x.inbound.bytes_received;
     r.concealed = x.inbound.concealed_samples;
+    r.inserted = x.inbound.inserted_samples_for_deceleration;
+    r.removed = x.inbound.removed_samples_for_acceleration;
+    r.emitted = x.inbound.jitter_buffer_emitted_count;
     r.seconds = x.inbound.total_samples_duration;
     r.energy = x.inbound.total_audio_energy;
     r
@@ -134,7 +137,7 @@ async fn heard_bands(room: &Room, guard: &Signals, who: &str) -> Option<[i64; 7]
         .ok()?
 }
 
-fn launch_witness(session: &VoiceSession, dir: &Path) {
+fn fixture_members() -> Option<(String, String)> {
     // Already in a private fixture that generated these members. No actor, grant,
     // address, raw stats ID, RTP payload, sample or PCM enters the output file.
     let member = |key| {
@@ -144,10 +147,34 @@ fn launch_witness(session: &VoiceSession, dir: &Path) {
             .filter(|n| *n > 0)
             .map(|n| format!("user-{n}"))
     };
-    let (Some(a), Some(b)) = (member("RH_GUI_FIXTURE_A"), member("RH_GUI_FIXTURE_B")) else {
+    let a = member("RH_GUI_FIXTURE_A")?;
+    let b = member("RH_GUI_FIXTURE_B")?;
+    (a != b).then_some((a, b))
+}
+
+#[path = "gui_fixture_bracket_test.rs"]
+mod brackets;
+
+fn launch_bracket_observer(session: &VoiceSession, dir: &Path) {
+    if let Some((a, b)) = fixture_members()
+        && session.is_connected()
+        && !session.is_deafened()
+    {
+        brackets::listen(
+            session.room.clone(),
+            session.signals.clone(),
+            dir.to_path_buf(),
+            a,
+            b,
+        );
+    }
+}
+
+fn launch_witness(session: &VoiceSession, dir: &Path) {
+    let Some((a, b)) = fixture_members() else {
         return;
     };
-    if a == b || !session.is_connected() || session.is_deafened() {
+    if !session.is_connected() || session.is_deafened() {
         return;
     }
     let dir = dir.to_path_buf();

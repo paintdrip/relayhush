@@ -28,8 +28,21 @@ def judge_turn(sender,reference,pcm,heard,*,report=True):
         rows[role]=row['band_level'];valid=valid and ok
         if report:
             print(f'GPUI_SPEECH_ONLY_{sender.upper()}_TO_{role.upper()} expected={int(expected)} score={row["score"]:.2f} '
-                  f'reversed_foil={row["foil"]:.2f} level={row["band_level"]:.0f} quiet={int(silent)} ok={int(ok)}',flush=True)
-    if not valid:raise LabError('FAIL_GPUI_SPEECH_ONLY_ACTUAL_PATH_'+sender.upper())
+                  f'reversed_foil={row["foil"]:.2f} aligned_ms={row["offset_ms"]} level={row["band_level"]:.0f} quiet={int(silent)} ok={int(ok)}',flush=True)
+    if not valid:
+        if report:
+            # Inspect only the first failed turn's already-captured private inputs.
+            # Nothing here can retry, acquire input, unmute or change the full-phrase gate.
+            from gui_speech_witness import section_matches
+            for role in [sender+'_input',*(r for r in sorted(heard) if heard[r])]:
+                try:
+                    parts=section_matches(reference,pcm[role])
+                    fields=' '.join(f'p{i}={int(v["hit"])}/{v["score"]:.2f}/{v["foil"]:.2f}/'
+                                    + (str(v["lag_ms"]) if v["lag_ms"] is not None else "NA") for i,v in enumerate(parts,1))
+                    print('GPUI_SPEECH_SAME_TURN_PARTS_'+sender.upper()+'_TO_'+role.upper()+' '+fields,flush=True)
+                except (ValueError,TypeError,ArithmeticError):
+                    print('GPUI_SPEECH_SAME_TURN_PARTS_UNKNOWN',flush=True)
+        raise LabError('FAIL_GPUI_SPEECH_ONLY_ACTUAL_PATH_'+sender.upper())
     return rows
 
 
@@ -46,6 +59,20 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics):
     return judge_turn(sender,sample,pcm,heard)
 
 
+def check_local_gain(baseline,adjusted):
+    import math
+    raw=[side.get(r) for side in (baseline,adjusted) for r in 'ab']
+    if any(type(n) not in (int,float) or not math.isfinite(n) or n<=0 for n in raw):
+        raise LabError('FAIL_SPEECH_ZERO_OR_INVALID_BASELINE')
+    ratio_a=adjusted['a']/baseline['a'];ratio_b=adjusted['b']/baseline['b']
+    # Preserve both original absolute bounds. The simultaneous untouched B also
+    # distinguishes a local 40% control from a common change at the sender.
+    relative=ratio_a/ratio_b
+    if not (.18<=ratio_a<=.68 and .60<=ratio_b<=1.55):raise LabError('FAIL_SPEECH_LOCAL_GAIN')
+    if not .29<=relative<=.54:raise LabError('FAIL_SPEECH_SAME_TURN_LOCAL_GAIN')
+    return ratio_a,ratio_b,relative
+
+
 def run(controls,desktop,root,envs,processes,accounts,call):
     import run_two_peer_media_lab as lab
     from run_native_gui_mix_lab import api,verify_call_members,verify_gui_endpoint_names
@@ -54,6 +81,7 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     envs['c']=lab.start_pulse(root,'c',processes,gui_names=True)
     verify_gui_endpoint_names(envs['c']);choose_owned_fixture_defaults(envs['c'],'system-default')
     people={r:controls(r,desktop,root,envs[r],processes) for r in 'abc'}
+    for gui in people.values():gui.bind_mixer_member(accounts['c']['user_id'])
     if len({g.proc.pid for g in people.values()})!=3:raise LabError('FAIL_SPEECH_DISTINCT_OWNED_GPUI_APPS')
     for role,g in people.items():g.login(accounts[role]);g.join_call(accounts[role],call)
     verify_call_members(call,accounts)
@@ -72,10 +100,8 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     baseline=turn('C_BASELINE','c',a=True,b=True)
     a.open_mix('Casey');a.set_level('Participant volume',100,40)
     adjusted=turn('C_A_HEARS_40_B_UNCHANGED','c',a=True,b=True)
-    if any(baseline[r]<=0 for r in 'ab'):raise LabError('FAIL_SPEECH_ZERO_BASELINE')
-    ratio_a=adjusted['a']/baseline['a'];ratio_b=adjusted['b']/baseline['b']
-    print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f}',flush=True)
-    if not (.18<=ratio_a<=.68 and .60<=ratio_b<=1.55):raise LabError('FAIL_SPEECH_LOCAL_GAIN')
+    ratio_a,ratio_b,relative=check_local_gain(baseline,adjusted)
+    print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f} simultaneous={relative:.3f}',flush=True)
     turn('A_STILL_HEARD_AFTER_CHANGING_C','a',b=True,c=True)
     a.click_label('Mute participant','MUTE_CASEY')
     turn('C_LISTENER_LOCAL_MUTE','c',a=False,b=True);turn('A_NOT_MUTED_BY_CASEY_CONTROL','a',b=True,c=True)
@@ -91,6 +117,10 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})
+    extra_error=None
+    try:a.verify_assisted_level()
+    except (LabError,RuntimeError,ValueError,TypeError):
+        extra_error=LabError('FAIL_GPUI_NATIVE_ASSISTIVE_RANGE_OR_RETAINED_FOCUS')
     for g in people.values():g.leave();g.verify_named_capture(False)
     deadline=time.monotonic()+15
     while time.monotonic()<deadline:
@@ -100,3 +130,4 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         except LabError:time.sleep(.2)
     else:raise LabError('FAIL_SPEECH_OWNED_LEASE_TEARDOWN')
     print('GPUI_SPEECH_ONLY_THREE_REAL_CLIENTS_PASS no_continuous_carriers consent_mixer_duplex_both_resumes_leases_revoked virtual_not_WAN',flush=True)
+    if extra_error:raise extra_error

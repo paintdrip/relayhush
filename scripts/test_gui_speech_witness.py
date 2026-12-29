@@ -56,3 +56,23 @@ class SpeechConsentBoundary(unittest.TestCase):
         from run_sfu_loopback_lab import LabError
         with self.assertRaisesRegex(LabError,'PRIVATE_SCOPE'):
             verify(Path('/tmp/unrelated'),{'a':{},'b':{}},[])
+
+@unittest.skipUnless(importlib.util.find_spec('numpy'),'private speech fixture needs numpy')
+class SpeechSectionDiagnosis(unittest.TestCase):
+    def test_localizes_lost_middle_in_same_recording_without_accepting_arbitrary_words(self):
+        from gui_speech_witness import section_matches
+        a,b,c=(VoicedEvidence.phrase(i) for i in [3,11,63])
+        n=min(len(a),len(b),len(c))//2*2
+        a,b,c=(piece[:n] for piece in (a,b,c));ref=a+b+c
+        lead=bytes(48000);tail=bytes(86400)
+        full=section_matches(ref,lead+ref+tail)
+        self.assertEqual(len(full),3)
+        self.assertTrue(all(row['hit'] and .85<=row['score']<=1.001 and abs(row['lag_ms']-500)<50 for row in full),full)
+        dropped=section_matches(ref,lead+a+bytes(n)+c+tail)
+        self.assertTrue(dropped[0]['hit'] and dropped[2]['hit'],dropped)
+        self.assertFalse(dropped[1]['hit'],dropped)
+        self.assertTrue(all(not row['hit'] for row in section_matches(ref,bytes(len(lead+ref+tail)))))
+    def test_incomplete_or_unbounded_section_template_is_refused(self):
+        from gui_speech_witness import section_matches
+        for ref in [bytes(32000),bytes(2*48000*7)]:
+            with self.assertRaises(ValueError):section_matches(ref,bytes(len(ref)+96000))

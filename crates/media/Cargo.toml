@@ -24,4 +24,5 @@ isolated-media-evidence = ["sfu", "vp8-only-screen"]
 sfu = ["dep:livekit", "dep:tokio", "dep:serde", "dep:serde_json", "dep:ureq", "dep:getrandom", "dep:futures-util"]
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 futures-util = "0.3"

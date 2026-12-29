@@ -1,9 +1,8 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
 use crate::{
     AppAudioIntent, AppAudioListenPermit, AppAudioListenStop, AppAudioPermit, IntentSignal,
-    MediaError, MediaHealth, OutputIntent, OutputSignal, ScreenEncoder, ScreenGeometry,
-    ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
-    validate_credentials,
+    MediaError, OutputIntent, OutputSignal, ScreenEncoder, ScreenGeometry, ScreenIntent,
+    ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate, validate_credentials,
 };
 use crate::{ParticipantMix, validate_app_audio_pcm};
 use futures_util::StreamExt;
@@ -95,6 +94,8 @@ struct State {
     listening_app_audio: Option<(TrackSid, AppAudioListenPermit)>,
     receiving_screen: Option<(TrackSid, ScreenPermit)>,
     participant_mix: std::collections::HashMap<ParticipantIdentity, ParticipantMix>,
+    // Only IDs already admitted to the bounded preference map can enter this set.
+    unapplied_mix: std::collections::HashSet<ParticipantIdentity>,
 }
 struct ScreenState {
     permit: ScreenPermit,
@@ -178,6 +179,31 @@ impl State {
     }
 }
 
+// On the pinned SDK set_subscribed(true) always sends a new SFU request. A
+// local fader edit or notification for an attached, wanted track is not a join.
+use crate::participant_mix::needs_positive_subscription;
+
+fn ensure_positive_subscription(publication: &RemoteTrackPublication) {
+    if needs_positive_subscription(publication.is_desired(), publication.is_subscribed()) {
+        publication.set_subscribed(true);
+    }
+}
+
+fn mix_edits_source(
+    old: ParticipantMix,
+    new: ParticipantMix,
+    kind: TrackKind,
+    source: TrackSource,
+    retry: bool,
+) -> bool {
+    let stream = match (kind, source) {
+        (TrackKind::Audio, TrackSource::Microphone) => false,
+        (TrackKind::Audio, TrackSource::ScreenshareAudio) => true,
+        _ => return false,
+    };
+    retry || old.changed_lane(new, stream)
+}
+
 fn apply_subscription(
     publication: &RemoteTrackPublication,
     identity: &ParticipantIdentity,
@@ -223,7 +249,7 @@ fn apply_subscription(
                 return false;
             }
             if selected() && !state.signals.revoked() {
-                publication.set_subscribed(true);
+                ensure_positive_subscription(publication);
                 if selected() && !state.signals.revoked() {
                     publication.set_enabled(true);
                     track.enable();
@@ -237,7 +263,7 @@ fn apply_subscription(
                 publication.set_subscribed(false);
             }
         } else if selected() && !state.signals.revoked() {
-            publication.set_subscribed(true);
+            ensure_positive_subscription(publication);
             if !selected() || state.signals.revoked() {
                 publication.set_subscribed(false);
             }
@@ -255,7 +281,7 @@ fn apply_subscription(
                 sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
             });
     if receive {
-        publication.set_subscribed(true);
+        ensure_positive_subscription(publication);
         publication.set_enabled(true);
     } else {
         publication.set_enabled(false);
@@ -676,7 +702,8 @@ pub struct VoiceSession {
     audio: Option<Arc<PlatformAudio>>,
     state: Arc<Mutex<State>>,
     signals: Arc<Signals>,
-    health_sampler: Mutex<crate::health::HealthSampler>,
+    health_sampler: Mutex<sfu_health_read::History>,
+    health_read: sfu_health_read::Slot,
     // Pinned SDK publication callbacks call tokio::spawn; independent safety
     // threads must enter the session's owning runtime, never create another one.
     runtime: tokio::runtime::Handle,
@@ -858,7 +885,8 @@ impl VoiceSession {
             audio,
             state,
             signals,
-            health_sampler: Mutex::new(crate::health::HealthSampler::default()),
+            health_sampler: Default::default(),
+            health_read: Default::default(),
             runtime,
             events,
             closed: false,
@@ -1119,10 +1147,23 @@ impl VoiceSession {
         if state.participant_mix.len() >= 512 && !state.participant_mix.contains_key(&identity) {
             return Err(MediaError::DeviceUnavailable);
         }
-        state.participant_mix.insert(identity.clone(), mix);
+        // Save the requested choice before dispatch so racing arrivals and a
+        // new publication use the same local (possibly more restrictive) intent.
+        let prior = state
+            .participant_mix
+            .insert(identity.clone(), mix)
+            .unwrap_or_default();
+        let retry = state.unapplied_mix.remove(&identity);
         let mut applied = true;
         for publication in participant.track_publications().values() {
-            applied &= apply_subscription(publication, &identity, &state);
+            if mix_edits_source(prior, mix, publication.kind(), publication.source(), retry) {
+                applied &= apply_subscription(publication, &identity, &state);
+            }
+        }
+        if !applied {
+            // Do not restore an earlier, more permissive intent. A subsequent
+            // request must genuinely reapply both audio lanes, never video.
+            state.unapplied_mix.insert(identity);
         }
         applied.then_some(()).ok_or(MediaError::DeviceOperation)
     }
@@ -1251,63 +1292,6 @@ impl VoiceSession {
     }
     pub fn screen_plan(&self, profile: ScreenProfile) -> ScreenPlan {
         ScreenPlan::resolve(profile, self.hardware_video_available())
-    }
-    /// Real sender RTC stats, sampled independently from the render/capture path.
-    /// Missing, stale, timed-out, and unavailable measurements are returned as None.
-    pub async fn media_health(&self) -> MediaHealth {
-        if !self.is_connected() {
-            return MediaHealth::default();
-        }
-        let (mic, screen) = {
-            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                state.track.clone(),
-                state
-                    .screen
-                    .as_ref()
-                    .filter(|s| s.active)
-                    .map(|s| s.track.clone()),
-            )
-        };
-        let (audio, video, room) = tokio::join!(
-            async {
-                if let Some(track) = mic {
-                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                }
-            },
-            async {
-                if let Some(track) = screen {
-                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                }
-            },
-            async {
-                tokio::time::timeout(Duration::from_secs(2), self.room.get_stats())
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|stats| stats.publisher_stats)
-                    .unwrap_or_default()
-            }
-        );
-        if !self.is_connected() {
-            return MediaHealth::default();
-        }
-        self.health_sampler
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sample(&audio, &video, &room, Instant::now())
     }
     /// Publish raw BGRA frames of the caller's explicitly selected capture target.
     /// A target picker/capture implementation is intentionally external; never call
@@ -1798,6 +1782,7 @@ impl VoiceSession {
         }
     }
     pub async fn disconnect(mut self) -> Result<(), MediaError> {
+        self.health_read.cancel();
         // Authorization and every local source/subscription stop BEFORE any network await.
         let local = self.shutdown_local();
         let (mic, screen, app_audio) = {
@@ -1861,6 +1846,7 @@ async fn bounded_unpublish(room: &Room, sid: TrackSid) -> Result<(), MediaError>
 }
 impl Drop for VoiceSession {
     fn drop(&mut self) {
+        self.health_read.cancel();
         if self.closed {
             return;
         }
@@ -1898,6 +1884,9 @@ fn screen_publication_options(
         })
     }
 }
+#[path = "sfu_health_read.rs"]
+mod sfu_health_read;
+
 #[cfg(test)]
 mod screen_codec_policy_tests {
     use super::*;
@@ -1943,3 +1932,83 @@ pub use diagnostic_sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
 #[cfg(all(test, target_os = "linux"))]
 #[path = "gui_fixture_witness_test.rs"]
 mod gui_fixture_witness;
+
+#[cfg(test)]
+mod mixer_subscription_scope_tests {
+    use super::*;
+    #[test]
+    fn editing_one_local_lane_does_not_signal_other_sfu_publications() {
+        let before = ParticipantMix::default();
+        let voice = ParticipantMix {
+            voice_gain: 40,
+            ..before
+        };
+        let both = ParticipantMix {
+            stream_muted: true,
+            ..voice
+        };
+        let applies = |old, next, kind, src, retry| mix_edits_source(old, next, kind, src, retry);
+        assert!(applies(
+            before,
+            voice,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        assert!(!applies(
+            before,
+            voice,
+            TrackKind::Audio,
+            TrackSource::ScreenshareAudio,
+            false
+        ));
+        assert!(!applies(
+            voice,
+            both,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        assert!(applies(
+            voice,
+            both,
+            TrackKind::Audio,
+            TrackSource::ScreenshareAudio,
+            false
+        ));
+        assert!(!applies(
+            both,
+            both,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        // A failed native application is genuinely retried even when the intent is unchanged.
+        for src in [TrackSource::Microphone, TrackSource::ScreenshareAudio] {
+            assert!(applies(both, both, TrackKind::Audio, src, true));
+        }
+        for retry in [false, true] {
+            assert!(!applies(
+                before,
+                both,
+                TrackKind::Video,
+                TrackSource::Screenshare,
+                retry
+            ));
+            assert!(!applies(
+                before,
+                both,
+                TrackKind::Audio,
+                TrackSource::Unknown,
+                retry
+            ));
+        }
+    }
+    #[test]
+    fn already_wanted_and_attached_only_updates_local_playout() {
+        assert!(!needs_positive_subscription(true, true));
+        for (wanted, attached) in [(false, false), (true, false), (false, true)] {
+            assert!(needs_positive_subscription(wanted, attached));
+        }
+    }
+}

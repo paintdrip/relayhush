@@ -9,21 +9,21 @@ class Differential(unittest.TestCase):
         src=b'#include <memory>\n'+OLD
         out=transform(src)
         self.assertIn(ANNOTATION,out);self.assertEqual(out.count(b'RH_OWNED_DEVICE_PROCESSING'),1)
-        self.assertIn(b'no-aec',out);self.assertIn(b'no-ns',out);self.assertIn(b'no-agc',out)
+        self.assertIn(b'no-aec',out);self.assertIn(b'no-ns',out);self.assertNotIn(b'no-agc',out);self.assertNotIn(b'all-off',out);self.assertIn(b'audio_options.auto_gain_control = true;',out)
         for bad in (b'',src+b'\n'+OLD,b'#include <memory>\n'+out,src.replace(b'= true;',b'= false;',1)):
             with self.assertRaises(ValueError):transform(bad)
-    def test_external_environment_cannot_enable_mode_or_change_another_role(self):
-        from apm_device_experiment import selected_environment,LABEL
-        valid=b'native voice compiled: true\n'+LABEL
-        a={'PULSE_SERVER':'unix:private'}; b=dict(a)
-        with patch.dict('os.environ',{'RH_OWNED_DEVICE_PROCESSING':'no-aec'}):
-            self.assertEqual(selected_environment(a,'b','no-aec',valid),a)
-            self.assertEqual(selected_environment(a,'c','no-aec',valid),a)
-            self.assertEqual(selected_environment(a,'a','stock',valid),a)
-            self.assertEqual(selected_environment(a,'a','no-ns',valid)['RH_OWNED_DEVICE_PROCESSING'],'no-ns')
-            self.assertEqual(b,a)
-        for who,mode,capability in [('a','whatever',valid),('a','no-aec',b'ordinary product')]:
-            with self.assertRaises(ValueError):selected_environment(a,who,mode,capability)
+    def test_only_b_can_vary_and_ordinary_products_or_foreign_environments_are_refused(self):
+        from apm_device_experiment import selected_environment,LABEL,META
+        fixture={'PULSE_SERVER':'unix:private'}
+        checked=b'native voice compiled: true\n'+LABEL
+        for mode in ('stock','no-aec','no-ns'):
+            for who in 'abc':
+                got=selected_environment(fixture,who,mode,checked)
+                self.assertEqual(got.get(META),mode if who=='b' and mode!='stock' else None)
+                self.assertNotIn(META,fixture)
+        for who,mode,env,cap in [('b','no-agc',fixture,checked),('b','all-off',fixture,checked),
+                                 ('a','no-aec',{META:'no-ns'},checked),('b','no-ns',fixture,b'ordinary product')]:
+            with self.assertRaises(ValueError):selected_environment(env,who,mode,cap)
     def test_never_patches_a_checkout_or_unprovenance_source(self):
         from apm_device_experiment import stage
         with tempfile.TemporaryDirectory() as d:

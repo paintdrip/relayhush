@@ -1,6 +1,7 @@
 # Relayhush
 
-**Diagnostic ref only.** Do not merge this instrumentation or use it in ordinary builds, final refs, releases or installers. See [the private-fixture protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+**DISPOSABLE B-DEVICE RESEARCH REF: Never merge, release, upload native artifacts, or use these temporary capture-settings overrides in a member package.** [Predeclared five-room protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+
 
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
 
@@ -15,6 +16,14 @@ The signed-in avatar strip and the compact Settings fallback both open `gpui_she
 For comparable Windows application footprint use the [paired, aggregate-only protocol](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). A signed-in hosted sample validates the sampler, not physical gameplay or a Discord comparison.
 
 The separate three-member speech-only scenario starts fresh, without continuous tones. Each actual client has an independently owned X display, Pulse instance and normal app entry. It checks all listeners and fails on a loud wrong utterance, unchanged local gain, any quiet-path violation or missing explicit mic reactivation. Neither synthetic scenario replaces the other.
+
+Shortcut recording owns a distinct native key context and persistent per-row focus: Esc cancels the recording, and a recordable Ctrl+W must not close the app. The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.
+
+A local mixer edit may change only the relevant audio lane; do not renew an already wanted, attached SFU subscription, and never touch video through a volume adjustment. Keep native retry on a failed application and the unconditional fail-closed paths for mute, deafen, stop and revocation. [Controlled results and exact same-recording diagnostics](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
+Use the single-flight `VoiceSession::poll_media_health()` path in a media control/frame loop. Raw RTC reports never cross its result queue; compare exact source epochs, two-second age and counter-history revision, and abort outstanding work at disconnect. Never reintroduce a wait for telemetry ahead of microphone or screen commands.
+
+Keep local faders mounted on pending receipts, with epoch-/member-/lane-specific IDs. Check the real native range action and retained slider focus just as strictly as the received gain; [member workbench](docs/GPUI-WORKBENCH.md). Never address a participant by a bare display name in a native control test.
 
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.

@@ -13,7 +13,7 @@ ANNOTATION=b'// Private disposable capture-processing differential; stock is unc
 OLD=b'''  audio_options.echo_cancellation = true;
   audio_options.auto_gain_control = true;
   audio_options.noise_suppression = true;'''
-ALTERNATIVES=('stock','no-aec','no-ns','no-agc','all-off')
+ALTERNATIVES=('stock','no-aec','no-ns')
 META='RH_OWNED_DEVICE_PROCESSING'
 
 
@@ -28,9 +28,9 @@ def transform(src):
     return out.replace(OLD,b'  '+ANNOTATION+b'''
   const char* setting = std::getenv("RH_OWNED_DEVICE_PROCESSING");
   const std::string_view mode(setting ? setting : "");
-  audio_options.echo_cancellation = mode != "no-aec" && mode != "all-off";
-  audio_options.auto_gain_control = mode != "no-agc" && mode != "all-off";
-  audio_options.noise_suppression = mode != "no-ns" && mode != "all-off";''')
+  audio_options.echo_cancellation = mode != "no-aec";
+  audio_options.auto_gain_control = true;
+  audio_options.noise_suppression = mode != "no-ns";''')
 
 
 def sha(data):
@@ -72,7 +72,7 @@ def stage(root,temp,commit):
 
 def selected_environment(env,who,mode,self_check):
     need(who in ('a','b','c') and mode in ALTERNATIVES and META not in env and LABEL in self_check.splitlines())
-    if who=='a' and mode!='stock':return {**env,META:mode}
+    if who=='b' and mode!='stock':return {**env,META:mode}
     return dict(env)
 
 if __name__=='__main__':

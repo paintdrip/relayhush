@@ -25,8 +25,14 @@ class GpuiNotices(unittest.TestCase):
     def test_actual_windows_host_delta_registry_pins_and_counts(self):
         d=json.loads((DIR/'gpui-windows-host-difference.json').read_text())
         raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
-        self.assertEqual(hashlib.sha256(raw).hexdigest(),d['git_lf_lock_sha256'])
-        self.assertEqual(hashlib.sha256(raw.replace(b'\n',b'\r\n')).hexdigest(),d['then_host_crlf_lock_sha256'])
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair
+            historical=known_lock_pair(raw)
+        finally:sys.path.remove(str(DIR))
+        self.assertEqual(hashlib.sha256(historical).hexdigest(),d['git_lf_lock_sha256'])
+        self.assertEqual(hashlib.sha256(historical.replace(b'\n',b'\r\n')).hexdigest(),d['then_host_crlf_lock_sha256'])
         registry={(p['name'],p['version']):p.get('checksum') for p in tomllib.loads(raw.decode())['package']}
         additions=d['host_only'];self.assertEqual(d['cross_count']+len(additions)-len(d['cross_only']),d['host_count'])
         self.assertEqual({a['name'] for a in additions},{'schannel','vswhom','vswhom-sys','winapi-util','winreg'})
@@ -34,6 +40,20 @@ class GpuiNotices(unittest.TestCase):
             self.assertEqual(registry[(a['name'],a['version'])],a['registry_sha256'])
             self.assertTrue(a['packaged_notice_inputs'])
             for n in a['packaged_notice_inputs']:self.assertRegex(n['sha256'],r'^[a-f0-9]{64}$')
+    def test_current_accessibility_edge_cannot_rebind_the_historical_windows_host(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,require_package_rows
+            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            base=known_lock_pair(raw)
+            self.assertEqual(len(raw)-len(base),len(b' "accesskit 0.24.1",\n'))
+            for damaged in (raw.replace(b'"accesskit 0.24.1"',b'"accesskit 0.24.2"',1),raw+b'\n',base):
+                with self.assertRaises(ValueError):known_lock_pair(damaged)
+            for rows in ([],[{'name':'fake','version':'1','declared_license':'MIT','registry_sha256':None}]*430):
+                with self.assertRaises(ValueError):require_package_rows(rows)
+        finally:sys.path.remove(str(DIR))
+
     def test_exact_immutable_sources_and_packaged_inputs(self):
         src=json.loads((DIR/'gpui-source-delta.json').read_text())
         all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}

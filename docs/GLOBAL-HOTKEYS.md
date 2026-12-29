@@ -11,3 +11,15 @@ Settings → Voice → Hotkeys. During an active call, the independent backgroun
 References: [Microsoft GetAsyncKeyState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate), [Microsoft SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput), [egui 0.31.1 input event](https://docs.rs/egui/0.31.1/egui/enum.Event.html).
 
 Verified on [Windows hosted run 52253154468](https://github.com/paintdrip/relayhush/actions/runs/52253154468): real background polling delivered the two separately assigned shortcuts while a different owned HWND was in the foreground. Slot rebinding, disabled capture, priority and state transitions passed. It was not a physical keyboard/game test.
+
+
+### Настроить в GPUI
+
+В **Настройки → Горячие клавиши** нажмите отдельную строку микрофона (по умолчанию F9) или звука (F10), затем нажмите сочетание. Можно использовать функциональную клавишу или букву с Ctrl/Shift/Alt. Например, Ctrl+Shift+M и Ctrl+Shift+D. Esc отменяет назначение, Delete убирает его; уже занятое сочетание не должно перезаписывать другую команду. Выключение общего звука одновременно закрывает микрофон; вернуть звук не значит снова открыть микрофон.
+
+The normal Windows member smoke now exercises those genuine controls with the app in the foreground: assign two different chords, reject the same chord without overwriting the first, cancel, clear and confirm the two assignments after the process is closed and restarted. This is separate from the background HWND/poller test above and does not prove a physical game or headset.
+
+
+[The actual Windows member editor exposed a navigation conflict](https://github.com/paintdrip/relayhush/actions/runs/52429251749/job/162184354178): setting mic worked, assigning the same chord to deafen was rejected, but Esc then left Settings. The root navigation binding and shortcut recorder now use distinct GPUI key contexts with persistent focus on the selected row. The keymap checks cover Esc, Tab, editor Enter and Ctrl+W. A fresh ordinary Windows run must verify the entire flow and the saved values; a source fix alone is not that evidence. [GPUI key handling](https://gpui.rs/docs/) and [Microsoft UI Automation Invoke control pattern](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/implementing-the-ui-automation-invoke-control-pattern).
+
+Verified the correction in both real signed-in prepared member windows, [Windows Server 2022](https://github.com/paintdrip/relayhush/actions/runs/52431454277/job/162191724018) and [2025](https://github.com/paintdrip/relayhush/actions/runs/52431454277/job/162191724245). Each independently assigned both shortcuts, rejected the duplicate, cancelled without leaving Settings, cleared only one assignment, recorded Ctrl+W without closing, and recovered both final values after a real process restart. The 2025 job also passed its separate local WGC and source-close check. No real-game or physical-keyboard claim.

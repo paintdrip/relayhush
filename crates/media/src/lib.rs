@@ -2,6 +2,8 @@
 #[cfg(feature = "isolated-media-evidence")]
 pub mod diagnostic;
 mod participant_mix;
+#[cfg(any(feature = "sfu", test))]
+mod pending_health;
 mod screen_delivery;
 pub use participant_mix::{ParticipantMix, participant_gain_supported};
 pub use screen_delivery::LatestScreenFrame;

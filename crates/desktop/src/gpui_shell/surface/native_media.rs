@@ -286,6 +286,11 @@ impl Shell {
                 .get(&t.id)
                 .cloned()
                 .unwrap_or_else(|| format!("{} #{}", tr("Participant", "Участник"), t.id));
+            let mix_label = style::contact_action_label(
+                tr("Adjust local sound", "Настроить громкость"),
+                &name,
+                t.id,
+            );
             panel = panel.child(
                 div()
                     .flex()
@@ -312,22 +317,21 @@ impl Shell {
                                 Look::Plain
                             },
                         )
+                        .aria_label(mix_label)
                         .on_mouse_down(
                             gpui::MouseButton::Right,
                             cx.listener(move |s, _, w, cx| s.action(Intent::MixOpen(t.id), w, cx)),
                         ),
-                    ),
+                    )
+                    .when(pending && self.mix_open == Some(t.id), |el| {
+                        el.child(fine(tr("Applying…", "Применяем…"), p))
+                    }),
             );
             if self.mix_open != Some(t.id) {
                 continue;
             }
-            if pending {
-                panel = panel.child(fine(
-                    tr("Applying local level…", "Применяем локальную громкость…"),
-                    p,
-                ));
-                continue;
-            }
+            // Keep each lane and the separately authorized stream stop in the tree
+            // while awaiting an actual receipt. Never display an unconfirmed value.
             let mix = self.session.participant_mixer.get(&scope, t.id);
             for (stream, gain, muted, label) in [
                 (false, mix.voice_gain, mix.voice_muted, tr("Voice", "Голос")),
@@ -361,7 +365,17 @@ impl Shell {
                     .child(div().min_w(px(112.)).child(label));
                 if relayhush_media::participant_gain_supported() {
                     row = row
-                        .child(self.gain_bar(t, stream, shown, label, p, cx))
+                        .child(self.gain_bar(
+                            t,
+                            stream,
+                            media_view::GainReading {
+                                level: shown,
+                                pending,
+                            },
+                            label,
+                            p,
+                            cx,
+                        ))
                         .child(fine(format!("{shown}%"), p));
                 }
                 row = row.child(btn(
@@ -409,12 +423,13 @@ impl Shell {
         &self,
         t: MixTarget,
         stream: bool,
-        gain: u8,
+        state: media_view::GainReading,
         label: &'static str,
         p: Colors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        use gpui::MouseButton;
+        use gpui::{AccessibleAction, MouseButton};
+        let gain = state.level;
         use std::{cell::Cell, rc::Rc};
         let bounds = Rc::new(Cell::new((0f32, 0f32)));
         let read = bounds.clone();
@@ -437,8 +452,22 @@ impl Shell {
                 cx.notify();
             }
         };
+        let owner = cx.entity().downgrade();
+        let range_owner = owner.clone();
+        let change = move |key: &'static str| {
+            let owner = owner.clone();
+            move |w: &mut Window, cx: &mut gpui::App| {
+                if let Some(value) = state.key(key) {
+                    let _ = owner.update(cx, |s, cx| {
+                        s.action(Intent::MixSet(t, stream, Some(value)), w, cx)
+                    });
+                }
+            }
+        };
+        let increase = change("right");
+        let decrease = change("left");
         div()
-            .id(format!("gain-{}-{stream}", t.id))
+            .id(format!("gain-{}-{}-{}-{stream}", t.id, t.epoch, t.peer))
             .role(Role::Slider)
             .focusable()
             .tab_stop(true)
@@ -447,6 +476,24 @@ impl Shell {
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(100.)
             .aria_numeric_value_step(1.)
+            .aria_orientation(gpui::Orientation::Horizontal)
+            .when(state.pending, |e| {
+                e.aria_description(tr(
+                    "Applying local level…",
+                    "Применяем локальную громкость…",
+                ))
+            })
+            .on_a11y_action(AccessibleAction::SetValue, move |data, w, cx| {
+                if let Some(accesskit::ActionData::NumericValue(raw)) = data
+                    && let Some(v) = state.at_value(*raw)
+                {
+                    let _ = range_owner.update(cx, |s, cx| {
+                        s.action(Intent::MixSet(t, stream, Some(v)), w, cx)
+                    });
+                }
+            })
+            .on_a11y_action(AccessibleAction::Increment, move |_, w, cx| increase(w, cx))
+            .on_a11y_action(AccessibleAction::Decrement, move |_, w, cx| decrease(w, cx))
             .relative()
             .w(px(144.))
             .h(px(32.))
@@ -484,6 +531,9 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &gpui::MouseDownEvent, _, cx| {
+                    if state.pending {
+                        return;
+                    }
                     let (l, w) = down.get();
                     if let Some(v) = media_view::gain_from_pointer(f32::from(e.position.x), l, w) {
                         s.drag = Some((t, stream, v));
@@ -505,14 +555,8 @@ impl Shell {
             .on_mouse_up(MouseButton::Left, cx.listener(end.clone()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(end))
             .on_key_down(cx.listener(move |s, e: &gpui::KeyDownEvent, w, cx| {
-                let v = match e.keystroke.key.as_str() {
-                    "left" | "down" => gain.saturating_sub(1),
-                    "right" | "up" => gain.saturating_add(1).min(100),
-                    "pageup" => gain.saturating_add(10).min(100),
-                    "pagedown" => gain.saturating_sub(10),
-                    "home" => 0,
-                    "end" => 100,
-                    _ => return,
+                let Some(v) = state.key(e.keystroke.key.as_str()) else {
+                    return;
                 };
                 w.prevent_default();
                 cx.stop_propagation();

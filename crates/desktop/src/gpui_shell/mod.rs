@@ -21,7 +21,33 @@ use std::time::Duration;
 use storage::Store;
 use style::{Colors, Layout};
 
-actions!(relay_shell, [TabNext, TabPrev, Submit, Escape, Close]);
+actions!(
+    relay_shell,
+    [TabNext, TabPrev, Submit, Escape, CancelShortcut, Close]
+);
+
+const NAVIGATION_SCOPE: &str = "RelayNavigation";
+const RECORDING_SCOPE: &str = "RelayShortcutRecording";
+
+fn shell_bindings() -> [KeyBinding; 6] {
+    [
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-w"
+            } else {
+                "ctrl-w"
+            },
+            Close,
+            Some(NAVIGATION_SCOPE),
+        ),
+        KeyBinding::new("tab", TabNext, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("shift-tab", TabPrev, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("enter", Submit, Some("RelayNavigation > RelayText")),
+        KeyBinding::new("escape", Escape, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("escape", CancelShortcut, Some(RECORDING_SCOPE)),
+    ]
+}
+
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Pane {
     Conversation,
@@ -165,6 +191,7 @@ struct Shell {
     system_reduced: bool,
     wide_collapsed: bool,
     capturing: Option<relayhush_desktop::HotkeyAction>,
+    shortcut_rows: [gpui::FocusHandle; 4],
     key_notice: Option<String>,
     advanced: bool,
     channel_parent: Option<i64>,
@@ -276,6 +303,7 @@ impl Shell {
             system_reduced,
             wide_collapsed: false,
             capturing: None,
+            shortcut_rows: std::array::from_fn(|_| cx.focus_handle()),
             key_notice: None,
             advanced: false,
             channel_parent: None,
@@ -667,6 +695,15 @@ impl Shell {
             Intent::AvatarPicker => self.session.avatars.pick(&self.compat),
             Intent::AvatarApply(remove) => self.session.avatars.shell_apply(remove),
             Intent::CaptureKey(a) => {
+                // UI Automation activation is not a mouse click and may leave a
+                // previous editor focused. Keep native input and its focus ring
+                // on the exact selected row while and after recording.
+                if let Some(i) = relayhush_desktop::HotkeyAction::ALL
+                    .iter()
+                    .position(|k| *k == a)
+                {
+                    w.focus(&self.shortcut_rows[i], cx);
+                }
                 self.capturing = Some(a);
                 self.key_notice = None;
                 self.session
@@ -993,21 +1030,7 @@ pub(super) fn run() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             input::bind(cx);
-            cx.bind_keys([
-                KeyBinding::new(
-                    if cfg!(target_os = "macos") {
-                        "cmd-w"
-                    } else {
-                        "ctrl-w"
-                    },
-                    Close,
-                    None,
-                ),
-                KeyBinding::new("tab", TabNext, None),
-                KeyBinding::new("shift-tab", TabPrev, None),
-                KeyBinding::new("enter", Submit, Some("RelayText")),
-                KeyBinding::new("escape", Escape, None),
-            ]);
+            cx.bind_keys(shell_bindings());
             let bounds = Bounds::centered(None, size(px(1100.), px(730.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -1024,4 +1047,52 @@ pub(super) fn run() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod shortcut_scope_tests {
+    use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    #[test]
+    fn actual_keymap_routes_escape_to_the_editor_and_does_not_close_or_submit_while_rebinding() {
+        let map = Keymap::new(shell_bindings().into());
+        let keys = |stroke: &'static str, scopes: &[&str]| {
+            let contexts: Vec<_> = scopes
+                .iter()
+                .map(|s| KeyContext::parse(s).unwrap())
+                .collect();
+            let (matches, pending) =
+                map.bindings_for_input(&[Keystroke::parse(stroke).unwrap()], &contexts);
+            assert!(!pending);
+            matches
+                .iter()
+                .map(|b| b.action().name())
+                .collect::<Vec<_>>()
+        };
+        let close = if cfg!(target_os = "macos") {
+            "cmd-w"
+        } else {
+            "ctrl-w"
+        };
+        assert_eq!(
+            keys("escape", &[NAVIGATION_SCOPE]),
+            vec![gpui::Action::name(&Escape)]
+        );
+        assert_eq!(
+            keys("escape", &[RECORDING_SCOPE]),
+            vec![gpui::Action::name(&CancelShortcut)]
+        );
+        assert!(keys(close, &[RECORDING_SCOPE]).is_empty());
+        assert_eq!(
+            keys(close, &[NAVIGATION_SCOPE]),
+            vec![gpui::Action::name(&Close)]
+        );
+        assert!(keys("tab", &[RECORDING_SCOPE]).is_empty());
+        assert!(keys("enter", &[RECORDING_SCOPE, "RelayText"]).is_empty());
+        assert_eq!(
+            keys("enter", &[NAVIGATION_SCOPE, "RelayText"]),
+            vec![gpui::Action::name(&Submit)]
+        );
+    }
 }

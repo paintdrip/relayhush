@@ -19,6 +19,15 @@ class SpeechTurn(unittest.TestCase):
         for key,value in [('a',pad(extra)),('b',pad(extra)),('c_input',bytes(len(good)))]:
             with self.assertRaises(LabError):
                 judge_turn('c',ref,dict(clean,**{key:value}),{'a':True,'b':False},report=False)
+    def test_simultaneous_control_distinguishes_local_gain_from_a_common_sender_change(self):
+        from gui_speech_call import check_local_gain
+        from run_sfu_loopback_lab import LabError
+        self.assertAlmostEqual(check_local_gain({'a':100,'b':100},{'a':57,'b':143})[2],.3986013986,places=6)
+        for baseline,adjusted in [({'a':100,'b':100},{'a':63,'b':66}),
+                                  ({'a':100,'b':100},{'a':38,'b':56}),
+                                  ({'a':0,'b':100},{'a':40,'b':100}),
+                                  ({'a':100,'b':100},{'a':float('nan'),'b':100})]:
+            with self.assertRaises(LabError):check_local_gain(baseline,adjusted)
     def test_refuses_partial_receiver_matrix_or_implicit_microphone_change(self):
         from gui_speech_call import consent_turn
         from run_sfu_loopback_lab import LabError

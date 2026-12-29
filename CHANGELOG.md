@@ -2,6 +2,14 @@
 
 ## In development: GPUI member workbench (not released)
 
+- GPUI mixer controls remain in the native accessibility tree while the media worker confirms a change. Specific member/lane labels, keyboard focus and screen-reader range actions do not alter global deafen or other listeners. A [three-window stock diagnostic](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) independently passed 19 speech turns but still caught simultaneous lower carrier levels at two receivers.
+
+- Slow RTC statistics no longer hold up the actual call-control or frame loop. Only one read is pending; stale source/session values and failed reads cannot reuse old quality or speaking indicators. Device and WAN acceptance are unchanged.
+
+- A participant's local voice/stream fader no longer revisits unrelated publications or sends a new subscribe for a wanted attached track. Mute, deafen, stop and explicit opt-in still have independent fail-closed paths. [Two different outstanding group-audio failures](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) are not treated as resolved by this change.
+
+- Shortcut recording uses its own GPUI key context and keeps focus on its row. Windows automation found that cancelling a duplicate chord previously navigated away from Settings. The [Russian development report](docs/V020-USER-REPORT-RU.md) distinguishes working three-member speech turns from the still-failing carrier test.
+
 - Added a one-click **My profile** pane for member photos, with a compact Settings fallback. File selection remains local until explicit upload. The two-window DM relay has both a fully passed run and earlier failed resume checks; actual remote avatar replacement/deletion and unauthorized denial passed.
 - Contact actions now distinguish opening a specific friend’s DM from an existing sidebar conversation, including accounts with identical display names. An uninterrupted six-cycle mixer run and conflicting failing runs are documented separately; no new native binary is released.
 - Profile photos and initials now have separate localized accessible names, including in the friend list. The original README mark follows the actual Gruvbox dark/light colors instead of the previous mint artwork.

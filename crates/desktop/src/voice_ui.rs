@@ -366,7 +366,6 @@ impl VoiceUi {
                 let cues = CallCues::new();
                 let mut share:Option<ActiveShare>=None;
                 let mut app_audio:Option<(AppAudioSession,AppAudioPermit,bool)>=None;
-                let mut last_health=Instant::now();
                 let mut receiver: Option<(ScreenReceiver, u64, Instant)> = None;
                 loop {
                     if session.as_ref().is_some_and(|(_, id)| {
@@ -409,11 +408,41 @@ impl VoiceUi {
                                     confirmation.observe(*id, CallState { muted: s.is_muted(), deafened: s.is_deafened() });
                                     let mut share_error=None;
                                     let mut ended=false;
-                                    if last_health.elapsed()>=Duration::from_secs(2){last_health=Instant::now();let health=s.media_health().await;{let mut q=shared.lock().unwrap_or_else(|e|e.into_inner());q.health=health.clone();}if let Some(active)=&mut share && active.started {
-                                        let severe=health.audio.loss_fraction.is_some_and(|v|v>=0.12)||health.audio.rtt_ms.is_some_and(|v|v>=500.0);
-                                        if (severe&&active.plan().level()==QualityLevel::P480_15)||(active.require_hardware&&health.screen.encoder_hardware==Some(false)){ended=true;share_error=Some("Video paused to protect voice / hardware-only constraint".into());}
-                                        else if let Some(next)=active.controller.observe(&health){if active.feed.active(){match s.mute_handle().request_screen_share(){Ok(permit)=>{active.permit=permit;match s.start_screen_share_with_plan(next,permit).await{Ok(_) if active.feed.active()=>{active.controller.commit_transition(next);},_=>{ended=true;share_error=Some("Could not apply same-source quality transition".into());}}},Err(_)=>ended=true}}else{ended=true;}}
-                                    }ctx.request_repaint();}
+                                    // This is a nonblocking observation. A missing SDK callback
+                                    // must not stall this same loop's controls, PCM or video frames.
+                                    if let Some(health) = s.poll_media_health() {
+                                        shared.lock().unwrap_or_else(|e| e.into_inner()).health = health.clone();
+                                        if let Some(active) = &mut share && active.started {
+                                            let severe = health.audio.loss_fraction.is_some_and(|v| v >= 0.12)
+                                                || health.audio.rtt_ms.is_some_and(|v| v >= 500.0);
+                                            if (severe && active.plan().level() == QualityLevel::P480_15)
+                                                || (active.require_hardware && health.screen.encoder_hardware == Some(false)) {
+                                                ended = true;
+                                                share_error = Some("Video paused to protect voice / hardware-only constraint".into());
+                                            } else if let Some(next) = active.controller.observe(&health) {
+                                                if active.feed.active() {
+                                                    match s.mute_handle().request_screen_share() {
+                                                        Ok(permit) => {
+                                                            active.permit = permit;
+                                                            match s.start_screen_share_with_plan(next, permit).await {
+                                                                Ok(_) if active.feed.active() => {
+                                                                    active.controller.commit_transition(next);
+                                                                }
+                                                                _ => {
+                                                                    ended = true;
+                                                                    share_error = Some("Could not apply same-source quality transition".into());
+                                                                }
+                                                            }
+                                                        }
+                                                        Err(_) => ended = true,
+                                                    }
+                                                } else {
+                                                    ended = true;
+                                                }
+                                            }
+                                        }
+                                        ctx.request_repaint();
+                                    }
                                     if let Some(active)=&mut share {
                                         if !active.feed.active()||!s.is_connected(){ended=true;}
                                         else if !ended {
@@ -692,7 +721,9 @@ impl VoiceUi {
                     q.watching = receiver.is_some();
                     if let Some((s, id)) = &session {
                         q.connected = epochs.current(*id) && s.is_connected();
-                        q.muted = s.is_muted();
+                        let muted=s.is_muted();
+                        if q.muted != muted { q.health.audio=Default::default(); }
+                        q.muted = muted;
                         q.deafened = s.is_deafened();
                         confirmation.observe(*id, CallState { muted: q.muted, deafened: q.deafened });
                     } else {

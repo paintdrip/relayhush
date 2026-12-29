@@ -52,6 +52,21 @@ def match(reference,captured):
             'hit':best>=.61 and best-bad>=.16 and level>=14.}
 
 
+def section_matches(reference,captured):
+    """Where did each fixed third of this *same* private utterance appear? Diagnostic only."""
+    if not isinstance(reference,bytes) or len(reference)%2 or not 3*32000<=len(reference)<=5*RATE*2:
+        raise ValueError('incomplete or oversized private three-part template')
+    samples=len(reference)//2;out=[]
+    for i in range(3):
+        start=i*samples//3;stop=(i+1)*samples//3
+        row=match(reference[2*start:2*stop],captured)
+        # Compare arrival to the beginning of each slice: complete unwarped
+        # speech produces approximately the same lag in all three entries.
+        lag=row['offset_ms']-round(start*1000/RATE) if row['hit'] else None
+        out.append({'hit':row['hit'],'score':row['score'],'foil':row['foil'],'lag_ms':lag})
+    return out
+
+
 def phrase(role):
     import numpy as np
     if role not in TEXT:raise ValueError('unknown invented speaker')

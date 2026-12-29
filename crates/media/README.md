@@ -12,6 +12,8 @@
 
 ## Real profile selection and measured health
 
+The ordinary member's command/frame loop uses `VoiceSession::poll_media_health()`, never a blocking await on `getStats`. An active session schedules at most one read every two seconds; when inactive it schedules nothing. A mute/republication, different screen permit, session change or stale result cannot drive adaptation. A discarded/failed read yields unknown rather than retaining old speaking or network indicators. Full RTC reports are reduced before the result is queued. Disconnect cancels the outstanding read before waiting on native teardown. `media_health().await` remains available to non-control callers. [State, regression tests and limits](../../docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
 `ScreenProfile::{P480_15,P720_30,P1080_30,Auto}`, `ScreenPlan`, and `VoiceSession::screen_plan(profile)` map requested settings to actual publish parameters:
 
 | Profile | Capture geometry | RTP max bitrate |

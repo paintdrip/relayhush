@@ -1,4 +1,4 @@
-name: Disposable GPUI device-processing differential (not a release)
+name: Disposable GPUI targeted B-device differential (never releasable)
 on:
   push:
     branches: [gpui-device-processing-lab-20261229]
@@ -8,7 +8,7 @@ jobs:
   isolated-native-participant-mix:
     if: github.repository == 'paintdrip/relayhush'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 75
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -78,12 +78,13 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_mix_bracket.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Stage reviewed upstream receiver-gain source bridge
         run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit "$GITHUB_SHA"
-      - name: Instrument only the freshly staged, hashed Linux device bridge; forbid export
+      - name: Prepare isolated, hashed B-only experiment, never a production build
         run: |
           python3 -B -m unittest discover -s scripts -p 'test_apm_device_experiment.py'
           python3 scripts/apm_device_experiment.py --stage "$RUNNER_TEMP/rh-gain-gui-stage" --temporary-root "$RUNNER_TEMP" --source-commit "$GITHUB_SHA"
@@ -107,26 +108,23 @@ jobs:
           cargo test -p relayhush-desktop --features gpui-shell,voice --locked --bin relayhush-desktop participant_mix_ui
           cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
           cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
+          cargo test -p relayhush-media --features sfu --locked --lib same_rtp_stream_timing_counters
+          cargo test -p relayhush-media --features sfu --locked --lib mixer_subscription_scope_tests
+          cargo test -p relayhush-media --features sfu --locked --lib pending_health::tests
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
-      - name: Fresh isolated tones run, A stock; B and C stock
+      - name: Fresh fixed tones room with B stock, A and C stock
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh tones stock
-      - name: Fresh isolated tones run, A all-off; B and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh tones all-off
-      - name: Fresh isolated speech run, A stock; B and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh speech stock
-      - name: Fresh isolated speech run, A all-off; B and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh speech all-off
-      - name: Fresh isolated tones run, A no-ns; B and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh tones no-ns
-      - name: Fresh isolated tones run, A stock; B and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh tones stock
-      - name: Fresh isolated tones run, A no-aec; B and C stock
+      - name: Fresh fixed tones room with B no-aec, A and C stock
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh tones no-aec
-      # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.
+      - name: Fresh fixed tones room with B no-ns, A and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh tones no-ns
+      - name: Fresh fixed speech room with B stock, A and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech stock
+      - name: Fresh fixed speech room with B no-aec, A and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech no-aec
+      # Fixed five, no retry to success, no artifact upload or private source data.
