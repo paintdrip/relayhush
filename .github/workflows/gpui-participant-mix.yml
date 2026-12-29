@@ -20,16 +20,17 @@ jobs:
       - name: Prove source restrictions and immutable case matrix
         run: |
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_playout_observer_control.py'
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_capture_clock.py'
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech_witness.py'
-      - name: Four fixed fresh private null-output measurements (never export audio)
+      - name: Original and prearmed fresh private null-output measurements (never export audio)
         shell: bash
         run: |
           set -euo pipefail
           host="$(stat -Lc %i /proc/self/ns/net)"
           user="$(id -un)"
           test "$(id -u)" -ne 0
-          timeout --signal=TERM --kill-after=8s 180s sudo unshare --net -- bash -euc '
+          timeout --signal=TERM --kill-after=8s 240s sudo unshare --net -- bash -euc '
             ip link set lo up
             exec runuser -u "$1" -- /usr/bin/python3 -B "$2" --host-inode "$3"
           ' -- "$user" "$GITHUB_WORKSPACE/scripts/playout_observer_control.py" "$host"

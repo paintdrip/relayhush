@@ -124,6 +124,48 @@ def one_case(label,stopped,original):
             if writing is not None:writing.join(3)
             for p in reversed(talk+owned):sfu.terminate_group(p)
 
+def prearmed_case(label,stopped,original):
+    # Independent fresh pair and SAME file/timing as ordinary observer. The only
+    # acquisition change is opening ONE continuous capture while the sinks are idle.
+    from gui_ready_capture import ContinuousCapture
+    need((label,stopped) in CASES)
+    with tempfile.TemporaryDirectory(prefix='rhgui-',dir='/tmp') as tmp:
+        root=Path(tmp);owned=[];reader=None
+        try:
+            envs={r:lab.start_pulse(root,r,owned) for r in ROLES};scope(root,envs)
+            with open('/dev/zero','rb') as zeros: keep={r:play(owned,envs[r],zeros) for r in ROLES}
+            time.sleep(2.)
+            for r in ROLES:need(snapshot(envs[r],keep[r],True)==1)
+            for r in stopped:sfu.terminate_group(keep[r])
+            stopped_at=time.monotonic();time.sleep(3.)
+            for r in ROLES:snapshot(envs[r],keep[r],r not in stopped)
+            reader=ContinuousCapture(root,envs,seconds=10,inputs=False);ready=reader.arm()
+            # Same six seconds off, no extra delay after the restart. Reject an unready
+            # instrument rather than postponing speech until the analysis can recover it.
+            target=stopped_at+6.;need(ready<target);time.sleep(max(0,target-time.monotonic()))
+            edge=time.monotonic();need(0<=edge-target<=.15)
+            with open('/dev/zero','rb') as zeros:
+                for r in stopped:keep[r]=play(owned,envs[r],zeros)
+            time.sleep(.35)
+            for r in ROLES:need(snapshot(envs[r],keep[r],True)==1)
+            start=time.monotonic();need(.30<=start-edge<=.65)
+            time.sleep(max(0,start+LEAD-time.monotonic()));players={};at={}
+            for r in ROLES:
+                with tempfile.TemporaryFile(dir=root/r) as inp:
+                    inp.write(original);inp.seek(0);at[r]=time.monotonic();players[r]=play(owned,envs[r],inp)
+            need(all(1.22<=v-start<=1.50 for v in at.values()) and max(at.values())-min(at.values())<=.09)
+            raw=reader.finish();rows=[]
+            for r in ROLES:
+                need(players[r].wait(timeout=3)==0);row=speech.match(original,raw[r]);parts=speech.section_matches(original,raw[r]);clock=reader.clock.summary(r,len(raw[r]))
+                ok=row['hit'] and row['score']>=.90 and all(v['hit'] and v['score']>=.85 for v in parts)
+                print(f'VIRTUAL_PREARMED_CONTROL {label} {r} ready_before_resume_ms={round((edge-ready)*1000)} player_after_resume_ms={round((at[r]-edge)*1000)} first_bytes_ms={clock[1]} '+
+                      f'whole={row["score"]:.2f} parts='+','.join(f'{v["score"]:.2f}' for v in parts)+f' ok={int(ok)}',flush=True)
+                rows.append(ok)
+            return all(rows)
+        finally:
+            if reader is not None:reader.close()
+            for p in reversed(owned):sfu.terminate_group(p)
+
 def run(host):
     sfu.require_isolation(host,'loopback')
     old=os.umask(0o077)
@@ -138,7 +180,9 @@ def run(host):
         outcomes=[one_case(label,stopped,original) for label,stopped in CASES]
         misses=sum(not v for result in outcomes for v in result.values())
         print(f'VIRTUAL_OUTPUT_OBSERVER_CONTROL_COMPLETE fresh_cases=4 same_file_observations=8 original_misses={misses} no_product_or_RTC',flush=True)
-        return 1 if misses else 0
+        prearmed=[prearmed_case(label,stopped,original) for label,stopped in CASES]
+        print(f'VIRTUAL_FIXED_PREARMED_CONTROL_COMPLETE pairs={len(prearmed)} strict_good={sum(prearmed)} no_product_no_RTC',flush=True)
+        return 1 if misses or not all(prearmed) else 0
     finally:os.umask(old)
 if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('--host-inode',required=True,type=int)
