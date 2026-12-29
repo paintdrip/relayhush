@@ -848,14 +848,6 @@ def listen_source(gui,_identity):
     close_mixer(gui)
 
 
-def spectral(data,freq):
-    samples=array.array('h');samples.frombytes(data)
-    if len(samples)<48000:raise LabError('FAIL_GUI_MIX_SHORT_PCM')
-    chunk=samples[-48000:]
-    a=sum(v*math.cos(2*math.pi*freq*i/48000) for i,v in enumerate(chunk));b=sum(v*math.sin(2*math.pi*freq*i/48000) for i,v in enumerate(chunk))
-    return math.hypot(a,b)*2/len(chunk)
-
-
 def bounded_gui_tone(root,role,env,processes,freq):
     # The extended GUI scenario can outlast the unchanged 230-second
     # two-peer fixture. A finite file under the private fixture directory
@@ -873,16 +865,22 @@ def bounded_gui_tone(root,role,env,processes,freq):
 
 
 def measure_mix(root,envs,processes):
-    pcm=lab.capture(root,envs,processes)
-    return {role:{freq:spectral(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}
-
+    from gui_mix_signal import trace
+    pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
+    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}
+    except ValueError as exc:raise LabError('FAIL_GUI_MIX_SHORT_OR_INVALID_PCM') from exc
 
 def assert_ratio(current,baseline,role,freq,lo,hi):
-    ratio=current[role][freq]/max(1.0,baseline[role][freq])
-    if not lo<=ratio<=hi:raise LabError(f'FAIL_GUI_MIX_SPECTRAL_{role.upper()}_{freq}_RATIO_{ratio:.2f}')
-
+    from gui_mix_signal import check,ratios
+    from statistics import median
+    a,b=current[role][freq],baseline[role][freq]
+    if not check(a,b,lo,hi):
+        r=ratios(a,b)
+        levels=(f'min={min(r):.2f} median={median(r):.2f} max={max(r):.2f}' if r else 'invalid-baseline')
+        raise LabError(f'FAIL_GUI_MIX_SPECTRAL_{role.upper()}_{freq} {levels}')
 
 def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir):
+    from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
     cenv=lab.start_pulse(root,'c',processes)
@@ -922,7 +920,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             listen_source(gui,identity)
         time.sleep(2)
         baseline=measure_mix(root,envs,processes)
-        if any(baseline[r][f]<40 for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)]):
+        if any(min(baseline[r][f])<40 for r,f in [('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)]):
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
         print('GUI_MIX_BOTH_DISTINCT_REMOTE_TRACKS_AND_INDEPENDENT_RECEIVER_BASELINE',flush=True)
 
@@ -933,13 +931,17 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             pcm=measure_mix(root,envs,processes)
             def limits(value):
                 return (0,.12) if value==0 else (.65,1.35) if value==100 else (.5*value/100,1.65*value/100)
+            for sender,freq in [('a_input',400),('b_input',700)]:
+                assert_ratio(pcm,baseline,sender,freq,*limits(100))
+            # Diagnostic stage name and bounded ratios only. No raw PCM is retained.
+            print(f'GUI_MIX_GENERATED_INPUTS_PRESENT {name}',flush=True)
             assert_ratio(pcm,baseline,'a',900,*limits(voice))
             assert_ratio(pcm,baseline,'a',1300,*limits(stream))
             assert_ratio(pcm,baseline,'a',700,*limits(0 if deaf else 100))
             assert_ratio(pcm,baseline,'b',900,*limits(100))
             assert_ratio(pcm,baseline,'b',1300,*limits(0 if republished else 100))
             assert_ratio(pcm,baseline,'b',400,*limits(0 if mic_muted else 100))
-            ratios=' '.join(f'{r}{f}={pcm[r][f]/max(1.0,baseline[r][f]):.2f}'
+            ratios=' '.join(f'{r}{f}={median(pcm[r][f])/max(1.0,median(baseline[r][f])):.2f}'
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
             print(f'GUI_MIX_PHASE_VERIFIED {name} {ratios}',flush=True)
 

@@ -159,16 +159,26 @@ def tone(root, role, env, processes, freq, seconds=230):
                                  '--format=s16le', '--device=micfeed', '--latency-msec=100'], env, parent, stdin=inp)
 
 
-def capture(root, envs, processes, seconds=2):
+def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False):
     readers = {}
     count = SAMPLE_RATE * 2 * seconds
     with selectors.DefaultSelector() as selector:
         for role, env in envs.items():
-            proc = spawn(processes, ['pacat', '--record', '--raw', '--rate=48000', '--channels=1',
-                                     '--format=s16le', '--device=out.monitor', '--latency-msec=100'],
-                         env, root / role, stdout=subprocess.PIPE)
-            readers[role] = (proc, bytearray())
-            selector.register(proc.stdout, selectors.EVENT_READ, role)
+            sources=[(role,'out.monitor')]
+            if include_fixture_inputs:
+                # The only additional recorder is the monitor of the generated
+                # test-tone null sink in this role's own private Pulse server.
+                socket_path=root/role/'pulse.sock'
+                if (role not in ('a','b') or socket_path.resolve()!=socket_path
+                        or not socket_path.is_socket() or env.get('PULSE_SERVER')!='unix:'+str(socket_path)):
+                    raise LabError('FAIL_MIX_SYNTHETIC_INPUT_SCOPE')
+                sources.append((role+'_input','micfeed.monitor'))
+            for identifier,device in sources:
+                proc = spawn(processes, ['pacat', '--record', '--raw', '--rate=48000', '--channels=1',
+                                         '--format=s16le', '--device='+device, '--latency-msec=100'],
+                             env, root / role, stdout=subprocess.PIPE)
+                readers[identifier] = (proc, bytearray())
+                selector.register(proc.stdout, selectors.EVENT_READ, identifier)
         try:
             deadline = time.monotonic() + seconds + 5
             while selector.get_map():
