@@ -2,6 +2,7 @@ name: Disposable GPUI publisher energy and receiver interval
 on:
   push:
     branches: [gpui-device-processing-lab-20261229]
+    paths: ['tools/sender-witness/**'] # An unrelated read-only ref event check must not rebuild this native experiment.
 permissions:
   contents: read
 jobs:
