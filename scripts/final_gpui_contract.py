@@ -2,6 +2,7 @@
 import re
 
 INVITE = 'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
+UNICODE = 'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'
 CLOSE = 'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
 PREVIEW = 'WINDOWS_GPUI_REAL_OWNED_WGC_PIXELS_AND_CLOSE_PASS (local-only before call, no WAN or received remote video claim)'
 REFUSAL = 'WINDOWS_GPUI_LEGACY_WINDOW_SCOPE_REFUSED'
@@ -16,7 +17,7 @@ def markers(text, desktop, server, build):
     def one(prefix):
         matches=[s for s in lines if s.startswith(prefix)]
         return matches[0] if len(matches)==1 else None
-    if (one(INVITE)!=INVITE or one(CLOSE.split(' (')[0])!=CLOSE
+    if (one(INVITE)!=INVITE or one(UNICODE)!=UNICODE or one(CLOSE.split(' (')[0])!=CLOSE
             or one(HELD)!=f'{HELD} desktop={desktop} server={server}'):
         return False
     palette=re.fullmatch(PAINT+r' dark_hits=(\d{1,3}) light_hits=(\d{1,3}) restart_hits=(\d{1,3})',one(PAINT) or '')

@@ -17,6 +17,9 @@ on:
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
+      - 'scripts/check_gpui_candidate_tools.py'
+      - 'scripts/test_candidate_source_tools.py'
+      - 'tools/native-notices/test_gpui_candidate_binding.py'
 permissions:
   contents: read
 jobs:
@@ -71,6 +74,13 @@ jobs:
         shell: pwsh
         run: |
           python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain"
+      - name: Resolve frozen build patch and renderer verifier from the canonical checkout, never from the Cargo stage
+        shell: pwsh
+        run: |
+          python -B scripts/check_gpui_candidate_tools.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain/source" --revision "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools/native-notices -p 'test_gpui_candidate_binding.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare both complete locked desktop/server/updater source notice inventories on this Windows host
         shell: pwsh
         run: |
@@ -113,8 +123,12 @@ jobs:
           $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
           $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true; VerifyUnicodeClipboard=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
+          $heldDesktopSize=(Get-Item -LiteralPath $options.Executable).Length
           $options.ExpectedServerSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.ServerExecutable).Hash.ToLowerInvariant()
           if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}
           ./scripts/smoke_gpui_windows.ps1 @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/gpui-gain/source/target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

@@ -57,7 +57,7 @@ The test server listens on loopback by default. To host a private group, see [ad
 | Build native voice locally on Windows | [Private GPUI source-build wizard](tools/voice-setup/README.md). Developer fallback, **not** a member installer or redistributable EXE. |
 | Build or test the native workspace | [Architecture, packages and commands](AGENTS.md) · [native media dependencies](crates/media/README.md) · [GPUI build and checks](docs/GPUI-WORKBENCH.md) |
 | Review the interface | [Design system](DESIGN.md) · [actual native screenshots](docs/gpui-screens/README.md) · [what a real call test proves](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#independent-calibrated-first-utterance-acquisition-on-the-ordinary-branch) |
-| Review Windows packaging and verification | [Member MSI/portable design](docs/WINDOWS-USER-INSTALLER.md) · [GPUI source provenance and full desktop/server/updater notice comparison](docs/GPUI-WINDOWS-SOURCE-AUDIT.md) · [native third-party notices](docs/THIRD_PARTY.md) |
+| Review Windows packaging and verification | [Member MSI/portable design](docs/WINDOWS-USER-INSTALLER.md) · [GPUI source/PE audit, renderer verification and full notice comparison](docs/GPUI-WINDOWS-SOURCE-AUDIT.md) · [native third-party notices](docs/THIRD_PARTY.md) |
 | Help with release acceptance | [Two-person Windows/WAN checklist](docs/WINDOWS-WAN-ACCEPTANCE-RU.md) · [changes](CHANGELOG.md) · [release history](docs/RELEASE-RECORD.md) |
 
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. This is an independent project, not affiliated with Discord.

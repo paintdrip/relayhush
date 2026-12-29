@@ -45,10 +45,10 @@ def verify(pe,objects):
         require(dxbc(obj),'invalid DXBC source: '+name)
         require(area.find(obj)>=0,'exact build output missing from mapped readonly data: '+name)
         rows.append({'source_object':name,'size':len(obj),'sha256':hashlib.sha256(obj).hexdigest()})
+    require(len({x['sha256'] for x in rows})==16,'16 distinct actual renderer objects required')
     return {'schema':1,'scope':'Same-build GPUI shader bytes in this PE mapped .rdata; not native SDK, license, compiler provenance or distribution clearance',
             'executable_size':len(pe),'executable_sha256':hashlib.sha256(pe).hexdigest(),'unique_objects':len({x['sha256'] for x in rows}),'objects':rows}
-def record(target,exe,dest):
-    require(sys.platform=='win32' and not dest.exists(),'fresh Windows diagnostic report only')
+def observe(target,exe):
     target=target.resolve(strict=True);exe=exe.resolve(strict=True)
     require(exe.is_relative_to(target) and exe.name=='relayhush-desktop.exe' and exe.stat().st_size<=500_000_000,'exact private desktop target required')
     candidates=set()
@@ -61,9 +61,30 @@ def record(target,exe,dest):
     for path in src.glob('*.cso'):
         require(path.resolve()==path and path.is_file() and not path.is_symlink() and path.stat().st_size<=4_000_000,'unexpected shader source')
         objects[path.name]=path.read_bytes()
-    receipt=verify(exe.read_bytes(),objects)
+    return verify(exe.read_bytes(),objects)
+def bind_receipt(stored,observed,held):
+    require(stored==observed and observed.get('unique_objects')==16 and
+            held=={'size':observed['executable_size'],'sha256':observed['executable_sha256']},'shader evidence differs from the original build outputs or held PE')
+def recheck(target,exe,stored,held):
+    require(sys.platform=='win32','recheck on the actual native Windows host required')
+    observed=observe(target,exe);bind_receipt(stored,observed,held)
+    return observed
+def record(target,exe,dest):
+    require(sys.platform=='win32' and not dest.exists(),'fresh Windows diagnostic report only')
+    receipt=observe(target,exe)
     with dest.open('x',encoding='utf-8',newline='\n') as f:f.write(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
     print(f"GPUI_EXACT_PE_SHADER_BYTES verified={len(receipt['objects'])} unique={receipt['unique_objects']} exe_sha256={receipt['executable_sha256']}; hashes only, no binary or standalone approval")
 if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('--target',type=Path,required=True);a.add_argument('--exe',type=Path,required=True);a.add_argument('--report',type=Path,required=True)
-    o=a.parse_args();record(o.target,o.exe,o.report)
+    a.add_argument('--check-existing-sha256');a.add_argument('--check-existing-size',type=int)
+    o=a.parse_args()
+    if o.check_existing_sha256 is not None or o.check_existing_size is not None:
+        require(o.check_existing_sha256 is not None and re.fullmatch(r'[0-9a-f]{64}',o.check_existing_sha256) and
+                type(o.check_existing_size) is int and o.check_existing_size>0,'both original held executable records required')
+        def unique(rows):
+            d=dict(rows);require(len(d)==len(rows),'duplicate field in shader receipt');return d
+        require(o.report.is_file() and o.report.resolve()==o.report.absolute() and o.report.stat().st_size<=16384,'bounded original shader receipt required')
+        stored=json.loads(o.report.read_bytes(),object_pairs_hook=unique)
+        recheck(o.target,o.exe,stored,{'size':o.check_existing_size,'sha256':o.check_existing_sha256})
+        print('GPUI_HELD_PE_SHADER_RECHECK unique_original_objects=16 exact_original_executable=1 no_binary_or_release')
+    else:record(o.target,o.exe,o.report)

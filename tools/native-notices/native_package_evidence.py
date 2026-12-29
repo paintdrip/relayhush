@@ -276,6 +276,13 @@ def expected_scope_graph(features,project=None):
     return derive_expected_graph(project)
 
 
+def compiled_features(role,features,observed):
+    require(role in ('desktop','server') and features in ALLOWED_FEATURES,'unexpected compiled Rust scope')
+    expected=({'voice','voice-vp8-only','gpui-shell','portable-provenance','stable-client','isolated-media-evidence'}
+              if features==FINAL_FEATURES else {'voice','voice-vp8-only'}) if role=='desktop' else set()
+    require(set(observed)==expected,'wrong actual executable compiled features: '+role)
+
+
 def verify_review(actual,review,expected_graph,actual_sha):
     require(review.get('status')=='independently-reviewed-exact-candidate' and review.get('inventory_sha256')==actual_sha,'no independent exact-candidate review lock')
     require(bool(review.get('reviewer')) and bool(review.get('review_record')),'missing independent reviewer/reference')
@@ -290,7 +297,7 @@ def verify_review(actual,review,expected_graph,actual_sha):
     require(review.get('native_notices')==actual.get('native_notices'),'native original legal source manifest differs from independent review')
     require(review.get('gn_target_source_inventory_sha256')==actual.get('gn_target_source_inventory_sha256'),'review does not bind complete actual GN source inventory')
     required=set(actual.get('review_decisions',[]));require(KNOWN_DECISIONS<=required,'policy decisions missing from actual candidate')
-    if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime'}<=required,'renderer license/provenance decisions missing')
+    if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights'}<=required,'renderer license/provenance decisions missing')
     if actual.get('source_stage_provenance_sha256'):require('participant-gain-bridge-original-source-and-modifications' in required and review.get('source_stage_provenance_sha256')==actual['source_stage_provenance_sha256'],'modified upstream stage decision/proof missing')
     decisions=review.get('decisions',{});require(set(decisions)==required,'explicit legal/patent/runtime decision set differs')
     for name,row in decisions.items():
@@ -525,13 +532,14 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
     if stage_provenance:proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve())
     elif features==FINAL_FEATURES and (source/staged_bridge.PATCH).exists():actual['hard_blockers'].append('reviewed participant gain source patch present but actual staged archive/provenance missing; no stock or registry fallback')
     blockers=actual['hard_blockers'];evidence={};actual['evidence']=evidence
-    if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime']
+    if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights']
     if proof:
         actual['source_stage_provenance_sha256']=proof['stage_provenance_sha256'];actual['source_stage_manifests']=proof['staged_manifest_hashes'];actual['review_decisions'].append('participant-gain-bridge-original-source-and-modifications');evidence['stage-provenance']=file_record(stage_provenance.resolve())
     required_evidence={'gclient_revinfo.stdout','patched_diff.stdout','gn_args.stdout','gn_webrtc_deps.stdout','gn_default_deps.stdout','archive_members.stdout','archive_symbols.stdout','archive_demangled_symbols.stdout','archive_undefined_symbols.stdout','relayhush-desktop.map','pe_headers.stdout','pe_dependents.stdout','pe_imports.stdout','final_evidence_screen.stdout','desktop_self_check.stdout','native_media_tests.stdout','custom_codec_capability.stdout','rustc_version.stdout',
         # A distinct distribution-review build records server and machine compiler artifacts.
         'server.map','server_headers.stdout','server_dependents.stdout','server_imports.stdout','desktop_artifacts.jsonl','server_artifacts.jsonl','package_runtime_acceptance.json','native_toolchain_provenance.json'}
     if proof:required_evidence.add('desktop_cargo_metadata.json')
+    if features==FINAL_FEATURES:required_evidence.add('gpui-linked-shaders.json')
     for name in sorted(required_evidence):
         try:evidence[name]=file_record(regular(evidence_dir,name))
         except (OSError,ValueError) as exc:blockers.append(str(exc))
@@ -618,8 +626,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         for role in ('desktop','server'):
             own=[r for r in actual[role+'_artifacts']['artifacts'] if r['id'].startswith('relayhush-'+role+'@') and 'bin' in r['kind']]
             require(len(own)==1,'missing unambiguous actual compiled '+role+' binary artifact')
-            desktop_features={'voice','voice-vp8-only','windows-native-renderer','portable-provenance','stable-client','isolated-media-evidence'} if features==FINAL_FEATURES else {'voice','voice-vp8-only'}
-            require(set(own[0]['features'])==(desktop_features if role=='desktop' else set()),'wrong actual executable compiled features: '+role)
+            compiled_features(role,features,own[0]['features'])
         registry=set(actual['desktop_artifacts']['registry_ids'])|set(actual['server_artifacts']['registry_ids'])
         expected={f"{p['name']}@{p['version']}" for p in actual['rust_inventory']['packages']}
         require(registry==expected,'compiled registry IDs differ from actual normal/build Cargo resolver: '+str(sorted(registry^expected)))
@@ -639,6 +646,14 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
     for role,relative in [('desktop','cargo-target/'+TARGET+'/release/relayhush-desktop.exe'),('server','server-cargo-target/'+TARGET+'/release/relayhush-server.exe')]:
         try:actual['executables']['relayhush-'+role+'.exe']=file_record(regular(root,relative))
         except (OSError,ValueError) as exc:blockers.append(str(exc))
+    if features==FINAL_FEATURES:
+        try:
+            from gpui_embedded_shaders import recheck
+            pe=regular(root,'cargo-target/'+TARGET+'/release/relayhush-desktop.exe')
+            doc=regular(evidence_dir,'gpui-linked-shaders.json')
+            recheck(root/'cargo-target',pe,read_json(doc),actual['executables']['relayhush-desktop.exe'])
+            require(file_record(doc)==evidence['gpui-linked-shaders.json'],'sealed renderer receipt changed during same-PE recheck')
+        except (OSError,ValueError,KeyError) as exc:blockers.append('exact GPUI renderer source objects/PE: '+str(exc))
     try:
         require('native voice compiled: true | OS: windows' in regular(evidence_dir,'desktop_self_check.stdout').read_text(encoding='utf-8-sig'),'actual native desktop self-check missing')
         require('NOFFMPEG_CANDIDATE_CAPABILITIES_VERIFIED' in regular(evidence_dir,'custom_codec_capability.stdout').read_text(encoding='utf-8-sig'),'actual no-H26x Opus/VP8 capabilities missing')

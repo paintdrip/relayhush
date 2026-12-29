@@ -27,3 +27,16 @@ class EmbeddedGpuSource(unittest.TestCase):
         other=dict(items);other[next(iter(other))]=b''
         with self.assertRaisesRegex(ValueError,'DXBC'):verify(image(data),other)
         with self.assertRaisesRegex(ValueError,'16 expected'):verify(image(data),dict(list(items.items())[:-1]))
+
+    def test_duplicate_build_object_or_unbound_later_report_refused(self):
+        import copy
+        from gpui_embedded_shaders import bind_receipt
+        items=shaders();a,b=sorted(items)[:2];dup={**items,b:items[a]}
+        with self.assertRaisesRegex(ValueError,'distinct'):verify(image(b''.join(dup.values())),dup)
+        observed=verify(image(b''.join(items.values())),items)
+        held={'size':observed['executable_size'],'sha256':observed['executable_sha256']};bind_receipt(observed,observed,held)
+        for modify in (lambda p:p.update(executable_sha256='0'*64),lambda p:p['objects'][0].update(size=999),
+                       lambda p:p.update(unique_objects=15),lambda p:p.pop('scope')):
+            changed=copy.deepcopy(observed);modify(changed)
+            with self.assertRaises(ValueError):bind_receipt(changed,observed,held)
+        with self.assertRaises(ValueError):bind_receipt(observed,observed,{**held,'sha256':'0'*64})

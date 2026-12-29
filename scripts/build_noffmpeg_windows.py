@@ -348,9 +348,9 @@ def verify_g722_source_files(src,*,post):
         if post:
             require(not re.search(rb'g\.?722',data,re.I) and re.search(rb'opus',data,re.I) and re.search(rb'g711',data,re.I),'G722_SOURCE_FACTORY_POLICY_MISMATCH')
 
-def apply_g722_exclusion(r,src,project):
+def apply_g722_exclusion(r,src,patch):
     verify_g722_source_files(src,post=False)
-    data=verified_g722_patch_bytes(project/'tools/native-sdk/patches/no-g722-builtins.patch')
+    data=verified_g722_patch_bytes(patch)
     canonical=r.root/'evidence/no-g722-builtins.patch';canonical.write_bytes(data)
     r.run('g722_patch_check',['git','apply','--check','--ignore-space-change','--ignore-whitespace',canonical],cwd=src,seconds=30)
     r.run('g722_patch_apply',['git','apply','--ignore-space-change','--ignore-whitespace','--whitespace=nowarn',canonical],cwd=src,seconds=30)
@@ -515,6 +515,11 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         r=Runner(root,temp,clean_env(os.environ));
         if absolute_deadline is not None:r.end=min(r.end,absolute_deadline)
         scripts=source_project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
+        patch_file=source_project/'tools/native-sdk/patches/no-g722-builtins.patch';shader_check=None
+        if final_mode:
+            from check_gpui_candidate_tools import canonical_tools
+            patch_file,shader_check=canonical_tools(source_project,project,os.environ['EXPECTED_PROJECT_SHA'])
+
         ar,nm,inspector_pins=inspector_preflight(r,Path(os.environ['ProgramFiles']))
         print(f'NOFFMPEG_SOURCE_PINS sdk={SDK_SHA} webrtc={WEBRTC_SHA} depot={DEPOT_SHA} deps_sha256={DEPS_SHA}',flush=True)
         checkout(r,sdk,SDK_URL,SDK_SHA,'sdk');checkout(r,depot,DEPOT_URL,DEPOT_SHA,'depot');r.run('prepare',[py,scripts/'prepare_checkout.py',sdk])
@@ -544,7 +549,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             path=locate(work/'patches'/f'{patch}.patch');print(f'NOFFMPEG_PATCH {patch} sha256={sha(path)}',flush=True)
             r.run('patch_check_'+patch,['git','apply','--check','--ignore-space-change','--ignore-whitespace',path],cwd=src,seconds=30)
             r.run('patch_'+patch,['git','apply','--ignore-space-change','--ignore-whitespace','--whitespace=nowarn',path],cwd=src,seconds=30)
-        apply_g722_exclusion(r,src,project)
+        apply_g722_exclusion(r,src,patch_file)
         diff=r.run('patched_diff',['git','diff','--binary'],cwd=src,seconds=60);require(diff.stat().st_size>0,'PATCH_DIFF_EMPTY');print('NOFFMPEG_PATCH_DIFF_SHA256 '+sha(diff),flush=True)
         shutil.copy2(locate(src/'.vpython3'),work/'.vpython3');out.mkdir();shutil.copy2(locate(work/'relayhush-noffmpeg.args.gn'),out/'args.gn')
         r.run('gn_gen',[gn,'gen',out,'--root='+str(src),'--fail-on-unused-args'],cwd=work,seconds=300)
@@ -632,7 +637,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES')
         if final_mode:
-            r.run('gpui_linked_shaders',[sys.executable,'-B',project/'scripts/gpui_embedded_shaders.py','--target',target,'--exe',exe,'--report',root/'evidence/gpui-linked-shaders.json'],cwd=project,seconds=90)
+            r.run('gpui_linked_shaders',[sys.executable,'-B',shader_check,'--target',target,'--exe',exe,'--report',root/'evidence/gpui-linked-shaders.json'],cwd=project,seconds=90)
         print('NOFFMPEG_PE_OBSERVED unscreened exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
         map_count,map_rows=review.forbidden_map_findings(review.read(map_path))
