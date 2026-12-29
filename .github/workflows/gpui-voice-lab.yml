@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/gpui-voice-lab.yml'
       - 'scripts/gpui_fixture_controls.py'
+      - 'scripts/run_gpui_dm_voice.py'
+      - 'scripts/test_gpui_dm_voice.py'
       - 'scripts/run_isolated_native_gui_voice.sh'
       - 'crates/desktop/src/gpui_shell/**'
 permissions:
@@ -30,8 +32,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo systemctl mask coturn.service
           sudo apt-get update
-          sudo apt-get install -y pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils xvfb xauth xdotool imagemagick tesseract-ocr x11-utils libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers at-spi2-core dbus-x11 libglib2.0-bin python3-pyatspi xclip fonts-dejavu-core
+          sudo apt-get install -y coturn pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils xvfb xauth xdotool imagemagick tesseract-ocr x11-utils libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers at-spi2-core dbus-x11 libglib2.0-bin python3-pyatspi xclip fonts-dejavu-core
       - name: Check then install known desktop-X11 runtime prerequisites
         shell: bash
         run: |
@@ -79,6 +82,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_gui_readiness.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
+          python3 -m unittest discover -s scripts -p 'test_gpui_dm_voice.py'
       - name: Build exact GUI voice executable and control server
         id: compiled
         shell: bash
@@ -100,6 +104,14 @@ jobs:
         env:
           GUI_RENDERER: gpui
           GUI_DEVICE_MODE: named
+        shell: bash
+        run: bash scripts/run_isolated_native_gui_voice.sh
+      - name: Call a friend from the two actual GPUI contact lists over contained relay-only TURN
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
+        env:
+          GUI_RENDERER: gpui
+          GUI_DEVICE_MODE: system-default
+          GUI_SCENARIO: dm-relay
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.
