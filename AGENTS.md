@@ -34,6 +34,8 @@ The native update corner uses `UpdateUi::corner_label`; `member_update_view.rs` 
 
 On an explicit SFU hearing resume, only a not-yet-attached, already-allowed unmuted microphone at full local gain may re-arm forwarding early. Keep attenuated/stream lanes behind their original gain/consent checks; a new stop revokes the exact resume epoch. The dock's localized pending attachment state is read-only, scoped to this resume and cleared on native events or local mute. [Exact SDK semantics and verification](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
 
+For the prepared renderer run `tools/native-notices/gpui_prepared_inventory.py` *before building* on a clean checked-out source and fresh external stage. It runs both full native Cargo source inventories, keeps renderer originals and modified provenance, and compares all other package rows exactly. The regular reserved release consumer cannot accept that diagnostic or its old two-crate baseline as expanded final proof. [Complete scopes and host results](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#full-three-root-source-notice-comparison-on-the-prepared-renderer).
+
 The native notice collector must re-read every actual registry archive before retaining renderer author texts. `gpui_upstream_material.py` matches eight exact immutable upstream sources (13 package-specific entries); stock `seahash` remains an explicit missing original, never a locally invented license. The separate renderer stage omits it; its source proof is not final PE clearance. Use explicit UTF-8 for multilingual source and smoke test inputs on Windows. [Source provenance and reproduction](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
 
 ## Layout

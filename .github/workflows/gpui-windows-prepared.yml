@@ -12,6 +12,8 @@ on:
       - 'tools/native-notices/gpui_upstream_material.py'
       - 'tools/native-notices/inventory.py'
       - 'tools/native-notices/test_gpui_upstream_material.py'
+      - 'tools/native-notices/gpui_prepared_inventory.py'
+      - 'tools/native-notices/test_gpui_prepared_inventory.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
@@ -69,6 +71,22 @@ jobs:
         shell: pwsh
         run: |
           python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain"
+      - name: Compare both complete locked desktop/server/updater source notice inventories on this Windows host
+        shell: pwsh
+        run: |
+          # Unfiltered Cargo metadata consults other platforms too. Fetch locked public
+          # registry sources once, then both full actual inventories run strictly offline.
+          cargo fetch --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CARGO_NET_OFFLINE='true'
+          python -B -m unittest discover -s tools/native-notices -p 'test_gpui_prepared_inventory.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $log=Join-Path $env:RUNNER_TEMP 'member-two-source-notice-inventories.log'
+          python -B tools/native-notices/gpui_prepared_inventory.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --work "$env:RUNNER_TEMP/gpui-paired-private-notices" *> $log
+          if ($LASTEXITCODE -ne 0) { throw 'Private source inventory comparison failed; no candidate approved or exported' }
+          $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -cmatch '^GPUI_FULL_PRIVATE_RUST_NOTICE_COMPARISON original_registry=[0-9]+ prepared_registry=[0-9]+ prepared_upstream_changes=3 workspace=[0-9]+ same_other_rows=true source_blockers=0 PE_and_release_not_approved$' })
+          if ($rows.Count -ne 1) { throw 'Missing exact Windows source-only comparison; do not export raw materials' }
+          Write-Host $rows[0]
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
         run: |

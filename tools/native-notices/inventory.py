@@ -168,8 +168,13 @@ def stock_patched_notice_row(package,proof,source_project,notice_dir,features):
     return row
 
 
-def inventory(project, destination,feature,notice_dir=None,source_project=None,stage_proof=None):
+def inventory(project, destination,feature,notice_dir=None,source_project=None,stage_proof=None,*,diagnostic_renderer=None):
     source_project=project if source_project is None else source_project
+    renderer=None
+    if diagnostic_renderer is not None:
+        import gpui_prepared_inventory as prepared
+        require(stage_proof is None and feature==prepared.FEATURE,'separate reviewed prepared-renderer diagnostic required')
+        stage_proof,renderer=prepared.verified_sources(source_project,diagnostic_renderer,project)
     # Baseline voice is a read-only inventory comparison, never a candidate.
     require(feature in ('voice','voice-vp8-only','voice-vp8-only,windows-native-renderer','voice-vp8-only,windows-native-renderer,portable-provenance','stable-client','stable-client,voice-vp8-only'),'unexpected feature')
     qualified=','.join('relayhush-desktop/'+f for f in feature.split(','))
@@ -206,6 +211,10 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
     for key,package in sorted(packages.items()):
         name,version=key
         if package['source'] is None:
+            if renderer is not None and name=='gpui':
+                candidates=[p for p in lock['package'] if (p['name'],p['version'])==key]
+                require(len(candidates)==1 and 'source' not in candidates[0] and 'checksum' not in candidates[0],'unexpected prepared renderer lock origin')
+                patched.append(prepared.renderer_notice(package,project,diagnostic_renderer,notice_dir,graph[key],renderer));continue
             if stage_proof and name in stage_proof['packages']:
                 candidates=[p for p in lock['package'] if (p['name'],p['version'])==key]
                 require(len(candidates)==1 and 'source' not in candidates[0] and 'checksum' not in candidates[0],'unexpected patched registry lock record')
@@ -265,7 +274,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
             blocked.append({'package':name,'reason':str(exc)})
         rows.append(row)
     require({p['name'] for p in workspace}==WORKSPACE|({FIRST_PARTY_MACRO} if local_macro else set()), 'native workspace closure changed')
-    if stage_proof:require({p['name'] for p in patched}==set(stage_proof['packages']),'actual Cargo did not use both exact patched upstream packages')
+    if stage_proof:require({p['name'] for p in patched}==set(stage_proof['packages'])|({'gpui'} if renderer is not None else set()),'actual Cargo did not use exactly the independently verified modified source packages')
     if feature in ('stable-client','stable-client,voice-vp8-only'):
         import staged_bridge
         local={p['name']:{f for instance in p['features'] for f in instance.split(',') if f} for p in workspace}
@@ -276,6 +285,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
     if feature=='voice':blocked.append({'reason':'baseline stock voice feature; never a redistribution candidate'})
     result={'scope':'candidate inventory only; no release clearance','target':TARGET,'host':host,'feature':feature,'cargo_lock_sha256':sha(lockbytes),'rust_commit':RUST_COMMIT,'workspace':workspace,'packages':rows,'blockers':blocked}
     if stage_proof:result['patched_packages']=patched
+    if renderer is not None:result['scope']='prepared GPUI source comparison only; not a final model, PE or release clearance'
     destination.parent.mkdir(parents=True,exist_ok=True)
     with destination.open('x',encoding='utf-8') as out:json.dump(result,out,indent=2);out.write('\n')
     print(f'{len(rows)} registry packages, {len(workspace)} workspace packages, {len(blocked)} diagnostic blockers; no clearance.')
