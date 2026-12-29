@@ -78,6 +78,11 @@ impl Shell {
                                 cx,
                                 Look::Plain,
                             )
+                            .aria_label(style::contact_action_label(
+                                tr("Open direct message", "Открыть личный чат"),
+                                &name,
+                                id,
+                            ))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
                                 cx.listener(move |s, _, w, cx| {
@@ -104,15 +109,22 @@ impl Shell {
                         }
                     }
                 }
-                row = row.child(btn(
-                    format!("contact-options-{id}"),
-                    tr("Options", "Действия"),
-                    Some("menu"),
-                    Intent::ContactMenu(id),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
+                row = row.child(
+                    btn(
+                        format!("contact-options-{id}"),
+                        tr("Options", "Действия"),
+                        Some("menu"),
+                        Intent::ContactMenu(id),
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .aria_label(style::contact_action_label(
+                        tr("Options", "Действия"),
+                        &name,
+                        id,
+                    )),
+                );
                 list = list.child(row);
                 if self.contact_menu != Some(id) {
                     continue;

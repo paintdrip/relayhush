@@ -59,7 +59,7 @@ def run(a,b,users,root):
     outsider=api('POST','/api/register',{'name':'Rowan'})
     member=users['a']['user_id']
     if remote_photo(users['b'],member) is not None:raise LabError('FAIL_GPUI_AVATAR_PREEXISTING_FIXTURE')
-    b.press('Контакты');b.node('Morgan')
+    b.press('Контакты');b.node(f'Открыть личный чат: Morgan (#{member})')
     observed(b,'Инициалы: Morgan',None,present=False)
     a.press('Настройки')
     last=None

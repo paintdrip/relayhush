@@ -89,8 +89,11 @@ def run(desktop_json,control_json,host_inode,scenario):
                     from gpui_avatar_fixture import run as verify_avatars
                     verify_avatars(clients['a'],clients['b'],users,root)
                     return
-                for r,n in [('a','Jules'),('b','Morgan')]:
-                    clients[r].press('Контакты');clients[r].press(n)
+                for r,n,peer in [('a','Jules',bu),('b','Morgan',au)]:
+                    print('GPUI_DM_OPEN_CONTACT_LIST_'+r.upper(),flush=True)
+                    clients[r].press('Контакты')
+                    print('GPUI_DM_OPEN_SPECIFIC_CONTACT_'+r.upper(),flush=True)
+                    clients[r].press(f'Открыть личный чат: {n} (#{peer})')
                     clients[r].node('Войти в звонок')
                 # Only read the established DM, do not manufacture one through the control API.
                 def dm(peer,token):

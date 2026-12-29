@@ -6,6 +6,8 @@ on:
       - '.github/workflows/gpui-participant-mix.yml'
       - 'scripts/gpui_mix_fixture.py'
       - 'scripts/gui_mix_witness.py'
+      - 'scripts/gui_mix_spectrum.py'
+      - 'scripts/test_gui_mix_spectrum.py'
       - 'crates/media/src/gui_fixture_witness_test.rs'
       - 'crates/media/src/gui_fixture_counts.rs'
       - 'crates/media/tests/support/participant_mix_source.rs'
@@ -81,6 +83,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'

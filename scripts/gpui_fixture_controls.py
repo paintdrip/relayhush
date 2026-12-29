@@ -39,7 +39,11 @@ class GpuiGui(Gui):
                     stack.extend(c for c in n if c is not None)
                 except (RuntimeError,ValueError): continue
             if len(found)==1:return found[0]
-            if len(found)>1:raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL')
+            if len(found)>1:
+                # Fixed semantic class only; do not print any passed label, ID, field or role text.
+                tag={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS'}.get(key)
+                if key.startswith('Открыть личный чат: '):tag='CONTACT_ROW'
+                raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL_'+(tag or 'OTHER')+'_'+self.role.upper())
             time.sleep(.15)
         # No field contents, clipboard bytes, window text or tokens in diagnostic output.
         raise LabError('FAIL_GPUI_REQUIRED_OWNED_CONTROL')

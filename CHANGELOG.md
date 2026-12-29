@@ -2,6 +2,7 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Contact actions now distinguish opening a specific friend’s DM from an existing sidebar conversation, including accounts with identical display names. An uninterrupted six-cycle mixer run and conflicting failing runs are documented separately; no new native binary is released.
 - Profile photos and initials now have separate localized accessible names, including in the friend list. The original README mark follows the actual Gruvbox dark/light colors instead of the previous mint artwork.
 
 - Preferences now retain a consistent full-height hit target and aligned values/keycaps, instead of compressing to a single line on small viewports. Windows screen sharing labels the actual Auto/480p/720p ceiling before preview.

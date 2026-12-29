@@ -8,6 +8,8 @@ Selected-window capture must refuse if Windows cannot exclude secondary windows;
 
 The private final candidate uses `scripts/final_gpui_contract.py` and the normal Windows GPUI UI on the exact held desktop/server digests. The legacy egui/DX12 witness is historical only. An older Windows refusal cannot stand for positive same-byte 24H2/headset/WAN release acceptance.
 
+For native social controls, address the account-specific accessible action in the contacts list, not a bare display name that can also exist in the channel navigation. Keep [the native voice/mix verification log](docs/GPUI-VERIFICATION.md) honest about both simultaneous receiver failures and positive role-crossover runs.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

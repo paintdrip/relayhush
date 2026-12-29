@@ -2,6 +2,14 @@
 mod tests {
     use super::*;
     #[test]
+    fn disambiguates_contact_actions_from_conversation_titles_and_namesakes() {
+        let n = contact_action_label("Открыть личный чат", "Jules", 2);
+        assert_eq!(n, "Открыть личный чат: Jules (#2)");
+        assert_ne!(n, "Jules");
+        assert_ne!(n, contact_action_label("Открыть личный чат", "Jules", 3));
+        assert_ne!(n, contact_action_label("Действия", "Jules", 2));
+    }
+    #[test]
     fn native_options_keep_the_complete_accessible_caption_but_separate_visual_values() {
         assert_eq!(split_preference("Язык: Русский"), Some(("Язык", "Русский")));
         assert_eq!(split_preference("Mute toggle: Ctrl+F9"), Some(("Mute toggle", "Ctrl+F9")));

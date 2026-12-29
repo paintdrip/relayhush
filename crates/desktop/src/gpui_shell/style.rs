@@ -1,4 +1,7 @@
 //! Logical pixels, not physical monitor pixels. Keep the message pane usable at small widths.
+pub(super) fn contact_action_label(action: &str, name: &str, member: i64) -> String {
+    format!("{action}: {name} (#{member})")
+}
 pub(super) fn split_preference(caption: &str) -> Option<(&str, &str)> {
     caption
         .split_once(": ")

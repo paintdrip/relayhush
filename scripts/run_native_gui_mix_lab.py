@@ -871,7 +871,7 @@ def bounded_gui_tone(root,role,env,processes,freq):
 def measure_mix(root,envs,processes):
     from gui_mix_signal import trace
     pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
-    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}
+    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm
     except ValueError as exc:raise LabError('FAIL_GUI_MIX_SHORT_OR_INVALID_PCM') from exc
 
 def assert_ratio(current,baseline,role,freq,lo,hi):
@@ -953,8 +953,10 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             if getattr(a,'gpui_mix',False):(marker/'observe-remote-counters').touch()
             room_report('FIRST_FAILURE')
             for g in (a,b):report_capture_after_failure(g,root)
+            follow_batches=[]
             for i in range(2):
                 snapshots=lab.capture(root,witness_envs,processes,include_fixture_inputs=True,witness_named_mics=True)
+                if getattr(a,'gpui_mix',False):follow_batches.append(snapshots)
                 from gui_mix_signal import trace
                 fields=[]
                 for role,hz in [('a_input',400),('a_remap',400),('b',400),('c',400),('b_input',700),('b_remap',700),('a',700),('c',700)]:
@@ -969,24 +971,41 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 if not f.is_file() or f.stat().st_size>2048:raise LabError('FAIL_MIX_COUNTER_WITNESS_MISSING')
                 for role,row in validated_receiver_stats(json.loads(f.read_text())).items():
                     print(f'GUI_MIX_RTC_COUNTERS_C_FROM_{role.upper()} '+' '.join(f'{k}={row[k]}' for k in sorted(row)),flush=True)
+                # Process only after original/follow-up captures and receiver stats. This
+                # computation cannot create a gap inside the windows it reports.
+                from gui_mix_spectrum import report
+                for index,batch in enumerate(follow_batches,1):report(f'FOLLOWUP_{index}',batch,reference_spectrum)
+        def original_frequency_witness(when,raw):
+            if getattr(a,'gpui_mix',False):
+                try:
+                    from gui_mix_spectrum import report
+                    report(when,raw,reference_spectrum)
+                except (ValueError,TypeError,KeyError,ArithmeticError):
+                    print('GUI_MIX_ORIGINAL_FREQUENCY_WITNESS_UNAVAILABLE_FAILURE_RETAINED',flush=True)
         def report_without_replacing_failure():
             try:failure_tail()
             except (LabError,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
                 print('GUI_MIX_ADDITIONAL_WITNESS_UNAVAILABLE_ORIGINAL_FAILURE_RETAINED',flush=True)
         room_report('BASELINE')
-        baseline=measure_mix(root,witness_envs,processes)
+        baseline,baseline_raw=measure_mix(root,witness_envs,processes)
+        if getattr(a,'gpui_mix',False):
+            from gui_mix_spectrum import bundle
+            reference_spectrum=bundle(baseline_raw)
+        else:reference_spectrum={}
         required=[('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400),('c',400),('c',700)]
         if any(min(baseline[r][f])<40 for r,f in required):
             print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
             report_without_replacing_failure()
+            original_frequency_witness('ORIGINAL_BASELINE',baseline_raw)
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
+        del baseline_raw
         print('GUI_MIX_BOTH_DISTINCT_REMOTE_TRACKS_AND_INDEPENDENT_RECEIVER_BASELINE',flush=True)
 
         def phase(name, voice, stream, deaf=False, mic_muted=False, republished=False, b_deaf=False, b_mic_off=False):
             if heartbeat_failed.is_set() or publisher.poll() is not None:
                 raise LabError('FAIL_GUI_MIX_FIXTURE_LIFETIME')
             time.sleep(.8)
-            pcm=measure_mix(root,witness_envs,processes)
+            pcm,raw_measurement=measure_mix(root,witness_envs,processes)
             def limits(value):
                 return (0,.12) if value==0 else (.65,1.35) if value==100 else (.5*value/100,1.65*value/100)
             for sender,freq in [('a_input',400),('b_input',700)]:
@@ -1004,6 +1023,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                     levels=intervals(pcm[role][freq],baseline[role][freq])
                     if levels:print(f'GUI_MIX_TWO_RECEIVERS {name} {role}{freq} min={min(levels):.2f} median={median(levels):.2f} max={max(levels):.2f}',flush=True)
                 report_without_replacing_failure()
+                original_frequency_witness('ORIGINAL_'+name,raw_measurement)
                 raise
             ratios=' '.join(f'{r}{f}={median(pcm[r][f])/max(1.0,median(baseline[r][f])):.2f}'
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
