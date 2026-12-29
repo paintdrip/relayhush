@@ -3,11 +3,13 @@
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 import pyatspi
 
@@ -156,6 +158,40 @@ def main():
         snap('conversation-narrow.png')
         print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
+        # The owner stays in one conversation. Every Copy must replace a fresh sentinel
+        # on this private X server; never visit a clipboard URI or print a link/code.
+        click('Создать группу','push button');paste('Название группы','Rook team');click('Создать','push button')
+        buttons='push button'
+        codes=[]
+        for i in range(2):
+            click('Пригласить',buttons);target('Скопировать ссылку',buttons)
+            sentinel=f'relayhush-unused-clipboard-{i}'.encode()
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.communicate(sentinel,timeout=4)
+            if cp.returncode:raise RuntimeError('private clipboard sentinel was not written')
+            click('Скопировать ссылку',buttons)
+            def copied_private_invite():
+                result=sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3)
+                # Only this loopback origin, exact fixed path and one bounded code.
+                m=re.fullmatch(re.escape(origin.encode())+b'/invite#([A-Za-z0-9_-]{43})',result.stdout) if result.returncode==0 else None
+                return m.group(1).decode('ascii') if m else None
+            codes.append(until(copied_private_invite,'locally generated invitation copied to owned clipboard',5))
+            print('GPUI_NATIVE_PRIVATE_INVITE_COPIED index='+str(i+1),flush=True)
+        if codes[0]==codes[1]:raise RuntimeError('a spent single-use link would be shared twice')
+        # Both outstanding codes still work after issuing the next one; verify
+        # recipients and replays against our hard-coded private service only.
+        group_ids=[]
+        for guest,code in zip(('Copy Guest One','Copy Guest Two'),codes):
+            token=api('/api/register',{'name':guest})['token']
+            joined=api('/api/join',{'code':code},token)
+            if joined['name']!='Rook team':raise RuntimeError('invited to wrong conversation')
+            group_ids.append(joined['id'])
+            try:api('/api/join',{'code':code},token)
+            except HTTPError as e:
+                if e.code!=409:raise RuntimeError('unexpected replay response') from None
+            else:raise RuntimeError('one-use invitation replay was accepted')
+        if group_ids[0]!=group_ids[1] or group_ids[0]==room:raise RuntimeError('different owner group')
+        print('GPUI_NATIVE_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',flush=True)
         click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
