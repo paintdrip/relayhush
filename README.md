@@ -67,3 +67,5 @@ The test server listens on loopback by default. To host a private group, see [ad
 | Help with release acceptance | [Two-person Windows/WAN checklist](docs/WINDOWS-WAN-ACCEPTANCE-RU.md) · [changes](CHANGELOG.md) · [release history](docs/RELEASE-RECORD.md) |
 
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. This is an independent project, not affiliated with Discord.
+
+This auxiliary diagnostic branch also contains an [isolated native render-reference observation](tools/actual-render-reference/README.md) and a [known-input, no-device APM control](tools/apm-window-control/README.md). Neither changes member DSP defaults, clears red media tests, or produces a distributable binary.
