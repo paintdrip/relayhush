@@ -22,6 +22,8 @@ Use the single-flight `VoiceSession::poll_media_health()` path in a media contro
 
 Keep local faders mounted on pending receipts, with epoch-/member-/lane-specific IDs. Check the real native range action and retained slider focus just as strictly as the received gain; [member workbench](docs/GPUI-WORKBENCH.md). Never address a participant by a bare display name in a native control test.
 
+Private audio files from distinct virtual sinks have independent start times. Retain the original sample, record monotonic delivery landmarks when diagnosing it, and never infer physical latency. For normalized Windows CPU count logical processors on the host/VM, not the PowerShell process allowance.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

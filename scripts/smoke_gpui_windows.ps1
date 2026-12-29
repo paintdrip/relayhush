@@ -258,9 +258,9 @@ try {
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
     if($MeasureOwnedFamily){
       try{
-        $report=(& (Join-Path $PSScriptRoot 'measure_windows_member.ps1') -App Relayhush -Scenario Idle -Seconds 6 -RootProcessId $p.Id) | ConvertFrom-Json
-        if($report.schema -ne 1 -or $report.app -cne 'Relayhush' -or $report.scenario -cne 'Idle' -or $report.sample_count -ne 7 -or $report.members -lt 1 -or $report.private_resident_p95_bytes -le 0 -or $report.private_resident_p95_bytes -gt $report.summed_working_set_p95_bytes){throw 'Incomplete aggregate'}
-        Write-Host ('WINDOWS_GPUI_OWNED_FAMILY phase=settings-idle members='+$report.members+' private_resident_p95_bytes='+$report.private_resident_p95_bytes+' summed_working_set_p95_bytes='+$report.summed_working_set_p95_bytes+' private_committed_p95_bytes='+$report.private_committed_p95_bytes+' cpu_one_core_mean_pct='+$report.cpu_one_core_mean_pct+' cpu_machine_mean_pct='+$report.cpu_machine_mean_pct+' samples=7; hosted_not_physical_no_Discord')
+        $report=(& (Join-Path $PSScriptRoot 'measure_windows_member.ps1') -App Relayhush -Scenario Idle -Seconds 30 -RootProcessId $p.Id) | ConvertFrom-Json
+        if($report.schema -ne 1 -or $report.app -cne 'Relayhush' -or $report.scenario -cne 'Idle' -or $report.sample_count -ne 31 -or $report.members -lt 1 -or $report.private_resident_p95_bytes -le 0 -or $report.private_resident_p95_bytes -gt $report.summed_working_set_p95_bytes){throw 'Incomplete aggregate'}
+        Write-Host ('WINDOWS_GPUI_OWNED_FAMILY phase=settings-idle members='+$report.members+' private_resident_p95_bytes='+$report.private_resident_p95_bytes+' summed_working_set_p95_bytes='+$report.summed_working_set_p95_bytes+' private_committed_p95_bytes='+$report.private_committed_p95_bytes+' cpu_one_core_mean_pct='+$report.cpu_one_core_mean_pct+' cpu_machine_mean_pct='+$report.cpu_machine_mean_pct+' logical_processors='+$report.logical_processors+' window_seconds='+$report.window_seconds+' samples='+$report.sample_count+'; hosted_not_physical_no_Discord')
       }catch{
         $familyProblem=$true
         Write-Host 'WINDOWS_GPUI_OWNED_FAMILY_REFUSED (continue independent GUI checks)'

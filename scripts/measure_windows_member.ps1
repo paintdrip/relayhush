@@ -23,7 +23,11 @@ if($roots.Count -ne 1){throw 'Open exactly one instance of the chosen app in thi
 $chosen=[int]$roots[0].ProcessId
 $created=$roots[0].CreationDate
 if(!$created){throw 'Creation time unavailable.'}
-$logical=[Environment]::ProcessorCount
+# Whole-machine denominator: PowerShell/.NET itself may be process-affinity or CPU-quota limited.
+$machine=@(Get-CimInstance -ClassName Win32_ComputerSystem -Property NumberOfLogicalProcessors -ErrorAction Stop)
+if($machine.Count -ne 1 -or $null -eq $machine[0].NumberOfLogicalProcessors){throw 'Windows logical processor count unavailable.'}
+[long]$logical=$machine[0].NumberOfLogicalProcessors
+if($logical -lt 1 -or $logical -gt 2048){throw 'Windows logical processor count outside supported bounds.'}
 $build=[int](Get-CimInstance -ClassName Win32_OperatingSystem -Property BuildNumber).BuildNumber
 function Snapshot-Family {
     $root=@(Find-Member "ProcessId=$chosen AND Name='$name'")

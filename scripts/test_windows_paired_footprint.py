@@ -17,6 +17,15 @@ class PairedFootprint(unittest.TestCase):
         self.assertNotIn("'KernelModeTime'",discovery)
         self.assertIn('[datetime]$child.CreationDate -lt [datetime]$seen[$parentKey].CreationDate',discovery)
         self.assertIn('$p.CreationDate -ne $seen[$key].CreationDate',verified)
+    def test_whole_machine_denominator_is_not_the_sampler_process_affinity(self):
+        from pathlib import Path
+        script=Path(__file__).with_name('measure_windows_member.ps1').read_text(encoding='utf-8')
+        self.assertNotIn('[Environment]::ProcessorCount',script)
+        self.assertIn('Win32_ComputerSystem -Property NumberOfLogicalProcessors',script)
+        self.assertIn('$logical -gt 2048',script)
+        smoke=Path(__file__).with_name('smoke_gpui_windows.ps1').read_text(encoding='utf-8')
+        self.assertIn('-Scenario Idle -Seconds 30 -RootProcessId $p.Id',smoke)
+        self.assertIn('$report.sample_count -ne 31',smoke)
     def test_requires_human_match_not_inferred_from_machine_shape(self):
         a,b=fixture('Relayhush'),fixture('Discord')
         with self.assertRaises(ValueError):compare(a,b,matched=False)

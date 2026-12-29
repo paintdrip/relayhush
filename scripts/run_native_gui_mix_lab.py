@@ -871,9 +871,11 @@ def bounded_gui_tone(root,role,env,processes,freq):
 def measure_mix(root,envs,processes,observer=None):
     from contextlib import nullcontext
     from gui_mix_signal import trace
+    from gui_capture_clock import DeliveryClock
+    clock=DeliveryClock(time.monotonic()) if observer else None
     with observer.capture() if observer is not None else nullcontext():
-        pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
-    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm
+        pcm=lab.capture(root,envs,processes,include_fixture_inputs=True,delivery_clock=clock)
+    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm, clock
     except ValueError as exc:raise LabError('FAIL_GUI_MIX_SHORT_OR_INVALID_PCM') from exc
 
 def assert_ratio(current,baseline,role,freq,lo,hi):
@@ -1001,7 +1003,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         room_report('BASELINE')
         from gui_mix_bracket import CaptureBrackets
         observer=CaptureBrackets(marker) if getattr(a,'gpui_mix',False) else None
-        baseline,baseline_raw=measure_mix(root,witness_envs,processes,observer)
+        baseline,baseline_raw,baseline_delivery=measure_mix(root,witness_envs,processes,observer)
         baseline_bracket=observer.latest if observer else None
         if getattr(a,'gpui_mix',False):
             from gui_mix_spectrum import bundle
@@ -1011,6 +1013,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         if any(min(baseline[r][f])<40 for r,f in required):
             print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
             if observer:observer.report('BASELINE')
+            if baseline_delivery:baseline_delivery.report('BASELINE',baseline_raw,len(baseline_raw['c']))
             report_without_replacing_failure()
             original_frequency_witness('ORIGINAL_BASELINE',baseline_raw)
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
@@ -1021,7 +1024,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             if heartbeat_failed.is_set() or publisher.poll() is not None:
                 raise LabError('FAIL_GUI_MIX_FIXTURE_LIFETIME')
             time.sleep(.8)
-            pcm,raw_measurement=measure_mix(root,witness_envs,processes,observer)
+            pcm,raw_measurement,delivery=measure_mix(root,witness_envs,processes,observer)
             def limits(value):
                 return (0,.12) if value==0 else (.65,1.35) if value==100 else (.5*value/100,1.65*value/100)
             for sender,freq in [('a_input',400),('b_input',700)]:
@@ -1037,6 +1040,9 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 if observer:
                     if baseline_bracket is not None:observer.report('BASELINE',sample=baseline_bracket)
                     observer.report(name)
+                if delivery and baseline_delivery:
+                    baseline_delivery.report('BASELINE',raw_measurement,len(raw_measurement['c']))
+                    delivery.report(name,raw_measurement,len(raw_measurement['c']))
                 from gui_mix_signal import ratios as intervals
                 for role,freq in [('a_input',400),('b',400),('c',400),('b_input',700),('a',700),('c',700)]:
                     levels=intervals(pcm[role][freq],baseline[role][freq])

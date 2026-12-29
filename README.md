@@ -110,7 +110,7 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 
 ## Preliminary footprint
 
-[Как честно сравнить клиент с Discord на одном Windows-ПК](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). No matched physical Discord sample is available; private committed memory is not resident RAM.
+[Как честно сравнить клиент с Discord на одном Windows-ПК](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). No matched physical Discord sample is available; private committed memory is not resident RAM. CPU is reported separately for one core and the whole machine, not the sampler process's affinity.
 
 **Two actual Linux GUI voice clients:** [measured duplex and idle, method and caveats](docs/benchmarks/LINUX-NATIVE-DUPLEX-2026-12-28.md).
 Signed-in idle RSS p95 139.09/140.11 MiB, 1.75/1.85% of **one** CPU core;

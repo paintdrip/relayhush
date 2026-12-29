@@ -159,7 +159,7 @@ def tone(root, role, env, processes, freq, seconds=230):
                                  '--format=s16le', '--device=micfeed', '--latency-msec=100'], env, parent, stdin=inp)
 
 
-def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False, witness_named_mics=False):
+def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False, witness_named_mics=False, delivery_clock=None):
     readers = {}
     count = SAMPLE_RATE * 2 * seconds
     with selectors.DefaultSelector() as selector:
@@ -186,6 +186,7 @@ def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False, w
                 proc = spawn(processes, ['pacat', '--record', '--raw', '--rate=48000', '--channels=1',
                                          '--format=s16le', '--device='+device, '--latency-msec=100'],
                              env, root / role, stdout=subprocess.PIPE)
+                if delivery_clock is not None:delivery_clock.started(identifier,time.monotonic())
                 readers[identifier] = (proc, bytearray())
                 selector.register(proc.stdout, selectors.EVENT_READ, identifier)
         try:
@@ -199,6 +200,7 @@ def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False, w
                     if not chunk:
                         raise LabError('FAIL_VIRTUAL_PLAYOUT_CAPTURE_EOF')
                     captured.extend(chunk)
+                    if delivery_clock is not None:delivery_clock.read(key.data,len(captured),time.monotonic())
                     if len(captured) == count:
                         selector.unregister(key.fileobj)
             return {role: bytes(data) for role, (_, data) in readers.items()}

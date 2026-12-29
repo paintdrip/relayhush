@@ -46,7 +46,7 @@ def judge_turn(sender,reference,pcm,heard,*,report=True):
     return rows
 
 
-def consent_turn(people,root,envs,processes,sender,heard,open_mics):
+def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None):
     if (set(people)!=MEMBERS or set(open_mics)!=MEMBERS or any(type(v) is not bool for v in open_mics.values())
             or sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values())
             or (not open_mics[sender] and any(heard.values()))):
@@ -55,8 +55,16 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics):
     # This never opens a microphone or changes a subscription.
     for role in sorted(MEMBERS):people[role].verify_named_capture(open_mics[role])
     time.sleep(.45)  # let the first-party local mute/deafen cue finish before the distinct speech experiment
-    sample,pcm=acquire(root,envs,processes,sender)
-    return judge_turn(sender,sample,pcm,heard)
+    from gui_capture_clock import DeliveryClock
+    clock=DeliveryClock()
+    sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock)
+    try:return judge_turn(sender,sample,pcm,heard)
+    except LabError:
+        if after_listen is not None and clock.origin is not None:
+            elapsed=clock.origin-after_listen
+            if 0<=elapsed<=20:print('GPUI_VIRTUAL_SPEECH_PLAYER after_listen_click_ms='+str(round(elapsed*1000))+' scripted_silence_ms=1250',flush=True)
+        if sender+'_input' in pcm:clock.report('SPEECH_'+sender.upper(),[sender+'_input',*heard],len(pcm[sender+'_input']))
+        raise
 
 
 def check_local_gain(baseline,adjusted):
@@ -90,9 +98,9 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
         raise LabError('FAIL_SPEECH_NO_CARRIER_INITIAL_SILENCE')
     open_mics={r:False for r in 'abc'}
-    def turn(stage,sender,**heard):
+    def turn(stage,sender,*,after_listen=None,**heard):
         print('GPUI_SPEECH_ONLY_PHASE '+stage,flush=True)
-        return consent_turn(people,root,envs,processes,sender,heard,open_mics)
+        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen)
     a,b,c=(people[r] for r in 'abc')
     turn('ALL_JOIN_MUTED','a',b=False,c=False)
     for r,g in people.items():g.unmute();open_mics[r]=True
@@ -112,8 +120,9 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         g.click_label('Deafen','DEAFEN');open_mics[who]=False
         turn(tag+'_DEAFEN_STOPS_OWN_VOICE',who,**{r:False for r in MEMBERS-{who}})
         turn(tag+'_DEAFEN_BLOCKS_INCOMING',other,**{who:False,'c':True})
+        since=time.monotonic() # Before the native click, never a promise that a track is attached.
         g.click_label('Listen','LISTEN')
-        turn(tag+'_LISTEN_ONLY',other,**{who:True,'c':True})
+        turn(tag+'_LISTEN_ONLY',other,after_listen=since,**{who:True,'c':True})
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})
