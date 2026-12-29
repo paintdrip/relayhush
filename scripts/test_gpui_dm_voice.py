@@ -19,3 +19,12 @@ class GpuiDirectVoice(unittest.TestCase):
         for change in ({'lease':'first'},{'route':'direct'},{'route_epoch':'C'*43},{'members':members[:1]},
                        {'members':[members[0],dict(members[1],direct=True)]}):
             with self.assertRaises(LabError):validate_routes({'a':row,'b':dict(good['b'],**change)},users)
+
+class DmOwnedAudioScope(unittest.TestCase):
+    def test_dm_uses_existing_owned_gui_audio_root_without_relaxing_host_rejection(self):
+        from run_gpui_dm_voice import DM_FIXTURE_PREFIX
+        from run_native_gui_voice_lab import choose_owned_fixture_defaults
+        self.assertTrue(DM_FIXTURE_PREFIX.startswith('rhgui-'))
+        for socket in ('unix:/tmp/rhgpuidm-old/a/pulse.sock','unix:/run/user/1000/pulse/native'):
+            with self.assertRaisesRegex(LabError,'FAIL_GUI_UNEXPECTED_PULSE_SOCKET'):
+                choose_owned_fixture_defaults({'PULSE_SERVER':socket},'system-default')

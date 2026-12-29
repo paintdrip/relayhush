@@ -35,3 +35,17 @@ class PrivateCaptureSummary(unittest.TestCase):
         self.assertEqual(capture_summary(sources,[other,dict(mine,source=9),mine],51),(1,0,0))
         self.assertEqual(capture_summary(sources,[dict(mine,mute=True,corked=True)],51),(1,1,1))
         self.assertEqual(capture_summary(sources,[other],51),(0,0,0))
+
+class ThreePeerIndependence(unittest.TestCase):
+    def test_role_reversal_preserves_third_receiver_and_both_existing_gains(self):
+        from gui_mix_signal import expected_tracks
+        ref=expected_tracks(40,35)
+        self.assertEqual(ref,{('a',900):40,('a',1300):35,('a',700):100,('b',900):100,('b',1300):100,
+                              ('b',400):100,('c',400):100,('c',700):100})
+        self.assertEqual(expected_tracks(40,35,b_deaf=True),ref|{('a',700):0,('b',900):0,
+            ('b',1300):0,('b',400):0,('c',700):0})
+        self.assertEqual(expected_tracks(40,35,b_mic_off=True),ref|{('a',700):0,('c',700):0})
+        self.assertEqual(expected_tracks(40,35,a_deaf=True),ref|{('a',900):0,('a',1300):0,
+            ('a',700):0,('b',400):0,('c',400):0})
+        self.assertEqual(expected_tracks(40,35,a_mic_off=True),ref|{('b',400):0,('c',400):0})
+        self.assertEqual(expected_tracks(40,35,b_stream_withdrawn=True),ref|{('b',1300):0})

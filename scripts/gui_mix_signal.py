@@ -51,3 +51,14 @@ def capture_summary(sources, outputs, pid):
     rows=[r for r in outputs if r.get('source') in ids and
           str((r.get('properties') or {}).get('application.process.id',''))==str(pid)]
     return len(rows),sum(r.get('mute') in (True,'yes') for r in rows),sum(r.get('corked') in (True,'yes') for r in rows)
+
+
+def expected_tracks(voice,stream,*,a_deaf=False,a_mic_off=False,b_deaf=False,b_mic_off=False,b_stream_withdrawn=False):
+    """Fixed fixture map: A/B use 400/700; C sends 900 mic and 1300 stream separately."""
+    a_mic_off=a_mic_off or a_deaf
+    b_mic_off=b_mic_off or b_deaf
+    return {('a',900):0 if a_deaf else voice,('a',1300):0 if a_deaf else stream,
+            ('a',700):0 if a_deaf or b_mic_off else 100,
+            ('b',900):0 if b_deaf else 100,('b',1300):0 if b_deaf or b_stream_withdrawn else 100,
+            ('b',400):0 if b_deaf or a_mic_off else 100,
+            ('c',400):0 if a_mic_off else 100,('c',700):0 if b_mic_off else 100}

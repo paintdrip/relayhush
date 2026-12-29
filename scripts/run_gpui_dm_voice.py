@@ -17,6 +17,9 @@ from run_dm_peer_lab import TURN_IP,TURN_PORT,MIN_RELAY,MAX_RELAY,verify_relay_s
 from gui_mix_signal import trace,check
 
 
+# Same owner-scoped root class as the normal native GUI lab, not a new permitted socket.
+DM_FIXTURE_PREFIX='rhgui-dm-'
+
 def fixture_turn_config(secret,root):
     if not re.fullmatch(r'[A-Za-z0-9_-]{32,100}',secret) or not re.fullmatch(r'/tmp/[a-zA-Z0-9_-]+', str(root)):
         raise LabError('FAIL_GPUI_DM_FIXTURE_SCOPE')
@@ -47,7 +50,7 @@ def run(desktop_json,control_json,host_inode):
     old=os.umask(0o077)
     previous={sig:signal.signal(sig,interrupt) for sig in (signal.SIGINT,signal.SIGTERM)}
     try:
-        with tempfile.TemporaryDirectory(prefix='rhgpuidm-',dir='/tmp') as tmp:
+        with tempfile.TemporaryDirectory(prefix=DM_FIXTURE_PREFIX,dir='/tmp') as tmp:
             root=Path(tmp)
             try:
                 def start(argv,env):return lab.spawn(processes,argv,env,root)

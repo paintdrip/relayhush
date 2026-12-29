@@ -982,7 +982,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
         print('GUI_MIX_BOTH_DISTINCT_REMOTE_TRACKS_AND_INDEPENDENT_RECEIVER_BASELINE',flush=True)
 
-        def phase(name, voice, stream, deaf=False, mic_muted=False, republished=False):
+        def phase(name, voice, stream, deaf=False, mic_muted=False, republished=False, b_deaf=False, b_mic_off=False):
             if heartbeat_failed.is_set() or publisher.poll() is not None:
                 raise LabError('FAIL_GUI_MIX_FIXTURE_LIFETIME')
             time.sleep(.8)
@@ -994,14 +994,10 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             # Diagnostic stage name and bounded ratios only. No raw PCM is retained.
             print(f'GUI_MIX_GENERATED_INPUTS_PRESENT {name}',flush=True)
             try:
-                assert_ratio(pcm,baseline,'a',900,*limits(voice))
-                assert_ratio(pcm,baseline,'a',1300,*limits(stream))
-                assert_ratio(pcm,baseline,'a',700,*limits(0 if deaf else 100))
-                assert_ratio(pcm,baseline,'b',900,*limits(100))
-                assert_ratio(pcm,baseline,'b',1300,*limits(0 if republished else 100))
-                assert_ratio(pcm,baseline,'b',400,*limits(0 if mic_muted else 100))
-                assert_ratio(pcm,baseline,'c',400,*limits(0 if mic_muted else 100))
-                assert_ratio(pcm,baseline,'c',700,*limits(100))
+                from gui_mix_signal import expected_tracks
+                for (role,hz),value in expected_tracks(voice,stream,a_deaf=deaf,a_mic_off=mic_muted,
+                        b_stream_withdrawn=republished,b_deaf=b_deaf,b_mic_off=b_mic_off).items():
+                    assert_ratio(pcm,baseline,role,hz,*limits(value))
             except LabError:
                 from gui_mix_signal import ratios as intervals
                 for role,freq in [('a_input',400),('b',400),('c',400),('b_input',700),('a',700),('c',700)]:
@@ -1101,6 +1097,21 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         listen_source(b,identity)
         phase('NEW_TRACK_EXPLICIT_B_RESELECT',40,35)
         print('GUI_MIX_NEW_TRACK_REQUIRES_INDEPENDENT_EXPLICIT_CONSENT',flush=True)
+
+        if getattr(a,'gpui_mix',False):
+            # Real repeated consent cycles in both roles; never a pass-by-retry.
+            # Every prior and new interval remains mandatory, with immediate exit on a failed one.
+            for index,(role,client) in enumerate([('A',a),('B',b)]*3,1):
+                name=f'REPEAT_{index}_{role}'
+                client.click_label('Deafen','MIX_REPEAT_DEAFEN_NOT_VISIBLE',min_y=client.bottom())
+                client.verify_named_capture(False)
+                phase(name+'_DEAFEN',40,35,deaf=role=='A',b_deaf=role=='B')
+                client.click_label('Listen','MIX_REPEAT_LISTEN_NOT_VISIBLE',min_y=client.bottom())
+                client.node('Включить микрофон');client.verify_named_capture(False)
+                phase(name+'_LISTEN_NO_MIC',40,35,mic_muted=role=='A',b_mic_off=role=='B')
+                client.unmute()
+                phase(name+'_EXPLICIT_MIC',40,35)
+            print('GUI_MIX_SIX_ALTERNATING_CONSENT_CYCLES_VERIFIED_AT_BOTH_RECEIVERS',flush=True)
 
         # Restore default levels via the same visible fields, not private state.
         open_mixer(a,'Casey')
