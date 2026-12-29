@@ -1343,9 +1343,9 @@ def main():
     except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as err:
         # Never print the exception text/arguments, private filesystem paths, OCR,
         # tokens or environment. Fixed source labels and integer lines locate failures.
-        allow={'run_native_gui_mix_lab.py','run_native_gui_voice_lab.py','run_two_peer_media_lab.py','run_sfu_loopback_lab.py'}
+        allow={'run_native_gui_mix_lab.py','run_native_gui_voice_lab.py','run_two_peer_media_lab.py','run_sfu_loopback_lab.py','gui_tone_transfer_control.py'}
         where=[Path(t.filename).stem+':'+str(t.lineno) for t in traceback.extract_tb(err.__traceback__) if Path(t.filename).name in allow]
-        kind=type(err).__name__ if type(err) in (OSError,ValueError,TypeError,KeyError,FileNotFoundError,PermissionError,subprocess.CalledProcessError,subprocess.TimeoutExpired) else 'Other'
+        kind=type(err).__name__ if type(err) in (OSError,ValueError,TypeError,KeyError,FileNotFoundError,PermissionError,BrokenPipeError,subprocess.CalledProcessError,subprocess.TimeoutExpired) else 'Other'
         print('FAIL_GUI_PRIVATE_RUNTIME '+kind+' '+','.join(where[-4:]),flush=True)
         return 1
     return 0

@@ -32,9 +32,22 @@ def scope(root,role,env):
     if names('sinks')!={'micfeed','altfeed','out'} or names('sources')!={'micfeed.monitor','altfeed.monitor','out.monitor','mic','alt'}:
         raise ValueError('unexpected source or sink: refuse to read')
 
+def writer_failed(error,stopping):
+    return not (stopping and isinstance(error,BrokenPipeError))
+
+def finish_player(thread,proc):
+    thread.join(1)
+    if thread.is_alive() or proc.poll() is None:raise lab.sfu.LabError('FAIL_PRIVATE_TONE_PLAYER_TEARDOWN')
+    if proc.stdin:
+        try:proc.stdin.close()
+        except BrokenPipeError:
+            # BufferedWriter.close flushes. We already deliberately stopped and reaped this
+            # private playback child; EPIPE here is not an acquisition or numeric failure.
+            pass
+
 def run():
     if sys.platform!='linux' or sys.byteorder!='little':raise ValueError('requires private Linux s16le virtual sources')
-    procs=[];threads=[];stop=threading.Event()
+    procs=[];threads=[];stop=threading.Event();fault=threading.Event()
     with tempfile.TemporaryDirectory(prefix='rh-transfer-',dir='/tmp') as name:
         root=Path(name)
         try:
@@ -48,7 +61,8 @@ def run():
                 def write():
                     try:
                         while not stop.is_set():p.stdin.write(cells[key]);p.stdin.flush()
-                    except (BrokenPipeError,OSError):pass
+                    except OSError as err:
+                        if writer_failed(err,stop.is_set()):fault.set()
                 th=threading.Thread(target=write,daemon=True);th.start();threads.append((th,p))
             for role,hz in zip('abc',(400,700,900)):play(role,'micfeed',{hz:100})
             play('a','out',{700:100,900:100,1300:100});play('b','out',{400:100,900:100,1300:100});play('c','out',{400:100,700:100})
@@ -67,12 +81,19 @@ def run():
                     observed+=1
                 print(f'VIRTUAL_TONE_TRANSFER {phase} gates={observed} failed_to_here={bad}',flush=True)
             print(f'VIRTUAL_TONE_TRANSFER_TOTAL channels_checks=50 scored_tenths=500 out_of_range_rows={bad} unchanged_tenths_min={worst:.3f} max={highest:.3f} no_WebRTC_or_member_proof',flush=True)
-            if bad:raise ValueError('no-WebRTC fixture transfer differs; keep the original member result')
+            if bad:raise lab.sfu.LabError('FAIL_PRIVATE_TONE_CONTROL_NUMERIC')
         finally:
-            stop.set()
-            for proc in reversed(procs):lab.sfu.terminate_group(proc)
+            original=sys.exc_info()[0] is not None
+            stop.set();trouble=[]
+            for proc in reversed(procs):
+                try:lab.sfu.terminate_group(proc)
+                except (OSError,lab.sfu.LabError) as err:trouble.append(err)
             for th,p in threads:
-                th.join(1)
-                if p.stdin:p.stdin.close()
+                try:finish_player(th,p)
+                except (OSError,lab.sfu.LabError) as err:trouble.append(err)
+            if fault.is_set():trouble.append(lab.sfu.LabError('FAIL_PRIVATE_TONE_WRITER'))
+            if trouble:
+                if original:print('VIRTUAL_TONE_TRANSFER_OTHER_IO_FAILED_ORIGINAL_FAILURE_RETAINED',flush=True)
+                else:raise trouble[0]
 
 if __name__=='__main__':run()

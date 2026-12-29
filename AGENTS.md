@@ -20,6 +20,8 @@ For comparable Windows application footprint use the [paired, aggregate-only pro
 
 The calibrated `speech-continuous` room supplements, never replaces, the original `tones` and cold `speech` rooms. Six owned synthetic pipes must be delivering before Listen; never add a post-click wait, auto-open a mic, retry a failed turn, or export PCM. [Protocol and calibration](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#independent-calibrated-first-utterance-acquisition-on-the-ordinary-branch).
 
+A numeric success followed by teardown failure is not a successful run. Only ignore `EPIPE` flushing the stdin of a deliberately reaped private fixture player after its writer finished; keep all original failures and every other OS error. [Source vs receiver evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#first-overlapping-receiver-result-the-separate-carrier-and-speech-outcomes-still-disagree).
+
 The separate three-member speech-only scenario starts fresh, without continuous tones. Each actual client has an independently owned X display, Pulse instance and normal app entry. It checks all listeners and fails on a loud wrong utterance, unchanged local gain, any quiet-path violation or missing explicit mic reactivation. Neither synthetic scenario replaces the other.
 
 Shortcut recording owns a distinct native key context and persistent per-row focus: Esc cancels the recording, and a recordable Ctrl+W must not close the app. The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.

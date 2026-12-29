@@ -12,3 +12,29 @@ class GeneratedReference(unittest.TestCase):
         self.assertEqual(stimulus({400:0}),bytes(9600))
         for bad in ({400:101},{441:50},{400:True}):
             with self.assertRaises(ValueError):stimulus(bad)
+
+    def test_only_a_flushed_pipe_of_an_already_stopped_owned_player_is_ignored(self):
+        import subprocess,sys,threading
+        from gui_tone_transfer_control import finish_player
+        done=threading.Thread(target=lambda:None);done.start();done.join()
+        # Real closed pipe; BufferedWriter.close() flushes the pending byte to the reaped process.
+        child=subprocess.Popen([sys.executable,'-c','pass'],stdin=subprocess.PIPE)
+        child.stdin.write(b'x');child.wait(timeout=5)
+        finish_player(done,child)
+        self.assertTrue(child.stdin.closed)
+        class Broken:
+            def close(self): raise PermissionError('different error remains a real failure')
+        class Stopped:
+            stdin=Broken()
+            def poll(self):return 0
+        with self.assertRaises(PermissionError):finish_player(done,Stopped())
+        class Live(Stopped):
+            def poll(self):return None
+        with self.assertRaisesRegex(Exception,'FAIL_PRIVATE_TONE_PLAYER_TEARDOWN'):finish_player(done,Live())
+
+    def test_writer_cannot_hide_active_broken_pipe_or_unrelated_teardown_io_error(self):
+        from gui_tone_transfer_control import writer_failed
+        self.assertTrue(writer_failed(BrokenPipeError(),False))
+        self.assertFalse(writer_failed(BrokenPipeError(),True))
+        self.assertTrue(writer_failed(PermissionError(),False))
+        self.assertTrue(writer_failed(PermissionError(),True))

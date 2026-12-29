@@ -16,6 +16,8 @@ The integrity-only receipt identifies the exact filename and the checks that act
 
 The native verifier previously admitted only the historical text flavor despite advertising stable verification. One eligibility rule now governs the actual core and the UI: text preview, or the matching stable portable/MSI family when the stable package validator really is compiled. Before fetching trust data, the real path must agree with the sealed version, family, exact generated filename, size, digest and owned directory. It then reopens, rehashes and structurally validates the actual protected file; **both** its subject and the signed checksum manifest must still pass the original exact GitHub repository, workflow/ref, commit and transparency policy. A different signer is not an implicit fallback. No attestation is created for a fixture and no official stable update has yet been published or verified end-to-end. [GitHub's actual verification options](https://cli.github.com/manual/gh_attestation_verify) and [Windows Installer read-only API](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msiopendatabasew).
 
+[Actual Windows 2022 offline compatibility run](https://github.com/paintdrip/relayhush/actions/runs/52458196337/job/162280465206): 30 ordinary library tests passed plus the explicitly invoked inert, read-only MSI identity/scope checks. Both a real staged portable fixture and a real staged inert MSI with one changed byte were rejected by the ordinary Windows publisher path *before* fetching trust data or the helper. No package was installed and no actual stable signature was manufactured.
+
 ## Historical text preview
 
 ### Alpha.3: a useful update in the top-right corner
