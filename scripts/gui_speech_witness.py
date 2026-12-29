@@ -10,7 +10,8 @@ import wave
 
 RATE=48000
 TEXT={'a':'Seven paper cups. A green ladder by the gate.',
-      'b':'Quiet winter boots. Four boxes under the chair.'}
+      'b':'Quiet winter boots. Four boxes under the chair.',
+      'c':'Marble tiles. A yellow scarf beside the door.'}
 BANDS=((190,315),(475,565),(1020,1150),(1530,1800),(1850,2100),
        (2140,2480),(2550,2920),(3000,3500),(3600,4350),(4500,5600))
 
@@ -84,9 +85,8 @@ def while_both_open(root,envs,processes,clients,*,supplemental):
               '_ORIGINAL_FAILURE_RETAINED',flush=True)
 
 
-def verify(root,envs,processes):
-    import run_two_peer_media_lab as lab
-    from run_sfu_loopback_lab import LabError,terminate_group
+def check_scope(root,envs):
+    from run_sfu_loopback_lab import LabError
     root=Path(root)
     if (set(envs) not in ({'a','b'},{'a','b','c'}) or root.parent!=Path('/tmp') or
         not root.name.startswith('rhgui-') or root.resolve()!=root or
@@ -96,20 +96,34 @@ def verify(root,envs,processes):
         sock=root/role/'pulse.sock'
         if env.get('PULSE_SERVER')!='unix:'+str(sock) or not stat.S_ISSOCK(sock.lstat().st_mode) or sock.stat().st_uid!=os.geteuid():
             raise LabError('FAIL_GUI_SPEECH_PRIVATE_PULSE')
+
+
+def acquire(root,envs,processes,sender):
+    import run_two_peer_media_lab as lab
+    from run_sfu_loopback_lab import LabError,terminate_group
+    check_scope(root,envs)
+    if sender not in envs or sender not in TEXT:raise LabError('FAIL_GUI_SPEECH_PRIVATE_SCOPE')
+    sample=phrase(sender)
+    seconds=math.ceil(1.25+len(sample)/(2*RATE)+1.2)
+    with tempfile.TemporaryFile(dir=root) as original:
+        # This is solely our invented input, never a captured recording.
+        original.write(bytes(int(1.25*2*RATE))+sample);original.seek(0)
+        talk=lab.spawn(processes,['pacat','--playback','--raw','--rate=48000','--channels=1',
+                                 '--format=s16le','--device=micfeed','--latency-msec=100'],
+                       envs[sender],root/sender,stdin=original)
+        try:
+            pcm=lab.capture(root,envs,processes,seconds=seconds,include_fixture_inputs=True)
+            if talk.wait(timeout=3)!=0:raise LabError('FAIL_GUI_SPEECH_FIXTURE_PLAYBACK')
+        finally:
+            terminate_group(talk);processes.remove(talk)
+    return sample,pcm
+
+
+def verify(root,envs,processes):
+    from run_sfu_loopback_lab import LabError
+    check_scope(root,envs)
     for sender in ('a','b'):
-        sample=phrase(sender)
-        seconds=math.ceil(1.25+len(sample)/(2*RATE)+1.2)
-        with tempfile.TemporaryFile(dir=root) as original:
-            # This is solely our invented input, never a captured recording.
-            original.write(bytes(int(1.25*2*RATE))+sample);original.seek(0)
-            talk=lab.spawn(processes,['pacat','--playback','--raw','--rate=48000','--channels=1',
-                                     '--format=s16le','--device=micfeed','--latency-msec=100'],
-                           envs[sender],root/sender,stdin=original)
-            try:
-                pcm=lab.capture(root,envs,processes,seconds=seconds,include_fixture_inputs=True)
-                if talk.wait(timeout=3)!=0:raise LabError('FAIL_GUI_SPEECH_FIXTURE_PLAYBACK')
-            finally:
-                terminate_group(talk);processes.remove(talk)
+        sample,pcm=acquire(root,envs,processes,sender)
         # One invented voice at a time: its occupied source and both independent
         # listeners. We never touch mic/track/subscription/gain or repeat a failed phase.
         expected=[sender+'_input']+[r for r in envs if r!=sender]

@@ -1,0 +1,102 @@
+"""Three separate normal member apps. Offline original phrases only; no continuous test carriers or exported PCM."""
+import time
+from gui_speech_witness import acquire, match
+from run_sfu_loopback_lab import LabError
+
+MEMBERS=frozenset('abc')
+
+
+def quiet(raw):
+    import numpy as np
+    if not isinstance(raw,bytes) or not 32000<=len(raw)<=48000*2*12 or len(raw)%2:
+        raise LabError('FAIL_SPEECH_QUIET_SAMPLE')
+    v=np.frombuffer(raw,dtype='<i2').astype(float)
+    frames=len(v)//4800
+    if not frames:return False
+    # Reject even a short audible stretch, including an unrelated wrong phrase.
+    return float(np.sqrt(np.mean(v*v)))<=18 and float(np.sqrt(np.mean(v[:frames*4800].reshape(-1,4800)**2,axis=1)).max())<=55 and float(np.abs(v).max())<=900
+
+
+def judge_turn(sender,reference,pcm,heard,*,report=True):
+    if sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values()):
+        raise LabError('FAIL_SPEECH_EXPECTED_RECEIVERS')
+    rows={};valid=True
+    for role,expected in [(sender+'_input',True),*sorted(heard.items())]:
+        if role not in pcm:raise LabError('FAIL_SPEECH_MISSING_RECEIVER')
+        row=match(reference,pcm[role]);silent=quiet(pcm[role])
+        ok=(row['hit'] and (role!=sender+'_input' or row['score']>=.83)) if expected else (not row['hit'] and silent)
+        rows[role]=row['band_level'];valid=valid and ok
+        if report:
+            print(f'GPUI_SPEECH_ONLY_{sender.upper()}_TO_{role.upper()} expected={int(expected)} score={row["score"]:.2f} '
+                  f'reversed_foil={row["foil"]:.2f} level={row["band_level"]:.0f} quiet={int(silent)} ok={int(ok)}',flush=True)
+    if not valid:raise LabError('FAIL_GPUI_SPEECH_ONLY_ACTUAL_PATH_'+sender.upper())
+    return rows
+
+
+def consent_turn(people,root,envs,processes,sender,heard,open_mics):
+    if (set(people)!=MEMBERS or set(open_mics)!=MEMBERS or any(type(v) is not bool for v in open_mics.values())
+            or sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values())
+            or (not open_mics[sender] and any(heard.values()))):
+        raise LabError('FAIL_SPEECH_CONSENT_MATRIX')
+    # A fixture may stimulate its own null sink while muted only to prove nobody hears it.
+    # This never opens a microphone or changes a subscription.
+    for role in sorted(MEMBERS):people[role].verify_named_capture(open_mics[role])
+    time.sleep(.45)  # let the first-party local mute/deafen cue finish before the distinct speech experiment
+    sample,pcm=acquire(root,envs,processes,sender)
+    return judge_turn(sender,sample,pcm,heard)
+
+
+def run(controls,desktop,root,envs,processes,accounts,call):
+    import run_two_peer_media_lab as lab
+    from run_native_gui_mix_lab import api,verify_call_members,verify_gui_endpoint_names
+    from run_native_gui_voice_lab import choose_owned_fixture_defaults
+    if set(accounts)!=MEMBERS or set(envs)!={'a','b'}:raise LabError('FAIL_SPEECH_THREE_MEMBERS')
+    envs['c']=lab.start_pulse(root,'c',processes,gui_names=True)
+    verify_gui_endpoint_names(envs['c']);choose_owned_fixture_defaults(envs['c'],'system-default')
+    people={r:controls(r,desktop,root,envs[r],processes) for r in 'abc'}
+    if len({g.proc.pid for g in people.values()})!=3:raise LabError('FAIL_SPEECH_DISTINCT_OWNED_GPUI_APPS')
+    for role,g in people.items():g.login(accounts[role]);g.join_call(accounts[role],call)
+    verify_call_members(call,accounts)
+    for g in people.values():g.verify_named_capture(False)
+    raw=lab.capture(root,envs,processes,seconds=2,include_fixture_inputs=True)
+    if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
+        raise LabError('FAIL_SPEECH_NO_CARRIER_INITIAL_SILENCE')
+    open_mics={r:False for r in 'abc'}
+    def turn(stage,sender,**heard):
+        print('GPUI_SPEECH_ONLY_PHASE '+stage,flush=True)
+        return consent_turn(people,root,envs,processes,sender,heard,open_mics)
+    a,b,c=(people[r] for r in 'abc')
+    turn('ALL_JOIN_MUTED','a',b=False,c=False)
+    for r,g in people.items():g.unmute();open_mics[r]=True
+    turn('A_BASELINE','a',b=True,c=True);turn('B_BASELINE','b',a=True,c=True)
+    baseline=turn('C_BASELINE','c',a=True,b=True)
+    a.open_mix('Casey');a.set_level('Participant volume',100,40)
+    adjusted=turn('C_A_HEARS_40_B_UNCHANGED','c',a=True,b=True)
+    if any(baseline[r]<=0 for r in 'ab'):raise LabError('FAIL_SPEECH_ZERO_BASELINE')
+    ratio_a=adjusted['a']/baseline['a'];ratio_b=adjusted['b']/baseline['b']
+    print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f}',flush=True)
+    if not (.18<=ratio_a<=.68 and .60<=ratio_b<=1.55):raise LabError('FAIL_SPEECH_LOCAL_GAIN')
+    turn('A_STILL_HEARD_AFTER_CHANGING_C','a',b=True,c=True)
+    a.click_label('Mute participant','MUTE_CASEY')
+    turn('C_LISTENER_LOCAL_MUTE','c',a=False,b=True);turn('A_NOT_MUTED_BY_CASEY_CONTROL','a',b=True,c=True)
+    a.click_label('Mute participant','RESTORE_CASEY');a.close_mix()
+    turn('C_RESTORED_LOCALLY','c',a=True,b=True)
+    for who,other in [('a','b'),('b','a')]:
+        g=people[who];tag=who.upper()
+        g.click_label('Deafen','DEAFEN');open_mics[who]=False
+        turn(tag+'_DEAFEN_STOPS_OWN_VOICE',who,**{r:False for r in MEMBERS-{who}})
+        turn(tag+'_DEAFEN_BLOCKS_INCOMING',other,**{who:False,'c':True})
+        g.click_label('Listen','LISTEN')
+        turn(tag+'_LISTEN_ONLY',other,**{who:True,'c':True})
+        turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
+        g.unmute();open_mics[who]=True
+        turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})
+    for g in people.values():g.leave();g.verify_named_capture(False)
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        try:
+            for account in accounts.values():api('GET',call+'/route',token=account['token'],expected=403)
+            break
+        except LabError:time.sleep(.2)
+    else:raise LabError('FAIL_SPEECH_OWNED_LEASE_TEARDOWN')
+    print('GPUI_SPEECH_ONLY_THREE_REAL_CLIENTS_PASS no_continuous_carriers consent_mixer_duplex_both_resumes_leases_revoked virtual_not_WAN',flush=True)

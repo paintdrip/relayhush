@@ -320,7 +320,8 @@ class Gui:
         self.window = None
         self.dock_y = None
         self.proc = None
-        num = 91 if role == 'a' else 92
+        if role not in ('a','b','c'):raise LabError('FAIL_GUI_UNKNOWN_PRIVATE_DISPLAY')
+        num = {'a':91,'b':92,'c':93}[role]
         display = f':{num}'
         if Path(f'/tmp/.X11-unix/X{num}').exists() or Path(f'/tmp/.X{num}-lock').exists():
             raise LabError('FAIL_GUI_X_DISPLAY_NOT_PRIVATE')

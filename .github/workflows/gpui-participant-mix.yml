@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'scripts/gui_speech_witness.py'
+      - 'scripts/gui_speech_call.py'
+      - 'scripts/test_gui_speech_call.py'
+      - 'scripts/run_isolated_gpui_mix.sh'
       - 'scripts/test_gui_speech_witness.py'
       - '.github/workflows/gpui-participant-mix.yml'
       - 'scripts/gpui_mix_fixture.py'
@@ -46,7 +49,7 @@ jobs:
         run: |
           /usr/bin/python3 -c 'import numpy'
           espeak-ng --version
-          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech_witness.py'
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech*.py'
       - name: Check then install known desktop-X11 runtime prerequisites
         shell: bash
         run: |
@@ -99,6 +102,7 @@ jobs:
       - name: Stage reviewed upstream receiver-gain source bridge
         run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit "$GITHUB_SHA"
       - name: Build exact staged GUI voice executable, control server, and private stream fixture
+        id: build
         shell: bash
         run: |
           set -euo pipefail
@@ -110,6 +114,7 @@ jobs:
           cargo test -p relayhush-media --features sfu --locked --lib --no-run --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-source-build.jsonl"
       - name: Strict voice-feature lint and scoped component tests
+        id: strict
         run: |
           cargo fmt --all -- --check
           cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
@@ -117,28 +122,9 @@ jobs:
           cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
           cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
-      - name: Run two actual GUI voice clients in isolated TEST-NET namespace
-        shell: bash
-        run: |
-          set -euo pipefail
-          host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
-          runner_user="$(id -un)"
-          # Only root sets up a new isolated network namespace. The actual lab,
-          # LiveKit server and test executable run as the ordinary runner user.
-          # If the runner cannot create a namespace, fail; do not use host networking.
-          timeout --signal=TERM --kill-after=20s 650s \
-            sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
-              test "$(stat -Lc %i /proc/self/ns/net)" != "$5"
-              ip link set lo up
-              # Kernel dummy has no peer or host uplink. Documentation-only /32.
-              ip link add rh-lab0 type dummy
-              ip link set rh-lab0 addrgenmode none
-              sysctl -qw net.ipv6.conf.rh-lab0.disable_ipv6=1
-              ip addr add 192.0.2.1/32 dev rh-lab0
-              ip link set rh-lab0 up
-              exec runuser -u "$1" -- dbus-run-session -- /usr/bin/python3 "$2" \
-                --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --source-json "$7" --renderer gpui
-            ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_native_gui_mix_lab.py" \
-              "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-desktop-build.jsonl" "$host_netns_inode" \
-              "$RUNNER_TEMP/relayhush-control-build.jsonl" "$RUNNER_TEMP/relayhush-source-build.jsonl"
+      - name: Run unchanged consent, numeric mix and screen gates on two real member clients
+        run: bash scripts/run_isolated_gpui_mix.sh tones
+      - name: Independently exercise three normal clients with only utterances, local gain and both explicit mic resumes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech
       # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.

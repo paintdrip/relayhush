@@ -12,6 +12,8 @@ The signed-in avatar strip and the compact Settings fallback both open `gpui_she
 
 For comparable Windows application footprint use the [paired, aggregate-only protocol](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). A signed-in hosted sample validates the sampler, not physical gameplay or a Discord comparison.
 
+The separate three-member speech-only scenario starts fresh, without continuous tones. Each actual client has an independently owned X display, Pulse instance and normal app entry. It checks all listeners and fails on a loud wrong utterance, unchanged local gain, any quiet-path violation or missing explicit mic reactivation. Neither synthetic scenario replaces the other.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
