@@ -1,5 +1,7 @@
 > **Disposable no-WebRTC observation control. Never merge, distribute or release this branch.** No application build or personal device. [Predeclared cases and limitations](docs/DISPOSABLE-DEVICE-PROCESSING.md).
 
+**Disposable diagnostic branch:** one [send-side numeric witness](tools/sender-witness/README.md) for private generated tones only. No normal package, production switch, raw audio, binary upload or release clearance.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">

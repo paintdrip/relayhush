@@ -1,5 +1,7 @@
 # Relayhush
 
+**Disposable diagnostic branch:** one [send-side numeric witness](tools/sender-witness/README.md) for private generated tones only. No normal package, production switch, raw audio, binary upload or release clearance.
+
 > **Disposable no-WebRTC observation control. Never merge, distribute or release this branch.** No application build or personal device. [Predeclared cases and limitations](docs/DISPOSABLE-DEVICE-PROCESSING.md).
 
 Regular member download, source build, and server administration are three different paths; the [README](README.md) leads with the only published, text-only ZIP. The Windows developer wizard must build `gpui-shell,voice-vp8-only` by default, hold the checked files through Launch, and open the ordinary invitation view. `-WindowsNativeRenderer` is an explicit legacy evidence mode in a different target directory; it cannot satisfy normal Verify. No Windows binaries are exported by either diagnostic. [Source helper contract and tests](tools/voice-setup/README.md).
