@@ -77,6 +77,18 @@ class WizardContract(unittest.TestCase):
                        'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW','ERROR_SHARING_VIOLATION'):
             self.assertIn(marker,test)
         self.assertNotIn('$window.FindFirst([System.Windows.Automation.TreeScope]::Subtree',test)
+    def test_owned_launched_process_is_pinned_before_verified_native_close(self):
+        probe=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
+        child=probe[probe.index('Use-Button $launch'):probe.index('# The independent next CI step')]
+        for part in ('[RhOwnButton]::PinMember','[RhOwnButton]::CloseMember','[RhOwnButton]::ExitFrom'):
+            self.assertIn(part,child)
+        self.assertLess(child.index('::PinMember'),child.index('::CloseMember'))
+        self.assertLess(child.index('Get-FileHash'),child.index('::CloseMember'))
+        self.assertLess(child.index('::CloseMember'),child.index('::ExitFrom'))
+        for part in ('SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION','GetProcessId','WaitForSingleObject','GetExitCodeProcess','GetAncestor','IsWindowVisible','safeMember.Dispose()'):
+            self.assertIn(part,probe)
+        self.assertNotIn('$pattern.Close()',child)
+        self.assertNotIn('Kill()',child)
     def test_members_never_receive_operator_environment_from_either_launcher(self):
         keys=('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_TURN_SHARED_SECRET','RELAYHUSH_TURN_URL',
               'RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_LIVEKIT_URL')

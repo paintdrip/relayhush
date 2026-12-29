@@ -30,8 +30,34 @@ public static class RhOwnButton {
     static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,UIntPtr wp,IntPtr lp,uint flags,uint timeout,out UIntPtr result);
     [DllImport("user32.dll",EntryPoint="PostMessageW",SetLastError=true)]
     static extern bool PostMessage(IntPtr h,uint msg,UIntPtr wp,IntPtr lp);
+    const uint SYNCHRONIZE=0x100000, PROCESS_QUERY_LIMITED_INFORMATION=0x1000;
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(uint rights,bool inherit,uint pid);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern uint GetProcessId(Microsoft.Win32.SafeHandles.SafeProcessHandle p);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern uint WaitForSingleObject(Microsoft.Win32.SafeHandles.SafeProcessHandle p,uint ms);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetExitCodeProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle p,out uint code);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    public static Microsoft.Win32.SafeHandles.SafeProcessHandle PinMember(int pid) {
+        if(pid<=0)throw new InvalidOperationException("Unknown member");
+        var p=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,false,(uint)pid);
+        if(p==null || p.IsInvalid || GetProcessId(p)!=(uint)pid) {
+            if(p!=null)p.Dispose(); throw new InvalidOperationException("Cannot hold verified child");
+        }
+        return p;
+    }
     public static bool CloseMember(IntPtr h,int target) {
-        return Pid(h,target) && Caption(h)=="Relayhush" && PostMessage(h,0x10,UIntPtr.Zero,IntPtr.Zero);
+        return Pid(h,target) && GetAncestor(h,2)==h && IsWindowVisible(h) && Caption(h)=="Relayhush" && PostMessage(h,0x10,UIntPtr.Zero,IntPtr.Zero);
+    }
+    public static uint ExitFrom(Microsoft.Win32.SafeHandles.SafeProcessHandle p,int target) {
+        if(p==null||p.IsInvalid||p.IsClosed||GetProcessId(p)!=(uint)target)throw new InvalidOperationException("Unconfirmed child handle");
+        uint wait=WaitForSingleObject(p,15000),code;
+        if(wait==258)throw new TimeoutException("Owned GPUI member stayed running after native close");
+        if(wait!=0||!GetExitCodeProcess(p,out code))throw new InvalidOperationException("Could not read the owned child exit status");
+        return code;
     }
     static bool Pid(IntPtr window,int pid) {uint actual; return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out actual)!=0 && actual==(uint)pid;}
     static bool Correct(IntPtr root,IntPtr child,int pid) {
@@ -89,6 +115,7 @@ $app = $null
 $window = $null
 $cmd = $null
 $member = $null
+$safeMember = $null
 $childTop = $null
 $serverPath = Join-Path (Split-Path -Parent $desktopPath) 'relayhush-server.exe'
 $memberProfile = Join-Path $env:RUNNER_TEMP ('rh-wizard-member-'+[Guid]::NewGuid().ToString('N'))
@@ -207,7 +234,10 @@ try {
         if ($children.Count -eq 0) {return $false}
         if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$desktopPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Wizard launched a different path'}
         $id=[int]$children[0].ProcessId
-        if (!$script:member) { $script:member=[Diagnostics.Process]::GetProcessById($id) }
+        if (!$script:member) {
+            $script:safeMember=[RhOwnButton]::PinMember($id)
+            $script:member=[Diagnostics.Process]::GetProcessById($id)
+        }
         if ($script:member.Id -ne $id -or $script:member.HasExited) {throw 'Launched member process changed or exited'}
         $byPid=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
         $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Relayhush')
@@ -226,10 +256,12 @@ try {
         return $true
     } 65 'same-file GPUI child and two visible Russian first-run editors'
     if ((Get-FileHash -LiteralPath $member.MainModule.FileName -Algorithm SHA256).Hash -cne $ExpectedDesktopHash) {throw 'Launched program does not match held/verified bytes'}
-    $pattern=$null
-    if ($childTop.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern,[ref]$pattern)) { $pattern.Close() }
-    elseif (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Verified app does not expose an owned close path'}
-    if (!$member.WaitForExit(15000) -or $member.ExitCode -ne 0) {throw 'Owned GPUI member did not close normally'}
+    # AccessKit may expose WindowPattern without supporting its Close method. Use the same
+    # ordinary titlebar WM_CLOSE and positive exited-zero proof as the standalone smoke.
+    'WIZARD_OBSERVED_EXACT_GPUI_INVITE_WINDOW held_image two_visible_russian_fields'
+    if (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Failed to post native close to the verified visible member window'}
+    $memberExit=[RhOwnButton]::ExitFrom($safeMember,$member.Id)
+    if ($memberExit -ne 0) {throw "Owned GPUI member exited with nonzero code $memberExit"}
     'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_russian_fields no_credentials_no_devices'
     # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
@@ -242,6 +274,7 @@ try {
 } finally {
     # Never enumerate/stop unrelated sessions. These two explicit process objects belong to this isolated test.
     if($member -and !$member.HasExited){$member.Kill();$member.WaitForExit(10000) | Out-Null}
+    if($safeMember){$safeMember.Dispose()}
     if($app -and !$app.HasExited){$app.Kill();$app.WaitForExit(10000) | Out-Null}
     if($cmd -and !$cmd.HasExited){$cmd.Kill();$cmd.WaitForExit(10000) | Out-Null}
 }
