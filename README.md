@@ -1,6 +1,6 @@
-> **Disposable no-WebRTC observation control. Never merge, distribute or release this branch.** No application build or personal device. [Predeclared cases and limitations](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+> **The original no-WebRTC control is separate from the instrumented GUI scenarios. Never merge, distribute or release this branch.** No personal device. [Predeclared cases and limitations](docs/DISPOSABLE-DEVICE-PROCESSING.md).
 
-**Disposable diagnostic branch:** one [send-side numeric witness](tools/sender-witness/README.md) for private generated tones only. No normal package, production switch, raw audio, binary upload or release clearance.
+**Disposable diagnostics only:** [sender energy](tools/sender-witness/README.md), [post-processing carrier versus decoded track](tools/group-apm-witness/README.md), and the [common clock](tools/group-clock-witness/README.md) use private synthetic input only. These isolated jobs do not ship a member, publish audio or binaries, or clear a release.
 
 <p align="center">
   <picture>
