@@ -27,12 +27,14 @@ def compare(ref,raw,clock,sender,heard,*,report=True):
     cropped={k:v[:s*RATE] for k,v in raw.items()}
     try:judge_turn(sender,ref,cropped,heard,report=False);old=True
     except LabError:old=False
+    if report:print(f'GPUI_COMMON_CLOCK_ORIGINAL_INDEXED pass={int(old)}',flush=True)
     try:same,zero=align(raw,clock,s)
     except ValueError:raise LabError('FAIL_COMMON_CLOCK_OBSERVATION') from None
     if report:print(f'GPUI_COMMON_CLOCK original_indexed_pass={int(old)} earliest_ms={min(zero.values())} latest_ms={max(zero.values())}',flush=True)
     # No extra time given to the transmitted phrase: this is exactly as many samples as the old gate.
     gains=judge_turn(sender,ref,same,heard,report=report)
     src=sender+'_input';origin=match(ref,same[src])['offset_ms']
+    if not all(v['hit'] for v in section_matches(ref,same[src])):raise LabError('FAIL_COMMON_SPEECH_SOURCE_SECTION')
     for role,enabled in sorted(heard.items()):
         if not enabled:
             # Even a transient anywhere, including before the shared acquisition, must remain rejected.

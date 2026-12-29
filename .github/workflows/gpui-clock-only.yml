@@ -46,6 +46,18 @@ jobs:
           espeak-ng --version
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech*.py'
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
+      - name: Validate unchanged source acquisition and clock controls
+        run: /usr/bin/python3 -B ../lab/tools/group-clock-witness/prepare.py
+      - name: Calibrate file-only cold readers without a member or an uplink
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$(stat -Lc %i /proc/self/ns/net)"
+          timeout --kill-after=4s 40s sudo -n unshare --net --fork --kill-child=SIGTERM /bin/bash -euc '
+            test "$(stat -Lc %i /proc/self/ns/net)" != "$4"
+            ip link set lo up
+            exec runuser -u "$1" -- /usr/bin/python3 -B "$2" "$3" "$4"
+          ' -- "$(id -un)" "$GITHUB_WORKSPACE/lab/tools/group-clock-witness/calibrate.py" "$RUNNER_TEMP/rh-private-clock-harness" "$host"
       - name: Check then install known desktop-X11 runtime prerequisites
         shell: bash
         run: |
@@ -97,8 +109,6 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
-      - name: Validate unchanged source acquisition and clock controls
-        run: /usr/bin/python3 -B ../lab/tools/group-clock-witness/prepare.py
       - name: Stage reviewed upstream receiver-gain source bridge
         run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE/member" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit 520fd3b2918e21ed5fa0a29bba8714acc965f462
       - name: Build exact staged GUI voice executable, control server, and private stream fixture
