@@ -1123,15 +1123,18 @@ impl Shell {
                     .map(|c| c.display())
                     .unwrap_or_else(|| tr("Not assigned", "Не назначено").into())
             };
-            list = list.child(btn(
-                format!("hotkey-{i}"),
-                format!("{}: {caption}", key.localized_label()),
-                None,
-                Intent::CaptureKey(key),
-                p,
-                cx,
-                Look::Key,
-            ));
+            list = list.child(
+                btn(
+                    format!("hotkey-{i}"),
+                    format!("{}: {caption}", key.localized_label()),
+                    None,
+                    Intent::CaptureKey(key),
+                    p,
+                    cx,
+                    Look::Key,
+                )
+                .track_focus(&self.shortcut_rows[i]),
+            );
         }
         if let Some(n) = &self.key_notice {
             list = list.child(fine(n.clone(), p).text_color(rgb(p.danger)));
@@ -1615,6 +1618,11 @@ impl Render for Shell {
         let signed = self.session.account.is_some();
         let root = div()
             .id("relay-workbench")
+            .key_context(if self.capturing.is_some() {
+                RECORDING_SCOPE
+            } else {
+                NAVIGATION_SCOPE
+            })
             .role(Role::Application)
             .aria_label("Relayhush")
             .size_full()
@@ -1634,6 +1642,13 @@ impl Render for Shell {
             .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
             .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
+            .on_action(cx.listener(|s, _: &CancelShortcut, w, cx| {
+                s.cancel_capture();
+                s.key_notice = None;
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .on_action(cx.listener(|s, _: &Escape, w, cx| {
                 s.action(Intent::Pane(Pane::Conversation), w, cx)
             }));

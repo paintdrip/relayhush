@@ -14,7 +14,7 @@ For comparable Windows application footprint use the [paired, aggregate-only pro
 
 The separate three-member speech-only scenario starts fresh, without continuous tones. Each actual client has an independently owned X display, Pulse instance and normal app entry. It checks all listeners and fails on a loud wrong utterance, unchanged local gain, any quiet-path violation or missing explicit mic reactivation. Neither synthetic scenario replaces the other.
 
-The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.
+Shortcut recording owns a distinct native key context and persistent per-row focus: Esc cancels the recording, and a recordable Ctrl+W must not close the app. The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.
 
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.

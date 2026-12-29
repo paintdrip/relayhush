@@ -164,3 +164,5 @@ Preferences use 36-logical-pixel rows within a 580-pixel reading column. Labels 
 
 
 The account strip is an actual “My profile” button, keeping the avatar/name composition intact. Its dedicated pane makes the ordinary photo action reachable without scrolling past sound and hotkey options. Narrow workbenches have the same photo entry in Settings. Selecting is local; upload is separate. Recovery credentials and sign-out stay in Settings, away from routine photo changes.
+
+**Shortcut editor focus.** Recording is local to the selected shortcut row, with its normal focus ring and no application-wide Esc/Close/Tab side effects. Esc cancels and preserves the prior assignment without leaving Settings. Confirmation requires both visible independent chords to survive a true process restart.

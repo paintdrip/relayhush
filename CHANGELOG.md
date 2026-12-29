@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Shortcut recording uses its own GPUI key context and keeps focus on its row. Windows automation found that cancelling a duplicate chord previously navigated away from Settings. The [Russian development report](docs/V020-USER-REPORT-RU.md) distinguishes working three-member speech turns from the still-failing carrier test.
+
 - Added a one-click **My profile** pane for member photos, with a compact Settings fallback. File selection remains local until explicit upload. The two-window DM relay has both a fully passed run and earlier failed resume checks; actual remote avatar replacement/deletion and unauthorized denial passed.
 - Contact actions now distinguish opening a specific friend’s DM from an existing sidebar conversation, including accounts with identical display names. An uninterrupted six-cycle mixer run and conflicting failing runs are documented separately; no new native binary is released.
 - Profile photos and initials now have separate localized accessible names, including in the friend list. The original README mark follows the actual Gruvbox dark/light colors instead of the previous mint artwork.

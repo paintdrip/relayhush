@@ -182,8 +182,11 @@ try {
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_CLEAR_ONE_BINDING'
       BeginOwned 'Deafen toggle' 'F10';KeysOwn '{DELETE}'
       $null=FindOwn 'Deafen toggle: Not assigned' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_RECORD_APP_CLOSE_KEY_WITHOUT_CLOSING'
+      BeginOwned 'Deafen toggle' 'Not assigned';KeysOwn '^w'
+      $null=FindOwn 'Deafen toggle: Ctrl+W' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_ASSIGN_DEAFEN'
-      BeginOwned 'Deafen toggle' 'Not assigned';KeysOwn '^+d'
+      BeginOwned 'Deafen toggle' 'Ctrl+W';KeysOwn '^+d'
       $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_REAL_SHORTCUT_EDITOR_CHANGED_BOTH_CONFLICT_CANCEL_CLEAR_IN_OWNED_WINDOW'
     }
@@ -264,7 +267,12 @@ try {
       }
     }
     if($VerifyShortcutEditor){
-      try{Test-ShortcutEditor}catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'}
+      try{Test-ShortcutEditor}catch{
+        $shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'
+        # Esc previously left Settings unexpectedly. Return to this owned surface
+        # only for unrelated hardware/UI checks; the shortcut failure remains failed.
+        ClickOwn 'Settings' 'ControlType.Button';$null=FindOwn 'Theme: Light' 'ControlType.Button'
+      }
     }
     if($CheckOwnedWgc){
       $nonce=[guid]::NewGuid().ToString('N'); $caption="Relayhush WGC fixture $nonce"

@@ -13,7 +13,7 @@ class ShortcutFixtureContract(unittest.TestCase):
         self.assertIn('Automation.InvokePattern',body)
         self.assertNotIn('SendWait',body)
         self.assertEqual(body.count("KeysOwn '^+m'"),2)
-        for key in ["KeysOwn '{ESC}'","KeysOwn '^+d'","KeysOwn '{DELETE}'"]:
+        for key in ["KeysOwn '{ESC}'","KeysOwn '^+d'","KeysOwn '{DELETE}'","KeysOwn '^w'"]:
             self.assertIn(key,body)
         self.assertIn('WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART',text)
     def test_not_implicitly_added_to_the_private_final_candidate(self):
