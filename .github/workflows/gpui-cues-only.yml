@@ -21,7 +21,7 @@ jobs:
       - name: Unmodified ordinary member candidate
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: f839a4e673b241c4e7bc08ce73c77f91186112b8
+          ref: 520fd3b2918e21ed5fa0a29bba8714acc965f462
           path: member
           persist-credentials: false
       - name: Separate disposable source-only diagnostic
@@ -89,14 +89,26 @@ jobs:
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"
-      - name: Verify real settings and original local-only playback in two ordinary native members
+      - name: Observe both ordinary member outputs and then the known-reference transfer (48000 Hz private sink)
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
         env:
           GUI_RENDERER: gpui
           GUI_DEVICE_MODE: system-default
           GUI_SCENARIO: local-cues
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f839a4e673b241c4e7bc08ce73c77f91186112b8
+          test "$(git rev-parse HEAD)" = 520fd3b2918e21ed5fa0a29bba8714acc965f462
           test -z "$(git status --porcelain)"
-          GITHUB_WORKSPACE="$RUNNER_TEMP/rh-cue-probe" bash "$RUNNER_TEMP/rh-cue-probe/scripts/run_isolated_native_gui_voice.sh"
+          GITHUB_WORKSPACE="$RUNNER_TEMP/rh-cue-probe-48000" bash "$RUNNER_TEMP/rh-cue-probe-48000/scripts/run_isolated_native_gui_voice.sh"
+      - name: Observe both ordinary member outputs and then the known-reference transfer (24000 Hz private sink)
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
+        env:
+          GUI_RENDERER: gpui
+          GUI_DEVICE_MODE: system-default
+          GUI_SCENARIO: local-cues
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 520fd3b2918e21ed5fa0a29bba8714acc965f462
+          test -z "$(git status --porcelain)"
+          GITHUB_WORKSPACE="$RUNNER_TEMP/rh-cue-probe-24000" bash "$RUNNER_TEMP/rh-cue-probe-24000/scripts/run_isolated_native_gui_voice.sh"
       # No artifacts, cache or native bytes. Only fixed scenario and numeric correlation/gain.

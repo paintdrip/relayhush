@@ -36,3 +36,12 @@ class HarnessScope(unittest.TestCase):
         self.assertLess(dm.index('restart_sound_off(clients'),dm.index('clients[r].login'))
         for marker in ('sudo -n unshare --net','ip link add rh-lab0 type dummy','runuser -u','dbus-run-session','GITHUB_WORKSPACE/scripts'):self.assertIn(marker,sh)
         with self.assertRaises(ValueError):transform(dm,sh)
+    def test_only_the_synthetic_output_has_a_native_rate_variant(self):
+        from prepare import output_rate_only
+        original=(Path(os.environ['RH_CUE_MEMBER_SOURCE'])/'scripts/run_two_peer_media_lab.py').read_text()
+        self.assertEqual(original,output_rate_only(original,48000))
+        changed=output_rate_only(original,24000)
+        self.assertEqual(original,changed.replace('sink_name=out rate=24000','sink_name=out rate=48000'))
+        self.assertNotIn('sink_name=micfeed rate=24000',changed)
+        with self.assertRaises(ValueError):output_rate_only(original,32000)
+        with self.assertRaises(ValueError):output_rate_only(changed,24000)

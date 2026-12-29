@@ -2,6 +2,11 @@
 from pathlib import Path
 import numpy as np
 NAMES=('mute','unmute','deafen','undeafen')
+class FitFailure(ValueError):
+    def __init__(self,reason,stats):
+        super().__init__(reason)
+        self.stats=tuple(max(-3000,min(3000,round(float(x)*1000))) for x in stats)
+
 def load_refs(root):
     if root.name!='known-cues' or set(x.name for x in root.iterdir())!={x+'.pcm' for x in NAMES}:raise ValueError('bad originals')
     refs={}
@@ -28,12 +33,12 @@ def grade(signal,refs,wanted):
         repeat=float(np.max(scores));table[name]=(score,gain,repeat,whole)
     if wanted is None:
         if max(x[0] for x in table.values())>.45 or np.sqrt(np.mean(signal*signal))>150 or np.quantile(np.abs(signal),.999)>650:
-            raise ValueError('unexpected signal')
+            raise FitFailure('unexpected signal',(max(x[0] for x in table.values()),0,0,0,0))
         return (0.,0.)
     score,gain,repeat,whole=table[wanted]
     # Same deterministic excitation makes mute/unmute ~0.90 correlated even for exact originals.
     # Require >=0.93 whole-record fit (penalizes extra/omitted bursts), >=0.045 margin over every
     # competing complete original, and high local gain/correlation. Set before any device run.
     if score<.93 or whole<.93 or not .30<=gain<=2.0 or repeat>.50 or any(v[3]>whole-.045 for k,v in table.items() if k!=wanted):
-        raise ValueError('wrong, missing, weak or duplicate original')
+        raise FitFailure('wrong, missing, weak or duplicate original',(score,whole,gain,repeat,max(v[3] for k,v in table.items() if k!=wanted)))
     return score,gain

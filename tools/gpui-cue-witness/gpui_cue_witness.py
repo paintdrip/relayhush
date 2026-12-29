@@ -1,10 +1,10 @@
 """Normal GPUI controls and in-memory energy of the two deliberately silent virtual outputs only."""
-import os, re, stat, subprocess, threading, time
+import json, os, re, stat, subprocess, threading, time
 from pathlib import Path
 import numpy as np
 from run_sfu_loopback_lab import LabError, terminate_group
 from run_two_peer_media_lab import spawn
-from cue_score import grade,load_refs
+from cue_score import FitFailure,grade,load_refs
 
 ON='Звуки звонка: Вкл.'
 OFF='Звуки звонка: Выкл.'
@@ -62,30 +62,48 @@ class Monitor:
         self.p.stdout.close()
         if self.t.is_alive():self.failed.set()
 
-def measure(root,envs,procs,refs,label,wanted,action):
+def verified_rate(env,rate):
+    result=subprocess.run(['/usr/bin/pactl','--server='+env['PULSE_SERVER'],'-f','json','list','sinks'],env=env,
+                          capture_output=True,timeout=4,check=True)
+    if len(result.stdout)>60000:raise LabError('FAIL_CUE_BOUNDED_SINK_PROBE')
+    out=[s for s in json.loads(result.stdout) if s.get('name')=='out']
+    if len(out)!=1 or not re.fullmatch(r'(?:s16le|float32le|s32le) 1ch '+str(rate)+'Hz',out[0].get('sample_specification','')):
+        raise LabError('FAIL_CUE_ACTUAL_NULL_OUTPUT_RATE')
+
+def measure(root,envs,procs,refs,label,wanted,action,rate):
     monitors={};opened=time.monotonic()
     try:
         for r in ('a','b'):monitors[r]=Monitor(r,root,envs[r],procs)
         while not all(m.armed.is_set() for m in monitors.values()):
             if time.monotonic()-opened>6 or any(m.failed.is_set() for m in monitors.values()):raise LabError('FAIL_CUE_TWO_MONITORS_ARMING')
             time.sleep(.015)
+        for env in envs.values():verified_rate(env,rate)
         action();time.sleep(1.05)
     finally:
         for m in monitors.values():
             m.close();procs.remove(m.p)
     if time.monotonic()-opened>15:raise LabError('FAIL_CUE_ACTION_EXCEEDED_MEASUREMENT')
+    passed=True
     for role,expected in [('a',wanted),('b',None)]:
         m=monitors[role]
         if m.failed.is_set() or len(m.data)%2:raise LabError('FAIL_CUE_PRIVATE_MONITOR_WINDOW')
         try:score,gain=grade(np.frombuffer(m.data,dtype='<i2'),refs,expected)
-        except ValueError:raise LabError('FAIL_CUE_OUTPUT_'+label+'_'+role.upper()) from None
+        except FitFailure as exc:
+            vals='/'.join(str(x) for x in exc.stats)
+            print(f'GPUI_CUE_ORIGINAL_FIT_FAILED_{label}_{role.upper()} rate={rate} local_full_gain_repeat_other_permille={vals}',flush=True)
+            passed=False;continue
+        except ValueError:raise LabError('FAIL_CUE_MALFORMED_ORIGINAL_OR_BOUND') from None
         print(f'GPUI_CUE_{label}_{role.upper()}_EXPECTED_{(expected or "silent").upper()} corr_permille={round(score*1000)} gain_permille={round(gain*1000)}',flush=True)
+
+    return passed
 
 def exercise(clients,envs,procs,root):
     a,b=clients['a'],clients['b']; refs=load_refs(Path(__file__).resolve().parent.parent/'known-cues')
-    b.verify_named_capture(False)
+    directory=Path(__file__).resolve().parent.parent.name
+    if directory not in ('rh-cue-probe-48000','rh-cue-probe-24000'):raise LabError('FAIL_CUE_UNKNOWN_RATE_SCENARIO')
+    rate=int(directory.rsplit('-',1)[1]);results=[];b.verify_named_capture(False)
     def step(tag,name,callback):
-        measure(root,envs,procs,refs,tag,name,callback)
+        results.append(measure(root,envs,procs,refs,tag,name,callback,rate))
         b.verify_named_capture(False)
     def setting(now,after):
         a.press('Настройки');a.press(now);a.node(after);a.press('Назад')
@@ -99,3 +117,15 @@ def exercise(clients,envs,procs,root):
     step('THREE','deafen',deafen);step('FOUR','undeafen',undeafen)
     setting(ON,OFF);a.node('Включить микрофон')
     step('SWITCHED_OFF',None,a.unmute);a.mute()
+    a.verify_named_capture(False);b.verify_named_capture(False)
+    # Independent known-input transfer *after* every primary judgement; the normal clients are muted.
+    # Exact same 24-kHz bytes, original 55/30ms leading/trailing silences, no application action.
+    for name in ('mute','unmute','deafen','undeafen'):
+        data=bytes(55*48)+refs[name].astype('<i2').tobytes()+bytes(30*48)
+        def transfer(data=data):
+            play=subprocess.run(['/usr/bin/paplay','--server='+envs['a']['PULSE_SERVER'],'--device=out','--playback','--raw',
+                   '--format=s16le','--rate=24000','--channels=1','--latency-msec=35'],env=envs['a'],cwd=root/'a',
+                    input=data,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+            if play.returncode:raise LabError('FAIL_CUE_KNOWN_NULL_TRANSFER')
+        step('KNOWN_WIRE_'+name.upper(),name,transfer)
+    return all(results)
