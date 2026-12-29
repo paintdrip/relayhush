@@ -1,0 +1,199 @@
+name: Explicit microphone resume and actual closed capture callbacks
+on:
+  push:
+    branches: [gpui-device-processing-lab-20261229]
+    paths: ['tools/capture-epoch-lab/**', '.github/workflows/gpui-capture-epoch.yml']
+permissions:
+  contents: read
+jobs:
+  counted:
+    if: github.repository == 'paintdrip/relayhush' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [count-only, conditional]
+    timeout-minutes: 55
+    env:
+      PREFLIGHT_MODE: ${{ matrix.mode }}
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        working-directory: member
+    steps:
+      - name: Unmodified ordinary member candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+          path: member
+          persist-credentials: false
+      - name: Separate disposable source-only diagnostic
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          path: lab
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+      - name: Install build dependencies (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy espeak-ng pkg-config libglib2.0-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev iproute2 util-linux unzip xz-utils pulseaudio pulseaudio-utils xclip libfontconfig-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers libxcb1-dev at-spi2-core python3-pyatspi dbus-x11 fonts-dejavu-core xvfb xauth xdotool imagemagick tesseract-ocr x11-utils
+      - name: Verify the offline speech probe and its negative controls before native work
+        run: |
+          /usr/bin/python3 -c 'import numpy'
+          espeak-ng --version
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech*.py'
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
+      - name: Check then install known desktop-X11 runtime prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils; do
+            if dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null | grep -q '^ii'; then
+              echo "GUI_RUNTIME_PACKAGE_PRESENT $pkg"
+            else
+              echo "GUI_RUNTIME_PACKAGE_MISSING $pkg"
+            fi
+          done
+          sudo apt-get install -y libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
+      - name: Verify pinned Linux SDK and Clang (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/relayhush-lab-clang" "$RUNNER_TEMP/relayhush-lab-webrtc"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' \
+            -o "$RUNNER_TEMP/relayhush-lab-clang.tar.xz"
+          echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-lab-clang.tar.xz" | sha256sum -c -
+          tar xJf "$RUNNER_TEMP/relayhush-lab-clang.tar.xz" -C "$RUNNER_TEMP/relayhush-lab-clang"
+          echo "CC=$RUNNER_TEMP/relayhush-lab-clang/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$RUNNER_TEMP/relayhush-lab-clang/bin/clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 240 \
+            'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-linux-x64-release.zip' \
+            -o "$RUNNER_TEMP/relayhush-lab-webrtc.zip"
+          echo 'f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa  '"$RUNNER_TEMP/relayhush-lab-webrtc.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/relayhush-lab-webrtc.zip" -d "$RUNNER_TEMP/relayhush-lab-webrtc"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/LICENSE.md"
+          test -f "$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release/lib/libwebrtc.a"
+          echo "LK_CUSTOM_WEBRTC=$RUNNER_TEMP/relayhush-lab-webrtc/linux-x64-release" >> "$GITHUB_ENV"
+      - name: Verify official LiveKit 1.14.1 server archive (before network isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+            'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz' \
+            -o "$RUNNER_TEMP/relayhush-lab-server.tar.gz"
+          echo '29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  '"$RUNNER_TEMP/relayhush-lab-server.tar.gz" | sha256sum -c -
+      - name: Offline lab preparation unit tests
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_gui_capture_clock.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_mix_bracket.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
+          python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
+          python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
+      - name: Stage reviewed upstream receiver-gain source bridge
+        run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE/member" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+      - name: Require positive and negative restart controls, including echo immediately after reopening
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RH_PREFLIGHT_TEST_FACTORY="$RUNNER_TEMP/rh-gain-gui-stage/source/patched-upstream/webrtc-sys-0.4.2/src/peer_connection_factory.cpp"
+          test -s "$RH_PREFLIGHT_TEST_FACTORY"
+          mkdir "$RUNNER_TEMP/rh-epoch-counts"
+          c++ -std=c++20 -Wall -Wextra -Werror -Wno-misleading-indentation ../lab/tools/capture-epoch-lab/rule_test.cc -o "$RUNNER_TEMP/rh-epoch-rule"
+          "$RUNNER_TEMP/rh-epoch-rule"
+          /usr/bin/python3 -B -m unittest discover -s ../lab/tools/capture-epoch-lab -p 'test_*.py'
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/calibrate.py "$LK_CUSTOM_WEBRTC" "$RUNNER_TEMP/relayhush-lab-clang" "$RUNNER_TEMP/rh-level-calibration"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py prepare "$PREFLIGHT_MODE"
+      - name: Build the ordinary member entry, server and synthetic stream fixture
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
+          cargo build -p relayhush-desktop --features gpui-shell,voice --locked --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
+          cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-control-build.jsonl"
+          cargo test -p relayhush-media --features sfu --locked --lib --no-run --message-format=json-render-diagnostics \
+            > "$RUNNER_TEMP/relayhush-source-build.jsonl"
+          cd "$GITHUB_WORKSPACE/member"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py hold "$PREFLIGHT_MODE"
+      - name: First independent original carrier room
+        id: carrier_one
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+          test -z "$(git status --porcelain)"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py verify "$PREFLIGHT_MODE"
+          ROOT="$RUNNER_TEMP/rh-epoch-normal"
+          GITHUB_WORKSPACE="$ROOT" bash "$ROOT/scripts/run_isolated_gpui_mix.sh" tones | /usr/bin/python3 -u "$GITHUB_WORKSPACE/lab/tools/capture-epoch-lab/record_counts.py" "$PREFLIGHT_MODE" carrier_one "$RUNNER_TEMP/rh-epoch-counts"
+      - name: Second independent original carrier room
+        id: carrier_two
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+          test -z "$(git status --porcelain)"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py verify "$PREFLIGHT_MODE"
+          ROOT="$RUNNER_TEMP/rh-epoch-normal"
+          GITHUB_WORKSPACE="$ROOT" bash "$ROOT/scripts/run_isolated_gpui_mix.sh" tones | /usr/bin/python3 -u "$GITHUB_WORKSPACE/lab/tools/capture-epoch-lab/record_counts.py" "$PREFLIGHT_MODE" carrier_two "$RUNNER_TEMP/rh-epoch-counts"
+      - name: Normal-input 19-turn speech, two independent measurements
+        id: normal
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+          test -z "$(git status --porcelain)"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py verify "$PREFLIGHT_MODE"
+          ROOT="$RUNNER_TEMP/rh-epoch-normal"
+          GITHUB_WORKSPACE="$ROOT" bash "$ROOT/scripts/run_isolated_gpui_mix.sh" speech-covered | /usr/bin/python3 -u "$GITHUB_WORKSPACE/lab/tools/capture-epoch-lab/record_counts.py" "$PREFLIGHT_MODE" normal "$RUNNER_TEMP/rh-epoch-counts"
+      - name: Quarter-input 19-turn speech, measured source and actual receiver levels
+        id: quiet
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 72b60952f0e1df0bf4318b1bcba6ca32b2feda84
+          test -z "$(git status --porcelain)"
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py verify "$PREFLIGHT_MODE"
+          ROOT="$RUNNER_TEMP/rh-quiet-preflight"
+          GITHUB_WORKSPACE="$ROOT" bash "$ROOT/scripts/run_isolated_gpui_mix.sh" speech-covered | /usr/bin/python3 -u "$GITHUB_WORKSPACE/lab/tools/capture-epoch-lab/record_counts.py" "$PREFLIGHT_MODE" quiet "$RUNNER_TEMP/rh-epoch-counts"
+      - name: Keep every actual result, including both independent carrier rooms
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          A: ${{ steps.carrier_one.outcome }}
+          B: ${{ steps.carrier_two.outcome }}
+          C: ${{ steps.normal.outcome }}
+          D: ${{ steps.quiet.outcome }}
+        run: |
+          set -eu
+          /usr/bin/python3 -B ../lab/tools/capture-epoch-lab/prepare_epoch.py verify "$PREFLIGHT_MODE"
+          printf 'GPUI_EPOCH_OUTCOMES mode=%s carrier1=%s carrier2=%s normal=%s quiet=%s\n' "$PREFLIGHT_MODE" "$A" "$B" "$C" "$D"
+          test "$A" = success && test "$B" = success && test "$C" = success && test "$D" = success
+          /usr/bin/python3 -B - "$PREFLIGHT_MODE" "$RUNNER_TEMP/rh-epoch-counts" <<'PYCOUNT'
+          import json,sys
+          from pathlib import Path
+          mode,root=sys.argv[1],Path(sys.argv[2])
+          for name in ('carrier_one','carrier_two','normal','quiet'):
+              rows=json.loads((root/(name+'.json')).read_text())
+              if any(rows[r][0]<1 for r in 'ab'):raise SystemExit('FAIL_MISSING_EXPLICIT_MEMBER_REOPEN_'+name)
+              if mode=='conditional' and not any(rows[r][2] for r in 'ab'):
+                  raise SystemExit('NO_ELIGIBLE_RESUMES_NOT_EVIDENCE_FOR_A_PROCESSING_CHANGE_'+name)
+          PYCOUNT
+      # No published audio, native bytes, artifacts, release or SDK cache.

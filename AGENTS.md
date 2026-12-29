@@ -1,5 +1,7 @@
 # Relayhush
 
+Disposable capture-epoch lab: [fixed source, thresholds and numeric-only observations](tools/capture-epoch-lab/README.md). Never merge the diagnostic, weaken its gates, or publish a member with unproven processing behavior.
+
 Disposable [same-source microphone-level experiment and off-device calibration](tools/voice-level-policy-lab/README.md): preserve all AEC, consent, silence and original carrier gates. Do not merge or publish this branch.
 
 **Disposable diagnostics only:** [sender energy](tools/sender-witness/README.md), [post-processing carrier versus decoded track](tools/group-apm-witness/README.md), [paired input/output and actual filter flags](tools/group-paired-apm/README.md), and the [common clock](tools/group-clock-witness/README.md) use private synthetic input only. These isolated jobs do not ship a member, publish audio or binaries, or clear a release.
