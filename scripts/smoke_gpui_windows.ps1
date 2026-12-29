@@ -164,6 +164,15 @@ try {
         KeysOwn ' '
       }
     }
+    function Assert-NoStagedPublisherAction {
+      # No helper or installer: inspect only this exact ordinary app's update panel.
+      foreach($label in @('Verify this downloaded file','Проверить этот файл')){
+        $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
+        foreach($n in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+          if($n.Current.ProcessId -eq $p.Id){throw 'Publisher action available without an owned staged receipt'}
+        }
+      }
+    }
     function Test-UnavailableUpdates([string]$language){
       if(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'relayhush-installation.txt')){throw 'Markerless check requires a truly unmarked development build'}
       $ru=$language -ceq 'ru'
@@ -173,6 +182,7 @@ try {
       # Settings can place this row below the visible scroll area. Invoke only this exact, owned native action.
       Invoke-OwnedButton $open
       $null=FindOwn $status ''
+      Assert-NoStagedPublisherAction
       $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
       foreach($button in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
         if($button.Current.ProcessId -ne $p.Id){throw 'Unexpected cross-process update panel control'}
@@ -205,6 +215,7 @@ try {
             $null=FindOwn 'Другие способы входа' 'ControlType.Button'
             ClickOwn 'Настройки' 'ControlType.Button';Invoke-OwnedButton 'Обновления'
             $null=FindOwn 'Можно проверить, вышла ли новая версия.' ''
+            Assert-NoStagedPublisherAction
             $null=FindOwn 'Проверить обновления' 'ControlType.Button'
             $null=FindOwn 'Проверять при запуске: Выкл.' 'ControlType.Button'
             $expected=if($family -ceq 'portable'){'Переносной ZIP · стабильный канал'}else{'Установщик Windows · стабильный канал'}

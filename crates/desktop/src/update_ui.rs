@@ -215,6 +215,8 @@ enum Status {
     UpToDate,
     Available,
     Downloading,
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    VerifyingStaged,
     Verified,
     Error,
     Cancelled,
@@ -225,6 +227,8 @@ enum Status {
 enum CornerPhase {
     Offer,
     Progress,
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    Verifying,
     Ready,
     Retry,
 }
@@ -247,6 +251,8 @@ fn corner_state<'a>(
     match status {
         Status::Available => Some((CornerPhase::Offer, v)),
         Status::Downloading => Some((CornerPhase::Progress, v)),
+        #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+        Status::VerifyingStaged => Some((CornerPhase::Verifying, v)),
         Status::Cancelled | Status::Error => Some((CornerPhase::Retry, v)),
         _ => None,
     }
@@ -299,7 +305,12 @@ impl UpdateUi {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(Mutex::new(DisplayProgress::Checking));
+        let initial = match status {
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            Status::VerifyingStaged => DisplayProgress::CheckingPublisher,
+            _ => DisplayProgress::Checking,
+        };
+        let progress = Arc::new(Mutex::new(initial));
         let (send, result) = mpsc::sync_channel(1);
         let worker_cancel = cancel.clone();
         let worker_progress = progress.clone();
@@ -351,6 +362,8 @@ impl UpdateUi {
         let label = match phase {
             CornerPhase::Offer => tr("Update", "Обновление"),
             CornerPhase::Progress => tr("Downloading", "Загрузка"),
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            CornerPhase::Verifying => tr("Verifying", "Проверка"),
             CornerPhase::Ready => tr("Downloaded", "Загружено"),
             CornerPhase::Retry => tr("Retry update", "Повторить"),
         };
@@ -397,6 +410,49 @@ impl UpdateUi {
                     downloaded
                         .map(|d| PendingDownload(Some(d)))
                         .map_err(|error| error.to_string()),
+                )
+            }),
+        );
+    }
+
+    /// Distinct member action, only after the temporary-helper disclosure. Reuses
+    /// the intact receipt. A generic download, startup check or folder never calls it.
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    pub(super) fn verify_staged_with_helper_consent(&mut self) {
+        if !supported() || self.gate.busy() {
+            return;
+        }
+        let Some(offer) = self
+            .offer
+            .as_ref()
+            .filter(|o| Some(o.flavor()) == flavor())
+            .cloned()
+        else {
+            return;
+        };
+        if !portable_publisher_ui::available(Some(&offer))
+            || !self
+                .verified
+                .as_ref()
+                .is_some_and(|held| held.can_verify_publisher_for(&offer))
+        {
+            return;
+        }
+        let pending = PendingDownload(self.verified.take());
+        self.launch(
+            Operation::Download,
+            Status::VerifyingStaged,
+            Box::new(move |cancel, progress| {
+                let checked = relayhush_updater::verify_staged_publisher(
+                    &offer,
+                    pending.take(),
+                    cancel,
+                    progress,
+                );
+                Completion::Downloaded(
+                    checked
+                        .map(|d| PendingDownload(Some(d)))
+                        .map_err(|e| e.to_string()),
                 )
             }),
         );
@@ -801,6 +857,13 @@ impl UpdateUi {
                         ui.label(tr("Verification finished.", "Проверка завершена."));
                     }
                 }
+            }
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            Status::VerifyingStaged => {
+                ui.label(tr(
+                    "Checking the downloaded file’s publisher…",
+                    "Проверяем издателя скачанного файла…",
+                ));
             }
             Status::Verified => {
                 ui.label(tr(

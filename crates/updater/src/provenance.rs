@@ -1,6 +1,6 @@
 //! Explicitly opted-in portable publisher verification; no apply, app launch,
 //! managed flavor, automatic download, or public constructor for a proof token.
-use crate::{BuildFlavor, Offer, Progress, UpdateError, VerifiedDownload};
+use crate::{Channel, Offer, Progress, UpdateError, VerifiedDownload};
 #[cfg(all(windows, target_arch = "x86_64"))]
 use std::fs::File;
 use std::sync::atomic::AtomicBool;
@@ -52,21 +52,66 @@ pub fn download_publisher_verified(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<VerifiedDownload, UpdateError> {
-    if !matches!(
-        offer.flavor(),
-        BuildFlavor::TextPreview | BuildFlavor::StablePortable | BuildFlavor::StableInstaller
-    ) || !crate::platform_supported()
-    {
+    if !offer.flavor().publisher_verification_supported() || !crate::platform_supported() {
         return Err(UpdateError::Unsupported);
     }
     crate::check_cancel(cancel)?;
+    let download = crate::download_verified(offer, cancel, &mut |event| {
+        if event != Progress::Complete {
+            progress(event);
+        }
+    })?;
+    verify_staged_publisher(offer, download, cancel, progress)
+}
+
+/// This check admits a single previously staged file to the *real* verifier. It
+/// never creates publisher evidence or substitutes for the subsequent held-file
+/// rehash, read-only package validation, signed manifest, and two attestations.
+pub(super) fn staged_offer_agrees(offer: &Offer, download: &VerifiedDownload) -> bool {
+    let Ok(v) = semver::Version::parse(download.version()) else {
+        return false;
+    };
+    let kind = offer.flavor();
+    kind.publisher_verification_supported()
+        && download.flavor() == kind
+        && download.version() == offer.version()
+        && v.to_string() == offer.version()
+        && match kind.channel() {
+            Channel::Alpha => crate::alpha(&v),
+            Channel::Stable => v.pre.is_empty() && v.build.is_empty(),
+        }
+        && offer.asset_name() == kind.asset_name(&v)
+        && download.package_name() == offer.asset_name()
+        && download.archive_path().parent() == Some(download.directory())
+        && download.archive_path().file_name() == Some(std::ffi::OsStr::new(offer.asset_name()))
+        && download.staged_digest == offer.sha256()
+        && download.staged_size == offer.size_bytes()
+}
+
+/// Separate, explicit consent to fetching and executing the pinned temporary
+/// official GitHub verifier. Reuse this owned download; never request another
+/// package, open an installer, or grant a weaker kind of publisher proof.
+/// An unsuccessful attempt cleans up only its owned staging file.
+pub fn verify_staged_publisher(
+    offer: &Offer,
+    download: VerifiedDownload,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<VerifiedDownload, UpdateError> {
+    if !staged_offer_agrees(offer, &download) {
+        let _ = download.discard();
+        return Err(UpdateError::PublisherVerification);
+    }
+    if !crate::platform_supported() {
+        let _ = download.discard();
+        return Err(UpdateError::Unsupported);
+    }
+    if let Err(e) = crate::check_cancel(cancel) {
+        let _ = download.discard();
+        return Err(e);
+    }
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        let download = crate::download_verified(offer, cancel, &mut |event| {
-            if event != Progress::Complete {
-                progress(event);
-            }
-        })?;
         progress(Progress::CheckingPublisher);
         let proof = windows::verify_download(offer, &download, cancel, &mut |event| match event {
             ProvenanceProgress::DownloadingHelper { received, total } => {
@@ -79,6 +124,7 @@ pub fn download_publisher_verified(
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
         let _ = progress;
+        let _ = download.discard();
         Err(UpdateError::Unsupported)
     }
 }
@@ -94,6 +140,11 @@ pub(super) fn finish_publisher(
 ) -> Result<VerifiedDownload, UpdateError> {
     match proof {
         Ok(token) => {
+            if token.version != download.version || token.digest != download.staged_digest {
+                drop(token);
+                let _ = download.discard();
+                return Err(UpdateError::PublisherVerification);
+            }
             if let Err(error) = crate::check_cancel(cancel) {
                 drop(token);
                 let _ = download.discard();

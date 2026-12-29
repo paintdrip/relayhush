@@ -10,6 +10,12 @@ GPUI reads the worker's real byte counts and phase; no fabricated progress when 
 
 Sources: [GitHub release asset metadata and digest](https://docs.github.com/en/rest/releases/assets), [GitHub CLI attestation verification](https://cli.github.com/manual/gh_attestation_verify), [GPUI native accessibility](https://gpui.rs/docs/app/accessibility/). [Stable package policy](superpowers/plans/2026-12-28-stable-updates.md).
 
+### Checking an already downloaded member file
+
+The integrity-only receipt identifies the exact filename and the checks that actually ran (ZIP structure or MSI identity, not a publisher signature). It does **not** advise opening/installing the file yet. The separate **Verify this downloaded file** action discloses a temporary pinned GitHub CLI download/launch (~15 MB); it reuses the already staged package instead of downloading it a second time. Failure or cancellation removes only that owned download. It never starts the MSI or extracts an archive. Only a genuine publisher receipt displays the corresponding manual ZIP/MSI instructions. Opening the existing staging folder remains directory-only; the named package is never opened by the app.
+
+The native verifier previously admitted only the historical text flavor despite advertising stable verification. One eligibility rule now governs the actual core and the UI: text preview, or the matching stable portable/MSI family when the stable package validator really is compiled. Before fetching trust data, the real path must agree with the sealed version, family, exact generated filename, size, digest and owned directory. It then reopens, rehashes and structurally validates the actual protected file; **both** its subject and the signed checksum manifest must still pass the original exact GitHub repository, workflow/ref, commit and transparency policy. A different signer is not an implicit fallback. No attestation is created for a fixture and no official stable update has yet been published or verified end-to-end. [GitHub's actual verification options](https://cli.github.com/manual/gh_attestation_verify) and [Windows Installer read-only API](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msiopendatabasew).
+
 ## Historical text preview
 
 ### Alpha.3: a useful update in the top-right corner

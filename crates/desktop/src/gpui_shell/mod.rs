@@ -98,6 +98,8 @@ enum Intent {
     CaptureKey(relayhush_desktop::HotkeyAction),
     CheckUpdates,
     DownloadUpdate(DownloadChoice),
+    #[cfg(feature = "portable-provenance")]
+    VerifyStagedPublisher,
     OpenUpdate,
     CancelUpdate,
     DiscardUpdate,
@@ -909,6 +911,10 @@ impl Shell {
             }
             Intent::CheckUpdates => self.session.update.check(),
             Intent::DownloadUpdate(choice) => self.session.update.download(choice),
+            #[cfg(feature = "portable-provenance")]
+            Intent::VerifyStagedPublisher => {
+                self.session.update.verify_staged_with_helper_consent()
+            }
             Intent::OpenUpdate => self.session.update.open_folder(),
             Intent::CancelUpdate => self.session.update.cancel(),
             Intent::DiscardUpdate => self.session.update.discard(),

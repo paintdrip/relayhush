@@ -20,6 +20,8 @@ pub(crate) struct MemberUpdateView {
     pub manage: bool,
     #[cfg(feature = "portable-provenance")]
     pub publisher: bool,
+    #[cfg(feature = "portable-provenance")]
+    pub publisher_staged: bool,
 }
 
 impl DisplayProgress {
@@ -78,6 +80,29 @@ fn member_actions(
     )
 }
 
+fn publisher_next_step(kind: BuildFlavor, publisher_checked: bool) -> &'static str {
+    if !publisher_checked {
+        return tr(
+            "Do not open or install this package until you verify its publisher.",
+            "Не открывайте и не устанавливайте пакет, пока не проверите издателя.",
+        );
+    }
+    match kind {
+        BuildFlavor::StableInstaller => tr(
+            "Close Relayhush, then open the named MSI in the download folder. It updates this account only.",
+            "Закройте Relayhush и откройте указанный MSI из папки загрузки. Установка только для вашей учётной записи.",
+        ),
+        BuildFlavor::StablePortable => tr(
+            "Close Relayhush and extract the named ZIP into a new folder. Your profile is stored separately. Keep the old folder until the new version opens.",
+            "Закройте Relayhush и распакуйте указанный ZIP в новую папку. Профиль хранится отдельно. Сохраните старую папку до первого запуска новой версии.",
+        ),
+        _ => tr(
+            "Close Relayhush. Back up the existing installation and any local server data before manually extracting to a new folder.",
+            "Закройте Relayhush. Сохраните старую установку и данные локального сервера, затем распакуйте ZIP в новую папку.",
+        ),
+    }
+}
+
 impl UpdateUi {
     pub(crate) fn member_view(&self) -> MemberUpdateView {
         let usable = supported();
@@ -123,7 +148,12 @@ impl UpdateUi {
             ),
             Status::Available => tr("A compatible update is available.", "Доступно обновление."),
             Status::Downloading => tr("Downloading and verifying…", "Загрузка и проверка…"),
-            Status::Verified => tr("Your download is ready.", "Пакет готов."),
+            #[cfg(feature = "portable-provenance")]
+            Status::VerifyingStaged => tr(
+                "Checking the downloaded file’s publisher…",
+                "Проверяем издателя скачанного файла…",
+            ),
+            Status::Verified => tr("Your package has been downloaded.", "Пакет скачан."),
             Status::Error => tr("Update operation failed.", "Не удалось выполнить операцию."),
             Status::Cancelled => tr("Cancelled.", "Отменено."),
             Status::Discarding => tr("Removing staged package…", "Удаляем скачанный пакет…"),
@@ -135,22 +165,84 @@ impl UpdateUi {
             format!("{} {}", status, localized_notice(&self.notice))
         };
         MemberUpdateView {
-            status, channel, supported: true, check, download, cancel, manage,
-            package: offer.map(|o| format!("{} · {:.1} MiB", o.asset_name(), o.size_bytes() as f64 / 1_048_576.0)),
-            progress: self.job.as_ref().filter(|j| j.ticket.operation == Operation::Download)
-                 .and_then(|j| j.progress.try_lock().ok().map(|p| p.member_text())),
+            status,
+            channel,
+            supported: true,
+            check,
+            download,
+            cancel,
+            manage,
+            package: held
+                .map(|download| {
+                    format!(
+                        "{}: {}",
+                        tr("Downloaded file", "Скачанный файл"),
+                        download.package_name()
+                    )
+                })
+                .or_else(|| {
+                    offer.map(|o| {
+                        format!(
+                            "{} · {:.1} MiB",
+                            o.asset_name(),
+                            o.size_bytes() as f64 / 1_048_576.0
+                        )
+                    })
+                }),
+            progress: self
+                .job
+                .as_ref()
+                .filter(|j| j.ticket.operation == Operation::Download)
+                .and_then(|j| j.progress.try_lock().ok().map(|p| p.member_text())),
             receipt: held.map(|v| {
-                if v.signature_verified() && let Some(commit) = v.publisher_commit() {
-                    format!("{} {} · {commit}. {}",v.version(),tr("· GitHub provenance verified","· Происхождение сборки GitHub подтверждено"),tr("This is not a Windows signature.","Это не подпись Windows."))
-                } else { format!("{} · {}",v.version(),tr("SHA-256 and package contents checked. Publisher not independently verified.","Проверены SHA-256 и содержимое. Издатель отдельно не проверялся.")) }
+                if v.signature_verified()
+                    && let Some(commit) = v.publisher_commit()
+                {
+                    format!(
+                        "{} {} · {commit}. {}",
+                        v.version(),
+                        tr(
+                            "· GitHub provenance verified",
+                            "· Происхождение сборки GitHub подтверждено"
+                        ),
+                        tr(
+                            "This is not a Windows signature.",
+                            "Это не подпись Windows."
+                        )
+                    )
+                } else {
+                    let integrity = match v.flavor() {
+                        BuildFlavor::StableInstaller => tr(
+                            "SHA-256 and MSI package identity checked.",
+                            "Проверены SHA-256 и идентификаторы MSI.",
+                        ),
+                        _ => tr(
+                            "SHA-256 and ZIP structure checked.",
+                            "Проверены SHA-256 и структура ZIP.",
+                        ),
+                    };
+                    format!(
+                        "{} · {} {}",
+                        v.version(),
+                        integrity,
+                        tr(
+                            "Publisher not independently verified.",
+                            "Издатель отдельно не проверялся."
+                        )
+                    )
+                }
             }),
-            next_step: held.map(|_| match kind {
-                Some(BuildFlavor::StableInstaller) => tr("Close Relayhush, then open the MSI in the download folder. It updates this account only.", "Закройте Relayhush и откройте MSI из папки загрузки. Установка только для вашей учётной записи."),
-                Some(BuildFlavor::StablePortable) => tr("Close Relayhush and extract the ZIP into a new folder. Your profile is stored separately. Keep the old folder until the new version opens.", "Закройте Relayhush и распакуйте ZIP в новую папку. Профиль хранится отдельно. Сохраните старую папку до первого запуска новой версии."),
-                _ => tr("Close Relayhush. Back up the existing installation and any local server data before manually extracting to a new folder.", "Закройте Relayhush. Сохраните старую установку и данные локального сервера, затем распакуйте ZIP в новую папку."),
+            next_step: held.map(|download| {
+                publisher_next_step(download.flavor(), download.signature_verified())
             }),
             #[cfg(feature = "portable-provenance")]
             publisher: download && portable_publisher_ui::available(offer),
+            #[cfg(feature = "portable-provenance")]
+            publisher_staged: manage
+                && portable_publisher_ui::available(offer)
+                && held
+                    .zip(offer)
+                    .is_some_and(|(file, o)| file.can_verify_publisher_for(o)),
         }
     }
 }
@@ -158,6 +250,26 @@ impl UpdateUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_publisher_receipt_can_offer_family_specific_manual_steps() {
+        for kind in [
+            BuildFlavor::StableInstaller,
+            BuildFlavor::StablePortable,
+            BuildFlavor::TextPreview,
+            BuildFlavor::NativeVoice,
+        ] {
+            let text = publisher_next_step(kind, false);
+            assert!(
+                text.starts_with("Do not open or install")
+                    || text.starts_with("Не открывайте и не устанавливайте")
+            );
+            assert!(!text.contains("MSI") && !text.contains("ZIP"));
+        }
+        let msi = publisher_next_step(BuildFlavor::StableInstaller, true);
+        let zip = publisher_next_step(BuildFlavor::StablePortable, true);
+        assert!(msi.contains("MSI") && !msi.contains("ZIP"));
+        assert!(zip.contains("ZIP") && !zip.contains("MSI"));
+    }
     #[test]
     fn deliberate_actions_only_for_the_matching_state() {
         let none = (false, false, false, false);

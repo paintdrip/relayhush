@@ -7,7 +7,7 @@ mod provenance;
 mod stable_msi;
 use archive::validate_archive;
 #[cfg(feature = "portable-provenance")]
-pub use provenance::download_publisher_verified;
+pub use provenance::{download_publisher_verified, verify_staged_publisher};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -41,6 +41,16 @@ impl BuildFlavor {
             b"relayhush-windows-x64-portable-v1\n" => Some(Self::StablePortable),
             b"relayhush-windows-x64-msi-v1\n" => Some(Self::StableInstaller),
             _ => None,
+        }
+    }
+    /// One policy for both consent UI and the actual Windows verifier. A historical
+    /// text-only build cannot advertise stable-package validation it did not compile.
+    #[cfg(feature = "portable-provenance")]
+    pub fn publisher_verification_supported(self) -> bool {
+        match self {
+            Self::TextPreview => true,
+            Self::StablePortable | Self::StableInstaller => cfg!(feature = "stable-member-package"),
+            Self::NativeVoice => false,
         }
     }
     pub fn channel(self) -> Channel {
@@ -167,6 +177,12 @@ pub struct VerifiedDownload {
     archive: PathBuf,
     directory: PathBuf,
     version: String,
+    flavor: BuildFlavor,
+    package_name: String,
+    #[cfg(feature = "portable-provenance")]
+    staged_digest: String,
+    #[cfg(feature = "portable-provenance")]
+    staged_size: u64,
     #[cfg(feature = "portable-provenance")]
     publisher: Option<provenance::PublisherVerified>,
 }
@@ -180,7 +196,19 @@ impl VerifiedDownload {
     pub fn version(&self) -> &str {
         &self.version
     }
-    /// True only when this explicitly verified staged ZIP retains its
+    /// Family of the exact offer that completed both hash passes and structural validation.
+    pub fn flavor(&self) -> BuildFlavor {
+        self.flavor
+    }
+    /// Only the generated basename of the verified official asset, never a URL or local path.
+    pub fn package_name(&self) -> &str {
+        &self.package_name
+    }
+    #[cfg(feature = "portable-provenance")]
+    pub fn can_verify_publisher_for(&self, offer: &Offer) -> bool {
+        !self.signature_verified() && provenance::staged_offer_agrees(offer, self)
+    }
+    /// True only when this explicitly verified staged file retains its
     /// independently authenticated GitHub provenance token and held file.
     /// This is not Authenticode or approval to execute/install the program.
     pub fn signature_verified(&self) -> bool {
@@ -188,7 +216,7 @@ impl VerifiedDownload {
         {
             self.publisher
                 .as_ref()
-                .is_some_and(|p| p.version == self.version)
+                .is_some_and(|p| p.version == self.version && p.digest == self.staged_digest)
         }
         #[cfg(not(feature = "portable-provenance"))]
         {
@@ -758,6 +786,12 @@ fn stage_verified(
         archive: path,
         directory,
         version: offer.version.clone(),
+        flavor: offer.flavor(),
+        package_name: offer.asset.name.clone(),
+        #[cfg(feature = "portable-provenance")]
+        staged_digest: offer.asset.digest.clone(),
+        #[cfg(feature = "portable-provenance")]
+        staged_size: total,
         #[cfg(feature = "portable-provenance")]
         publisher: None,
     })

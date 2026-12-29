@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [media-release-integration-20261228]
-    paths: ['.github/workflows/stable-updater-lab.yml','scripts/make_update_identity_fixtures.py','crates/updater/**','crates/desktop/src/update_ui.rs','crates/desktop/src/portable_publisher_ui.rs']
+    paths: ['.github/workflows/stable-updater-lab.yml','scripts/make_update_identity_fixtures.py','crates/updater/**','crates/desktop/src/update_ui.rs','crates/desktop/src/portable_publisher_ui.rs','crates/desktop/src/member_update_view.rs','crates/desktop/src/gpui_shell/surface/updates.rs','scripts/test_gpui_update_consent.py']
 permissions:
   contents: read
 jobs:
@@ -28,4 +28,6 @@ jobs:
           python scripts/make_update_identity_fixtures.py $env:RELAYHUSH_MSI_IDENTITY_FIXTURES
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cargo test --locked -p relayhush-updater --features stable-member-package,portable-provenance actual_readonly_msi_identity_and_architecture -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo test --locked -p relayhush-updater --features stable-member-package,portable-provenance held_stable_msi_enters_same_gate_without_running_a_helper_or_installer -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { exit 1 }

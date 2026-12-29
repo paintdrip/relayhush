@@ -736,3 +736,7 @@ fn stable_portable_rejects_an_admin_server_a_wrong_install_marker_or_missing_not
     entries.pop();
     assert!(check(&entries).is_err());
 }
+
+#[cfg(feature = "portable-provenance")]
+#[path = "publisher_scope_tests.rs"]
+mod publisher_scope;

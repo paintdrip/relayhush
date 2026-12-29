@@ -690,7 +690,7 @@ pub(super) fn verify_download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(ProvenanceProgress),
 ) -> Result<PublisherVerified, UpdateError> {
-    if offer.flavor() != crate::BuildFlavor::TextPreview || download.version() != offer.version() {
+    if !super::staged_offer_agrees(offer, download) {
         return fail();
     }
     let path = download.archive_path();

@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- GPUI lets members explicitly verify the publisher of their already downloaded update without downloading the package twice. Stable ZIP/MSI and historical text now share one truthful verifier eligibility rule; integrity-only files no longer prompt installation. No stable delivery or automatic apply is implied.
+
 - The closed Windows candidate route now verifies the GPUI source, all three explicitly modified upstream crates and the real rather than ANSI-decorated Cargo features. It refuses to mistake the old egui graph or an intermediate media proof for the complete client, and requires exact reviewer decisions and native tests before any packaging. No new release or binary is available.
 
 - Ordinary `cargo run -p relayhush-desktop` now opens the real GPUI member interface. Native two-person calling uses the standard `voice` feature, while the historical egui fixtures and text package opt out explicitly. The source change does not add a downloadable installer or start a microphone.

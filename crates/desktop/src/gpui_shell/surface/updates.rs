@@ -102,6 +102,13 @@ impl Shell {
                     .child(btn("download-with-publisher",tr("Verify with the GitHub helper","Проверить с утилитой GitHub"),None,
                         Intent::DownloadUpdate(DownloadChoice::PublisherWithHelperConsent),p,cx,Look::Plain));
             }
+            #[cfg(feature = "portable-provenance")]
+            if v.publisher_staged {
+                list=list.child(heading("staged-provenance",tr("Verify the publisher","Проверьте издателя"),16.).mt(px(8.)))
+                    .child(fine(tr("The package is not downloaded again. This check downloads and runs a temporary pinned GitHub CLI (about 15 MB). It checks GitHub provenance, not a Windows signature. If the check fails or you cancel, only this staged download is removed.",
+                        "Пакет повторно не скачивается. Для проверки запустится временная официальная утилита GitHub (загрузка около 15 МБ). Это проверка происхождения сборки GitHub, не подпись Windows. При ошибке или отмене удалится только этот скачанный пакет."),p))
+                    .child(btn("verify-staged-publisher",tr("Verify this downloaded file","Проверить этот файл"),None,Intent::VerifyStagedPublisher,p,cx,Look::Plain));
+            }
             let automatic = self.session.update.startup_check();
             list = list.child(btn(
                 "auto-updates",
