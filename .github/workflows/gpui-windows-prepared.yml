@@ -17,6 +17,8 @@ on:
       - 'tools/native-notices/gpui_expected_inventory.py'
       - 'tools/native-notices/test_gpui_expected_inventory.py'
       - 'tools/native-notices/gpui-prepared-source-model.json'
+      - 'tools/native-notices/gpui_candidate_sources.py'
+      - 'tools/native-notices/test_gpui_candidate_sources.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
@@ -64,7 +66,7 @@ jobs:
       - name: Stage exact local-gain sources and diagnostic GPUI clipboard; compare both locked Windows graphs
         shell: pwsh
         run: |
-          python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --source-commit "$env:GITHUB_SHA"
+          python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --source-commit "$env:GITHUB_SHA"
       - name: Verify the original Cargo archives and upstream author texts through the actual notice collector
         shell: pwsh
         run: |
@@ -76,11 +78,11 @@ jobs:
       - name: Independently re-read complete renderer and unmodified media baseline before compiling
         shell: pwsh
         run: |
-          python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain"
+          python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared"
       - name: Resolve frozen build patch and renderer verifier from the canonical checkout, never from the Cargo stage
         shell: pwsh
         run: |
-          python -B scripts/check_gpui_candidate_tools.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain/source" --revision "$env:GITHUB_SHA"
+          python -B scripts/check_gpui_candidate_tools.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared/source" --revision "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools/native-notices -p 'test_gpui_candidate_binding.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -95,18 +97,27 @@ jobs:
           python -B -m unittest discover -s tools/native-notices -p 'test_gpui_prepared_inventory.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $log=Join-Path $env:RUNNER_TEMP 'member-two-source-notice-inventories.log'
-          python -B tools/native-notices/gpui_prepared_inventory.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --work "$env:RUNNER_TEMP/gpui-paired-private-notices" *> $log
+          python -B tools/native-notices/gpui_prepared_inventory.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --work "$env:RUNNER_TEMP/gpui-paired-private-notices" *> $log
           if ($LASTEXITCODE -ne 0) { throw 'Private source inventory comparison failed; no candidate approved or exported' }
           $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -cmatch '^GPUI_FULL_PRIVATE_RUST_NOTICE_COMPARISON original_registry=[0-9]+ prepared_registry=[0-9]+ prepared_upstream_changes=3 workspace=[0-9]+ same_other_rows=true source_blockers=0 PE_and_release_not_approved$' })
           if ($rows.Count -ne 1) { throw 'Missing exact Windows source-only comparison; do not export raw materials' }
           Write-Host $rows[0]
-          python -B tools/native-notices/gpui_expected_inventory.py check --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --actual "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
+          python -B tools/native-notices/gpui_expected_inventory.py check --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --actual "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Independently select the three exact source inputs without issuing PE or package clearance
+        shell: pwsh
+        run: |
+          $outer="$env:RUNNER_TEMP/gpui-member-selection"
+          python -B tools/native-notices/gpui_candidate_sources.py seal --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/native-notices/gpui_candidate_sources.py check-windows --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
         run: |
-          Set-Location "$env:RUNNER_TEMP/gpui-gain/source"
-          if(Test-Path target){throw 'Staged target must be fresh'}
+          Set-Location "$env:RUNNER_TEMP/gpui-member-selection/prepared/source"
+          $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/real-member-target"
+          if((Test-Path target) -or (Test-Path -LiteralPath $env:CARGO_TARGET_DIR)){throw 'Build target must be fresh and outside the sealed Cargo source'}
           if($env:GPUI_SHADERS_DIR -or $env:GPUI_FXC_PATH){throw 'Require GPUI native Windows SDK discovery, no shader/compiler overrides'}
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.
           # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
@@ -119,13 +130,13 @@ jobs:
       - name: Match actual generated GPUI shaders to initialized data in the exact held PE
         shell: pwsh
         run: |
-          $target="$env:RUNNER_TEMP/gpui-gain/source/target"
+          $target="$env:RUNNER_TEMP/real-member-target"
           python scripts/gpui_embedded_shaders.py --target $target --exe "$target/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
         shell: pwsh
         run: |
-          $bin="$env:RUNNER_TEMP/gpui-gain/source/target/debug"
+          $bin="$env:RUNNER_TEMP/real-member-target/debug"
           $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true; VerifyUnicodeClipboard=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
           $heldDesktopSize=(Get-Item -LiteralPath $options.Executable).Length
@@ -133,7 +144,9 @@ jobs:
           if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}
           ./scripts/smoke_gpui_windows.ps1 @options
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/gpui-gain/source/target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
+          python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/real-member-target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

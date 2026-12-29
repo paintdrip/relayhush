@@ -1,4 +1,6 @@
 <p align="center">
+
+[Windows source and license verification](docs/GPUI-WINDOWS-SOURCE-AUDIT.md): the complete staged member inventory now distinguishes the 433 registry sources, seven workspace crates and three explicitly modified upstream crates from an approved installer. This is not a new binary release.
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
     <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="344">
