@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The Windows developer source wizard now selects the GPUI/D3D11 voice client by default, rejects a stale text/egui build, and holds the verified client and server files until launch or a new operation. The old DX12 lab is explicitly separate. Ordinary members still have no published 0.2.0 installer; the README puts the actual text-only Windows download first.
+
 - On an explicit group hearing resume only, request full-volume ordinary microphone forwarding without waiting for the newly attached remote track to request it a second time. The GPUI dock distinguishes a still-missing selected voice from a connected room. No changes to microphone consent, reduced-volume tracks, screen audio or other listeners. The original received-audio gates remain required.
 
 - Fixed a GPUI consent bug: the ordinary download button no longer requests the temporary GitHub publisher helper. Corner state/version, package progress, optional publisher verification and format-specific manual steps are now distinct. An unmarked developer binary no longer advertises a startup check it cannot perform.

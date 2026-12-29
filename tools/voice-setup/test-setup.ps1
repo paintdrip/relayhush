@@ -2,6 +2,30 @@
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'voice-setup.ps1'
 if (!(Test-Path -LiteralPath $script)) { throw 'RED: assisted setup entrypoint missing' }
+# Exercise the exact pure selector used by Build, Verify and Run. Do not execute a
+# substitute executable to test a failure mode.
+. (Join-Path $PSScriptRoot 'member-flavour.ps1')
+$normal = "Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed
+GPUI workbench compiled: true
+Windows GPUI D3D11 renderer selected: true
+Subscriber-local voice/stream gain compiled: false
+Windows native DX12 renderer compiled: false
+Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK."
+$legacy = "Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed
+GPUI workbench compiled: false
+Windows GPUI D3D11 renderer selected: false
+Subscriber-local voice/stream gain compiled: false
+Windows native DX12 renderer compiled: true"
+if ((Get-VoiceSourceFeatures $false) -cne 'relayhush-desktop/gpui-shell,relayhush-desktop/voice-vp8-only' -or
+    (Get-VoiceSourceFeatures $true) -cne 'relayhush-desktop/voice,relayhush-desktop/windows-native-renderer') { throw 'Incorrect source target' }
+if (!(Test-VoiceSourceSelfCheck $normal $false) -or !(Test-VoiceSourceSelfCheck $legacy $true) -or
+    (Test-VoiceSourceSelfCheck $normal $true) -or (Test-VoiceSourceSelfCheck $legacy $false)) { throw 'Renderer selections are not disjoint' }
+$bad = @($normal.Replace('voice compiled: true','voice compiled: false'), $normal.Replace('OS: windows','OS: linux'),
+    $normal.Replace('Windows GPUI D3D11 renderer selected: true','Windows GPUI D3D11 renderer selected: false'),
+    $normal.Replace('Screen policy:','Missing:'), ($normal + [Environment]::NewLine + 'GPUI workbench compiled: false'),
+    ($normal + [Environment]::NewLine + 'DISPOSABLE DEVICE-PROCESSING FIXTURE ONLY; NOT RELEASABLE'))
+foreach ($badReport in $bad) { if (Test-VoiceSourceSelfCheck $badReport $false) { throw 'Rejected family was accepted' } }
+'PASS: exact GPUI/voice default, stale or contradictory reports refused, explicit legacy target separate'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {

@@ -28,6 +28,11 @@ public static class RhOwnButton {
     static extern IntPtr GetText(IntPtr w,uint msg,UIntPtr size,StringBuilder result,uint flags,uint timeout,out UIntPtr count);
     [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,UIntPtr wp,IntPtr lp,uint flags,uint timeout,out UIntPtr result);
+    [DllImport("user32.dll",EntryPoint="PostMessageW",SetLastError=true)]
+    static extern bool PostMessage(IntPtr h,uint msg,UIntPtr wp,IntPtr lp);
+    public static bool CloseMember(IntPtr h,int target) {
+        return Pid(h,target) && Caption(h)=="Relayhush" && PostMessage(h,0x10,UIntPtr.Zero,IntPtr.Zero);
+    }
     static bool Pid(IntPtr window,int pid) {uint actual; return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out actual)!=0 && actual==(uint)pid;}
     static bool Correct(IntPtr root,IntPtr child,int pid) {
         if(!Pid(root,pid)||!Pid(child,pid)||!IsChild(root,child))return false;
@@ -83,6 +88,26 @@ if (Test-Path -LiteralPath $desktopPath) { throw 'Expected no previously built v
 $app = $null
 $window = $null
 $cmd = $null
+$member = $null
+$childTop = $null
+$serverPath = Join-Path (Split-Path -Parent $desktopPath) 'relayhush-server.exe'
+$memberProfile = Join-Path $env:RUNNER_TEMP ('rh-wizard-member-'+[Guid]::NewGuid().ToString('N'))
+$roaming = Join-Path $memberProfile 'roaming'
+$local = Join-Path $memberProfile 'local'
+$null = New-Item -ItemType Directory -Path $memberProfile,$roaming,$local
+function Test-HeldIdentity([string]$path, [bool]$mustBeHeld) {
+    $stream=$null; $blocked=$false
+    try {
+        # Open-only, never write, truncate, rename or delete even one byte.
+        $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Write,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    } catch {
+        $base=$_.Exception.GetBaseException()
+        # ERROR_SHARING_VIOLATION, not an arbitrary permission or missing-file error.
+        if (!($base -is [IO.IOException]) -or (($base.HResult -band 65535) -ne 32)) { throw }
+        $blocked=$true
+    } finally { if ($stream) { $stream.Dispose() } }
+    if ($blocked -ne $mustBeHeld) { throw 'Unexpected write-share status of exact fixture output' }
+}
 $done = $false
 function Find-OwnControl([string]$id, [string]$name) {
     $idmatch = [System.Windows.Automation.PropertyCondition]::new(
@@ -119,6 +144,9 @@ try {
     $exe = Join-Path $env:SystemRoot 'system32/cmd.exe'
     $start = [Diagnostics.ProcessStartInfo]::new($exe)
     $start.WorkingDirectory = $root; $start.UseShellExecute = $false
+    # The brand-new member account must only see this disposable app preferences directory.
+    $start.EnvironmentVariables['APPDATA']=$roaming
+    $start.EnvironmentVariables['LOCALAPPDATA']=$local
     $start.Arguments = '/d /c SETUP-VOICE-WINDOWS.cmd'
     $cmd = [Diagnostics.Process]::Start($start)
     Wait-Until {
@@ -167,17 +195,53 @@ try {
     } 2820 'real pinned private local build and authenticated verification'
     $timer.Stop()
     if (!(Test-Path -LiteralPath $desktopPath -PathType Leaf)) { throw 'Verified ready state with no private native executable' }
+    . (Join-Path $PSScriptRoot 'member-flavour.ps1')
     $selfCheck = & $desktopPath --self-check | Out-String
-    if ($LASTEXITCODE -ne 0 -or $selfCheck -notmatch 'native voice compiled: true') {throw 'Verified ready state did not yield a real voice executable'}
+    if ($LASTEXITCODE -ne 0 -or !(Test-VoiceSourceSelfCheck $selfCheck $false)) {throw 'Ready state did not yield GPUI with native voice'}
+    $ExpectedDesktopHash=(Get-FileHash -LiteralPath $desktopPath -Algorithm SHA256).Hash
+    foreach ($exact in @($desktopPath,$serverPath)) { Test-HeldIdentity $exact $true }
+    Use-Button $launch
+    Wait-Until {
+        $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'relayhush-desktop.exe'")
+        if ($children.Count -gt 1) {throw 'Wizard launched more than one desktop'}
+        if ($children.Count -eq 0) {return $false}
+        if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$desktopPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Wizard launched a different path'}
+        $id=[int]$children[0].ProcessId
+        if (!$script:member) { $script:member=[Diagnostics.Process]::GetProcessById($id) }
+        if ($script:member.Id -ne $id -or $script:member.HasExited) {throw 'Launched member process changed or exited'}
+        $byPid=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
+        $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Relayhush')
+        $both=[System.Windows.Automation.AndCondition]::new($byPid,$byName)
+        $tops=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$both)
+        if ($tops.Count -gt 1) {throw 'Ambiguous member window'}
+        if ($tops.Count -ne 1 -or $tops[0].Current.NativeWindowHandle -eq 0) {return $false}
+        $top=$tops[0]
+        foreach ($label in @('Ссылка-приглашение','Ваше имя')) {
+            $name=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
+            $kind=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+            $field=$top.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($name,$kind))
+            if ($field.Count -ne 1 -or $field[0].Current.ProcessId -ne $id -or $field[0].Current.IsOffscreen -or $field[0].Current.BoundingRectangle.IsEmpty) {return $false}
+        }
+        $script:childTop=$top
+        return $true
+    } 65 'same-file GPUI child and two visible Russian first-run editors'
+    if ((Get-FileHash -LiteralPath $member.MainModule.FileName -Algorithm SHA256).Hash -cne $ExpectedDesktopHash) {throw 'Launched program does not match held/verified bytes'}
+    $pattern=$null
+    if ($childTop.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern,[ref]$pattern)) { $pattern.Close() }
+    elseif (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Verified app does not expose an owned close path'}
+    if (!$member.WaitForExit(15000) -or $member.ExitCode -ne 0) {throw 'Owned GPUI member did not close normally'}
+    'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_russian_fields no_credentials_no_devices'
     # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
-    Write-Output ("WIZARD_SOURCE_BUILD_VERIFIED elapsed_seconds={0} (no desktop launch, no devices, no SFU control server deployment)" -f [int]$timer.Elapsed.TotalSeconds)
+    Write-Output ("WIZARD_SOURCE_BUILD_VERIFIED elapsed_seconds={0} (actual normal GPUI first run; no call or installation)" -f [int]$timer.Elapsed.TotalSeconds)
     $closing=$null
     if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern,[ref]$closing)) { $closing.Close() }
     else { $null=$app.CloseMainWindow() }
     if (!$cmd.WaitForExit(15000) -or $cmd.ExitCode -ne 0) {throw 'Owned wizard launcher did not finish cleanly'}
+    foreach ($exact in @($desktopPath,$serverPath)) { Test-HeldIdentity $exact $false }
 } finally {
     # Never enumerate/stop unrelated sessions. These two explicit process objects belong to this isolated test.
+    if($member -and !$member.HasExited){$member.Kill();$member.WaitForExit(10000) | Out-Null}
     if($app -and !$app.HasExited){$app.Kill();$app.WaitForExit(10000) | Out-Null}
     if($cmd -and !$cmd.HasExited){$cmd.Kill();$cmd.WaitForExit(10000) | Out-Null}
 }
