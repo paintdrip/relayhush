@@ -39,3 +39,20 @@ class SpeechTurn(unittest.TestCase):
             with self.assertRaisesRegex(LabError,'off'):
                 consent_turn(people,None,None,None,'a',{'b':True,'c':True},{r:True for r in 'abc'})
             capture.assert_not_called()
+
+class SpeechEntry(unittest.TestCase):
+    def test_all_three_modes_reach_the_real_private_endpoint_owner_check(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from gui_speech_call import run
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'c').mkdir()  # A previous owner's directory must never be reused.
+            for options in ({}, {'continuous': True}, {'covered': True}):
+                with self.subTest(options=options):
+                    processes = []
+                    with self.assertRaises(FileExistsError) as err:
+                        run(None, None, root, {'a': {}, 'b': {}}, processes,
+                            dict.fromkeys('abc'), None, **options)
+                    self.assertEqual(Path(err.exception.filename), root / 'c')
+                    self.assertEqual(processes, [])

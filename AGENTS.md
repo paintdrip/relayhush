@@ -22,6 +22,8 @@ The signed-in avatar strip and the compact Settings fallback both open `gpui_she
 
 For comparable Windows application footprint use the [paired, aggregate-only protocol](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). A signed-in hosted sample validates the sampler, not physical gameplay or a Discord comparison.
 
+Run all three group-speech entry modes against an already-owned private endpoint directory before launching hosted clients. Every mode must refuse that directory before spawning a process. A failure before the third endpoint starts is not evidence about audio.
+
 For simultaneous 19-turn speech verification, run `scripts/run_isolated_gpui_mix.sh speech-covered` in the same documented, no-uplink fixture as `speech`. The supplemental room runs six strictly owned passive monitors and the unchanged original cold acquisition, scores both, and checks silence from the first observed sample. Never crop all endpoints to a late, muted reader or treat an unobserved interval as silence. [Coverage, actual results and DSP boundaries](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#same-call-microphone-processing-and-whole-speech-windows).
 
 The calibrated `speech-continuous` room supplements, never replaces, the original `tones` and cold `speech` rooms. Six owned synthetic pipes must be delivering before Listen; never add a post-click wait, auto-open a mic, retry a failed turn, or export PCM. [Protocol and calibration](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#independent-calibrated-first-utterance-acquisition-on-the-ordinary-branch).

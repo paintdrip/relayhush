@@ -23,6 +23,8 @@ Relayhush is a native Rust chat and voice project for small private gaming group
 
 **Ищете голос или демонстрацию экрана?** Проверенного установщика v0.2.0 пока нет. Не скачивайте текстовый ZIP ради звонка, не устанавливайте компилятор для обычного участия и не берите файлы из CI. [Текущий статус и ограничения по-русски](docs/V020-USER-REPORT-RU.md).
 
+Three-client voice verification distinguishes a failed room setup from actually missing audio. [Protocol and current evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#same-call-microphone-processing-and-whole-speech-windows).
+
 ## The GPUI member client
 
 [![Private conversation in the real Russian, dark Gruvbox GPUI client](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)

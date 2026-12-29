@@ -1,5 +1,6 @@
 """Three separate normal member apps. Offline original phrases only; no continuous test carriers or exported PCM."""
 import time
+import run_two_peer_media_lab as lab
 from gui_speech_witness import acquire, match
 from run_sfu_loopback_lab import LabError
 
@@ -126,7 +127,6 @@ def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False,co
 
 
 def _turns(people,root,envs,processes,accounts,call,continuous,window):
-    import run_two_peer_media_lab as lab
     from run_native_gui_mix_lab import api
     raw=lab.capture(root,envs,processes,seconds=2,include_fixture_inputs=True)
     if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
