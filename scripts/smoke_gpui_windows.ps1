@@ -364,6 +364,7 @@ try {
       }
     }
     if($VerifyShortcutEditor){
+      if($RequireVoice){Invoke-OwnedButton 'Call sounds: On';$null=FindOwn 'Call sounds: Off' 'ControlType.Button'}
       try{Test-ShortcutEditor}catch{
         $shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'
         # Esc previously left Settings unexpectedly. Return to this owned surface
@@ -450,6 +451,11 @@ try {
         $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
         $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
         Write-Host 'WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART no_call_or_global_in_game_claim'
+        if($RequireVoice){
+          $null=FindOwn 'Call sounds: Off' 'ControlType.Button'
+          Invoke-OwnedButton 'Call sounds: Off';$null=FindOwn 'Call sounds: On' 'ControlType.Button'
+          Write-Host 'WINDOWS_GPUI_PERSISTED_DISABLED_CUES_REENABLED_BY_REAL_SETTINGS no_physical_audio_claim'
+        }
       }catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_PERSISTENCE_REFUSED'}
     }
     if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Restarted exact GPUI did not close normally'}

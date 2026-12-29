@@ -685,7 +685,8 @@ impl Shell {
             }
             Intent::Feedback => {
                 let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
-                p.call_feedback_sounds = !p.call_feedback_sounds;
+                let enabled = !p.call_feedback_sounds;
+                crate::key_settings::set_feedback(&mut p, enabled);
                 drop(p);
                 self.persist();
             }

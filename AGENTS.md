@@ -154,6 +154,8 @@ Keep staged file/handle ownership unique and off the updater result queue’s in
 
 - Update header: the existing single UpdateUi owns both signed-out and signed-in upper-right indicators. Render only an actually discovered compatible flavor or an owned staged ZIP (see corner_state tests); never install, swap or launch a downloaded executable from this affordance. [UX/limits](docs/UPDATER-UI.md); [official egui button](https://docs.rs/egui/0.31.1/egui/struct.Button.html).
 
+- Both renderers must use `key_settings::set_feedback` for the live native dispatcher and saved setting together. Verify Off → restart → On on the held GPUI client; do not infer audibility from the displayed label.
+
 - [Global call hotkeys](docs/GLOBAL-HOTKEYS.md) and [original local control cues](docs/LOCAL-CALL-CUES.md): both native routes share the same explicit-toggle reducer; only confirmed current-session user actions can enqueue a sound, never PTT, auto mute or teardown. The central voice-room CTA and bottom dock share one authenticated join implementation. Preserve independently verified Windows hotkey and device-safety gates.
 
 - Personal TURN acceptance proof: [production server + two production Worker processes, explicit device-open, measured real remote mute/deafen/revoke](https://github.com/paintdrip/relayhush/actions/runs/52254257399). Pin these conditions when updating SDK or authorization.

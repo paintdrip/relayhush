@@ -5,6 +5,14 @@ use relayhush_desktop::{HOTKEY_CHOICES, HotkeyAction, HotkeyChord, HotkeyError, 
 use std::sync::{Arc, Mutex};
 pub type SharedPreferences = Arc<Mutex<Preferences>>;
 
+/// Both renderers must change the live dispatcher as well as the saved preference.
+/// A voice process started with sounds disabled must be able to enable them without restarting.
+pub(crate) fn set_feedback(p: &mut Preferences, enabled: bool) {
+    p.call_feedback_sounds = enabled;
+    #[cfg(feature = "voice")]
+    relayhush_platform::call_cues::CallCues::new().set_enabled(enabled);
+}
+
 #[derive(Clone, Copy, Default)]
 struct Capture {
     action: Option<HotkeyAction>,
@@ -133,12 +141,12 @@ pub fn key_settings(ui: &mut egui::Ui, prefs: &SharedPreferences) {
             "Рация (глобальная клавиша в Windows)",
         ),
     );
+    let mut feedback = p.call_feedback_sounds;
     if ui.add_enabled(
         cfg!(all(any(target_os = "windows", target_os = "linux"), feature = "voice")),
-        egui::Checkbox::new(&mut p.call_feedback_sounds, tr("Local mic and deafen sounds", "Звуки микрофона и наушников")),
+        egui::Checkbox::new(&mut feedback, tr("Local mic and deafen sounds", "Звуки микрофона и наушников")),
     ).on_hover_text(tr("Native voice build only. Linux needs paplay. These cues are not sent to other callers.", "Только голосовая сборка. В Linux нужен paplay. Эти сигналы не отправляются собеседникам.")).changed() {
-        #[cfg(feature = "voice")]
-        relayhush_platform::call_cues::CallCues::new().set_enabled(p.call_feedback_sounds);
+        set_feedback(&mut p, feedback);
     }
     ui.small(tr("Windows global shortcuts work during calls, even while another window is focused. Only assigned keys and assigned modifiers are polled; no key logging. On Linux they are unsupported.",
         "Глобальные клавиши Windows работают во время звонка, даже если активно другое окно. Проверяются только назначенные клавиши и модификаторы, без записи нажатий. В Linux не поддерживаются."));
