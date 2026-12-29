@@ -32,7 +32,7 @@ class ClipboardStage(unittest.TestCase):
         self.assertNotIn('ClipboardItem::new_string_with_metadata',s)
     def test_prepared_windows_job_verifies_the_plain_unicode_journey_without_publishing(self):
         wf=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8');probe=(ROOT/'scripts/smoke_gpui_windows.ps1').read_text(encoding='utf-8')
-        for name in ('prepare_gpui_candidate_sources.py','VerifyUnicodeClipboard=$true','windows-2022','windows-2025'):
+        for name in ('python -B scripts/rehearse_gpui_source_preflight.py','VerifyUnicodeClipboard=$true','windows-2022','windows-2025'):
             self.assertIn(name,wf)
         self.assertNotIn('actions/upload-artifact',wf)
         for name in ('$VerifyUnicodeClipboard','Рысь • café 🎧',"PasteOwn 'Написать сообщение' $plain","$_.text -ceq $plain",'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'):

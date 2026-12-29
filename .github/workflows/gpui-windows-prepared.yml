@@ -18,6 +18,8 @@ on:
       - 'tools/native-notices/test_gpui_expected_inventory.py'
       - 'tools/native-notices/gpui-prepared-source-model.json'
       - 'tools/native-notices/gpui_candidate_sources.py'
+      - 'scripts/rehearse_gpui_source_preflight.py'
+      - 'scripts/test_ordinary_gpui_source_preflight.py'
       - 'scripts/prepare_gpui_candidate_sources.py'
       - 'scripts/test_verified_gpui_source_route.py'
       - 'scripts/check_gpui_member_source_route.py'
@@ -68,10 +70,11 @@ jobs:
           $sdk = Join-Path $destination 'win-x64-release'
           if (!(Test-Path "$sdk/LICENSE.md")) { throw 'SDK layout mismatch' }
           "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
-      - name: Stage exact local-gain sources and diagnostic GPUI clipboard; compare both locked Windows graphs
+      - name: Exercise the bounded real source preflight on an ordinary Windows checkout, without building the reserved SDK
         shell: pwsh
         run: |
-          python -B scripts/prepare_gpui_candidate_sources.py prepare --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA"
+          python -B scripts/rehearse_gpui_source_preflight.py --source "$env:GITHUB_WORKSPACE" --commit "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the original Cargo archives and upstream author texts through the actual notice collector
         shell: pwsh
         run: |
@@ -83,46 +86,38 @@ jobs:
       - name: Independently re-read complete renderer and unmodified media baseline before compiling
         shell: pwsh
         run: |
-          python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared"
+          python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared"
       - name: Resolve frozen build patch and renderer verifier from the canonical checkout, never from the Cargo stage
         shell: pwsh
         run: |
-          python -B scripts/check_gpui_candidate_tools.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared/source" --revision "$env:GITHUB_SHA"
+          python -B scripts/check_gpui_candidate_tools.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --revision "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools/native-notices -p 'test_gpui_candidate_binding.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare both complete locked desktop/server/updater source notice inventories on this Windows host
         shell: pwsh
         run: |
-          # Unfiltered Cargo metadata consults other platforms too. Fetch locked public
-          # registry sources once, then both full actual inventories run strictly offline.
-          cargo fetch --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The actual bounded source entry has already fetched and observed both real
+          # complete graphs in its clean child process; do not generate a substitute here.
           $env:CARGO_NET_OFFLINE='true'
           python -B -m unittest discover -s tools/native-notices -p 'test_gpui_prepared_inventory.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $log=Join-Path $env:RUNNER_TEMP 'member-two-source-notice-inventories.log'
-          python -B tools/native-notices/gpui_prepared_inventory.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --work "$env:RUNNER_TEMP/gpui-paired-private-notices" *> $log
-          if ($LASTEXITCODE -ne 0) { throw 'Private source inventory comparison failed; no candidate approved or exported' }
-          $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -cmatch '^GPUI_FULL_PRIVATE_RUST_NOTICE_COMPARISON original_registry=[0-9]+ prepared_registry=[0-9]+ prepared_upstream_changes=3 workspace=[0-9]+ same_other_rows=true source_blockers=0 PE_and_release_not_approved$' })
-          if ($rows.Count -ne 1) { throw 'Missing exact Windows source-only comparison; do not export raw materials' }
-          Write-Host $rows[0]
-          python -B tools/native-notices/gpui_expected_inventory.py check --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --actual "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
+          python -B tools/native-notices/gpui_expected_inventory.py check --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared" --actual "$env:RUNNER_TEMP/gpui-ordinary-input-source-only-inventory/complete-pair/prepared.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently select the three exact source inputs without issuing PE or package clearance
         shell: pwsh
         run: |
-          $outer="$env:RUNNER_TEMP/gpui-member-selection"
+          $outer="$env:RUNNER_TEMP/gpui-ordinary-input-source-stage"
           python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B tools/native-notices/gpui_candidate_sources.py check-windows --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
+          python -B tools/native-notices/gpui_candidate_sources.py check-windows --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-ordinary-input-source-only-inventory/complete-pair/prepared.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B scripts/check_gpui_member_source_route.py sources --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json" --work "$env:RUNNER_TEMP/gpui-closed-source-audit"
+          python -B scripts/check_gpui_member_source_route.py sources --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-ordinary-input-source-only-inventory/complete-pair/prepared.json" --work "$env:RUNNER_TEMP/gpui-closed-source-audit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
         run: |
-          Set-Location "$env:RUNNER_TEMP/gpui-member-selection/prepared/source"
+          Set-Location "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source"
           $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/real-member-target"
           if((Test-Path target) -or (Test-Path -LiteralPath $env:CARGO_TARGET_DIR)){throw 'Build target must be fresh and outside the sealed Cargo source'}
           if($env:GPUI_SHADERS_DIR -or $env:GPUI_FXC_PATH){throw 'Require GPUI native Windows SDK discovery, no shader/compiler overrides'}
@@ -137,7 +132,7 @@ jobs:
       - name: Verify the two actual complete compiler artifact scopes against the observed member source
         shell: pwsh
         run: |
-          python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target"
+          python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Match actual generated GPUI shaders to initialized data in the exact held PE
         shell: pwsh
@@ -158,7 +153,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/real-member-target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA"
+          python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

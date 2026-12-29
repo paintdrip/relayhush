@@ -10,6 +10,8 @@ Native Rust desktop communications for private gaming groups. Windows 11 x64 is 
 
 Selected-window capture must refuse if Windows cannot exclude secondary windows; never silently fall back to a monitor. CI separates the pre-26100 refusal from the 26100+ real-preview-and-source-close test. See the [OS capability and device verification notes](docs/GPUI-WORKBENCH.md).
 
+Ordinary Windows CI rehearses only the 13-minute, clean source-input child used by the gated final candidate; never create the protected ref or run its SDK/PE builder as a substitute. Its original and prepared observation must be the same ones consumed by the ordinary compiler comparison. [Source versus binary evidence](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#actual-windows-compiler-material-and-the-bounded-source-entry).
+
 Final preflight must resolve the G.722 patch and D3D11 shader checker from the exact frozen Git checkout, never the deliberately tool-free staged Cargo tree. Re-read all 16 distinct generated shader objects against the original held PE after UI testing. The final compiled desktop must strictly require GPUI + all media safety features, and the normal UI must deliver the Unicode clipboard string to the server. [Boundaries and routes](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
 
 The private final candidate uses `scripts/final_gpui_contract.py` and the normal Windows GPUI UI on the exact held desktop/server digests. The legacy egui/DX12 witness is historical only. An older Windows refusal cannot stand for positive same-byte 24H2/headset/WAN release acceptance.
