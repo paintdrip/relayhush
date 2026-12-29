@@ -881,15 +881,19 @@ def assert_ratio(current,baseline,role,freq,lo,hi):
 
 def report_capture_after_failure(gui,root):
     from gui_mix_signal import capture_summary
+    from gui_mix_witness import private_source_levels
     if gui.env.get('PULSE_SERVER')!='unix:'+str(root/gui.role/'pulse.sock'):
         raise LabError('FAIL_GUI_DIAGNOSTIC_PRIVATE_SOCKET')
     def lists(what):
         proc=subprocess.run(['/usr/bin/pactl','-f','json','list',what],env=gui.env,check=True,capture_output=True,timeout=3)
         return json.loads(proc.stdout)
-    count,muted,corked=capture_summary(lists('sources'),lists('source-outputs'),gui.proc.pid)
+    sources,outputs=lists('sources'),lists('source-outputs')
+    count,muted,corked=capture_summary(sources,outputs,gui.proc.pid)
+    source_mute,device_percent,stream_percent=private_source_levels(sources,outputs,gui.proc.pid)
+    print(f'GUI_MIX_PULSE_GAIN_{gui.role.upper()} source_muted={source_mute} source_pct={device_percent} capture_stream_pct={stream_percent}',flush=True)
     print(f'GUI_MIX_AFTER_FAILURE_{gui.role.upper()} exact_pid_named_mic={count} muted={muted} corked={corked}',flush=True)
 
-def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir):
+def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness):
     from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
@@ -932,10 +936,34 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         # C's already selected, private speaker independently hears A and B. No
         # operation below changes subscriptions/levels or uses any real input.
         witness_envs={**envs,'c':cenv}
+        def room_report(when):
+            for role,(active,count,muted,changed) in witness.snapshot().items():
+                print(f'GUI_MIX_SFU_{when}_{role.upper()} active={active} mic_tracks={count} muted={muted} changed_since_first={changed}',flush=True)
+        def failure_tail():
+            # Never turn the original failing interval green. No GUI/media action,
+            # subscription change, retries, or sample/credential persistence.
+            room_report('FIRST_FAILURE')
+            for g in (a,b):report_capture_after_failure(g,root)
+            for i in range(2):
+                snapshots=lab.capture(root,witness_envs,processes,include_fixture_inputs=True,witness_named_mics=True)
+                from gui_mix_signal import trace
+                fields=[]
+                for role,hz in [('a_input',400),('a_remap',400),('b',400),('c',400),('b_input',700),('b_remap',700),('a',700),('c',700)]:
+                    scale=median(baseline[role.replace('_remap','_input')][hz])
+                    value=median(trace(snapshots[role],hz))
+                    fields.append(f'{role}{hz}={value:.0f}/ref{scale:.0f}')
+                print(f'GUI_MIX_UNTOUCHED_FOLLOWUP_{i+1} '+' '.join(fields),flush=True)
+            room_report('STILL_UNTOUCHED')
+        def report_without_replacing_failure():
+            try:failure_tail()
+            except (LabError,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+                print('GUI_MIX_ADDITIONAL_WITNESS_UNAVAILABLE_ORIGINAL_FAILURE_RETAINED',flush=True)
+        room_report('BASELINE')
         baseline=measure_mix(root,witness_envs,processes)
         required=[('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400),('c',400),('c',700)]
         if any(min(baseline[r][f])<40 for r,f in required):
             print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
+            report_without_replacing_failure()
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
         print('GUI_MIX_BOTH_DISTINCT_REMOTE_TRACKS_AND_INDEPENDENT_RECEIVER_BASELINE',flush=True)
 
@@ -964,7 +992,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 for role,freq in [('a_input',400),('b',400),('c',400),('b_input',700),('a',700),('c',700)]:
                     levels=intervals(pcm[role][freq],baseline[role][freq])
                     if levels:print(f'GUI_MIX_TWO_RECEIVERS {name} {role}{freq} min={min(levels):.2f} median={median(levels):.2f} max={max(levels):.2f}',flush=True)
-                for gui in (a,b):report_capture_after_failure(gui,root)
+                report_without_replacing_failure()
                 raise
             ratios=' '.join(f'{r}{f}={median(pcm[r][f])/max(1.0,median(baseline[r][f])):.2f}'
                             for r,f in [('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400)])
@@ -1018,6 +1046,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         print('GUI_MIX_GLOBAL_DEAFEN_RESTORES_INDEPENDENT_LOCAL_SELECTIONS',flush=True)
         # Deafen intentionally keeps the mic muted even after listening resumes.
         a.unmute()
+        phase('EXPLICIT_MIC_RESUME_BEFORE_ANY_MIXER_ACTION',40,0)
         open_mixer(a,'Casey')
         a.click_label('Mute stream','MIX_RESTORE_STREAM_NOT_VISIBLE')
         verify_levels(a,40,35)
@@ -1169,7 +1198,9 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 lab.verify_audio(pcm['a'],700,400)
                 lab.verify_audio(pcm['b'],400,700)
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
-                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir)
+                from gui_mix_witness import ParticipantWitness
+                witness=ParticipantWitness(creds,ports.signal,call,accounts)
+                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)

@@ -159,7 +159,7 @@ def tone(root, role, env, processes, freq, seconds=230):
                                  '--format=s16le', '--device=micfeed', '--latency-msec=100'], env, parent, stdin=inp)
 
 
-def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False):
+def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False, witness_named_mics=False):
     readers = {}
     count = SAMPLE_RATE * 2 * seconds
     with selectors.DefaultSelector() as selector:
@@ -173,6 +173,15 @@ def capture(root, envs, processes, seconds=2, *, include_fixture_inputs=False):
                         or not socket_path.is_socket() or env.get('PULSE_SERVER')!='unix:'+str(socket_path)):
                     raise LabError('FAIL_MIX_SYNTHETIC_INPUT_SCOPE')
                 sources.append((role+'_input','micfeed.monitor'))
+                # On a *failed* isolated lab only: inspect the explicitly provisioned
+                # remap of the generated null sink, never any default/system device.
+                if witness_named_mics and role in ('a','b'):
+                    modules=subprocess.run(['/usr/bin/pactl','-f','json','list','modules'],env=env,
+                                           check=True,capture_output=True,timeout=2)
+                    wires=[m for m in json.loads(modules.stdout) if m.get('name')=='module-remap-source'
+                           and {'source_name=mic','master=micfeed.monitor'}<=set(m.get('argument','').split())]
+                    if len(wires)!=1:raise LabError('FAIL_MIX_NAMED_SYNTHETIC_REMAP_SCOPE')
+                    sources.append((role+'_remap','mic'))
             for identifier,device in sources:
                 proc = spawn(processes, ['pacat', '--record', '--raw', '--rate=48000', '--channels=1',
                                          '--format=s16le', '--device='+device, '--latency-msec=100'],

@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/gpui-participant-mix.yml'
       - 'scripts/gpui_mix_fixture.py'
+      - 'scripts/gui_mix_witness.py'
+      - 'scripts/test_gui_mix_witness.py'
       - 'scripts/run_native_gui_mix_lab.py'
       - 'crates/desktop/src/gpui_shell/surface/native_media.rs'
 permissions:
@@ -76,6 +78,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'

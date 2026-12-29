@@ -1,0 +1,30 @@
+import json
+import unittest
+from gui_mix_witness import ParticipantWitness, private_source_levels, scope
+from run_sfu_loopback_lab import LabError, mint_credentials, decode_segment
+
+class MixWitness(unittest.TestCase):
+    def setUp(self):
+        self.w=ParticipantWitness(mint_credentials(),42123,'/api/spaces/7/call',{'a':{'user_id':42},'b':{'user_id':8}})
+    def test_scoped_fixture_only_and_no_identifiers_exported(self):
+        for path in ('/api/spaces/0/call','/api/spaces/7/call?x','https://invalid.test'):
+            with self.assertRaises(LabError):scope(path)
+        claims=json.loads(decode_segment(self.w._grant(100).split('.')[1]))
+        self.assertEqual(claims['video'],{'room':'space-7','roomAdmin':True})
+        self.assertEqual(claims['exp'],115)
+        def row(sid,muted=False):
+            return {'state':'ACTIVE','identity':'user-42','tracks':[{'source':'MICROPHONE','sid':sid,'muted':muted},
+                {'source':'SCREEN_SHARE_AUDIO','sid':'ignored','muted':False}]}
+        first=self.w.summary([row('private-first'),{'identity':'other','tracks':[{}]}])
+        self.assertEqual(first,{'a':(1,1,0,0),'b':(0,0,0,0)})
+        self.assertEqual(self.w.summary([row('private-first',True)])['a'],(1,1,1,0))
+        self.assertEqual(self.w.summary([row('private-new')])['a'],(1,1,0,1))
+        self.assertNotIn('private',repr(first))
+        with self.assertRaises(LabError):self.w.summary([row('x'),row('y')])
+    def test_only_owned_mic_and_launched_process_amplitude(self):
+        vol=lambda value:{'mono':{'value':value}}
+        sources=[{'name':'mic','index':3,'mute':True,'volume':vol(32768)},{'name':'other','index':4,'volume':vol(1)}]
+        out={'source':3,'volume':vol(65536),'properties':{'application.process.id':'52'}}
+        self.assertEqual(private_source_levels(sources,[out,dict(out,source=4)],52),(1,50,100))
+        self.assertEqual(private_source_levels(sources,[out],53),(1,50,-1))
+        self.assertEqual(private_source_levels([],[],52),(-1,-1,-1))
