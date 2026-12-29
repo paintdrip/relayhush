@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Group-audio verification now keeps a smaller private buffer without relaxing its fixed-window, clock, speech or level bounds. A real Windows control checks a second invitation without requiring either friend to configure a server. No microphone-processing change or release is implied.
+
 - Group owners can copy a separate one-use invitation for each friend without switching conversations. The previously copied link still works once; clipboard access alone never sends an invitation or signs anyone in.
 
 - Added an independent full-window group speech check alongside, not instead of, the original cold and prearmed scenarios. It verifies source, permitted listeners, silence, all thirds and relative gain on three real GPUI processes with synthetic devices. It does not change call processing or clear the outstanding tone, device, rights or release gates.

@@ -331,6 +331,47 @@ try {
       KeysOwn '{END}'
       Write-Host ('WINDOWS_GPUI_FIELD_CONFIRMED '+$name)
     }
+    function Test-TwoOwnedInvitations {
+      # Only the PID-verified synthetic UI and its independently verified loopback server;
+      # no guest bearer, invitation, clipboard text, or URL is emitted or followed.
+      $codes=[System.Collections.Generic.List[string]]::new()
+      $pattern='\A'+[regex]::Escape($addr)+'/invite#([A-Za-z0-9_-]{43})\z'
+      ClickOwn 'Создать группу' 'ControlType.Button';PasteOwn 'Название группы' 'Rook team';ClickOwn 'Создать' 'ControlType.Button'
+      foreach($number in 1,2){
+        ClickOwn 'Пригласить' 'ControlType.Button';$null=FindOwn 'Скопировать ссылку' 'ControlType.Button'
+        if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused clipboard access outside the owned invite window'}
+        Set-Clipboard -Value ('relayhush-distinct-invite-'+$number)
+        ClickOwn 'Скопировать ссылку' 'ControlType.Button'
+        $until=(Get-Date).AddSeconds(5);$code=$null
+        do {
+          if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Lost ownership of the invitation window'}
+          $text=Get-Clipboard -Raw
+          if($text -is [string] -and $text.Length -le 180){
+            $match=[regex]::Match($text,$pattern)
+            if($match.Success){$code=$match.Groups[1].Value}
+          }
+          if(!$code){Start-Sleep -Milliseconds 100}
+        }while(!$code -and (Get-Date) -lt $until)
+        if(!$code){throw 'The expected fixed-origin invitation did not reach the private clipboard'}
+        $codes.Add($code)
+      }
+      if($codes[0] -ceq $codes[1]){throw 'The second friend received the same one-use invitation'}
+      $groupIds=@()
+      foreach($n in 0,1){
+        $guest=(RequestFixture '/api/register' $null @{name=('Invite Guest '+($n+1))}).token
+        $joined=RequestFixture '/api/join' $guest @{code=$codes[$n]}
+        if($joined.name -cne 'Rook team' -or $joined.id -le 0){throw 'Invitation reached a different owner group'}
+        $groupIds+=$joined.id
+        $replay=$null
+        try{$null=RequestFixture '/api/join' $guest @{code=$codes[$n]}}
+        catch {if($null -ne $_.Exception.Response){$replay=[int]$_.Exception.Response.StatusCode}}
+        if($replay -ne 409){throw 'Expected the server to reject this used invitation'}
+      }
+      if($groupIds[0] -ne $groupIds[1] -or $groupIds[0] -eq $room){throw 'Recipients were not admitted to the same new group'}
+      Set-Clipboard -Value ''
+      ClickOwn 'Night shift' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED'
+    }
     $null=FindOwn 'Другие способы входа' 'ControlType.Button'
     PasteOwn 'Ссылка-приглашение' $invite;PasteOwn 'Ваше имя' 'Rook'
     # Enabled variant is keyboard-focusable; .NET Framework automation clients
@@ -358,6 +399,7 @@ try {
       if(!$received){throw 'Private server did not receive the exact Unicode clipboard text from the verified member'}
       'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'
     }
+    Test-TwoOwnedInvitations
     ClickOwn 'Настройки' 'ControlType.Button'
     $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
     if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'ru'}

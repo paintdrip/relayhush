@@ -20,6 +20,30 @@ class Window(unittest.TestCase):
         d,_,t=self.make(lambda i:80_000_000 if i>=300 else 0)
         with self.assertRaises(ValueError):d.take(t+2_000_000_000,5)
 
+    def test_fragmented_real_time_stream_keeps_the_exact_longest_window_or_refuses(self):
+        # 23 frames per kernel delivery (2,087/s), as a busy private monitor may
+        # deliver. Never coalesce arrivals, substitute samples, or raise the cap.
+        from gui_speech_window import BPS,NS
+        lane=Lane(compare_previous=True);origin=10*NS
+        full=bytes(i%251 for i in range(18*BPS))
+        for index in range(0,len(full),46):
+            chunk=full[index:index+46]
+            lane.add(origin+(index+len(chunk))*NS//BPS,chunk)
+        actual,gap,spread=lane.take(origin+9*NS,8)
+        self.assertEqual(actual,full[9*BPS:17*BPS])
+        self.assertLessEqual(gap,1);self.assertEqual(spread,0)
+        self.assertLessEqual(len(lane.rows),30000)
+        self.assertEqual(lane.previous_ceiling_span,30001*46)
+        self.assertIsNone(lane.recent_starts)
+        self.assertLessEqual(lane.end-lane.rows[0][1],12*BPS)
+        with self.assertRaises(ValueError):lane.take(origin+NS,8)
+
+    def test_excessive_tiny_fragment_input_still_stops_at_same_ceiling(self):
+        lane=Lane()
+        for i in range(30000):lane.add(i*20833,b'xx')
+        with self.assertRaisesRegex(ValueError,'excessive private fragment count'):
+            lane.add(30000*20833,b'yy')
+
 class IntegrationGuard(unittest.TestCase):
     def test_denies_non_fixture_before_observing(self):
         from pathlib import Path

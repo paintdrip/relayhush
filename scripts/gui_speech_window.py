@@ -1,17 +1,38 @@
 """Finite six-lane virtual-observer ring; no PCM file, network I/O, default sink or microphone."""
 from collections import deque
+from array import array
 from statistics import median_low
 import os, selectors, subprocess, threading, time
 from pathlib import Path
 HZ=48000;BPS=2*HZ;NS=1_000_000_000
+# An observation is at most 8 seconds. Keep 4 additional seconds, never exceed
+# the prior 30,000 original fragments, and never merge distinct arrival times.
+HISTORY_SECS=12
+FRAGMENT_LIMIT=30000
 class Lane:
-    def __init__(self):self.rows=deque();self.end=0
+    def __init__(self,*,compare_previous=False):
+        self.rows=deque();self.end=0;self.recent_starts=None
+        self.arrivals=0;self.previous_ceiling_span=None
+        if compare_previous:
+            # Numeric byte offsets only (240008 bytes/lane on this Linux API), not
+            # another PCM recording. Release at the first positive counterfactual.
+            self.recent_starts=array('Q',[0])*(FRAGMENT_LIMIT+1)
+    def _compare_previous(self,begin):
+        if self.recent_starts is None:return
+        slots=len(self.recent_starts)
+        self.recent_starts[self.arrivals%slots]=begin;self.arrivals+=1
+        if self.arrivals>=slots:
+            span=self.end-self.recent_starts[self.arrivals%slots]
+            if span<=15*BPS:
+                self.previous_ceiling_span=span
+                self.recent_starts=None
     def add(self,stamp,block):
         if (type(stamp)!=int or not isinstance(block,bytes) or not 0<len(block)<=4096 or len(block)%2 or
             (self.rows and self.rows[-1][0]>stamp)):raise ValueError('bad fixed stream')
-        self.rows.append((stamp,self.end,block));self.end+=len(block)
-        while self.rows and self.end-self.rows[0][1]>15*BPS:self.rows.popleft()
-        if len(self.rows)>30000:raise ValueError('excessive private fragment count')
+        begin=self.end;self.rows.append((stamp,begin,block));self.end+=len(block)
+        while self.rows and self.end-self.rows[0][1]>HISTORY_SECS*BPS:self.rows.popleft()
+        if len(self.rows)>FRAGMENT_LIMIT:raise ValueError('excessive private fragment count')
+        self._compare_previous(begin)
     def take(self,start,secs):
         if type(start)!=int or type(secs)!=int or not 4<=secs<=8:raise ValueError('fixed-duration witness')
         stop=start+secs*NS;rows=list(self.rows)
@@ -39,6 +60,7 @@ class PrivateWindow:
         if set(envs)!=set('abc') or os.getuid()==0 or os.getuid()!=os.geteuid():raise ValueError('owned Linux fixture required')
         self.procs=[];self.sel=selectors.DefaultSelector();self.lanes={};self.lock=threading.Lock()
         self.stop=threading.Event();self.error=threading.Event();self.worker=None
+        self.refusal=None;self.reported=set()
         try:
             for role in sorted(envs):
                 for key,src in ((role,'out.monitor'),(role+'_input','micfeed.monitor')):
@@ -47,7 +69,7 @@ class PrivateWindow:
                     proc=lab.spawn(self.procs,['/usr/bin/pacat','--record','--server=unix:'+sock,'--device='+src,
                                       '--raw','--rate=48000','--channels=1','--format=s16le','--latency-msec=12'],
                                    envs[role],root/role,stdout=subprocess.PIPE)
-                    self.sel.register(proc.stdout,selectors.EVENT_READ,key);self.lanes[key]=Lane()
+                    self.sel.register(proc.stdout,selectors.EVENT_READ,key);self.lanes[key]=Lane(compare_previous=True)
             self.worker=threading.Thread(target=self._read,daemon=True);self.worker.start()
             deadline=time.monotonic()+6
             while time.monotonic()<deadline and not self.error.is_set():
@@ -58,12 +80,15 @@ class PrivateWindow:
         except BaseException:
             self.close();raise
     def _read(self):
+        lane='unknown'
         try:
             while not self.stop.is_set():
                 for key,_ in self.sel.select(.10):
-                    block=os.read(key.fd,4096);stamp=time.monotonic_ns()
-                    with self.lock:self.lanes[key.data].add(stamp,block)
-        except (ValueError,OSError):self.error.set()
+                    lane=key.data;block=os.read(key.fd,4096);stamp=time.monotonic_ns()
+                    with self.lock:self.lanes[lane].add(stamp,block)
+        except (ValueError,OSError) as exc:
+            kind={'bad fixed stream':'bad_fragment','excessive private fragment count':'fragment_limit'}.get(str(exc),'read_error')
+            self.refusal=(lane,kind);self.error.set()
     def observe(self,started,secs):
         # The player and original recorders have already finished. This bounded drain changes no timing of that turn.
         target=started+secs*NS;deadline=time.monotonic()+.20
@@ -72,7 +97,17 @@ class PrivateWindow:
                 if all(v.rows and v.rows[-1][0]>=target+15_000_000 for v in self.lanes.values()):
                     result={k:v.take(started,secs) for k,v in self.lanes.items()};break
             time.sleep(.004)
-        else:raise ValueError('passive observation not covered')
+        else:
+            if self.error.is_set() and self.refusal:
+                print('GPUI_RESIDENT_READER_REFUSED lane=%s reason=%s'%self.refusal,flush=True)
+            raise ValueError('passive observation not covered')
+        # Report only a bounded count and byte span after the strict window already passed.
+        # This does not rescue the original verdict or any refused window.
+        with self.lock:
+            density={k:v.previous_ceiling_span for k,v in self.lanes.items() if v.previous_ceiling_span is not None and k not in self.reported}
+            self.reported.update(density)
+        for k,span in sorted(density.items()):
+            print(f'GPUI_PREVIOUS_15S_FRAGMENT_CEILING lane={k} fragments={FRAGMENT_LIMIT+1} pcm_span_ms={span*1000//BPS} retained_seconds={HISTORY_SECS} unchanged_ceiling={FRAGMENT_LIMIT}',flush=True)
         return {k:x[0] for k,x in result.items()},max(x[1] for x in result.values()),max(x[2] for x in result.values())
     def close(self):
         from run_sfu_loopback_lab import terminate_group
