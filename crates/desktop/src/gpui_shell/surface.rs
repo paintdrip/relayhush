@@ -1140,23 +1140,35 @@ impl Shell {
         if let Some(n) = &self.key_notice {
             list = list.child(fine(n.clone(), p).text_color(rgb(p.danger)));
         }
-        list = list.child(btn(
-            "call-sounds",
-            format!(
-                "{}: {}",
-                tr("Call sounds", "Звуки звонка"),
-                if prefs.call_feedback_sounds {
-                    tr("On", "Вкл.")
-                } else {
-                    tr("Off", "Выкл.")
-                }
-            ),
-            Some("voice"),
-            Intent::Feedback,
-            p,
-            cx,
-            Look::Option,
-        ));
+        let shown = prefs.call_feedback_sounds;
+        let owner = cx.entity().downgrade();
+        list = list.child(
+            btn(
+                "call-sounds",
+                format!(
+                    "{}: {}",
+                    tr("Call sounds", "Звуки звонка"),
+                    if shown {
+                        tr("On", "Вкл.")
+                    } else {
+                        tr("Off", "Выкл.")
+                    }
+                ),
+                Some("voice"),
+                Intent::Feedback(shown),
+                p,
+                cx,
+                Look::Option,
+            )
+            // GPUI 0.3's default accessibility Click dispatches a pointer at the layout
+            // centre. For a clipped scroll row that can activate nothing or the wrong row.
+            // Let this one named preference take its own action, just like our range values.
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                let _ = owner.update(cx, |shell, cx| {
+                    shell.action(Intent::Feedback(shown), window, cx)
+                });
+            }),
+        );
         if self.session.account.is_some() {
             list = list
                 .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))

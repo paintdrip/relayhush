@@ -90,7 +90,7 @@ enum Intent {
     Language,
     Theme,
     Motion,
-    Feedback,
+    Feedback(bool),
     AvatarClipboard,
     #[cfg(windows)]
     AvatarPicker,
@@ -683,9 +683,13 @@ impl Shell {
                     self.nav = !self.nav;
                 }
             }
-            Intent::Feedback => {
+            Intent::Feedback(shown) => {
                 let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
-                let enabled = !p.call_feedback_sounds;
+                let Some(enabled) =
+                    feedback_target(self.pane == Pane::Settings, shown, p.call_feedback_sounds)
+                else {
+                    return;
+                };
                 crate::key_settings::set_feedback(&mut p, enabled);
                 drop(p);
                 self.persist();
@@ -1057,6 +1061,26 @@ pub(super) fn run() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+// A delayed accessibility press can refer to an older label after a click or pane change.
+// Apply that displayed choice once; never blindly invert a newer state.
+fn feedback_target(in_settings: bool, shown: bool, current: bool) -> Option<bool> {
+    (in_settings && shown == current).then_some(!shown)
+}
+
+#[cfg(test)]
+mod feedback_target_tests {
+    use super::feedback_target;
+    #[test]
+    fn only_a_current_visible_setting_can_change_and_each_label_is_idempotent() {
+        for shown in [false, true] {
+            assert_eq!(feedback_target(true, shown, shown), Some(!shown));
+            assert_eq!(feedback_target(true, shown, !shown), None);
+            assert_eq!(feedback_target(false, shown, shown), None);
+            assert_eq!(feedback_target(false, shown, !shown), None);
+        }
+    }
 }
 
 #[cfg(test)]

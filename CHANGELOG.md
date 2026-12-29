@@ -40,6 +40,7 @@
 
 - GPUI source: guarded local/remote screen frames, per-user voice and stream volume/mute, and explicit process-track sharing/listening. No stable release or physical-media proof is implied.
 
+- GPUI: assistive technology now activates the call-sound preference by its own name, not a coordinate in a scrolled panel; repeated stale actions do not invert it again.
 - GPUI: permission-scoped profile pictures, independent global shortcut editor, feedback toggle, responsive navigation and preserved chat drafts.
 
 

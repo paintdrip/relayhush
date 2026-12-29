@@ -164,6 +164,19 @@ try {
         KeysOwn ' '
       }
     }
+    function Invoke-OwnedSoundSwitch([string]$before,[string]$after) {
+      if(!(($before -ceq 'Call sounds: On' -and $after -ceq 'Call sounds: Off') -or ($before -ceq 'Call sounds: Off' -and $after -ceq 'Call sounds: On'))){throw 'Unexpected call sound choice'}
+      $row=FindOwn $before 'ControlType.Button'
+      $null=[RelayGpuiWindow]::Activate($h,$p.Id)
+      if(![RelayGpuiWindow]::OwnedForeground($h,$p.Id) -or $row.Current.ProcessId -ne $p.Id){throw 'Refused foreign call sound preference'}
+      $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$before)
+      $same=@($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.ControlType.ProgrammaticName -ceq 'ControlType.Button'})
+      if($same.Count -ne 1){throw 'Call sound preference is not unique inside its real member window'}
+      $action=$null
+      if(!$row.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$action) -or $null -eq $action){throw 'Owned call sound preference has no native Invoke action'}
+      $action.Invoke()
+      $null=FindOwn $after 'ControlType.Button'
+    }
     function Assert-NoStagedPublisherAction {
       # No helper or installer: inspect only this exact ordinary app's update panel.
       foreach($label in @('Verify this downloaded file','Проверить этот файл')){
@@ -364,7 +377,7 @@ try {
       }
     }
     if($VerifyShortcutEditor){
-      if($RequireVoice){Invoke-OwnedButton 'Call sounds: On';$null=FindOwn 'Call sounds: Off' 'ControlType.Button'}
+      if($RequireVoice){Invoke-OwnedSoundSwitch 'Call sounds: On' 'Call sounds: Off'}
       try{Test-ShortcutEditor}catch{
         $shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'
         # Esc previously left Settings unexpectedly. Return to this owned surface
@@ -453,7 +466,7 @@ try {
         Write-Host 'WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART no_call_or_global_in_game_claim'
         if($RequireVoice){
           $null=FindOwn 'Call sounds: Off' 'ControlType.Button'
-          Invoke-OwnedButton 'Call sounds: Off';$null=FindOwn 'Call sounds: On' 'ControlType.Button'
+          Invoke-OwnedSoundSwitch 'Call sounds: Off' 'Call sounds: On'
           Write-Host 'WINDOWS_GPUI_PERSISTED_DISABLED_CUES_REENABLED_BY_REAL_SETTINGS no_physical_audio_claim'
         }
       }catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_PERSISTENCE_REFUSED'}
