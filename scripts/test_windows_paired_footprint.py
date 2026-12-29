@@ -10,6 +10,13 @@ def fixture(app):
             'private_committed_p95_bytes':210*1048576}
 
 class PairedFootprint(unittest.TestCase):
+    def test_discovery_avoids_cpu_on_unproven_children_and_refuses_reused_parent_pid(self):
+        from pathlib import Path
+        script=Path(__file__).with_name('measure_windows_member.ps1').read_text(encoding='utf-8')
+        discovery,verified=script.split('    # Only basic identity was requested',1)
+        self.assertNotIn("'KernelModeTime'",discovery)
+        self.assertIn('[datetime]$child.CreationDate -lt [datetime]$seen[$parentKey].CreationDate',discovery)
+        self.assertIn('$p.CreationDate -ne $seen[$key].CreationDate',verified)
     def test_requires_human_match_not_inferred_from_machine_shape(self):
         a,b=fixture('Relayhush'),fixture('Discord')
         with self.assertRaises(ValueError):compare(a,b,matched=False)

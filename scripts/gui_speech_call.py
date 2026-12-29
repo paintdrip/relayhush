@@ -46,6 +46,20 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics):
     return judge_turn(sender,sample,pcm,heard)
 
 
+def check_local_gain(baseline,adjusted):
+    import math
+    raw=[side.get(r) for side in (baseline,adjusted) for r in 'ab']
+    if any(type(n) not in (int,float) or not math.isfinite(n) or n<=0 for n in raw):
+        raise LabError('FAIL_SPEECH_ZERO_OR_INVALID_BASELINE')
+    ratio_a=adjusted['a']/baseline['a'];ratio_b=adjusted['b']/baseline['b']
+    # Preserve both original absolute bounds. The simultaneous untouched B also
+    # distinguishes a local 40% control from a common change at the sender.
+    relative=ratio_a/ratio_b
+    if not (.18<=ratio_a<=.68 and .60<=ratio_b<=1.55):raise LabError('FAIL_SPEECH_LOCAL_GAIN')
+    if not .29<=relative<=.54:raise LabError('FAIL_SPEECH_SAME_TURN_LOCAL_GAIN')
+    return ratio_a,ratio_b,relative
+
+
 def run(controls,desktop,root,envs,processes,accounts,call):
     import run_two_peer_media_lab as lab
     from run_native_gui_mix_lab import api,verify_call_members,verify_gui_endpoint_names
@@ -72,10 +86,8 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     baseline=turn('C_BASELINE','c',a=True,b=True)
     a.open_mix('Casey');a.set_level('Participant volume',100,40)
     adjusted=turn('C_A_HEARS_40_B_UNCHANGED','c',a=True,b=True)
-    if any(baseline[r]<=0 for r in 'ab'):raise LabError('FAIL_SPEECH_ZERO_BASELINE')
-    ratio_a=adjusted['a']/baseline['a'];ratio_b=adjusted['b']/baseline['b']
-    print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f}',flush=True)
-    if not (.18<=ratio_a<=.68 and .60<=ratio_b<=1.55):raise LabError('FAIL_SPEECH_LOCAL_GAIN')
+    ratio_a,ratio_b,relative=check_local_gain(baseline,adjusted)
+    print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f} simultaneous={relative:.3f}',flush=True)
     turn('A_STILL_HEARD_AFTER_CHANGING_C','a',b=True,c=True)
     a.click_label('Mute participant','MUTE_CASEY')
     turn('C_LISTENER_LOCAL_MUTE','c',a=False,b=True);turn('A_NOT_MUTED_BY_CASEY_CONTROL','a',b=True,c=True)

@@ -11,7 +11,7 @@ if($env:OS -ne 'Windows_NT'){throw 'Windows is required.'}
 $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
 $name=if($App -eq 'Relayhush'){'relayhush-desktop.exe'}else{'Discord.exe'}
 $allow=if($App -eq 'Relayhush'){@($name)}else{@($name,'DiscordCrashHandler.exe','DiscordHookHelper.exe','DiscordHookHelper64.exe')}
-$props=@('ProcessId','ParentProcessId','CreationDate','Name','SessionId','KernelModeTime','UserModeTime')
+$props=@('ProcessId','ParentProcessId','CreationDate','Name','SessionId')
 function Find-Member([string]$where){
     @(Get-CimInstance -ClassName Win32_Process -Filter "SessionId=$session AND ($where)" -Property $props -ErrorAction Stop)
 }
@@ -37,6 +37,11 @@ function Snapshot-Family {
             if($allow -notcontains [string]$child.Name -or $seen.ContainsKey($key) -or !$child.CreationDate){
                 throw 'Unexpected child in this app tree. Stop the comparison; no unrelated process was measured.'
             }
+            $parentKey=[int]$child.ParentProcessId
+            if($front -notcontains $parentKey -or !$seen.ContainsKey($parentKey) -or
+               [datetime]$child.CreationDate -lt [datetime]$seen[$parentKey].CreationDate){
+                throw 'Child predates the selected parent or the parent PID changed. Comparison refused.'
+            }
             $seen[$key]=$child
             if($seen.Count -gt 64){throw 'Too many processes for a bounded comparison.'}
             $next+=@($key)
@@ -45,11 +50,19 @@ function Snapshot-Family {
     }
     $keys=@($seen.Keys|Sort-Object)
     $procKeys=@($keys|ForEach-Object {([string]$_)+':'+([datetime]$seen[$_].CreationDate).ToUniversalTime().Ticks})
-    [double]$cpu=0
-    foreach($key in $keys){
-        $p=$seen[$key]
-        if($null -eq $p.KernelModeTime -or $null -eq $p.UserModeTime){throw 'CPU time unavailable.'}
-        $cpu+=[double]$p.KernelModeTime+[double]$p.UserModeTime
+    # Only basic identity was requested during tree discovery. Query CPU for
+    # already-verified members, never for a rejected or unrelated child.
+    $pidFilter=($keys|ForEach-Object {'ProcessId='+[int]$_}) -join ' OR '
+    $cpuProps=$props+@('KernelModeTime','UserModeTime')
+    $ownedCpu=@(Get-CimInstance -ClassName Win32_Process -Filter "SessionId=$session AND ($pidFilter)" -Property $cpuProps -ErrorAction Stop)
+    if($ownedCpu.Count -ne $keys.Count){throw 'App family changed before the CPU read.'}
+    [double]$cpu=0;$cpuIds=@{}
+    foreach($p in $ownedCpu){
+        $key=[int]$p.ProcessId
+        if(!$seen.ContainsKey($key) -or $cpuIds.ContainsKey($key) -or $p.CreationDate -ne $seen[$key].CreationDate -or
+           $p.Name -cne $seen[$key].Name -or $p.ParentProcessId -ne $seen[$key].ParentProcessId -or
+           $null -eq $p.KernelModeTime -or $null -eq $p.UserModeTime){throw 'CPU membership changed or counters unavailable.'}
+        $cpuIds[$key]=$true;$cpu+=[double]$p.KernelModeTime+[double]$p.UserModeTime
     }
     $perfFilter=($keys|ForEach-Object {'IDProcess='+[int]$_}) -join ' OR '
     $counter=@(Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process -Filter $perfFilter -Property IDProcess,WorkingSetPrivate,WorkingSet,PrivateBytes -ErrorAction Stop)
