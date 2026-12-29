@@ -603,9 +603,7 @@ impl PlatformUi {
     #[cfg(feature = "voice")]
     pub fn update_hud(&mut self, status: Option<OverlayStatus>, prefs: &SharedPreferences) {
         let p = *prefs.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted = status.filter(|s| {
-            p.hud_enabled && !(p.hud_hide_during_share && *s == OverlayStatus::Sharing)
-        });
+        let wanted = status.filter(|s| s.visible_with(p.hud_enabled, p.hud_hide_during_share));
         if !cfg!(target_os = "windows") || wanted.is_none() {
             self.hud = None;
             self.hud_status = None;

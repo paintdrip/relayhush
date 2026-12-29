@@ -909,15 +909,14 @@ impl VoiceUi {
         if !s.connected {
             return None;
         }
-        Some(if s.sharing {
-            relayhush_platform::OverlayStatus::Sharing
-        } else if s.muted {
-            relayhush_platform::OverlayStatus::Muted
-        } else if s.health.audio.audio_level.is_some_and(|level| level > 0.02) {
-            relayhush_platform::OverlayStatus::Talking
-        } else {
-            relayhush_platform::OverlayStatus::Listening
-        })
+        Some(relayhush_platform::OverlayStatus::from_receipt(
+            CallState {
+                muted: s.muted,
+                deafened: s.deafened,
+            },
+            s.health.audio.audio_level.is_some_and(|level| level > 0.02),
+            s.sharing,
+        ))
     }
     pub fn state(&self) -> (bool, bool, Option<String>) {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());

@@ -299,9 +299,11 @@ pub fn scale_bgra(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayStatus {
     Muted,
+    Deafened,
     Listening,
     Talking,
     Sharing,
+    SharingDeafened,
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayLanguage {
@@ -310,8 +312,33 @@ pub enum OverlayLanguage {
     Russian,
 }
 impl OverlayStatus {
+    /// Map only acknowledged media state; no control action or media access.
+    pub fn from_receipt(call: call_cues::CallState, talking: bool, sharing: bool) -> Self {
+        if sharing && call.deafened {
+            Self::SharingDeafened
+        } else if sharing {
+            Self::Sharing
+        } else if call.deafened {
+            Self::Deafened
+        } else if call.muted {
+            Self::Muted
+        } else if talking {
+            Self::Talking
+        } else {
+            Self::Listening
+        }
+    }
+
+    pub fn visible_with(self, enabled: bool, hide_while_sharing: bool) -> bool {
+        enabled && !(hide_while_sharing && matches!(self, Self::Sharing | Self::SharingDeafened))
+    }
+
     pub fn label(self, language: OverlayLanguage) -> &'static str {
         match (self, language) {
+            (Self::Deafened, OverlayLanguage::English) => "Relayhush | Sound off",
+            (Self::Deafened, OverlayLanguage::Russian) => "Relayhush | Звук выкл.",
+            (Self::SharingDeafened, OverlayLanguage::English) => "Relayhush | Sharing · sound off",
+            (Self::SharingDeafened, OverlayLanguage::Russian) => "Relayhush | Экран · звук выкл.",
             (Self::Muted, OverlayLanguage::English) => "Relayhush | Mic muted",
             (Self::Listening, OverlayLanguage::English) => "Relayhush | Listening",
             (Self::Talking, OverlayLanguage::English) => "Relayhush | Talking",
@@ -401,6 +428,63 @@ pub fn system_explorer_path() -> Result<std::path::PathBuf, PlatformError> {
 #[cfg(test)]
 mod overlay_language_tests {
     use super::*;
+
+    #[test]
+    fn confirmed_output_mute_is_not_a_microphone_only_mute_in_the_game_hud() {
+        use call_cues::CallState;
+        let off = CallState {
+            muted: true,
+            deafened: true,
+        };
+        let listening = CallState {
+            muted: true,
+            deafened: false,
+        };
+        let status = OverlayStatus::from_receipt(off, false, false);
+        assert_eq!(
+            status.label(OverlayLanguage::Russian),
+            "Relayhush | Звук выкл."
+        );
+        assert_eq!(
+            status.label(OverlayLanguage::English),
+            "Relayhush | Sound off"
+        );
+        assert_ne!(status, OverlayStatus::from_receipt(listening, false, false));
+        // A stale local level cannot turn an actual hearing stop into Talking.
+        assert_eq!(OverlayStatus::from_receipt(off, true, false), status);
+        let shared = OverlayStatus::from_receipt(off, false, true);
+        assert_eq!(
+            shared.label(OverlayLanguage::English),
+            "Relayhush | Sharing · sound off"
+        );
+        assert_eq!(
+            shared.label(OverlayLanguage::Russian),
+            "Relayhush | Экран · звук выкл."
+        );
+        assert!(!shared.visible_with(true, true));
+        assert!(shared.visible_with(true, false));
+        assert!(!shared.visible_with(false, false));
+        assert!(status.visible_with(true, true));
+        let open = CallState {
+            muted: false,
+            deafened: false,
+        };
+        assert_eq!(
+            OverlayStatus::from_receipt(listening, true, false),
+            OverlayStatus::Muted
+        );
+        assert_eq!(
+            OverlayStatus::from_receipt(open, true, false),
+            OverlayStatus::Talking
+        );
+        assert_eq!(
+            OverlayStatus::from_receipt(open, false, false),
+            OverlayStatus::Listening
+        );
+        let ordinary_share = OverlayStatus::from_receipt(listening, false, true);
+        assert_eq!(ordinary_share, OverlayStatus::Sharing);
+        assert!(!ordinary_share.visible_with(true, true));
+    }
 
     #[test]
     fn overlay_status_labels_are_localized_and_safe_for_utf16() {

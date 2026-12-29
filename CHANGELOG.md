@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The visible Voice and audio row now works before sign-in and returns to Settings. The game HUD differentiates microphone-only mute from global sound-off, including when sharing; its privacy preference still hides both sharing states.
+
 - Group-audio verification now keeps a smaller private buffer without relaxing its fixed-window, clock, speech or level bounds. A real Windows control checks a second invitation without requiring either friend to configure a server. No microphone-processing change or release is implied.
 
 - Group owners can copy a separate one-use invitation for each friend without switching conversations. The previously copied link still works once; clipboard access alone never sends an invitation or signs anyone in.

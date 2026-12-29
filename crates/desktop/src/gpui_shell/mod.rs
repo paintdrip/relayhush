@@ -2,6 +2,8 @@
 //! session. The compatibility context below is for existing device/wake services, never painting.
 mod assets;
 mod input;
+mod pane;
+use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
 mod media_view;
 mod storage;
@@ -48,23 +50,6 @@ fn shell_bindings() -> [KeyBinding; 6] {
     ]
 }
 
-#[derive(Copy, Clone, PartialEq, Eq)]
-enum Pane {
-    Conversation,
-    Contacts,
-    Settings,
-    Profile,
-    Screen,
-    #[cfg(feature = "voice")]
-    Participants,
-    #[cfg(feature = "voice")]
-    Audio,
-    Updates,
-    Create,
-    Channel,
-    Join,
-    AddFriend,
-}
 #[derive(Clone)]
 enum Intent {
     Channel(i64),

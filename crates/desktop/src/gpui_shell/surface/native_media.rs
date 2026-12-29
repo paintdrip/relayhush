@@ -91,12 +91,15 @@ impl Shell {
                     Look::Plain,
                 ));
         }
-        let epoch = self
-            .session
-            .peer
-            .shell_remote()
-            .map(|(_, e, _)| (e, true))
-            .or_else(|| self.session.voice.shell_session().map(|e| (e, false)));
+        // A signed-out page has only local preferences. Never ask a stale live
+        // device or transport worker for a roster or devices without an account.
+        let epoch = self.session.account.as_ref().and_then(|_| {
+            self.session
+                .peer
+                .shell_remote()
+                .map(|(_, e, _)| (e, true))
+                .or_else(|| self.session.voice.shell_session().map(|e| (e, false)))
+        });
         let Some((epoch, peer)) = epoch else {
             return l.child(fine(tr("System devices are used automatically. Join a call to choose a different microphone or output.","По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники."),p)).into_any_element();
         };

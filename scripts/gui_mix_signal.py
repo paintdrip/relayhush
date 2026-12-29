@@ -45,6 +45,26 @@ def check(current, reference, lo, hi):
     return (lo<=median(samples)<=hi and min(samples)>=.20*lo
             and sum(lo<=v<=hi for v in samples)>=COUNT-1)
 
+def own_speaker_band(levels, role):
+    """Same acquisition, no new reader: is the known mic frequency also on its own OS playout?
+    Independent monitors do not share a sample origin. Report aggregate band magnitudes,
+    not waveform correlation, acoustic echo, AEC's internal reference or a verdict.
+    """
+    if role not in ('a','b'):return None
+    hz=400 if role=='a' else 700
+    try:
+        source=levels[role+'_input'][hz];output=levels[role][hz]
+        if any(len(v)!=COUNT or any(type(n) not in (int,float) or not math.isfinite(n)
+                                      or not 0<=n<=65536 for n in v) for v in (source,output)):
+            return None
+        if min(source)<40:return None
+        ref=round(median(source));own=round(median(output))
+        # Derive the ratio from those displayed integers; a printed zero can be below one unit.
+        return ref,own,round(max(output)),round(1_000_000*own/ref)
+    except (KeyError,TypeError):
+        return None
+
+
 def capture_summary(sources, outputs, pid):
     """Only booleans/counts for the known synthetic 'mic' and launched app PID."""
     ids={s.get('index') for s in sources if s.get('name')=='mic'}

@@ -993,6 +993,13 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 # computation cannot create a gap inside the windows it reports.
                 from gui_mix_spectrum import report
                 for index,batch in enumerate(follow_batches,1):report(f'FOLLOWUP_{index}',batch,reference_spectrum)
+        def report_original_own_speakers(label,levels):
+            if not getattr(a,'gpui_mix',False):return
+            from gui_mix_signal import own_speaker_band
+            for role in ('a','b'):
+                row=own_speaker_band(levels,role)
+                print(f'GPUI_OWN_SPEAKER_BAND {label} {role.upper()} '+
+                      ('UNKNOWN' if row is None else 'source_median=%d own_median=%d own_peak=%d displayed_median_ppm=%d'%row),flush=True)
         def original_frequency_witness(when,raw):
             if getattr(a,'gpui_mix',False):
                 try:
@@ -1016,6 +1023,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         required=[('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400),('c',400),('c',700)]
         if any(min(baseline[r][f])<40 for r,f in required):
             print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
+            report_original_own_speakers('BASELINE',baseline)
             if observer:observer.report('BASELINE')
             if baseline_delivery:baseline_delivery.report('BASELINE',baseline_raw,len(baseline_raw['c']))
             report_without_replacing_failure()
@@ -1041,6 +1049,10 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                         b_stream_withdrawn=republished,b_deaf=b_deaf,b_mic_off=b_mic_off).items():
                     assert_ratio(pcm,baseline,role,hz,*limits(value))
             except LabError:
+                # The original mandatory gate has already failed. Reuse its ten scalar bands
+                # at each sender's own output, never start another capture or touch a track.
+                report_original_own_speakers('BASELINE',baseline)
+                report_original_own_speakers(name,pcm)
                 if observer:
                     if baseline_bracket is not None:observer.report('BASELINE',sample=baseline_bracket)
                     observer.report(name)

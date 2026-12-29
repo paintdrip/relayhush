@@ -186,6 +186,28 @@ try {
         }
       }
     }
+    function Test-OwnedHudChoices([bool]$restarted) {
+      # Only use the matching hosted member window; there is no active call.
+      Invoke-OwnedButton 'Voice and audio'
+      $null=FindOwn 'System devices are used automatically. Join a call to choose a different microphone or output.' ''
+      $null=FindOwn 'Hide overlay while sharing: On' 'ControlType.Button'
+      if(!$restarted){
+        ClickOwn 'In-game status overlay: Off' 'ControlType.Button'
+        $null=FindOwn 'In-game status overlay: On' 'ControlType.Button'
+        ClickOwn 'Hide overlay while sharing: On' 'ControlType.Button'
+        $null=FindOwn 'Hide overlay while sharing: Off' 'ControlType.Button'
+        $null=FindOwn 'In-game status overlay: On' 'ControlType.Button'
+        ClickOwn 'Hide overlay while sharing: Off' 'ControlType.Button'
+      }else{
+        $null=FindOwn 'In-game status overlay: On' 'ControlType.Button'
+        ClickOwn 'In-game status overlay: On' 'ControlType.Button'
+        $null=FindOwn 'In-game status overlay: Off' 'ControlType.Button'
+        Write-Host 'WINDOWS_GPUI_HUD_OPTIONS_INDEPENDENT_AND_PERSISTED no_call_no_game'
+      }
+      $null=FindOwn 'Hide overlay while sharing: On' 'ControlType.Button'
+      if($restarted){KeysOwn '{ESC}'}else{ClickOwn 'Back' 'ControlType.Button'}
+      $null=FindOwn 'Theme: Light' 'ControlType.Button'
+    }
     function Test-UnavailableUpdates([string]$language){
       if(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'relayhush-installation.txt')){throw 'Markerless check requires a truly unmarked development build'}
       $ru=$language -ceq 'ru'
@@ -419,7 +441,7 @@ try {
       }
     }
     if($VerifyShortcutEditor){
-      if($RequireVoice){Invoke-OwnedSoundSwitch 'Call sounds: On' 'Call sounds: Off'}
+      if($RequireVoice){Test-OwnedHudChoices $false;Invoke-OwnedSoundSwitch 'Call sounds: On' 'Call sounds: Off'}
       try{Test-ShortcutEditor}catch{
         $shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'
         # Esc previously left Settings unexpectedly. Return to this owned surface
@@ -507,6 +529,7 @@ try {
         $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
         Write-Host 'WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART no_call_or_global_in_game_claim'
         if($RequireVoice){
+          Test-OwnedHudChoices $true
           $null=FindOwn 'Call sounds: Off' 'ControlType.Button'
           Invoke-OwnedSoundSwitch 'Call sounds: Off' 'Call sounds: On'
           Write-Host 'WINDOWS_GPUI_PERSISTED_DISABLED_CUES_REENABLED_BY_REAL_SETTINGS no_physical_audio_claim'

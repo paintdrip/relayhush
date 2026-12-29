@@ -2,6 +2,8 @@
 
 ## GPUI member interface
 
+In Settings, **Voice and audio** is a local-preferences page even before the first invitation. Back and Escape return to Settings. In the opt-in game HUD, microphone-only mute and global sound-off have distinct short labels; the combined sharing status still respects hide-while-sharing.
+
 A conversation gets one owner action for invitations: **Invite → Copy invitation → Invite**. After copying, a short status explains how to invite the next person. Do not add a sharing panel, automatically request another code, or expose a private link in status text. Each action keeps the same position in both languages and themes.
 64 logical px space rail, 226 px channel pane, 56 px conversation header, 42 px native text inputs and 52 px anchored call dock. Below 760 logical pixels, the user switches between navigation and conversation rather than shrinking the editor away. Only actual account, room, participant, message and operation state is rendered. The [GPUI migration](docs/GPUI-WORKBENCH.md) retains the Gruvbox palette, using one amber action and 14–15 px control / message type. Do not copy Discord assets or use the previous egui screenshots as GPUI evidence.
 

@@ -27,6 +27,23 @@ class MixSignal(unittest.TestCase):
         self.assertFalse(check(trace(signal([1000]*10,900),400),ref,.65,1.35))
         self.assertFalse(check(trace(signal([1000]*10),400),trace(signal([0]*10),400),.65,1.35))
 
+class OwnSpeakerBand(unittest.TestCase):
+    def test_existing_readings_distinguish_the_transmit_frequency_from_loud_unrelated_playout(self):
+        from gui_mix_signal import own_speaker_band
+        # Construct independent original PCM; only the existing ten-band readings reach this observer.
+        opposite=trace(signal([4800]*10,700),400)
+        own=trace(signal([300]*10,400),400)
+        source=trace(signal([3000]*10,400),400)
+        lanes={'a_input':{400:source},'a':{400:opposite},'b':{400:own}}
+        self.assertEqual(own_speaker_band(lanes,'a'),(3000,0,0,0))
+        lanes['a'][400]=own
+        self.assertEqual(own_speaker_band(lanes,'a'),(3000,300,300,100000))
+        self.assertIsNone(own_speaker_band(lanes,'b'))  # Never take another sender's reference.
+        lanes['a_input'][400]=(0,)*10
+        self.assertIsNone(own_speaker_band(lanes,'a'))
+        lanes['a_input'][400]=source;lanes['a'][400]=(float('nan'),)*10
+        self.assertIsNone(own_speaker_band(lanes,'a'))
+
 class PrivateCaptureSummary(unittest.TestCase):
     def test_only_exact_synthetic_mic_and_launched_process_count(self):
         sources=[{'index':8,'name':'mic'},{'index':9,'name':'out.monitor'}]

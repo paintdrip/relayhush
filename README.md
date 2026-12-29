@@ -27,6 +27,8 @@ Three-client voice verification distinguishes a failed room setup or incomplete 
 
 ## The GPUI member client
 
+Before joining a group, **Settings → Voice and audio** lets you set push-to-talk and the optional Windows HUD without opening a microphone. The HUD distinguishes muting your mic from turning off all call sound. [Controls and what was tested](docs/GLOBAL-HOTKEYS.md#game-hud-and-local-preferences).
+
 [![Private conversation in the real Russian, dark Gruvbox GPUI client](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
 
 [Light theme, compact window and DPI examples](docs/gpui-screens/README.md) are captured from actual development windows, not the downloadable alpha.

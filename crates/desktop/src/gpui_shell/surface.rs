@@ -656,7 +656,7 @@ impl Shell {
         panel.into_any_element()
     }
     fn content(&mut self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
-        if self.session.account.is_none() && !matches!(self.pane, Pane::Settings | Pane::Updates) {
+        if self.session.account.is_none() && !self.pane.available_signed_out() {
             return self.signin(p, cx);
         }
         let head = match self.pane {
@@ -706,11 +706,7 @@ impl Shell {
                 "go-back",
                 tr("Back", "Назад"),
                 Some("back"),
-                Intent::Pane(if self.pane == Pane::Profile {
-                    self.profile_return
-                } else {
-                    Pane::Conversation
-                }),
+                Intent::Pane(self.pane.back(self.profile_return)),
                 p,
                 cx,
                 Look::Symbol,
@@ -1584,7 +1580,7 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Escape, w, cx| {
-                s.action(Intent::Pane(Pane::Conversation), w, cx)
+                s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
             }));
         let mut header = div()
             .h(px(44.))

@@ -491,3 +491,94 @@ impl Drop for OverlayWindow {
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd) };
     }
 }
+
+#[cfg(test)]
+mod owned_hud_tests {
+    use super::*;
+    use crate::call_cues::CallState;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// Dedicated hosted Windows only. Touch one HWND created here, never game
+    /// windows, keyboard state, microphones, screenshots or a network endpoint.
+    #[test]
+    #[ignore = "opens a private HWND on an explicitly enabled hosted Windows desktop"]
+    fn owned_hwnd_confirms_local_mute_and_deafen_without_activation() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RELAYHUSH_HOSTED_HUD_CHECK").as_deref(),
+            Ok("1")
+        );
+        let mute = CallState {
+            muted: true,
+            deafened: false,
+        };
+        let deaf = CallState {
+            muted: true,
+            deafened: true,
+        };
+        let window = OverlayWindow::new_localized(
+            12,
+            12,
+            OverlayStatus::from_receipt(mute, false, false),
+            OverlayLanguage::Russian,
+        )
+        .unwrap();
+        let h = window.hwnd;
+        let mut pid = 0;
+        // SAFETY: this test is on the creator thread with an original live HWND.
+        unsafe {
+            assert_eq!(GetWindowThreadProcessId(h, &mut pid), GetCurrentThreadId());
+            assert_eq!(pid, GetCurrentProcessId());
+            assert_ne!(IsWindowVisible(h), 0);
+            let required = WS_EX_TOPMOST
+                | WS_EX_NOACTIVATE
+                | WS_EX_TOOLWINDOW
+                | WS_EX_LAYERED
+                | WS_EX_TRANSPARENT;
+            assert_eq!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & required, required);
+            assert_ne!(GetForegroundWindow(), h);
+        }
+        let text = || {
+            let mut buf = [0u16; 128];
+            // SAFETY: this positive buffer length is in UTF-16 slots and h is our live HWND.
+            let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
+            assert!(n > 0 && (n as usize) < buf.len() - 1);
+            String::from_utf16(&buf[..n as usize]).unwrap()
+        };
+        assert_eq!(text(), "Relayhush | Микрофон выкл.");
+        for (call, share, language, expected) in [
+            (
+                deaf,
+                false,
+                OverlayLanguage::Russian,
+                "Relayhush | Звук выкл.",
+            ),
+            (
+                mute,
+                false,
+                OverlayLanguage::English,
+                "Relayhush | Mic muted",
+            ),
+            (
+                deaf,
+                true,
+                OverlayLanguage::English,
+                "Relayhush | Sharing · sound off",
+            ),
+        ] {
+            window
+                .set_status_localized(OverlayStatus::from_receipt(call, false, share), language)
+                .unwrap();
+            assert_eq!(text(), expected);
+            // SAFETY: reading only the numeric active HWND to ensure we did not activate ours.
+            assert_ne!(unsafe { GetForegroundWindow() }, h);
+        }
+        drop(window);
+        // SAFETY: IsWindow checks existence without dereferencing a destroyed handle.
+        assert_eq!(unsafe { IsWindow(h) }, 0);
+        println!(
+            "WINDOWS_OWNED_HUD_MIC_ONLY_DEAFEN_AND_SHARING_DISTINCT_NO_ACTIVATION no_game_or_device_claim"
+        );
+    }
+}

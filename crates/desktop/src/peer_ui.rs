@@ -169,11 +169,14 @@ impl PeerUi {
         if s.state != State::Connected {
             return None;
         }
-        Some(if s.muted {
-            relayhush_platform::OverlayStatus::Muted
-        } else {
-            relayhush_platform::OverlayStatus::Listening
-        })
+        Some(relayhush_platform::OverlayStatus::from_receipt(
+            CallState {
+                muted: s.muted,
+                deafened: s.deafened,
+            },
+            false,
+            false,
+        ))
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_devices(

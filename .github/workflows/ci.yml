@@ -89,6 +89,18 @@ jobs:
           if (!(Test-Path "$sdk/LICENSE.md")) { throw 'SDK layout mismatch' }
           "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
       - run: cargo test --workspace --all-features --locked
+      - name: Confirm the ordinary private Windows HUD captions and nonactivating window
+        if: runner.os == 'Windows'
+        env:
+          RELAYHUSH_HOSTED_HUD_CHECK: '1'
+        shell: pwsh
+        run: |
+          $log=@(& cargo test --locked -p relayhush-platform --lib native::owned_hud_tests::owned_hwnd_confirms_local_mute_and_deafen_without_activation -- --ignored --exact --nocapture 2>&1)
+          $result=$LASTEXITCODE
+          $log | ForEach-Object { Write-Output $_ }
+          if($result -ne 0){exit $result}
+          $receipt='WINDOWS_OWNED_HUD_MIC_ONLY_DEAFEN_AND_SHARING_DISTINCT_NO_ACTIVATION no_game_or_device_claim'
+          if(@($log | Where-Object { $_.ToString().EndsWith($receipt) }).Count -ne 1 -or @($log | Where-Object { $_.ToString() -match '^test result: ok\. 1 passed; 0 failed;' }).Count -ne 1){throw 'One actual private HUD test and its receipt are mandatory'}
       - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
       - run: cargo build -p relayhush-desktop --features voice --locked
       - run: cargo run -p relayhush-desktop --features voice --locked -- --self-check
