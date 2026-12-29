@@ -3,12 +3,13 @@ use crate::{MediaHealth, TrackHealth};
 use livekit::webrtc::stats::{QualityLimitationReason, RtcStats};
 use std::time::Instant;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct HealthSampler {
     audio: Option<Counter>,
     screen: Option<Counter>,
     transport: Option<(String, i64)>,
 }
+#[derive(Clone)]
 struct Counter {
     id: String,
     timestamp: i64,

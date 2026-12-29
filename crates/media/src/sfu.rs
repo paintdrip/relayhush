@@ -1,9 +1,8 @@
 //! Native WebRTC ADM for LiveKit SFU calls. No audio is simulated.
 use crate::{
     AppAudioIntent, AppAudioListenPermit, AppAudioListenStop, AppAudioPermit, IntentSignal,
-    MediaError, MediaHealth, OutputIntent, OutputSignal, ScreenEncoder, ScreenGeometry,
-    ScreenIntent, ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate,
-    validate_credentials,
+    MediaError, OutputIntent, OutputSignal, ScreenEncoder, ScreenGeometry, ScreenIntent,
+    ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate, validate_credentials,
 };
 use crate::{ParticipantMix, validate_app_audio_pcm};
 use futures_util::StreamExt;
@@ -703,7 +702,8 @@ pub struct VoiceSession {
     audio: Option<Arc<PlatformAudio>>,
     state: Arc<Mutex<State>>,
     signals: Arc<Signals>,
-    health_sampler: Mutex<crate::health::HealthSampler>,
+    health_sampler: Mutex<sfu_health_read::History>,
+    health_read: sfu_health_read::Slot,
     // Pinned SDK publication callbacks call tokio::spawn; independent safety
     // threads must enter the session's owning runtime, never create another one.
     runtime: tokio::runtime::Handle,
@@ -885,7 +885,8 @@ impl VoiceSession {
             audio,
             state,
             signals,
-            health_sampler: Mutex::new(crate::health::HealthSampler::default()),
+            health_sampler: Default::default(),
+            health_read: Default::default(),
             runtime,
             events,
             closed: false,
@@ -1291,63 +1292,6 @@ impl VoiceSession {
     }
     pub fn screen_plan(&self, profile: ScreenProfile) -> ScreenPlan {
         ScreenPlan::resolve(profile, self.hardware_video_available())
-    }
-    /// Real sender RTC stats, sampled independently from the render/capture path.
-    /// Missing, stale, timed-out, and unavailable measurements are returned as None.
-    pub async fn media_health(&self) -> MediaHealth {
-        if !self.is_connected() {
-            return MediaHealth::default();
-        }
-        let (mic, screen) = {
-            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                state.track.clone(),
-                state
-                    .screen
-                    .as_ref()
-                    .filter(|s| s.active)
-                    .map(|s| s.track.clone()),
-            )
-        };
-        let (audio, video, room) = tokio::join!(
-            async {
-                if let Some(track) = mic {
-                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                }
-            },
-            async {
-                if let Some(track) = screen {
-                    tokio::time::timeout(Duration::from_secs(2), track.get_stats())
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                }
-            },
-            async {
-                tokio::time::timeout(Duration::from_secs(2), self.room.get_stats())
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|stats| stats.publisher_stats)
-                    .unwrap_or_default()
-            }
-        );
-        if !self.is_connected() {
-            return MediaHealth::default();
-        }
-        self.health_sampler
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sample(&audio, &video, &room, Instant::now())
     }
     /// Publish raw BGRA frames of the caller's explicitly selected capture target.
     /// A target picker/capture implementation is intentionally external; never call
@@ -1838,6 +1782,7 @@ impl VoiceSession {
         }
     }
     pub async fn disconnect(mut self) -> Result<(), MediaError> {
+        self.health_read.cancel();
         // Authorization and every local source/subscription stop BEFORE any network await.
         let local = self.shutdown_local();
         let (mic, screen, app_audio) = {
@@ -1901,6 +1846,7 @@ async fn bounded_unpublish(room: &Room, sid: TrackSid) -> Result<(), MediaError>
 }
 impl Drop for VoiceSession {
     fn drop(&mut self) {
+        self.health_read.cancel();
         if self.closed {
             return;
         }
@@ -1938,6 +1884,9 @@ fn screen_publication_options(
         })
     }
 }
+#[path = "sfu_health_read.rs"]
+mod sfu_health_read;
+
 #[cfg(test)]
 mod screen_codec_policy_tests {
     use super::*;

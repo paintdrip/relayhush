@@ -18,6 +18,8 @@ Shortcut recording owns a distinct native key context and persistent per-row foc
 
 A local mixer edit may change only the relevant audio lane; do not renew an already wanted, attached SFU subscription, and never touch video through a volume adjustment. Keep native retry on a failed application and the unconditional fail-closed paths for mute, deafen, stop and revocation. [Controlled results and exact same-recording diagnostics](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
 
+Use the single-flight `VoiceSession::poll_media_health()` path in a media control/frame loop. Raw RTC reports never cross its result queue; compare exact source epochs, two-second age and counter-history revision, and abort outstanding work at disconnect. Never reintroduce a wait for telemetry ahead of microphone or screen commands.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

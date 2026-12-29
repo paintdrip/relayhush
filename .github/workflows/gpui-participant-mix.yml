@@ -16,6 +16,9 @@ on:
       - 'crates/media/src/gui_fixture_witness_test.rs'
       - 'crates/media/src/gui_fixture_counts.rs'
       - 'crates/media/src/sfu.rs'
+      - 'crates/media/src/sfu_health_read.rs'
+      - 'crates/media/src/pending_health.rs'
+      - 'crates/desktop/src/voice_ui.rs'
       - 'crates/media/src/participant_mix.rs'
       - 'crates/media/src/gui_fixture_bracket_test.rs'
       - 'scripts/gui_mix_bracket.py'
@@ -129,6 +132,7 @@ jobs:
           cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
           cargo test -p relayhush-media --features sfu --locked --lib same_rtp_stream_timing_counters
           cargo test -p relayhush-media --features sfu --locked --lib mixer_subscription_scope_tests
+          cargo test -p relayhush-media --features sfu --locked --lib pending_health::tests
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
       - name: Run unchanged consent, numeric mix and screen gates on two real member clients
         run: bash scripts/run_isolated_gpui_mix.sh tones
