@@ -33,12 +33,26 @@ fn initial(name: &str) -> String {
         .collect()
 }
 fn avatar(
+    id: impl Into<SharedString>,
     name: &str,
     width: f32,
     p: Colors,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
-) -> Div {
+) -> Stateful<Div> {
+    let label = if picture.is_some() {
+        tr("Profile photo", "Аватар")
+    } else {
+        tr("Initials", "Инициалы")
+    };
+    let id: SharedString = id.into();
     let circle = div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(if name.trim().is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label}: {name}")
+        })
         .overflow_hidden()
         .size(px(width))
         .flex_none()
@@ -612,6 +626,7 @@ impl Shell {
                     .border_t_1()
                     .border_color(rgb(p.line))
                     .child(avatar(
+                        "account-bar-avatar",
                         &a.name,
                         32.,
                         p,
@@ -875,6 +890,7 @@ impl Shell {
                     .items_start()
                     .gap(px(10.))
                     .child(avatar(
+                        format!("message-avatar-{}", m.id),
                         &m.name,
                         32.,
                         p,
@@ -1118,6 +1134,7 @@ impl Shell {
                     .mt(px(12.)),
                 )
                 .child(avatar(
+                    "profile-settings-avatar",
                     &account.name,
                     56.,
                     p,

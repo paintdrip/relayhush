@@ -62,6 +62,7 @@ impl Shell {
                 if group == "friends" {
                     row = row
                         .child(avatar(
+                            format!("contact-avatar-{id}"),
                             &name,
                             32.,
                             p,

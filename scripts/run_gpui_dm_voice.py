@@ -39,7 +39,8 @@ def validate_routes(routes,users):
         raise LabError('FAIL_GPUI_DM_AUTHENTICATED_RELAY_ROUTE')
 
 
-def run(desktop_json,control_json,host_inode):
+def run(desktop_json,control_json,host_inode,scenario):
+    if scenario not in ('dm-relay','avatars'):raise LabError('FAIL_GPUI_UNKNOWN_SOCIAL_SCENARIO')
     from gpui_fixture_controls import GpuiGui,start_private_accessibility
     sfu.require_isolation(host_inode,'testnet')
     start_private_accessibility()
@@ -59,14 +60,16 @@ def run(desktop_json,control_json,host_inode):
                                       capture_output=True,timeout=10)
                 if result.returncode or b'native voice compiled: true' not in result.stdout or b'GPUI workbench compiled: true' not in result.stdout:
                     raise LabError('FAIL_GPUI_DM_ORDINARY_NATIVE_BINARY')
-                secret=secrets.token_urlsafe(36)
-                cfg=root/'turn.conf';cfg.write_text(fixture_turn_config(secret,root))
-                turn=start(['turnserver','-c',str(cfg)],base)
-                server=start([str(control)],base|{'RELAYHUSH_BIND':'127.0.0.1:8080','RELAYHUSH_DB':str(root/'dm.sqlite'),
-                    'RELAYHUSH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp','RELAYHUSH_TURN_SHARED_SECRET':secret})
+                turn=None;route_env={}
+                if scenario=='dm-relay':
+                    secret=secrets.token_urlsafe(36)
+                    cfg=root/'turn.conf';cfg.write_text(fixture_turn_config(secret,root))
+                    turn=start(['turnserver','-c',str(cfg)],base)
+                    route_env={'RELAYHUSH_TURN_URL':f'turn:{TURN_IP}:{TURN_PORT}?transport=udp','RELAYHUSH_TURN_SHARED_SECRET':secret}
+                server=start([str(control)],base|route_env|{'RELAYHUSH_BIND':'127.0.0.1:8080','RELAYHUSH_DB':str(root/'dm.sqlite')})
                 deadline=time.monotonic()+12
                 while time.monotonic()<deadline:
-                    if turn.poll() is not None or server.poll() is not None:raise LabError('FAIL_GPUI_DM_PRIVATE_SERVICES')
+                    if (turn and turn.poll() is not None) or server.poll() is not None:raise LabError('FAIL_GPUI_DM_PRIVATE_SERVICES')
                     try:
                         if gui.api('GET','/health')=={'status':'ok'}:break
                     except LabError:pass
@@ -79,10 +82,15 @@ def run(desktop_json,control_json,host_inode):
                 envs={r:lab.start_pulse(root,r,processes,gui_names=True) for r in ('a','b')}
                 for r,f in [('a',400),('b',700)]:
                     gui.verify_gui_endpoint_names(envs[r]);gui.choose_owned_fixture_defaults(envs[r],'system-default')
-                    lab.tone(root,r,envs[r],processes,f,seconds=300)
+                    if scenario=='dm-relay':lab.tone(root,r,envs[r],processes,f,seconds=300)
                 clients={r:GpuiGui(r,desktop,root,envs[r],processes) for r in ('a','b')}
+                for r in ('a','b'):clients[r].login(users[r])
+                if scenario=='avatars':
+                    from gpui_avatar_fixture import run as verify_avatars
+                    verify_avatars(clients['a'],clients['b'],users,root)
+                    return
                 for r,n in [('a','Jules'),('b','Morgan')]:
-                    clients[r].login(users[r]);clients[r].press('Контакты');clients[r].press(n)
+                    clients[r].press('Контакты');clients[r].press(n)
                     clients[r].node('Войти в звонок')
                 # Only read the established DM, do not manufacture one through the control API.
                 def dm(peer,token):
@@ -141,7 +149,6 @@ def run(desktop_json,control_json,host_inode):
             finally:
                 for sig in previous:signal.signal(sig,signal.SIG_IGN)
                 for p in reversed(processes):sfu.terminate_group(p)
-        print('GPUI_DIRECT_RELAY_VOICE_PASS private TEST-NET/virtual devices only; no external WAN or physical claims',flush=True)
     finally:
         for sig,fn in previous.items():signal.signal(sig,fn)
         os.umask(old)
@@ -151,7 +158,11 @@ if __name__=='__main__':
     args=argparse.ArgumentParser()
     args.add_argument('--desktop-json',type=Path,required=True);args.add_argument('--control-json',type=Path,required=True)
     args.add_argument('--host-netns-inode',type=int,required=True)
+    args.add_argument('--scenario',choices=['dm-relay','avatars'],default='dm-relay')
     opts=args.parse_args()
-    try:run(opts.desktop_json,opts.control_json,opts.host_netns_inode)
+    try:
+        run(opts.desktop_json,opts.control_json,opts.host_netns_inode,opts.scenario)
+        print('GPUI_DIRECT_RELAY_VOICE_PASS private TEST-NET/virtual devices only; no external WAN or physical claims'
+              if opts.scenario=='dm-relay' else 'GPUI_FRIEND_AVATAR_UI_PASS two ordinary explicit member windows, test art only',flush=True)
     except LabError as e:raise SystemExit(str(e)) from None
     except Exception:raise SystemExit('FAIL_GPUI_DM_UNEXPECTED_FIXTURE_ERROR') from None

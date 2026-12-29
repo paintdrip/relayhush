@@ -7,6 +7,8 @@ on:
       - 'scripts/gpui_fixture_controls.py'
       - 'scripts/run_gpui_dm_voice.py'
       - 'scripts/test_gpui_dm_voice.py'
+      - 'scripts/gpui_avatar_fixture.py'
+      - 'scripts/test_gpui_avatar_fixture.py'
       - 'scripts/run_isolated_native_gui_voice.sh'
       - 'crates/desktop/src/gpui_shell/**'
 permissions:
@@ -83,6 +85,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
           python3 -m unittest discover -s scripts -p 'test_gpui_dm_voice.py'
+          python3 -m unittest discover -s scripts -p 'test_gpui_avatar_fixture.py'
       - name: Build exact GUI voice executable and control server
         id: compiled
         shell: bash
@@ -112,6 +115,14 @@ jobs:
           GUI_RENDERER: gpui
           GUI_DEVICE_MODE: system-default
           GUI_SCENARIO: dm-relay
+        shell: bash
+        run: bash scripts/run_isolated_native_gui_voice.sh
+      - name: Observe chosen, replaced and removed profile photos in the actual separate friend window
+        if: always() && !cancelled() && steps.compiled.outcome == 'success'
+        env:
+          GUI_RENDERER: gpui
+          GUI_DEVICE_MODE: system-default
+          GUI_SCENARIO: avatars
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
       # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.

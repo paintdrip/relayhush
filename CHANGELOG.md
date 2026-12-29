@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Profile photos and initials now have separate localized accessible names, including in the friend list. The original README mark follows the actual Gruvbox dark/light colors instead of the previous mint artwork.
+
 - Preferences now retain a consistent full-height hit target and aligned values/keycaps, instead of compressing to a single line on small viewports. Windows screen sharing labels the actual Auto/480p/720p ceiling before preview.
 
 - GPUI ordinary Linux client verified end to end for actual two-way sound, real independently selected devices and independently measured per-peer voice/stream gain. [Methods, 20-second footprint and limits](docs/GPUI-VERIFICATION.md).

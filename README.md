@@ -1,11 +1,16 @@
-<p align="center"><img src="docs/assets/relayhush-mark.svg" alt="Relayhush — A quieter place to play together" width="600"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
+    <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="344">
+  </picture>
+</p>
 
 <p align="center"><strong>Private gaming communication, built in native Rust.</strong></p>
 
 <p align="center">
   <a href="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT source license" src="https://img.shields.io/badge/source-MIT-65ead5"></a>
-  <a href="https://github.com/paintdrip/relayhush/releases"><img alt="Development alpha" src="https://img.shields.io/badge/status-development%20alpha-eea867"></a>
+  <a href="LICENSE"><img alt="MIT source license" src="https://img.shields.io/badge/source-MIT-504945"></a>
+  <a href="https://github.com/paintdrip/relayhush/releases"><img alt="Published Windows release: text alpha" src="https://img.shields.io/badge/published-text%20alpha-e9b86b"></a>
 </p>
 
 Relayhush is a self-hostable desktop client and server for small private groups. The new member client uses GPUI; the published text-only alpha uses the older egui interface. Both use Rust services, without a Chromium web shell. WebRTC voice, privacy-aware peer routes, SFU calls, selected-source sharing and a non-injecting Windows HUD are under active development. Independent original project, not affiliated with Discord.

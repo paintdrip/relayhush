@@ -292,6 +292,7 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .child(avatar(
+                        format!("participant-avatar-{}", t.id),
                         &name,
                         32.,
                         p,

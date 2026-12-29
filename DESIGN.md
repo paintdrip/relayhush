@@ -11,6 +11,8 @@ This is **Operate** mode: quiet precision, not a marketing dashboard. It must
 stay useful at 760 logical pixels and on wide desktop monitors, in RU/EN and
 both themes. The brief pins the Gruvbox workbench world and first surface.
 
+The wordmark uses the same parchment, charcoal and amber theme tokens as the workbench, including GitHub’s light appearance. It is an original relay pulse, not a copied service logo. Avatars expose distinct named photo/initials states through stable per-placement identities, following the [GPUI accessibility interface](https://gpui.rs/docs/app/accessibility/); screen readers need not infer whether a profile photo is present from its colors.
+
 ## Critique of the incumbent actual native screenshots
 The earlier verified dark/light images in `docs/screenshots/` show useful
 labels, but equal rounded controls make the high-priority action hard to scan;
