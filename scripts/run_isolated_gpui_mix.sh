@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}" in tones|speech) ;; *) echo "Refused unknown isolated workload"; exit 2 ;; esac
-case "${2:-}" in stock|no-aec|no-ns) ;; *) echo "Refused non-protocol processing arm"; exit 2 ;; esac
+case "${2:-}" in stock|no-agc) ;; *) echo "Refused non-protocol processing arm"; exit 2 ;; esac
 host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
 runner_user="$(id -un)"
 # Only root sets up a new isolated network namespace. The actual lab,

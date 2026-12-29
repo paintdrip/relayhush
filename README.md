@@ -1,7 +1,6 @@
+> **Disposable research branch. Do not merge, package or release it.** Four bounded, no-uplink virtual-device experiments only. [Protocol, privacy limits and interpretation](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+
 <p align="center">
-
-**DISPOSABLE B-DEVICE RESEARCH REF: Never merge, release, upload native artifacts, or use these temporary capture-settings overrides in a member package.** [Predeclared five-room protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
-
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
     <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="344">
@@ -25,6 +24,10 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 **GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [verified invitation/chat on both OSes, native calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). A [three-member audio measurement sometimes loses the microphone reference at two receivers](docs/GPUI-VERIFICATION.md); this remains a release blocker. Existing downloads have not changed. An [independent speech-only run in three actual member windows](https://github.com/paintdrip/relayhush/actions/runs/52427705803/job/162179201214) passed all 19 turns; the separate carrier/stream test on the same source did not.
 
 [Controlled group-call diagnosis](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) distinguishes a listener missing part of an utterance after turning sound back on from a separate loss at two listeners. The source now keeps local fader edits off unrelated SFU tracks and reads connection statistics without blocking the call's control/frame loop. Neither change is yet proof of a stable Windows call. Native member faders now remain in place while applying a change and support keyboard and screen-reader range actions; [controls and limits](docs/GPUI-WORKBENCH.md).
+
+**Updates:** in a packaged Windows GPUI client, the corner shows a compatible version, transfer, ready file or retry. It only opens details. The normal download never runs an external helper; publisher verification is a separate disclosed action. MSI and portable builds keep their own channels. [Manual steps and verification boundaries](docs/UPDATER-UI.md). No new download is published here.
+
+When turning group sound back on, the source client now distinguishes a connected room from a still-detached incoming voice. It never uses this status as evidence that audio reached a headset. See [the controlled resume study, changes and remaining failures](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
 
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). Select your own avatar in the channel strip (or **Settings → Edit profile photo**) to change your picture. The source workbench also includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 
@@ -113,7 +116,7 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 
 ## Preliminary footprint
 
-[Как честно сравнить клиент с Discord на одном Windows-ПК](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). No matched physical Discord sample is available; private committed memory is not resident RAM.
+[Как честно сравнить клиент с Discord на одном Windows-ПК](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). No matched physical Discord sample is available; private committed memory is not resident RAM. CPU is reported separately for one core and the whole machine, not the sampler process's affinity.
 
 **Two actual Linux GUI voice clients:** [measured duplex and idle, method and caveats](docs/benchmarks/LINUX-NATIVE-DUPLEX-2026-12-28.md).
 Signed-in idle RSS p95 139.09/140.11 MiB, 1.75/1.85% of **one** CPU core;

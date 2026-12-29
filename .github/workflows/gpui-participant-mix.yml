@@ -1,4 +1,4 @@
-name: Disposable GPUI targeted B-device differential (never releasable)
+name: Disposable B microphone gain and virtual endpoint clocks (never releasable)
 on:
   push:
     branches: [gpui-device-processing-lab-20261229]
@@ -74,6 +74,7 @@ jobs:
           echo '29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  '"$RUNNER_TEMP/relayhush-lab-server.tar.gz" | sha256sum -c -
       - name: Offline lab preparation unit tests
         run: |
+          python3 -B -m unittest discover -s scripts -p 'test_gui_capture_clock.py'
           python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
@@ -87,6 +88,7 @@ jobs:
       - name: Prepare isolated, hashed B-only experiment, never a production build
         run: |
           python3 -B -m unittest discover -s scripts -p 'test_apm_device_experiment.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_endpoint_trace.py'
           python3 scripts/apm_device_experiment.py --stage "$RUNNER_TEMP/rh-gain-gui-stage" --temporary-root "$RUNNER_TEMP" --source-commit "$GITHUB_SHA"
       - name: Build exact staged GUI voice executable, control server, and private stream fixture
         id: build
@@ -112,19 +114,16 @@ jobs:
           cargo test -p relayhush-media --features sfu --locked --lib mixer_subscription_scope_tests
           cargo test -p relayhush-media --features sfu --locked --lib pending_health::tests
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
-      - name: Fresh fixed tones room with B stock, A and C stock
+      - name: Fixed original numeric room, stock controls
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh tones stock
-      - name: Fresh fixed tones room with B no-aec, A and C stock
+      - name: Fixed original numeric room, only B automatic gain off
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh tones no-aec
-      - name: Fresh fixed tones room with B no-ns, A and C stock
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh tones no-ns
-      - name: Fresh fixed speech room with B stock, A and C stock
+        run: bash scripts/run_isolated_gpui_mix.sh tones no-agc
+      - name: Fixed original speech room, stock controls
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh speech stock
-      - name: Fresh fixed speech room with B no-aec, A and C stock
+      - name: Fixed original speech room, only B automatic gain off
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh speech no-aec
-      # Fixed five, no retry to success, no artifact upload or private source data.
+        run: bash scripts/run_isolated_gpui_mix.sh speech no-agc
+      # Four fixed measurements; no retry-to-green, binary export, PCM or user/device identifiers.

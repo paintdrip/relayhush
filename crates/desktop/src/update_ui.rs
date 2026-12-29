@@ -1,5 +1,13 @@
 use crate::icons::{self, Icon};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum DownloadChoice {
+    Integrity,
+    /// Only after the user chooses the button that explicitly discloses executing a helper.
+    #[cfg(feature = "portable-provenance")]
+    PublisherWithHelperConsent,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Operation {
     Check,
     Download,
@@ -57,6 +65,10 @@ impl OperationGate {
 #[cfg(feature = "portable-provenance")]
 #[path = "portable_publisher_ui.rs"]
 mod portable_publisher_ui;
+
+#[cfg(feature = "gpui-shell")]
+#[path = "member_update_view.rs"]
+mod member_view;
 
 // GUI and I/O orchestration: terminal events occupy one bounded slot;
 // download progress overwrites one snapshot rather than queuing packets.
@@ -322,60 +334,27 @@ impl UpdateUi {
         self.ctx.request_repaint();
     }
 
-    #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_state(&self) -> (String, bool, bool, bool, bool) {
-        let usable = supported();
-        let offer = self
-            .offer
-            .as_ref()
-            .is_some_and(|o| Some(o.flavor()) == flavor())
-            && usable;
-        let ready = self.verified.is_some() && usable;
-        let status = if !usable {
-            tr(
-                "Updates are unavailable for this development build.",
-                "В этой разработческой сборке обновления недоступны.",
-            )
-        } else {
-            match self.status {
-                Status::Idle => tr(
-                    "Check GitHub for a compatible official release.",
-                    "Можно проверить наличие официальной версии на GitHub.",
-                ),
-                Status::Checking => tr("Checking…", "Проверка…"),
-                Status::UpToDate => tr(
-                    "You have the latest compatible version.",
-                    "У вас последняя совместимая версия.",
-                ),
-                Status::Available => tr(
-                    "A compatible update is available.",
-                    "Доступна совместимая версия.",
-                ),
-                Status::Downloading => tr("Downloading and verifying…", "Загрузка и проверка…"),
-                Status::Verified => tr(
-                    "Download verified. Installation is manual.",
-                    "Загрузка проверена. Установка выполняется вручную.",
-                ),
-                Status::Error => tr(
-                    "The update could not be verified.",
-                    "Не удалось проверить обновление.",
-                ),
-                Status::Cancelled => tr("Cancelled", "Отменено"),
-                Status::Discarding => tr("Discarding…", "Удаление…"),
-                Status::Opening => tr("Opening folder…", "Открытие папки…"),
-            }
+    fn compatible_offer(&self) -> Option<&Offer> {
+        self.offer
+            .as_deref()
+            .filter(|o| Some(o.flavor()) == flavor())
+    }
+
+    /// The corner only navigates. Parsing, flavour selection and staging stay in the updater.
+    pub(super) fn corner_label(&self) -> Option<String> {
+        let (phase, version) = corner_state(
+            supported(),
+            self.status,
+            self.compatible_offer().map(Offer::version),
+            self.verified.as_ref().map(VerifiedDownload::version),
+        )?;
+        let label = match phase {
+            CornerPhase::Offer => tr("Update", "Обновление"),
+            CornerPhase::Progress => tr("Downloading", "Загрузка"),
+            CornerPhase::Ready => tr("Downloaded", "Загружено"),
+            CornerPhase::Retry => tr("Retry update", "Повторить"),
         };
-        (
-            if self.notice.is_empty() {
-                status.into()
-            } else {
-                format!("{} {}", status, localized_notice(&self.notice))
-            },
-            usable,
-            offer,
-            ready,
-            self.gate.busy(),
-        )
+        Some(format!("{label} {version}"))
     }
     pub(super) fn check(&mut self) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
@@ -385,27 +364,34 @@ impl UpdateUi {
         self.launch(Operation::Check, Status::Checking, Box::new(check_job));
     }
 
-    pub(super) fn download(&mut self, verify_publisher: bool) {
+    pub(super) fn download(&mut self, choice: DownloadChoice) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
-        let Some(offer) = self.offer.clone() else {
+        let Some(offer) = self
+            .offer
+            .as_ref()
+            .filter(|o| Some(o.flavor()) == flavor())
+            .cloned()
+        else {
             return;
         };
+        #[cfg(feature = "portable-provenance")]
+        if choice == DownloadChoice::PublisherWithHelperConsent
+            && !portable_publisher_ui::available(Some(&offer))
+        {
+            return;
+        }
         self.launch(
             Operation::Download,
             Status::Downloading,
             Box::new(move |cancel, progress| {
-                #[cfg(feature = "portable-provenance")]
-                let downloaded = if verify_publisher {
-                    relayhush_updater::download_publisher_verified(&offer, cancel, progress)
-                } else {
-                    download_verified(&offer, cancel, progress)
-                };
-                #[cfg(not(feature = "portable-provenance"))]
-                let downloaded = {
-                    let _ = verify_publisher;
-                    download_verified(&offer, cancel, progress)
+                let downloaded = match choice {
+                    DownloadChoice::Integrity => download_verified(&offer, cancel, progress),
+                    #[cfg(feature = "portable-provenance")]
+                    DownloadChoice::PublisherWithHelperConsent => {
+                        relayhush_updater::download_publisher_verified(&offer, cancel, progress)
+                    }
                 };
                 Completion::Downloaded(
                     downloaded
@@ -606,7 +592,7 @@ impl UpdateUi {
                     )
                     .clicked()
             {
-                self.download(false);
+                self.download(DownloadChoice::Integrity);
             }
             if let Some(job) = &self.job
                 && matches!(job.ticket.operation, Operation::Check | Operation::Download)
@@ -626,7 +612,7 @@ impl UpdateUi {
             self.offer.as_deref(),
             !self.gate.busy() && self.verified.is_none(),
         ) {
-            self.download(true);
+            self.download(DownloadChoice::PublisherWithHelperConsent);
         }
         self.status_ui(ui);
         if let Some(offer) = &self.offer {
@@ -864,25 +850,8 @@ impl UpdateUi {
     /// One keyboard-accessible header action; clicking it only opens the existing panel.
     /// No new worker, download, external URL or installation is started from the corner.
     pub fn corner(&self, ui: &mut egui::Ui) -> Option<bool> {
-        let offer = self
-            .offer
-            .as_ref()
-            .filter(|o| Some(o.flavor()) == flavor())
-            .map(|o| o.version());
-        let (phase, version) = corner_state(
-            supported(),
-            self.status,
-            offer,
-            self.verified.as_ref().map(VerifiedDownload::version),
-        )?;
-        let label = match phase {
-            CornerPhase::Offer => tr("Update", "Обновление"),
-            CornerPhase::Progress => tr("Downloading", "Загрузка"),
-            CornerPhase::Ready => tr("Downloaded", "Загружено"),
-            CornerPhase::Retry => tr("Retry update", "Повторить"),
-        };
+        let text = self.corner_label()?;
         let p = crate::theme::Palette::get(ui);
-        let text = format!("{label} {version}");
         Some(
             ui.add(icons::primary(ui, Icon::Download, &text, p))
                 .on_hover_text(tr(

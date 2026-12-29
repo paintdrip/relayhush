@@ -79,6 +79,25 @@ impl OutputSignal {
             sequence,
         }
     }
+    fn is_current_resume(&self, edge: OutputIntent) -> bool {
+        !edge.deafened
+            && edge.stamp & 1 == 1
+            && edge.stamp.checked_add(1) == Some(self.0.load(Ordering::SeqCst))
+    }
+    /// Re-arm only forwarding for a missing, ordinary, full-volume microphone on the
+    /// exact already-applied stopped→listening edge. No permission, source or gain is changed.
+    fn prime_detached_mic(
+        &self,
+        resume: Option<OutputIntent>,
+        gain: u8,
+        microphone: bool,
+        eligible: bool,
+    ) -> bool {
+        gain == 100
+            && microphone
+            && eligible
+            && resume.is_some_and(|edge| self.is_current_resume(edge))
+    }
     fn apply(&self, action: OutputIntent) -> bool {
         if action.deafened {
             return self.0.load(Ordering::SeqCst) == action.stamp;
@@ -87,6 +106,60 @@ impl OutputSignal {
         self.0
             .compare_exchange(action.stamp, resumed, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
+    }
+}
+
+#[cfg(any(feature = "sfu", test))]
+fn waiting_for_mic(gain: u8, wanted: bool, allowed: bool, muted: bool, attached: bool) -> bool {
+    gain > 0 && wanted && allowed && !muted && !attached
+}
+
+#[cfg(test)]
+mod hearing_resume_edge_tests {
+    use super::*;
+    #[test]
+    fn waiting_needs_an_actual_wanted_permitted_unmuted_detached_voice() {
+        for gain in [0, 1, 40, 100] {
+            for bits in 0u8..16 {
+                let (wanted, allowed, muted, attached) =
+                    (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+                assert_eq!(
+                    waiting_for_mic(gain, wanted, allowed, muted, attached),
+                    gain > 0 && wanted && allowed && !muted && !attached
+                );
+            }
+        }
+    }
+    #[test]
+    fn only_a_current_explicit_hearing_resume_may_prime_one_full_plain_voice() {
+        let signal = OutputSignal::default();
+        let initial_resume = signal.intent(false);
+        assert!(signal.apply(initial_resume));
+        assert!(!signal.prime_detached_mic(Some(initial_resume), 100, true, true));
+        let stop = signal.intent(true);
+        assert!(signal.apply(stop));
+        let resume = signal.intent(false);
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.apply(resume));
+        assert!(signal.prime_detached_mic(Some(resume), 100, true, true));
+        for gain in 0..100 {
+            assert!(!signal.prime_detached_mic(Some(resume), gain, true, true));
+        }
+        for (intent, voice, allowed) in [
+            (None, true, true),
+            (Some(stop), true, true),
+            (Some(resume), false, true),
+            (Some(resume), true, false),
+        ] {
+            assert!(!signal.prime_detached_mic(intent, 100, voice, allowed));
+        }
+        let later_stop = signal.intent(true);
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.apply(later_stop));
+        let later = signal.intent(false);
+        assert!(signal.apply(later));
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.prime_detached_mic(Some(later), 100, true, true));
     }
 }
 
@@ -341,8 +414,8 @@ impl ScreenGeometry {
 mod sfu;
 #[cfg(feature = "sfu")]
 pub use sfu::{
-    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MuteHandle, RemoteAppAudio,
-    RemoteScreen, ScreenReceiver, VoiceSession,
+    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, LocalVoiceState, MuteHandle,
+    RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
 };
 #[cfg(feature = "isolated-media-evidence")]
 pub use sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};

@@ -1,0 +1,133 @@
+use super::*;
+
+impl Shell {
+    pub(super) fn updates(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let v = self.session.update.member_view();
+        let mut list = div()
+            .w_full()
+            .max_w(px(560.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                fine(v.channel.clone(), p)
+                    .id("update-channel")
+                    .role(Role::Paragraph)
+                    .aria_label(v.channel),
+            )
+            .child(
+                div()
+                    .id("update-status")
+                    .role(Role::Status)
+                    .aria_label(v.status.clone())
+                    .mt(px(8.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(v.status),
+            );
+        if v.supported {
+            list = list.child(fine(tr("Official GitHub releases only. No account or call data is sent. Nothing is installed automatically.",
+                "Только официальные релизы GitHub. Данные профиля и звонков не передаются. Ничего не устанавливается автоматически."), p));
+            if let Some(package) = v.package {
+                list = list.child(fine(package, p));
+            }
+            if let Some(progress) = v.progress {
+                list = list.child(fine(progress, p));
+            }
+            if let Some(receipt) = v.receipt {
+                list = list.child(fine(receipt, p));
+            }
+            if let Some(next) = v.next_step {
+                list = list.child(fine(next, p));
+            }
+            if v.download {
+                list = list.child(btn(
+                    "download",
+                    tr("Download and check package", "Скачать и проверить пакет"),
+                    Some("download"),
+                    Intent::DownloadUpdate(DownloadChoice::Integrity),
+                    p,
+                    cx,
+                    Look::Primary,
+                ));
+            }
+            if v.manage {
+                list = list
+                    .child(btn(
+                        "open-update",
+                        tr("Open download folder", "Открыть папку загрузки"),
+                        Some("download"),
+                        Intent::OpenUpdate,
+                        p,
+                        cx,
+                        Look::Primary,
+                    ))
+                    .child(btn(
+                        "discard-update",
+                        tr("Remove downloaded package", "Удалить скачанный пакет"),
+                        None,
+                        Intent::DiscardUpdate,
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+            }
+            if v.cancel {
+                list = list.child(btn(
+                    "cancel-update",
+                    tr("Cancel", "Отмена"),
+                    None,
+                    Intent::CancelUpdate,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            if v.check {
+                list = list.child(btn(
+                    "check",
+                    tr("Check for updates", "Проверить обновления"),
+                    None,
+                    Intent::CheckUpdates,
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            #[cfg(feature = "portable-provenance")]
+            if v.publisher {
+                list=list.child(heading("update-provenance",tr("Publisher verification","Проверка издателя"),16.).mt(px(8.)))
+                    .child(fine(tr("This option downloads and runs a temporary, pinned GitHub CLI (about 15 MB). No sign-in or helper installation. It verifies the package and signed checksums, not a Windows signature.",
+                        "Этот способ скачает и запустит временную закреплённую версию GitHub CLI (около 15 МБ). Вход и установка утилиты не нужны. Она проверит происхождение пакета и контрольных сумм, но не подпись Windows."),p))
+                    .child(btn("download-with-publisher",tr("Verify with the GitHub helper","Проверить с утилитой GitHub"),None,
+                        Intent::DownloadUpdate(DownloadChoice::PublisherWithHelperConsent),p,cx,Look::Plain));
+            }
+            let automatic = self.session.update.startup_check();
+            list = list.child(btn(
+                "auto-updates",
+                format!(
+                    "{}: {}",
+                    tr("Check on startup", "Проверять при запуске"),
+                    if automatic {
+                        tr("On", "Вкл.")
+                    } else {
+                        tr("Off", "Выкл.")
+                    }
+                ),
+                None,
+                Intent::AutoUpdates,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
+        div()
+            .id("update-panel-scroll")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .child(list)
+            .into_any_element()
+    }
+}

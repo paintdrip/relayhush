@@ -871,9 +871,11 @@ def bounded_gui_tone(root,role,env,processes,freq):
 def measure_mix(root,envs,processes,observer=None):
     from contextlib import nullcontext
     from gui_mix_signal import trace
+    from gui_capture_clock import DeliveryClock
+    clock=DeliveryClock(time.monotonic()) if observer else None
     with observer.capture() if observer is not None else nullcontext():
-        pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
-    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm
+        pcm=lab.capture(root,envs,processes,include_fixture_inputs=True,delivery_clock=clock)
+    try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm, clock
     except ValueError as exc:raise LabError('FAIL_GUI_MIX_SHORT_OR_INVALID_PCM') from exc
 
 def assert_ratio(current,baseline,role,freq,lo,hi):
@@ -1001,7 +1003,14 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         room_report('BASELINE')
         from gui_mix_bracket import CaptureBrackets
         observer=CaptureBrackets(marker) if getattr(a,'gpui_mix',False) else None
-        baseline,baseline_raw=measure_mix(root,witness_envs,processes,observer)
+        from gui_endpoint_trace import Owned,Trace
+        # Probe original fixtures in background only. No added audio streams, delay, focus or level changes.
+        endpoints={r:Owned(root,r,g.proc,envs[r]) for r,g in [('a',a),('b',b)]}
+        def paired_measure():
+            x,y=(Trace(endpoints[r],(.10,1.10,1.75,2.50)) for r in ('a','b'))
+            with x,y: captured=measure_mix(root,witness_envs,processes,observer)
+            return captured,(x,y)
+        (baseline,baseline_raw,baseline_delivery),base_pa=paired_measure()
         baseline_bracket=observer.latest if observer else None
         if getattr(a,'gpui_mix',False):
             from gui_mix_spectrum import bundle
@@ -1010,7 +1019,9 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         required=[('a_input',400),('b_input',700),('a',900),('a',1300),('a',700),('b',900),('b',1300),('b',400),('c',400),('c',700)]
         if any(min(baseline[r][f])<40 for r,f in required):
             print('GUI_MIX_BASELINE_MIN '+' '.join(f'{r}{f}={min(baseline[r][f]):.1f}' for r,f in required),flush=True)
+            for probe in base_pa:probe.report('BASELINE')
             if observer:observer.report('BASELINE')
+            if baseline_delivery:baseline_delivery.report('BASELINE',baseline_raw,len(baseline_raw['c']))
             report_without_replacing_failure()
             original_frequency_witness('ORIGINAL_BASELINE',baseline_raw)
             raise LabError('FAIL_GUI_MIX_BASELINE_BOTH_TRACKS')
@@ -1021,7 +1032,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
             if heartbeat_failed.is_set() or publisher.poll() is not None:
                 raise LabError('FAIL_GUI_MIX_FIXTURE_LIFETIME')
             time.sleep(.8)
-            pcm,raw_measurement=measure_mix(root,witness_envs,processes,observer)
+            (pcm,raw_measurement,delivery),here_pa=paired_measure()
             def limits(value):
                 return (0,.12) if value==0 else (.65,1.35) if value==100 else (.5*value/100,1.65*value/100)
             for sender,freq in [('a_input',400),('b_input',700)]:
@@ -1034,9 +1045,14 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                         b_stream_withdrawn=republished,b_deaf=b_deaf,b_mic_off=b_mic_off).items():
                     assert_ratio(pcm,baseline,role,hz,*limits(value))
             except LabError:
+                for probe in base_pa:probe.report('BASELINE')
+                for probe in here_pa:probe.report(name)
                 if observer:
                     if baseline_bracket is not None:observer.report('BASELINE',sample=baseline_bracket)
                     observer.report(name)
+                if delivery and baseline_delivery:
+                    baseline_delivery.report('BASELINE',raw_measurement,len(raw_measurement['c']))
+                    delivery.report(name,raw_measurement,len(raw_measurement['c']))
                 from gui_mix_signal import ratios as intervals
                 for role,freq in [('a_input',400),('b',400),('c',400),('b_input',700),('a',700),('c',700)]:
                     levels=intervals(pcm[role][freq],baseline[role][freq])
@@ -1176,6 +1192,9 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
 
 def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones',processing='stock'):
     sfu.require_isolation(host_inode,'testnet')
+    from gui_endpoint_trace import permit_private
+    permit_private(host_inode)
+
     if workload not in ('tones','speech') or workload=='speech' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
     if renderer=='gpui':
         from gpui_fixture_controls import start_private_accessibility
@@ -1324,7 +1343,7 @@ def main():
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
     parser.add_argument('--workload',choices=('tones','speech'),default='tones')
-    parser.add_argument('--processing',choices=('stock','no-aec','no-ns'),required=True)
+    parser.add_argument('--processing',choices=('stock','no-agc'),required=True)
     args=parser.parse_args()
     try:
         run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload,args.processing)

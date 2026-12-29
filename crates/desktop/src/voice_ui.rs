@@ -109,6 +109,7 @@ struct State {
     connected: bool,
     muted: bool,
     deafened: bool,
+    awaiting_hearing: bool,
     pending: bool,
     error: Option<String>,
     inputs: Vec<AudioDevice>,
@@ -527,13 +528,17 @@ impl VoiceUi {
                                     let before =
                                         (q.connected, q.muted, q.deafened, q.sharing, q.watching);
                                     q.connected = s.is_connected();
-                                    q.muted = s.is_muted();
-                                    q.deafened = s.is_deafened();
+                                    let local = s.local_voice_state();
+                                    q.muted = local.muted;
+                                    q.deafened = local.deafened;
+                                    let hearing = local.awaiting_hearing;
+                                    let hearing_changed = q.awaiting_hearing != hearing;
+                                    q.awaiting_hearing = hearing;
                                     q.sharing =
                                         share.as_ref().is_some_and(|active|active.started);
                                     q.watching = receiver.is_some();q.plan=share.as_ref().map(ActiveShare::plan);q.app_sharing=app_audio.as_ref().is_some_and(|(_,_,started)|*started);q.app_source=app_audio.as_ref().map(|(process,_,_)|process.source());if let Some(active)=&share{q.screen_feed=Some(active.feed.clone());}else if q.screen_feed.as_ref().is_some_and(|feed|!feed.active()){q.screen_feed=None;}let app_tracks=s.available_app_audio();let stream_changed=q.app_tracks!=app_tracks||q.app_listening!=s.listening_app_audio();q.app_tracks=app_tracks;q.app_listening=s.listening_app_audio();
                                     let screens = s.available_screens();
-                                    let changed = q.screens != screens || stream_changed;
+                                    let changed = q.screens != screens || stream_changed || hearing_changed;
                                     q.screens = screens;
                                     let participants = s.participants();
                                     let changed = changed || q.participants != participants;
@@ -721,15 +726,17 @@ impl VoiceUi {
                     q.watching = receiver.is_some();
                     if let Some((s, id)) = &session {
                         q.connected = epochs.current(*id) && s.is_connected();
-                        let muted=s.is_muted();
-                        if q.muted != muted { q.health.audio=Default::default(); }
-                        q.muted = muted;
-                        q.deafened = s.is_deafened();
+                        let local=s.local_voice_state();
+                        if q.muted != local.muted { q.health.audio=Default::default(); }
+                        q.muted = local.muted;
+                        q.deafened = local.deafened;
+                        q.awaiting_hearing = local.awaiting_hearing;
                         confirmation.observe(*id, CallState { muted: q.muted, deafened: q.deafened });
                     } else {
                         q.connected = false;
                         q.muted = true;
                         q.deafened = false;
+                        q.awaiting_hearing = false;
                         q.guard = None;
                         q.session_epoch = None;
                         q.device_choice.clear();
@@ -820,6 +827,7 @@ impl VoiceUi {
             s.muted = true;
             s.pending = false;
             s.deafened = false;
+            s.awaiting_hearing = false;
             s.device_choice.clear();
             s.inputs.clear();
             s.outputs.clear();
@@ -1166,6 +1174,11 @@ impl VoiceUi {
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_process_stop(&mut self) {
         self.stop_app_audio();
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_waiting_for_voice(&self) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.connected && !s.deafened && s.awaiting_hearing
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_state(&self) -> (bool, bool, bool) {

@@ -7,7 +7,7 @@ mod media_view;
 mod storage;
 mod style;
 mod surface;
-use crate::{App as Session, Request, Space, egui};
+use crate::{App as Session, Request, Space, egui, update_ui::DownloadChoice};
 use eframe::{App as _, Storage as _};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, KeyBinding, QuitMode, Render, SharedString,
@@ -97,7 +97,7 @@ enum Intent {
     AvatarApply(bool),
     CaptureKey(relayhush_desktop::HotkeyAction),
     CheckUpdates,
-    GetUpdate,
+    DownloadUpdate(DownloadChoice),
     OpenUpdate,
     CancelUpdate,
     DiscardUpdate,
@@ -667,6 +667,9 @@ impl Shell {
             Intent::AutoUpdates => {
                 let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
                 p.check_updates_on_startup = !p.check_updates_on_startup;
+                self.session
+                    .update
+                    .set_startup_check(p.check_updates_on_startup);
                 drop(p);
                 self.persist();
             }
@@ -905,7 +908,7 @@ impl Shell {
                 self.persist();
             }
             Intent::CheckUpdates => self.session.update.check(),
-            Intent::GetUpdate => self.session.update.download(true),
+            Intent::DownloadUpdate(choice) => self.session.update.download(choice),
             Intent::OpenUpdate => self.session.update.open_folder(),
             Intent::CancelUpdate => self.session.update.cancel(),
             Intent::DiscardUpdate => self.session.update.discard(),

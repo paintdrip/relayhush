@@ -1,7 +1,6 @@
 # Relayhush
 
-**DISPOSABLE B-DEVICE RESEARCH REF: Never merge, release, upload native artifacts, or use these temporary capture-settings overrides in a member package.** [Predeclared five-room protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
-
+> **Disposable research branch. Do not merge, package or release it.** Four bounded, no-uplink virtual-device experiments only. [Protocol, privacy limits and interpretation](docs/DISPOSABLE-DEVICE-PROCESSING.md).
 
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
 
@@ -25,12 +24,18 @@ Use the single-flight `VoiceSession::poll_media_health()` path in a media contro
 
 Keep local faders mounted on pending receipts, with epoch-/member-/lane-specific IDs. Check the real native range action and retained slider focus just as strictly as the received gain; [member workbench](docs/GPUI-WORKBENCH.md). Never address a participant by a bare display name in a native control test.
 
+Private audio files from distinct virtual sinks have independent start times. Retain the original sample, record monotonic delivery landmarks when diagnosing it, and never infer physical latency. For normalized Windows CPU count logical processors on the host/VM, not the PowerShell process allowance.
+
+The native update corner uses `UpdateUi::corner_label`; `member_update_view.rs` builds the read-only, localized panel model. Use typed `DownloadChoice::Integrity` for the ordinary package button. Only a separate, disclosed click may request the pinned temporary publisher helper. Markerless builds have no update controls. Test both true installed family markers and the unsupported build without triggering a check in [the ordinary Windows smoke](scripts/smoke_gpui_windows.ps1). [Update UI](docs/UPDATER-UI.md).
+
+On an explicit SFU hearing resume, only a not-yet-attached, already-allowed unmuted microphone at full local gain may re-arm forwarding early. Keep attenuated/stream lanes behind their original gain/consent checks; a new stop revokes the exact resume epoch. The dock's localized pending attachment state is read-only, scoped to this resume and cleared on native events or local mute. [Exact SDK semantics and verification](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
 - `crates/desktop`: shared authenticated member session and native desktop; `src/gpui_shell` is the developing GPUI workbench; the previously released GUI is egui. [GPUI entry points, test commands, audit boundaries](docs/GPUI-WORKBENCH.md).
 - `crates/media`: WebRTC integration and platform capture/audio.
-- `crates/updater`: bounded official GitHub alpha discovery, explicit Windows x64 ZIP verification/staging; no installer or execution.
+- `crates/updater`: official GitHub channel selection and explicit verified staging for matching Windows x64 MSI/portable clients and historical text ZIPs; no automatic installation or launch of the downloaded app.
 - `deploy`: self-host instructions, local and production constraints.
 - `docs`: design decisions, acceptance matrix, limits, measurements.
 

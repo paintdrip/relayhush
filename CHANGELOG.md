@@ -2,6 +2,12 @@
 
 ## In development: GPUI member workbench (not released)
 
+- On an explicit group hearing resume only, request full-volume ordinary microphone forwarding without waiting for the newly attached remote track to request it a second time. The GPUI dock distinguishes a still-missing selected voice from a connected room. No changes to microphone consent, reduced-volume tracks, screen audio or other listeners. The original received-audio gates remain required.
+
+- Fixed a GPUI consent bug: the ordinary download button no longer requests the temporary GitHub publisher helper. Corner state/version, package progress, optional publisher verification and format-specific manual steps are now distinct. An unmarked developer binary no longer advertises a startup check it cannot perform.
+
+- Separate same-recording speech shape from the independent OS arrival times of each private fixture reader. A low whole-phrase score or failed gain interval remains a failure. Windows whole-machine CPU sampling now uses the OS logical-processor count and a longer hosted signed-in sample.
+
 - GPUI mixer controls remain in the native accessibility tree while the media worker confirms a change. Specific member/lane labels, keyboard focus and screen-reader range actions do not alter global deafen or other listeners. A [three-window stock diagnostic](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) independently passed 19 speech turns but still caught simultaneous lower carrier levels at two receivers.
 
 - Slow RTC statistics no longer hold up the actual call-control or frame loop. Only one read is pending; stale source/session values and failed reads cannot reuse old quality or speaking indicators. Device and WAN acceptance are unchanged.

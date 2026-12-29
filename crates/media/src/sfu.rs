@@ -48,6 +48,13 @@ pub struct AudioDevice {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalVoiceState {
+    pub muted: bool,
+    pub deafened: bool,
+    pub awaiting_hearing: bool,
+}
+
 struct GuardGeneration(u64);
 impl Default for GuardGeneration {
     fn default() -> Self {
@@ -85,6 +92,7 @@ impl Signals {
 struct State {
     signals: Arc<Signals>,
     gate: VoiceGate,
+    awaiting_hearing: Option<OutputIntent>,
     track: Option<LocalAudioTrack>,
     diagnostic_mic: Option<(UnmutePermit, NativeAudioSource, Arc<AtomicBool>)>,
     screen: Option<ScreenState>,
@@ -120,6 +128,14 @@ impl Drop for PcmFlight {
     }
 }
 impl State {
+    fn mic_muted(&self) -> bool {
+        self.signals.revoked()
+            || !self.gate.can_transmit()
+            || !self
+                .track
+                .as_ref()
+                .is_some_and(|t| t.is_enabled() && !t.is_muted())
+    }
     fn stop_app_audio(&mut self) {
         self.revoke_app_audio();
         self.clear_app_audio_buffer();
@@ -209,6 +225,15 @@ fn apply_subscription(
     identity: &ParticipantIdentity,
     state: &State,
 ) -> bool {
+    apply_subscription_for(publication, identity, state, None)
+}
+
+fn apply_subscription_for(
+    publication: &RemoteTrackPublication,
+    identity: &ParticipantIdentity,
+    state: &State,
+    hearing_resume: Option<OutputIntent>,
+) -> bool {
     let mix = state
         .participant_mix
         .get(identity)
@@ -263,9 +288,29 @@ fn apply_subscription(
                 publication.set_subscribed(false);
             }
         } else if selected() && !state.signals.revoked() {
+            // Deafen turned BOTH desired subscription and SFU forwarding off. A
+            // fresh subscribe does not reset that forwarding bit in this SDK.
+            // Full-volume microphone only: a concurrent attachment is already
+            // allowed to play at its native gain. All attenuated and stream
+            // lanes still wait for the real track so their gain/permit is applied first.
+            let eligible =
+                hearing_resume.is_some() && publication.is_allowed() && !publication.is_muted();
             ensure_positive_subscription(publication);
+            if selected()
+                && !state.signals.revoked()
+                && state.signals.output.prime_detached_mic(
+                    hearing_resume,
+                    gain,
+                    !stream,
+                    eligible && publication.is_allowed() && !publication.is_muted(),
+                )
+            {
+                publication.set_enabled(true);
+            }
             if !selected() || state.signals.revoked() {
-                publication.set_subscribed(false);
+                // A new stop can arrive while the SDK attaches. Close the local
+                // track and forwarding as well as removing the old subscription.
+                return disable_audio_receiver(publication).is_ok();
             }
         }
         return true;
@@ -343,10 +388,45 @@ fn disable_all_audio_receivers(room: &Room) -> Result<(), MediaError> {
     }
     result
 }
+/// A read-only native attachment hint for an explicit group hearing resume. Never
+/// subscribes, changes volume, opens capture or claims audio reached the user's ears.
+fn update_hearing_hint(room: &Room, state: &mut State) {
+    let Some(edge) = state.awaiting_hearing else {
+        return;
+    };
+    if state.signals.revoked()
+        || !state.gate.can_receive()
+        || !state.signals.output.is_current_resume(edge)
+        || !room.remote_participants().into_iter().any(|(identity, p)| {
+            let gain = state
+                .participant_mix
+                .get(&identity)
+                .copied()
+                .unwrap_or_default()
+                .effective(false, false);
+            p.track_publications().into_values().any(|item| {
+                item.kind() == TrackKind::Audio
+                    && item.source() == TrackSource::Microphone
+                    && crate::waiting_for_mic(
+                        gain,
+                        item.is_desired(),
+                        item.is_allowed(),
+                        item.is_muted(),
+                        item.is_subscribed(),
+                    )
+            })
+        })
+    {
+        state.awaiting_hearing = None;
+    }
+}
 fn sync_subscriptions(room: &Room, state: &State) {
+    sync_subscriptions_for(room, state, None);
+}
+fn sync_subscriptions_for(room: &Room, state: &State, hearing_resume: Option<OutputIntent>) {
     for (identity, participant) in room.remote_participants() {
         for publication in participant.track_publications().values() {
-            let _ = apply_subscription(publication, &identity, state);
+            let _ = apply_subscription_for(publication, &identity, state, hearing_resume);
         }
     }
 }
@@ -804,6 +884,23 @@ impl VoiceSession {
                     sync_subscriptions(&event_room, &state);
                     return;
                 }
+                // Recheck local SDK attachment state only on relevant events while a
+                // real resume is still waiting. Never poll publications per paint.
+                let attachment_event = state.awaiting_hearing.is_some()
+                    && matches!(
+                        &event,
+                        RoomEvent::TrackPublished { .. }
+                            | RoomEvent::TrackSubscribed { .. }
+                            | RoomEvent::TrackUnsubscribed { .. }
+                            | RoomEvent::TrackUnpublished { .. }
+                            | RoomEvent::TrackSubscriptionFailed { .. }
+                            | RoomEvent::TrackMuted { .. }
+                            | RoomEvent::TrackUnmuted { .. }
+                            | RoomEvent::ParticipantPermissionChanged { .. }
+                            | RoomEvent::ParticipantDisconnected(_)
+                            | RoomEvent::Reconnecting
+                            | RoomEvent::Reconnected
+                    );
                 match event {
                     RoomEvent::TrackPublished {
                         publication,
@@ -830,6 +927,7 @@ impl VoiceSession {
                         }
                     }
                     RoomEvent::Reconnecting => {
+                        state.awaiting_hearing = None;
                         state.gate.disconnected();
                         state.stop_screen();
                         state.stop_app_audio();
@@ -868,6 +966,9 @@ impl VoiceSession {
                     }
                     _ => {}
                 }
+                if attachment_event {
+                    update_hearing_hint(&event_room, &mut state);
+                }
             }
             let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
             state.gate.disconnected();
@@ -894,14 +995,23 @@ impl VoiceSession {
         })
     }
 
-    pub fn is_muted(&self) -> bool {
+    pub fn local_voice_state(&self) -> LocalVoiceState {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.signals.revoked()
-            || !state.gate.can_transmit()
-            || !state
-                .track
-                .as_ref()
-                .is_some_and(|track| track.is_enabled() && !track.is_muted())
+        LocalVoiceState {
+            muted: state.mic_muted(),
+            deafened: state.gate.is_deafened(),
+            awaiting_hearing: state.gate.can_receive()
+                && !state.signals.revoked()
+                && state
+                    .awaiting_hearing
+                    .is_some_and(|edge| state.signals.output.is_current_resume(edge)),
+        }
+    }
+    pub fn is_muted(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mic_muted()
     }
     pub fn is_deafened(&self) -> bool {
         self.state
@@ -1051,13 +1161,16 @@ impl VoiceSession {
             }
             state.gate.set_deafened(intent.deafened);
             if intent.deafened {
+                state.awaiting_hearing = None;
                 state.disable_mic();
                 // Always attempt both independent stops, even if one fails.
                 let output = disable_all_audio_receivers(&self.room);
                 let mic = State::stop_recording(self.audio.as_deref());
                 output.and(mic)?;
             } else {
-                sync_subscriptions(&self.room, &state);
+                sync_subscriptions_for(&self.room, &state, Some(intent));
+                state.awaiting_hearing = Some(intent);
+                update_hearing_hint(&self.room, &mut state);
             }
         }
         if intent.deafened {
@@ -1165,6 +1278,7 @@ impl VoiceSession {
             // request must genuinely reapply both audio lanes, never video.
             state.unapplied_mix.insert(identity);
         }
+        update_hearing_hint(&self.room, &mut state);
         applied.then_some(()).ok_or(MediaError::DeviceOperation)
     }
     /// Compatibility with old combined local mute; new UI uses separate lanes.

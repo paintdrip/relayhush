@@ -13,7 +13,7 @@ ANNOTATION=b'// Private disposable capture-processing differential; stock is unc
 OLD=b'''  audio_options.echo_cancellation = true;
   audio_options.auto_gain_control = true;
   audio_options.noise_suppression = true;'''
-ALTERNATIVES=('stock','no-aec','no-ns')
+ALTERNATIVES=('stock','no-agc')
 META='RH_OWNED_DEVICE_PROCESSING'
 
 
@@ -28,9 +28,9 @@ def transform(src):
     return out.replace(OLD,b'  '+ANNOTATION+b'''
   const char* setting = std::getenv("RH_OWNED_DEVICE_PROCESSING");
   const std::string_view mode(setting ? setting : "");
-  audio_options.echo_cancellation = mode != "no-aec";
-  audio_options.auto_gain_control = true;
-  audio_options.noise_suppression = mode != "no-ns";''')
+  audio_options.echo_cancellation = true;
+  audio_options.auto_gain_control = mode != "no-agc";
+  audio_options.noise_suppression = true;''')
 
 
 def sha(data):

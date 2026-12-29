@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
 $shortcutProblem=$false
@@ -151,6 +151,77 @@ try {
       if(-not [RelayGpuiWindow]::Click($h,$p.Id,[int]($b.Left+$b.Width/2),[int]($b.Top+$b.Height/2))){throw 'Refused click outside the confirmed app'}
     }
     function KeysOwn([string]$keys){if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused keys outside the confirmed app'};[System.Windows.Forms.SendKeys]::SendWait($keys)}
+    function Invoke-OwnedButton([string]$name) {
+      $row=FindOwn $name 'ControlType.Button'
+      $null=[RelayGpuiWindow]::Activate($h,$p.Id)
+      if(![RelayGpuiWindow]::OwnedForeground($h,$p.Id) -or $row.Current.ProcessId -ne $p.Id){throw 'Refused foreign update control'}
+      $action=$null
+      if($row.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$action) -and $null -ne $action){$action.Invoke()}
+      else{
+        $row.SetFocus()
+        $f=[System.Windows.Automation.AutomationElement]::FocusedElement
+        if($null -eq $f -or $f.Current.ProcessId -ne $p.Id -or $f.Current.Name -cne $name){throw 'Refused unfocused update control'}
+        KeysOwn ' '
+      }
+    }
+    function Test-UnavailableUpdates([string]$language){
+      if(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'relayhush-installation.txt')){throw 'Markerless check requires a truly unmarked development build'}
+      $ru=$language -ceq 'ru'
+      $open=if($ru){'Обновления'}else{'Updates'}
+      $status=if($ru){'Для этой сборки нет канала обновлений.'}else{'This build has no update channel.'}
+      $back=if($ru){'Настройки'}else{'Settings'}
+      # Settings can place this row below the visible scroll area. Invoke only this exact, owned native action.
+      Invoke-OwnedButton $open
+      $null=FindOwn $status ''
+      $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+      foreach($button in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        if($button.Current.ProcessId -ne $p.Id){throw 'Unexpected cross-process update panel control'}
+        if($button.Current.Name -match '^(Check for updates|Проверить обновления|Check on startup|Проверять при запуске|Скачать|Download|Загрузка|Загружено|Повторить|Обновление [0-9]|Update [0-9]|Retry update|Verify with the GitHub helper|Проверить с утилитой GitHub|Open download folder|Открыть папку загрузки)'){throw 'Unsupported member build offered an update operation'}
+      }
+      ClickOwn $back 'ControlType.Button'
+    }
+    function Test-OrdinaryUpdateFamilies {
+      # Same exact prepared PE; neither test copy nor marker leaves this runner or enters packaging.
+      # Only the test's own RON UI preference is seeded. Checking is off before process startup.
+      if($env:GITHUB_ACTIONS -cne 'true' -or !$fixture -or !$ExpectedDesktopSha256){throw 'Isolated source and held app digest required'}
+      $testRoot=Join-Path $fixture ('update-channels-'+[guid]::NewGuid().ToString('N'))
+      $bin=Join-Path $testRoot 'app';$private=Join-Path $testRoot 'profile'
+      $null=New-Item $bin,(Join-Path $private 'Relayhush') -ItemType Directory -Force
+      $copy=Join-Path $bin 'relayhush-desktop.exe'
+      Copy-Item -LiteralPath $exe -Destination $copy -ErrorAction Stop
+      $file=Join-Path $private 'Relayhush/gpui-preferences-v1.json'
+      $seed=@{'relayhush-preferences-v1'='(check_updates_on_startup:false)'}|ConvertTo-Json -Compress
+      [IO.File]::WriteAllText($file,$seed,[Text.UTF8Encoding]::new($false))
+      $before=$env:APPDATA;$beforeLocal=$env:LOCALAPPDATA
+      try{
+        $env:APPDATA=$private;$env:LOCALAPPDATA=Join-Path $testRoot 'local'
+        $null=New-Item $env:LOCALAPPDATA -ItemType Directory
+        foreach($family in @('portable','msi')){
+          if((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedDesktopSha256){throw 'Update fixture app differs from original'}
+          [IO.File]::WriteAllText((Join-Path $bin 'relayhush-installation.txt'),("relayhush-windows-x64-"+$family+"-v1`n"),[Text.Encoding]::ASCII)
+          $p=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru -NoNewWindow
+          try{
+            $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
+            $null=FindOwn 'Другие способы входа' 'ControlType.Button'
+            ClickOwn 'Настройки' 'ControlType.Button';Invoke-OwnedButton 'Обновления'
+            $null=FindOwn 'Можно проверить, вышла ли новая версия.' ''
+            $null=FindOwn 'Проверить обновления' 'ControlType.Button'
+            $null=FindOwn 'Проверять при запуске: Выкл.' 'ControlType.Button'
+            $expected=if($family -ceq 'portable'){'Переносной ZIP · стабильный канал'}else{'Установщик Windows · стабильный канал'}
+            $named=@($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.Name -cmatch ("^[0-9]+\.[0-9]+\.[0-9]+ · "+[regex]::Escape($expected)+"$")})
+            if($named.Count -lt 1){throw 'Expected real version and corresponding stable channel'}
+            # Change the ordinary settings control twice. Never press Check, never request a package or helper.
+            Invoke-OwnedButton 'Проверять при запуске: Выкл.'
+            $null=FindOwn 'Проверять при запуске: Вкл.' 'ControlType.Button'
+            Invoke-OwnedButton 'Проверять при запуске: Вкл.'
+            $null=FindOwn 'Проверять при запуске: Выкл.' 'ControlType.Button'
+            $null=FindOwn 'Можно проверить, вышла ли новая версия.' ''
+            if(![RelayGpuiWindow]::Close($h,$p.Id) -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Fixture member app did not close normally'}
+          } finally {if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}
+        }
+      } finally {$env:APPDATA=$before;$env:LOCALAPPDATA=$beforeLocal}
+      'WINDOWS_GPUI_REAL_STABLE_PORTABLE_AND_MSI_CHANNELS explicit_check_not_pressed no_offer_download_or_install_test'
+    }
     function Test-ShortcutEditor {
       # The ordinary preferences button may be below the scroll viewport. Invoke its
       # genuine UIA action; never send a fallback click to an unverified position.
@@ -252,15 +323,17 @@ try {
     if(!$sent){throw 'Authenticated message from the real GPUI client did not reach the private server'}
     ClickOwn 'Настройки' 'ControlType.Button'
     $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
+    if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'ru'}
     ClickOwn 'Тема: Тёмная' 'ControlType.Button';ClickOwn 'Язык: Русский' 'ControlType.Button'
     $null=FindOwn 'Theme: Light' 'ControlType.Button';$lightHits=Test-OwnedPalette 'light'
+    if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'en';'WINDOWS_GPUI_MARKERLESS_UPDATE_NO_OFFER_OR_HELPER_RU_EN'}
     'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
     if($MeasureOwnedFamily){
       try{
-        $report=(& (Join-Path $PSScriptRoot 'measure_windows_member.ps1') -App Relayhush -Scenario Idle -Seconds 6 -RootProcessId $p.Id) | ConvertFrom-Json
-        if($report.schema -ne 1 -or $report.app -cne 'Relayhush' -or $report.scenario -cne 'Idle' -or $report.sample_count -ne 7 -or $report.members -lt 1 -or $report.private_resident_p95_bytes -le 0 -or $report.private_resident_p95_bytes -gt $report.summed_working_set_p95_bytes){throw 'Incomplete aggregate'}
-        Write-Host ('WINDOWS_GPUI_OWNED_FAMILY phase=settings-idle members='+$report.members+' private_resident_p95_bytes='+$report.private_resident_p95_bytes+' summed_working_set_p95_bytes='+$report.summed_working_set_p95_bytes+' private_committed_p95_bytes='+$report.private_committed_p95_bytes+' cpu_one_core_mean_pct='+$report.cpu_one_core_mean_pct+' cpu_machine_mean_pct='+$report.cpu_machine_mean_pct+' samples=7; hosted_not_physical_no_Discord')
+        $report=(& (Join-Path $PSScriptRoot 'measure_windows_member.ps1') -App Relayhush -Scenario Idle -Seconds 30 -RootProcessId $p.Id) | ConvertFrom-Json
+        if($report.schema -ne 1 -or $report.app -cne 'Relayhush' -or $report.scenario -cne 'Idle' -or $report.sample_count -ne 31 -or $report.members -lt 1 -or $report.private_resident_p95_bytes -le 0 -or $report.private_resident_p95_bytes -gt $report.summed_working_set_p95_bytes){throw 'Incomplete aggregate'}
+        Write-Host ('WINDOWS_GPUI_OWNED_FAMILY phase=settings-idle members='+$report.members+' private_resident_p95_bytes='+$report.private_resident_p95_bytes+' summed_working_set_p95_bytes='+$report.summed_working_set_p95_bytes+' private_committed_p95_bytes='+$report.private_committed_p95_bytes+' cpu_one_core_mean_pct='+$report.cpu_one_core_mean_pct+' cpu_machine_mean_pct='+$report.cpu_machine_mean_pct+' logical_processors='+$report.logical_processors+' window_seconds='+$report.window_seconds+' samples='+$report.sample_count+'; hosted_not_physical_no_Discord')
       }catch{
         $familyProblem=$true
         Write-Host 'WINDOWS_GPUI_OWNED_FAMILY_REFUSED (continue independent GUI checks)'
@@ -356,6 +429,7 @@ try {
       }catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_PERSISTENCE_REFUSED'}
     }
     if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Restarted exact GPUI did not close normally'}
+    if($VerifyUnavailableUpdates){Test-OrdinaryUpdateFamilies}
     "WINDOWS_GPUI_PAINTED_PALETTES_AND_RESTART_PASS dark_hits=$darkHits light_hits=$lightHits restart_hits=$restartHits"
   }
   Confirm-HeldBytes
