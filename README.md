@@ -104,6 +104,8 @@ The [Releases page](https://github.com/paintdrip/relayhush/releases) is the auth
 
 **Receiver-only stop (candidate):** cancelling reception of a selected screen-share audio lane does not have to wait behind a source/device/publish command. The UI distinguishes stopping from the actual local track-disabled receipt. It is not a server unsubscribe ACK or a guarantee about physical endpoint buffers. [Source contract and test](docs/RECEIVER-STREAM-STOP.md).
 
+[Как назначить отдельные клавиши микрофона и звука в GPUI](docs/GLOBAL-HOTKEYS.md). Выход из режима «без звука» не включает микрофон.
+
 ## Preliminary footprint
 
 [Как честно сравнить клиент с Discord на одном Windows-ПК](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). No matched physical Discord sample is available; private committed memory is not resident RAM.

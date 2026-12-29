@@ -11,3 +11,10 @@ Settings → Voice → Hotkeys. During an active call, the independent backgroun
 References: [Microsoft GetAsyncKeyState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate), [Microsoft SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput), [egui 0.31.1 input event](https://docs.rs/egui/0.31.1/egui/enum.Event.html).
 
 Verified on [Windows hosted run 52253154468](https://github.com/paintdrip/relayhush/actions/runs/52253154468): real background polling delivered the two separately assigned shortcuts while a different owned HWND was in the foreground. Slot rebinding, disabled capture, priority and state transitions passed. It was not a physical keyboard/game test.
+
+
+### Настроить в GPUI
+
+В **Настройки → Горячие клавиши** нажмите отдельную строку микрофона (по умолчанию F9) или звука (F10), затем нажмите сочетание. Можно использовать функциональную клавишу или букву с Ctrl/Shift/Alt. Например, Ctrl+Shift+M и Ctrl+Shift+D. Esc отменяет назначение, Delete убирает его; уже занятое сочетание не должно перезаписывать другую команду. Выключение общего звука одновременно закрывает микрофон; вернуть звук не значит снова открыть микрофон.
+
+The normal Windows member smoke now exercises those genuine controls with the app in the foreground: assign two different chords, reject the same chord without overwriting the first, cancel, clear and confirm the two assignments after the process is closed and restarted. This is separate from the background HWND/poller test above and does not prove a physical game or headset.

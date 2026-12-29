@@ -1,6 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
+$shortcutProblem=$false
 $exe=(Resolve-Path $Executable).Path
 $server=if($ServerExecutable){(Resolve-Path $ServerExecutable).Path}else{$null}
 if([bool]$ExpectedDesktopSha256 -ne [bool]$ExpectedServerSha256){throw 'Both exact PE digests are required together'}
@@ -150,6 +151,42 @@ try {
       if(-not [RelayGpuiWindow]::Click($h,$p.Id,[int]($b.Left+$b.Width/2),[int]($b.Top+$b.Height/2))){throw 'Refused click outside the confirmed app'}
     }
     function KeysOwn([string]$keys){if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused keys outside the confirmed app'};[System.Windows.Forms.SendKeys]::SendWait($keys)}
+    function Test-ShortcutEditor {
+      # The ordinary preferences button may be below the scroll viewport. Invoke its
+      # genuine UIA action; never send a fallback click to an unverified position.
+      function BeginOwned([string]$action,[string]$caption){
+        $n=FindOwn ($action+': '+$caption) 'ControlType.Button'
+        $null=[RelayGpuiWindow]::Activate($h,$p.Id)
+        if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id) -or $n.Current.ProcessId -ne $p.Id){throw 'Refused foreign shortcut target'}
+        $pattern=$null
+        if($n.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern) -and $null -ne $pattern){
+          $pattern.Invoke()
+        }else{
+          $n.SetFocus()
+          $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+          if($null -eq $focused -or $focused.Current.ProcessId -ne $p.Id -or $focused.Current.Name -cne ($action+': '+$caption)){throw 'Refused unfocused shortcut row'}
+          KeysOwn ' '
+        }
+        $null=FindOwn ($action+': Press a combination · Esc to cancel · Delete to clear') 'ControlType.Button'
+      }
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_ASSIGN_MIC'
+      BeginOwned 'Mute toggle' 'F9';KeysOwn '^+m'
+      $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_REJECT_DUPLICATE'
+      BeginOwned 'Deafen toggle' 'F10';KeysOwn '^+m'
+      $null=FindOwn 'Deafen toggle: Press a combination · Esc to cancel · Delete to clear' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_CANCEL_PRESERVES_BINDINGS'
+      KeysOwn '{ESC}'
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
+      $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_CLEAR_ONE_BINDING'
+      BeginOwned 'Deafen toggle' 'F10';KeysOwn '{DELETE}'
+      $null=FindOwn 'Deafen toggle: Not assigned' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_ASSIGN_DEAFEN'
+      BeginOwned 'Deafen toggle' 'Not assigned';KeysOwn '^+d'
+      $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
+      Write-Host 'WINDOWS_GPUI_REAL_SHORTCUT_EDITOR_CHANGED_BOTH_CONFLICT_CANCEL_CLEAR_IN_OWNED_WINDOW'
+    }
     function Test-OwnedPalette([string]$kind) {
       # 117 sparse, foreground/HWND/PID-checked samples. Never store a bitmap or inspect a non-app pixel.
       $palette=if($kind -ceq 'dark'){@(0x1d2021,0x242526,0x282828,0x32302f,0x3c3836)}else{@(0xe4d7ba,0xf0e3c6,0xf9eed6,0xfff6e1,0xe2d3b2)}
@@ -226,6 +263,9 @@ try {
         Write-Host 'WINDOWS_GPUI_OWNED_FAMILY_REFUSED (continue independent GUI checks)'
       }
     }
+    if($VerifyShortcutEditor){
+      try{Test-ShortcutEditor}catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_EDITOR_REFUSED (continue independent GUI checks)'}
+    }
     if($CheckOwnedWgc){
       $nonce=[guid]::NewGuid().ToString('N'); $caption="Relayhush WGC fixture $nonce"
       $patternSource=(Resolve-Path (Join-Path $PSScriptRoot 'windows_gpui_owned_pattern.cs')).Path
@@ -300,6 +340,13 @@ try {
     $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
     $null=FindOwn 'Other sign-in options' 'ControlType.Button';ClickOwn 'Settings' 'ControlType.Button'
     $null=FindOwn 'Theme: Light' 'ControlType.Button';$restartHits=Test-OwnedPalette 'light'
+    if($VerifyShortcutEditor -and -not $shortcutProblem){
+      try{
+        $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
+        $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
+        Write-Host 'WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART no_call_or_global_in_game_claim'
+      }catch{$shortcutProblem=$true;Write-Host 'WINDOWS_GPUI_SHORTCUT_PERSISTENCE_REFUSED'}
+    }
     if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Restarted exact GPUI did not close normally'}
     "WINDOWS_GPUI_PAINTED_PALETTES_AND_RESTART_PASS dark_hits=$darkHits light_hits=$lightHits restart_hits=$restartHits"
   }
@@ -308,3 +355,4 @@ try {
   'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
 } finally {if($ownedPattern -and !$ownedPattern.HasExited){$ownedPattern.Kill();$ownedPattern.WaitForExit()};if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($ctrl -and -not $ctrl.HasExited){$ctrl.Kill();$ctrl.WaitForExit()};if($ServerExecutable){Set-Clipboard -Value ''}}
 if($familyProblem){throw 'Aggregate-only comparison sampler failed; independent Windows GUI checks ran separately.'}
+if($shortcutProblem){throw 'GPUI shortcut editor or persistence failed on the actual member client.'}
