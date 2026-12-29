@@ -9,6 +9,9 @@ on:
       - 'scripts/test_gpui_member_clipboard.py'
       - 'tools/native-notices/gpui_member_stage_review.py'
       - 'tools/native-notices/test_gpui_member_stage.py'
+      - 'tools/native-notices/gpui_upstream_material.py'
+      - 'tools/native-notices/inventory.py'
+      - 'tools/native-notices/test_gpui_upstream_material.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
@@ -54,6 +57,14 @@ jobs:
         shell: pwsh
         run: |
           python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --source-commit "$env:GITHUB_SHA"
+      - name: Verify the original Cargo archives and upstream author texts through the actual notice collector
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+          python -B -m unittest discover -s tools/native-notices -p 'test_gpui_upstream_material.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/native-notices/gpui_upstream_material.py --project "$env:GITHUB_WORKSPACE" --cargo-home $cargoHome
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently re-read complete renderer and unmodified media baseline before compiling
         shell: pwsh
         run: |

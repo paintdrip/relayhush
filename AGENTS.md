@@ -32,6 +32,8 @@ The native update corner uses `UpdateUi::corner_label`; `member_update_view.rs` 
 
 On an explicit SFU hearing resume, only a not-yet-attached, already-allowed unmuted microphone at full local gain may re-arm forwarding early. Keep attenuated/stream lanes behind their original gain/consent checks; a new stop revokes the exact resume epoch. The dock's localized pending attachment state is read-only, scoped to this resume and cleared on native events or local mute. [Exact SDK semantics and verification](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
 
+The native notice collector must re-read every actual registry archive before retaining renderer author texts. `gpui_upstream_material.py` matches eight exact immutable upstream sources (13 package-specific entries); stock `seahash` remains an explicit missing original, never a locally invented license. The separate renderer stage omits it; its source proof is not final PE clearance. Use explicit UTF-8 for multilingual source and smoke test inputs on Windows. [Source provenance and reproduction](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

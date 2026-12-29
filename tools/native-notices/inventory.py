@@ -22,6 +22,7 @@ RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'
 REPO=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(REPO/'scripts'))
 import collect_notices as common
+import gpui_upstream_material
 
 def require(cond, message):
     if not cond: raise ValueError(message)
@@ -110,6 +111,15 @@ def archive_notices(package, checksum):
     require(set(files)==extracted,f'archive/extracted notice inventory mismatch: {name}')
     return files,provenance
 
+def registry_author_sources(package, checksum, directory, reference):
+    # Source material from an author is considered only after checking the original .crate
+    # and the locally extracted manifest/notice/VCS bytes used by this Cargo instance.
+    files,provenance=archive_notices(package,checksum)
+    original=gpui_upstream_material.material(package=package,checksum=checksum,vcs=provenance,
+                                              packaged=files,directory=directory,reference=reference)
+    return files,provenance,original
+
+
 def hexf_declared_cc0(package,checksum,files,native_dir):
     """Narrow exact declared-CC0 evidence with NO invented upstream license file.
     A separate independent review decision is still mandatory for distribution.
@@ -183,6 +193,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
     entries=json.loads((source_project/'scripts/notice-overrides.json').read_text())['entries']
     native_dir=Path(__file__).resolve().parent
     native_entries=json.loads((native_dir/'inherited-lock.json').read_text())['entries']
+    gpui_evidence=gpui_upstream_material.load_reference(native_dir) if any(n=='gpui' for n,_ in graph) else {}
     if notice_dir is not None:
         require(not notice_dir.exists(),'diagnostic notice destination already exists')
         notice_dir.mkdir(parents=True)
@@ -219,10 +230,11 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
         try: license_terms(package.get('license'))
         except ValueError as exc:blocked.append({'package':name,'reason':str(exc)})
         try:
-            files,provenance=archive_notices(package,checksum)
+            files,provenance,author_material=registry_author_sources(package,checksum,native_dir,gpui_evidence)
             row['vcs']=provenance
             inherited=common.read_overrides(package,entries,source_project/'scripts')
             inherited+=common.read_overrides(package,native_entries,native_dir)
+            inherited+=author_material
             extra=common.extra_notices(package,Path(package['manifest_path']).parent)
             binding_lock=native_dir/'renderer-binding-notices.json'
             if binding_lock.is_file():
