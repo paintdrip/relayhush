@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -67,6 +68,11 @@ def prepare(source,stage,commit,cache):
     repo=stage_source(source,stage,commit,cache,source/'tools/participant-gain/patch-manifest.json');base=stage/'stage-prov.json'
     # Preserve the unmodified schema-1 intermediate. The independent FINAL bridge verifier must
     # reject this new tree until a separate reviewed renderer source/PE audit exists.
+    # Keep a byte-identical independent baseline for the unchanged gain-stage verifier. Never
+    # hardlink files: replacing a diagnostic manifest must not mutate evidence for its parent.
+    baseline=stage/'gain-baseline';baseline.mkdir()
+    for n in ('source','original-archives','inherited-legal'):shutil.copytree(stage/n,baseline/n)
+    shutil.copyfile(base,baseline/'stage-prov.json')
     before={n:file_hash(repo/n) for n in ('Cargo.toml','Cargo.lock')};parent=json.loads(base.read_text())
     require(before==parent['staged_manifest_hashes'] and len(parent['path_packages'])==2,'baseline stage does not match the two-source proof')
     original=stage/'original-archives/gpui-0.3.0.crate';require(not original.exists(),'original renderer archive already exists');original.write_bytes(raw)

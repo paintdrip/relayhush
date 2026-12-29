@@ -7,6 +7,8 @@ on:
       - 'scripts/smoke_gpui_windows.ps1'
       - 'scripts/prepare_gpui_member_sources.py'
       - 'scripts/test_gpui_member_clipboard.py'
+      - 'tools/native-notices/gpui_member_stage_review.py'
+      - 'tools/native-notices/test_gpui_member_stage.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
       - 'scripts/gpui_embedded_shaders.py'
@@ -22,6 +24,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
+      # Ephemeral checkout: independent source reconstruction compares literal LF Git blob bytes.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_INCREMENTAL: 0
@@ -48,6 +54,10 @@ jobs:
         shell: pwsh
         run: |
           python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain" --source-commit "$env:GITHUB_SHA"
+      - name: Independently re-read complete renderer and unmodified media baseline before compiling
+        shell: pwsh
+        run: |
+          python tools/native-notices/gpui_member_stage_review.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-gain"
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
         run: |

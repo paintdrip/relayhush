@@ -2,7 +2,7 @@
 
 ## In development: GPUI member workbench (not released)
 
-- Added a separately pinned GPUI Windows source alternative that no longer needs `seahash` for optional clipboard metadata. It leaves normal plain-text behavior and the protected acceptance policy intact; the prepared-app test checks Cyrillic, accents and emoji through native clipboard and authenticated chat. Nothing is distributed by this diagnostic.
+- Added a separately pinned GPUI Windows source alternative that no longer needs `seahash` for optional clipboard metadata. It leaves normal plain-text behavior and the protected acceptance policy intact; the prepared-app test checks Cyrillic, accents and emoji through native clipboard and authenticated chat. A second source consumer compares the real upstream archive, all original legal text and both complete manifests before building. It never approves the linked program. Nothing is distributed by this diagnostic.
 
 - The Windows source-wizard smoke now distinguishes observing the actual member interface from a successful clean close. A separate same-file virtual-output control found a delayed recorder start even with no WebRTC or member app; earlier audio failures remain recorded.
 
