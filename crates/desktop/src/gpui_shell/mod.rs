@@ -2,6 +2,7 @@
 //! session. The compatibility context below is for existing device/wake services, never painting.
 mod assets;
 mod input;
+mod invite_copy;
 mod pane;
 use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
@@ -861,15 +862,26 @@ impl Shell {
                 }
             }
             Intent::CopyInvite => {
-                if self.pane == Pane::Conversation
-                    && let Some(invite) = self.session.current_invitation()
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(invite.link.to_link()));
-                    // Forget only this local copy. The first friend can still redeem it;
-                    // a second code requires a new explicit action by the group owner.
-                    self.session.invite = None;
-                    self.session.notice =
-                        "Invitation copied. Create a new one for the next person.".into();
+                if self.pane == Pane::Conversation && self.session.current_invitation().is_some() {
+                    let result = invite_copy::write_ready(&mut self.session.invite, |invite| {
+                        #[cfg(windows)]
+                        {
+                            relayhush_platform::copy_member_invitation(&invite.link.to_link())
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(invite.link.to_link()));
+                            true
+                        }
+                    });
+                    if let Some(ok) = result {
+                        self.session.notice = if ok {
+                            "Invitation copied. Create a new one for the next person."
+                        } else {
+                            "Couldn't copy the invitation. Try Copy invitation again."
+                        }
+                        .into();
+                    }
                 }
             }
             Intent::Respond(id, yes) => self.session.start(Request::FriendRespond(id, yes)),

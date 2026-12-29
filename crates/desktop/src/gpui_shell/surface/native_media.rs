@@ -101,7 +101,18 @@ impl Shell {
                 .or_else(|| self.session.voice.shell_session().map(|e| (e, false)))
         });
         let Some((epoch, peer)) = epoch else {
-            return l.child(fine(tr("System devices are used automatically. Join a call to choose a different microphone or output.","По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники."),p)).into_any_element();
+            let note = tr(
+                "System devices are used automatically. Join a call to choose a different microphone or output.",
+                "По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники.",
+            );
+            return l
+                .child(
+                    fine(note, p)
+                        .id("audio-no-call-guidance")
+                        .role(Role::Paragraph)
+                        .aria_label(note),
+                )
+                .into_any_element();
         };
         for (dir, caption) in [
             (Direction::Input, tr("Microphone", "Микрофон")),

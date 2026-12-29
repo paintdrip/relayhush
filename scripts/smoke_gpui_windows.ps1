@@ -61,6 +61,11 @@ public static class RelayGpuiWindow {
   [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+  [DllImport("user32.dll")] private static extern bool CloseClipboard();
+  // This hosted fixture holds the clipboard without reading or changing it.
+  public static bool HoldPrivateClipboard(IntPtr h,int target){return OwnedForeground(h,target) && OpenClipboard(IntPtr.Zero);}
+  public static bool ReleasePrivateClipboard(){return CloseClipboard();}
   [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr info);
   public static bool OwnedForeground(IntPtr h,int target){uint p;return Member(h,target)&&GetWindowThreadProcessId(GetForegroundWindow(),out p)!=0&&p==(uint)target;}
@@ -363,7 +368,18 @@ try {
         ClickOwn 'Пригласить' 'ControlType.Button';$null=FindOwn 'Скопировать ссылку' 'ControlType.Button'
         if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused clipboard access outside the owned invite window'}
         Set-Clipboard -Value ('relayhush-distinct-invite-'+$number)
+        if($number -eq 1 -and $VerifyUnicodeClipboard){
+          if(![RelayGpuiWindow]::HoldPrivateClipboard($h,$p.Id)){throw 'Could not hold fixture clipboard'}
+          try{
+            ClickOwn 'Скопировать ссылку' 'ControlType.Button'
+            $null=FindOwn 'Не удалось скопировать приглашение. Нажмите «Скопировать ссылку» ещё раз.' ''
+            $null=FindOwn 'Скопировать ссылку' 'ControlType.Button'
+          }finally{if(![RelayGpuiWindow]::ReleasePrivateClipboard()){throw 'Could not release fixture clipboard'}}
+          if((Get-Clipboard -Raw) -cne ('relayhush-distinct-invite-'+$number)){throw 'Rejected copy changed private clipboard'}
+        }
         ClickOwn 'Скопировать ссылку' 'ControlType.Button'
+        # Wait on the app's *OS-accepted* disposition before our independent clipboard reader opens it.
+        $null=FindOwn 'Пригласить' 'ControlType.Button'
         $until=(Get-Date).AddSeconds(5);$code=$null
         do {
           if(-not [RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Lost ownership of the invitation window'}
@@ -392,6 +408,7 @@ try {
       if($groupIds[0] -ne $groupIds[1] -or $groupIds[0] -eq $room){throw 'Recipients were not admitted to the same new group'}
       Set-Clipboard -Value ''
       ClickOwn 'Night shift' 'ControlType.Button'
+      if($VerifyUnicodeClipboard){Write-Host 'WINDOWS_GPUI_BUSY_CLIPBOARD_KEPT_INVITE_EXPLICIT_RETRY_ACCEPTED'}
       Write-Host 'WINDOWS_GPUI_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED'
     }
     $null=FindOwn 'Другие способы входа' 'ControlType.Button'

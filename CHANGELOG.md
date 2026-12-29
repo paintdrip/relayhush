@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Windows now keeps a one-use invitation on a failed clipboard write; only actual OS acceptance retires it. No-call device guidance and action notices expose the same text to screen readers. A held private clipboard is a required negative control.
+
 - The visible Voice and audio row now works before sign-in and returns to Settings. The game HUD differentiates microphone-only mute from global sound-off, including when sharing; its privacy preference still hides both sharing states.
 
 - Group-audio verification now keeps a smaller private buffer without relaxing its fixed-window, clock, speech or level bounds. A real Windows control checks a second invitation without requiring either friend to configure a server. No microphone-processing change or release is implied.

@@ -828,8 +828,12 @@ impl Shell {
             }
         }
         if !self.session.notice.is_empty() {
+            let notice = localized_notice(&self.session.notice);
             body = body.child(
-                fine(localized_notice(&self.session.notice), p)
+                fine(notice.clone(), p)
+                    .id("member-action-feedback")
+                    .role(Role::Status)
+                    .aria_label(notice)
                     .px(px(16.))
                     .py(px(5.)),
             );

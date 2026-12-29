@@ -1,4 +1,8 @@
-//! OS capture adapters. Never capture without an explicitly approved target.
+//! OS adapters. Never capture without an explicitly approved target.
+#[cfg(windows)]
+mod invite_clipboard;
+#[cfg(windows)]
+pub use invite_clipboard::copy_member_invitation;
 use std::sync::{Arc, Mutex};
 
 use std::time::{Duration, Instant};
