@@ -26,10 +26,26 @@ class Policy(unittest.TestCase):
         current=Path.cwd()
         with tempfile.TemporaryDirectory() as work:
             dest=Path(work)/'normal'
-            p.copy_normal(current,dest);p.add_failure_details(dest)
+            p.copy_normal(current,dest);p.add_failure_details(dest,'normal')
             original=(current/'scripts/gui_speech_window.py').read_text()
             patched=(dest/'scripts/gui_speech_window.py').read_text()
             self.assertEqual(patched.replace(p.AFTER,p.BEFORE),original)
             for name in ('gui_speech_call.py','gui_speech_witness.py','run_isolated_gpui_mix.sh'):
                 self.assertEqual((current/'scripts'/name).read_bytes(),(dest/'scripts'/name).read_bytes())
-            with self.assertRaises(ValueError):p.add_failure_details(dest)
+            with self.assertRaises(ValueError):p.add_failure_details(dest,'normal')
+    def test_quarter_fixture_retains_independent_diagnostics_without_rejecting_its_reviewed_observer(self):
+        import prepare_policy as p
+        with tempfile.TemporaryDirectory() as work:
+            dest=Path(work)/'quiet'
+            p.before.quiet_copy(Path.cwd(),dest)
+            reader=dest/'scripts/gui_speech_window.py'
+            original=reader.read_text()
+            self.assertIn('from rh_fixed_input_preflight import observe',original)
+            with self.assertRaisesRegex(ValueError,'unexpected original reader'):
+                p.add_failure_details(dest,'normal')
+            reader.write_text(original+'# changed\n')
+            with self.assertRaisesRegex(ValueError,'unexpected original reader'):
+                p.add_failure_details(dest,'quarter')
+            reader.write_text(original)
+            p.add_failure_details(dest,'quarter')
+            self.assertEqual(reader.read_text().replace(p.AFTER,p.BEFORE),original)

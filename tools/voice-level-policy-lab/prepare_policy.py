@@ -29,9 +29,11 @@ def copy_normal(member,dest):
     for k,h in before.HASH.items():demand(before.digest((src/k).read_bytes())==h,'fixed normal fixture required')
     demand(not any(p.is_symlink() for p in src.rglob('*')),'source must be regular')
     shutil.copytree(src,dest/'scripts',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-def add_failure_details(dest):
+READER_HASH={'normal':before.HASH['gui_speech_window.py'],
+             'quarter':'218b53ecb0e7f706fdd1745b6d987e70051742da8bf7d4356ed697a7af3010dc'}
+def add_failure_details(dest,profile):
     p=dest/'scripts/gui_speech_window.py'
-    demand(before.digest(p.read_bytes())==before.HASH[p.name],'unexpected original reader')
+    demand(profile in READER_HASH and not p.is_symlink() and before.digest(p.read_bytes())==READER_HASH[profile],'unexpected original reader')
     helper=p.with_name('rh_timing_failure.py')
     demand(not helper.exists() and not helper.is_symlink(),'unexpected observer helper')
     new=before.once(p.read_text(),BEFORE,AFTER)
@@ -50,7 +52,7 @@ def prep(kind):
     actual={x.relative_to(root).as_posix():before.digest(x.read_bytes()) for x in root.rglob('*') if x.is_file()}
     demand(not any(x.is_symlink() for x in root.rglob('*')) and actual==rec[0]['patched_files']|{before.REL:before.digest(out)},'unaccounted source mutation')
     normal=tmp/'rh-gentle-normal-diagnostics';copy_normal(Path.cwd(),normal)
-    add_failure_details(normal);add_failure_details(tmp/'rh-quiet-preflight')
+    add_failure_details(normal,'normal');add_failure_details(tmp/'rh-quiet-preflight','quarter')
     print(f'GPUI_NOISE_POLICY_MEMBER mode={kind} factory={before.digest(out)} echo_and_noise_on fixed_gain no_recording_observer',flush=True)
 def hold(action,kind):
     demand(action in ('hold','verify') and kind in ('fixed-high','gentle'),'unrecognized compiled-file check')
