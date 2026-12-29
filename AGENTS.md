@@ -1,5 +1,7 @@
 # Relayhush
 
+**Diagnostic ref only.** Do not merge this instrumentation or use it in ordinary builds, final refs, releases or installers. See [the private-fixture protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
 
 Native Rust desktop communications for private gaming groups. Windows 11 x64 is the target; Linux is experimental. Do not equate compilation or simulation with physical media verification.

@@ -1165,7 +1165,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     print('NATIVE_GUI_PARTICIPANT_MIX_PASS (real two receivers, real separately authorized synthetic stream source)',flush=True)
 
 
-def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones'):
+def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones',processing='stock'):
     sfu.require_isolation(host_inode,'testnet')
     if workload not in ('tones','speech') or workload=='speech' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
     if renderer=='gpui':
@@ -1224,6 +1224,10 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 for env in envs.values():
                     verify_gui_endpoint_names(env)
                     choose_owned_fixture_defaults(env,'system-default')
+                from apm_device_experiment import selected_environment
+                # Only A can select a diagnostic setting; the verified test binary runs stock for B/C.
+                envs={r:selected_environment(e,r,processing,check.stdout) for r,e in envs.items()}
+                print('DISPOSABLE_STOCK_CONTROLS_B_C_SENDER_A_MODE '+processing+' '+workload,flush=True)
                 if workload=='speech':
                     from gui_speech_call import run as speech_call
                     # A clean namespace and fresh private inputs. None of the four original
@@ -1309,9 +1313,10 @@ def main():
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
     parser.add_argument('--workload',choices=('tones','speech'),default='tones')
+    parser.add_argument('--processing',choices=('stock','no-aec','no-ns','no-agc','all-off'),required=True)
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload)
+        run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload,args.processing)
     except LabError as err:
         print(str(err),flush=True)
         return 1

@@ -1,3 +1,5 @@
+> **Disposable experiment only.** This branch is not the product or a release candidate. Do not package, publish or use it for a personal call. [Protocol](docs/DISPOSABLE-DEVICE-PROCESSING.md).
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">

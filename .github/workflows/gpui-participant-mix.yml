@@ -1,32 +1,14 @@
-name: GPUI native participant mix and actual received audio
+name: Disposable GPUI device-processing differential (not a release)
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'scripts/gui_speech_witness.py'
-      - 'scripts/gui_speech_call.py'
-      - 'scripts/test_gui_speech_call.py'
-      - 'scripts/run_isolated_gpui_mix.sh'
-      - 'scripts/test_gui_speech_witness.py'
-      - '.github/workflows/gpui-participant-mix.yml'
-      - 'scripts/gpui_mix_fixture.py'
-      - 'scripts/gui_mix_witness.py'
-      - 'scripts/gui_mix_spectrum.py'
-      - 'scripts/test_gui_mix_spectrum.py'
-      - 'crates/media/src/gui_fixture_witness_test.rs'
-      - 'crates/media/src/gui_fixture_counts.rs'
-      - 'crates/media/src/gui_fixture_pcm_bands.rs'
-      - 'crates/media/tests/support/participant_mix_source.rs'
-      - 'scripts/test_gui_mix_witness.py'
-      - 'scripts/run_native_gui_mix_lab.py'
-      - 'crates/desktop/src/gpui_shell/surface/native_media.rs'
+  push:
+    branches: [gpui-device-processing-lab-20261229]
 permissions:
   contents: read
 jobs:
   isolated-native-participant-mix:
     if: github.repository == 'paintdrip/relayhush'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -101,6 +83,10 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Stage reviewed upstream receiver-gain source bridge
         run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit "$GITHUB_SHA"
+      - name: Instrument only the freshly staged, hashed Linux device bridge; forbid export
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_apm_device_experiment.py'
+          python3 scripts/apm_device_experiment.py --stage "$RUNNER_TEMP/rh-gain-gui-stage" --temporary-root "$RUNNER_TEMP" --source-commit "$GITHUB_SHA"
       - name: Build exact staged GUI voice executable, control server, and private stream fixture
         id: build
         shell: bash
@@ -122,9 +108,25 @@ jobs:
           cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
           cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
-      - name: Run unchanged consent, numeric mix and screen gates on two real member clients
-        run: bash scripts/run_isolated_gpui_mix.sh tones
-      - name: Independently exercise three normal clients with only utterances, local gain and both explicit mic resumes
+      - name: Fresh isolated tones run, A stock; B and C stock
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
-        run: bash scripts/run_isolated_gpui_mix.sh speech
+        run: bash scripts/run_isolated_gpui_mix.sh tones stock
+      - name: Fresh isolated tones run, A all-off; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh tones all-off
+      - name: Fresh isolated speech run, A stock; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech stock
+      - name: Fresh isolated speech run, A all-off; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech all-off
+      - name: Fresh isolated tones run, A no-ns; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh tones no-ns
+      - name: Fresh isolated tones run, A stock; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh tones stock
+      - name: Fresh isolated tones run, A no-aec; B and C stock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh tones no-aec
       # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.
