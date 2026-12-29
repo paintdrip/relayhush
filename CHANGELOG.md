@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The closed Windows candidate route now verifies the GPUI source, all three explicitly modified upstream crates and the real rather than ANSI-decorated Cargo features. It refuses to mistake the old egui graph or an intermediate media proof for the complete client, and requires exact reviewer decisions and native tests before any packaging. No new release or binary is available.
+
 - Ordinary `cargo run -p relayhush-desktop` now opens the real GPUI member interface. Native two-person calling uses the standard `voice` feature, while the historical egui fixtures and text package opt out explicitly. The source change does not add a downloadable installer or start a microphone.
 
 - Added a separately pinned GPUI Windows source alternative that no longer needs `seahash` for optional clipboard metadata. It leaves normal plain-text behavior and the protected acceptance policy intact; the prepared-app test checks Cyrillic, accents and emoji through native clipboard and authenticated chat. A second source consumer compares the real upstream archive, all original legal text and both complete manifests before building. It never approves the linked program. Nothing is distributed by this diagnostic.

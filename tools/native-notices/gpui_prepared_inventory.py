@@ -1,7 +1,7 @@
 """Private source-only diagnostic using both COMPLETE three-root Cargo inventories.
 
 No PE, SDK, package, attestation, final model or distribution clearance is produced.
-The reserved collector still independently rejects this expanded diagnostic tree.
+This bare observation cannot be a final input. A separate exact source wrapper and native check are required.
 """
 import argparse
 import json

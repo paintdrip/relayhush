@@ -18,6 +18,11 @@ on:
       - 'tools/native-notices/test_gpui_expected_inventory.py'
       - 'tools/native-notices/gpui-prepared-source-model.json'
       - 'tools/native-notices/gpui_candidate_sources.py'
+      - 'scripts/prepare_gpui_candidate_sources.py'
+      - 'scripts/test_verified_gpui_source_route.py'
+      - 'scripts/check_gpui_member_source_route.py'
+      - 'tools/native-notices/native_package_evidence.py'
+      - 'scripts/final_native_review_rendezvous.py'
       - 'tools/native-notices/test_gpui_candidate_sources.py'
       - 'scripts/measure_windows_member.ps1'
       - 'scripts/windows_gpui_owned_pattern.cs'
@@ -66,7 +71,7 @@ jobs:
       - name: Stage exact local-gain sources and diagnostic GPUI clipboard; compare both locked Windows graphs
         shell: pwsh
         run: |
-          python scripts/prepare_gpui_member_sources.py --source "$env:GITHUB_WORKSPACE" --stage "$env:RUNNER_TEMP/gpui-member-selection/prepared" --source-commit "$env:GITHUB_SHA"
+          python -B scripts/prepare_gpui_candidate_sources.py prepare --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA"
       - name: Verify the original Cargo archives and upstream author texts through the actual notice collector
         shell: pwsh
         run: |
@@ -108,9 +113,11 @@ jobs:
         shell: pwsh
         run: |
           $outer="$env:RUNNER_TEMP/gpui-member-selection"
-          python -B tools/native-notices/gpui_candidate_sources.py seal --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA"
+          python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/native-notices/gpui_candidate_sources.py check-windows --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/check_gpui_member_source_route.py sources --source "$env:GITHUB_WORKSPACE" --outer $outer --commit "$env:GITHUB_SHA" --observed "$env:RUNNER_TEMP/gpui-paired-private-notices/prepared.json" --work "$env:RUNNER_TEMP/gpui-closed-source-audit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native diagnostic executable and matching local server in a fresh private directory
         shell: pwsh
@@ -122,21 +129,26 @@ jobs:
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.
           # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
-          cargo build --locked -p relayhush-desktop --features stable-client
+          cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           Remove-Item Env:RUSTFLAGS
-          cargo build --locked -p relayhush-server
+          cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-server --no-default-features --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/server-artifacts.jsonl"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Verify the two actual complete compiler artifact scopes against the observed member source
+        shell: pwsh
+        run: |
+          python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-member-selection" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Match actual generated GPUI shaders to initialized data in the exact held PE
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"
-          python scripts/gpui_embedded_shaders.py --target $target --exe "$target/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
+          python scripts/gpui_embedded_shaders.py --target $target --exe "$target/x86_64-pc-windows-msvc/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
         shell: pwsh
         run: |
-          $bin="$env:RUNNER_TEMP/real-member-target/debug"
+          $bin="$env:RUNNER_TEMP/real-member-target/x86_64-pc-windows-msvc/debug"
           $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true; VerifyUnicodeClipboard=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
           $heldDesktopSize=(Get-Item -LiteralPath $options.Executable).Length

@@ -32,7 +32,7 @@ class ClipboardStage(unittest.TestCase):
         self.assertNotIn('ClipboardItem::new_string_with_metadata',s)
     def test_prepared_windows_job_verifies_the_plain_unicode_journey_without_publishing(self):
         wf=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8');probe=(ROOT/'scripts/smoke_gpui_windows.ps1').read_text(encoding='utf-8')
-        for name in ('prepare_gpui_member_sources.py','VerifyUnicodeClipboard=$true','windows-2022','windows-2025'):
+        for name in ('prepare_gpui_candidate_sources.py','VerifyUnicodeClipboard=$true','windows-2022','windows-2025'):
             self.assertIn(name,wf)
         self.assertNotIn('actions/upload-artifact',wf)
         for name in ('$VerifyUnicodeClipboard','Рысь • café 🎧',"PasteOwn 'Написать сообщение' $plain","$_.text -ceq $plain",'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'):
@@ -40,3 +40,7 @@ class ClipboardStage(unittest.TestCase):
     def test_never_selects_experimental_renderer_from_reserved_gate_or_unpacked_source_wizard(self):
         for f in ('scripts/final_native_candidate.py','tools/voice-setup/voice-setup.ps1'):
             self.assertNotIn('prepare_gpui_member_sources',(ROOT/f).read_text(encoding='utf-8'))
+        final=(ROOT/'scripts/final_native_candidate.py').read_text(encoding='utf-8')
+        self.assertIn('prepare-and-check-native',final)
+        self.assertIn('open_selection(project,stage',final)
+        self.assertNotIn('stage_participant_source(',final)

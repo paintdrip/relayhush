@@ -74,6 +74,12 @@ class EvidenceTests(unittest.TestCase):
     def test_runtime_alias_observation_does_not_infer_paths(self):
         text=' 0001:01234567 symbol 12345678 f i libcmt:malloc.obj\n 0001:01234568 symbol 12345679 f clang_rt.builtins-x86_64.lib:foo.obj\n 0001:01234569 symbol 12345680 f userlib:bad.obj\n'
         self.assertEqual(gate.runtime_map_objects(text),[{'library_alias':'clang_rt.builtins-x86_64.lib','member':'foo.obj'},{'library_alias':'libcmt','member':'malloc.obj'}])
+    def test_original_and_embedded_notices_cannot_shadow_one_another(self):
+        leaf='fonts/emoji-icon-font-mit-license.txt';digest='b9d2c1d909aa149996fd4c91dcb92b2362a04431640c1d200959da94caf8cde1'
+        def row(name='epaint_default_fonts',b=digest):return {'name':name,'version':'0.31.1','archive_notices':{leaf:digest},'embedded_notices':{leaf:b}}
+        self.assertEqual(gate.crate_notice_files(row()),{leaf:digest})
+        for payload in [row(b='0'*64),row(name='another')]:
+            with self.assertRaises(ValueError):gate.crate_notice_files(payload)
     def test_prepare_stage_refuses_unreviewed_actual_blockers_before_copy(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);inventory=root/'inventory.json';inventory.write_text(json.dumps({'hard_blockers':['no exact runtime proof']}));stage=root/'never-created'

@@ -44,7 +44,7 @@ class FinalContractTests(unittest.TestCase):
                      output('RELAYHUSH_RENDERER_DX12 Cpu',finish='did not get '+close),
                      output('RELAYHUSH_RENDERER_DX12 Cpu')+'RELAYHUSH_RENDERER_DX12 Other\n']:
             self.assertFalse(legacy_egui_markers(text))
-    def test_exact_stage_provenance_requires_actual_source_and_path_packages(self):
+    def test_complete_legacy_participant_stage_cannot_stand_for_frozen_gpui_source(self):
         with tempfile.TemporaryDirectory() as name:
             folder=Path(name).resolve();project=folder/'source';stage=folder/'stage';actual=stage/'source'
             project.mkdir();actual.mkdir(parents=True)
@@ -61,7 +61,7 @@ class FinalContractTests(unittest.TestCase):
             source={'commit':'1'*40}
             prov={'schema':1,'source_commit':source['commit'],'source_manifest_hashes':{n:sha(project/n) for n in ('Cargo.toml','Cargo.lock')},'staged_manifest_hashes':{n:sha(actual/n) for n in ('Cargo.toml','Cargo.lock')},'patch_manifest_sha256':sha(project/'tools/participant-gain/patch-manifest.json'),'source_crates_inventory':source_tree_hashes(project/'crates'),'staged_crates_inventory':source_tree_hashes(actual/'crates'),'inherited_legal':[],'path_packages':rows}
             (stage/'stage-prov.json').write_text(json.dumps(prov))
-            self.assertEqual(verify_staged_source(project,stage,source),(actual,stage/'stage-prov.json'))
+            with self.assertRaises(FinalError):verify_staged_source(project,stage,source)
             (actual/'patched-upstream/webrtc-sys-0.4.2/Cargo.toml').write_text('changed')
             with self.assertRaises(FinalError):verify_staged_source(project,stage,source)
     def test_runtime_acceptance_default_partial_and_release_lock_fail_closed(self):

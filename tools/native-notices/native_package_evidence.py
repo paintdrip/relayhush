@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import inventory
 import staged_bridge
+import gpui_candidate_sources as selected_sources
 from derive_expected_graph import derive as derive_expected_graph
 from derive_renderer_model import derive as derive_renderer_model
 
@@ -271,7 +272,7 @@ def exact_records(root, names):return {name:file_record(regular(root,name)) for 
 
 def expected_scope_graph(features,project=None):
     if features==FINAL_FEATURES:
-        return derive_renderer_model(HERE/'expected-stable-candidate-reference.json',project,require_final=True)
+        return selected_sources.expected_graph(project)
     require(features=='voice-vp8-only','invalid expected graph feature scope')
     return derive_expected_graph(project)
 
@@ -297,8 +298,14 @@ def verify_review(actual,review,expected_graph,actual_sha):
     require(review.get('native_notices')==actual.get('native_notices'),'native original legal source manifest differs from independent review')
     require(review.get('gn_target_source_inventory_sha256')==actual.get('gn_target_source_inventory_sha256'),'review does not bind complete actual GN source inventory')
     required=set(actual.get('review_decisions',[]));require(KNOWN_DECISIONS<=required,'policy decisions missing from actual candidate')
-    if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights'}<=required,'renderer license/provenance decisions missing')
+    if actual['features']==FINAL_FEATURES:require({'hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights','gpui-original-apache-and-verified-modifications'}<=required,'renderer license/provenance decisions missing')
     if actual.get('source_stage_provenance_sha256'):require('participant-gain-bridge-original-source-and-modifications' in required and review.get('source_stage_provenance_sha256')==actual['source_stage_provenance_sha256'],'modified upstream stage decision/proof missing')
+    if actual['features']==FINAL_FEATURES:
+        require(actual['rust_inventory'].get('scope')==selected_sources.ACTUAL_SCOPE and not actual['rust_inventory'].get('blockers') and
+                isinstance(actual.get('source_stage_provenance_sha256'),str) and HEX.fullmatch(actual['source_stage_provenance_sha256']) and
+                actual.get('evidence',{}).get('stage-provenance',{}).get('sha256')==actual['source_stage_provenance_sha256'] and
+                all(HEX.fullmatch(actual['evidence'].get(k,{}).get('sha256','')) for k in ('original-two-media-source-proof','modified-renderer-source-proof')),
+                'missing exact selected three-source inventory or both independently reconstructed intermediates')
     decisions=review.get('decisions',{});require(set(decisions)==required,'explicit legal/patent/runtime decision set differs')
     for name,row in decisions.items():
         require(row.get('status')=='resolved-with-evidence' and HEX.fullmatch(row.get('evidence_sha256','')) and isinstance(row.get('rationale'),str) and len(row['rationale'].strip())>=40,'unresolved or unsupported decision: '+name)
@@ -320,13 +327,26 @@ def verify_review(actual,review,expected_graph,actual_sha):
     return True
 
 
+def crate_notice_files(crate):
+    # The original archive scanner AND the font-asset checker deliberately reference
+    # one identical upstream MIT file. Neither category may replace different bytes.
+    a=crate['archive_notices'];b=crate['embedded_notices'];same=a.keys()&b.keys()
+    for name in same:
+        require((crate['name'],crate['version'],name,a[name],b[name])==
+                ('epaint_default_fonts','0.31.1','fonts/emoji-icon-font-mit-license.txt',
+                 'b9d2c1d909aa149996fd4c91dcb92b2362a04431640c1d200959da94caf8cde1',
+                 'b9d2c1d909aa149996fd4c91dcb92b2362a04431640c1d200959da94caf8cde1'),
+                'overlapping original/embedded notice is unknown or has conflicting bytes')
+    return {**a,**b}
+
+
 def package_required_hashes(actual):
     hashes={name:v['sha256'] for name,v in actual['executables'].items()}
     for row in actual['native_notices']+actual['rust_toolchain_notices']+actual['native_toolchain_notices']:
         require(row['path'] not in hashes,'duplicate reviewed notice path');hashes[row['path']]=row['sha256']
     for crate in actual['rust_inventory']['packages']+actual['rust_inventory'].get('patched_packages',[]):
         prefix='third-party/rust/'+crate['name']+'-'+crate['version']+'/'
-        for path,digest in {**crate['archive_notices'],**crate['embedded_notices']}.items():
+        for path,digest in crate_notice_files(crate).items():
             require(prefix+path not in hashes,'duplicate crate legal text path');hashes[prefix+path]=digest
         for row in crate['inherited_notices']:
             path=prefix+'upstream/'+row['revision']+'/'+row['upstream_path'];require(path not in hashes,'duplicate inherited notice');hashes[path]=row['sha256']
@@ -429,7 +449,11 @@ def build_sbom(actual,role,component_map):
 def prepare_private_stage(project,root,inventory_path,disposition_path,stage,emit=False,source_project=None,stage_provenance=None):
     actual=read_json(inventory_path);review_root=inventory_path.parent.resolve();root=root.resolve();project=project.resolve();stage=stage.resolve();source=source_project.resolve() if source_project else project
     require(bool(source_project)==bool(stage_provenance),'source-project and stage-provenance must be supplied together')
-    if stage_provenance:
+    if actual.get('features')==FINAL_FEATURES:
+        require(source_project and stage_provenance,'final stage requires independent actual three-source selection')
+        proof=selected_sources.collector_proof(source,project,stage_provenance.absolute())
+        require(proof['stage_provenance_sha256']==actual.get('source_stage_provenance_sha256'),'final selected source changed before private packaging')
+    elif stage_provenance:
         proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve());require(proof['stage_provenance_sha256']==actual.get('source_stage_provenance_sha256'),'actual reviewed stage provenance changed before packaging')
     else:require(not actual.get('source_stage_provenance_sha256'),'required actual patched source stage proof missing')
     require(not stage.exists() and not stage.is_relative_to(project) and not stage.is_relative_to(source),'new private external stage required')
@@ -529,12 +553,21 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
     require(features in ALLOWED_FEATURES,'unexpected actual requested feature scope')
     source=source_project.resolve() if source_project else project;require(bool(source_project)==bool(stage_provenance),'source-project and stage-provenance must be supplied together')
     proof=None
-    if stage_provenance:proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve())
-    elif features==FINAL_FEATURES and (source/staged_bridge.PATCH).exists():actual['hard_blockers'].append('reviewed participant gain source patch present but actual staged archive/provenance missing; no stock or registry fallback')
+    if features==FINAL_FEATURES:
+        require(source_project and stage_provenance,'final inventory requires the independently sealed member source; no stock registry fallback')
+        proof=selected_sources.collector_proof(source,project,stage_provenance.absolute())
+    elif stage_provenance:
+        proof=staged_bridge.verify_stage(source,project,stage_provenance.resolve())
     blockers=actual['hard_blockers'];evidence={};actual['evidence']=evidence
-    if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights']
+    if features==FINAL_FEATURES:actual['review_decisions']+=['hexf-parse-cc0-declaration','renderer-binding-source-lineage-and-system-runtime','gpui-d3d11-same-pe-shaders-and-compiler-rights','gpui-original-apache-and-verified-modifications']
     if proof:
         actual['source_stage_provenance_sha256']=proof['stage_provenance_sha256'];actual['source_stage_manifests']=proof['staged_manifest_hashes'];actual['review_decisions'].append('participant-gain-bridge-original-source-and-modifications');evidence['stage-provenance']=file_record(stage_provenance.resolve())
+    if features==FINAL_FEATURES:
+        for label,relative_path,key in [('original-two-media-source-proof','gain-baseline/stage-prov.json','media_stage_proof_sha256'),
+                ('modified-renderer-source-proof','gpui-clipboard-prov.json','renderer_stage_proof_sha256')]:
+            row=file_record(regular(project.parent,relative_path))
+            require(row['sha256']==proof[key],'intermediate source proof changed after selection')
+            evidence[label]=row
     required_evidence={'gclient_revinfo.stdout','patched_diff.stdout','gn_args.stdout','gn_webrtc_deps.stdout','gn_default_deps.stdout','archive_members.stdout','archive_symbols.stdout','archive_demangled_symbols.stdout','archive_undefined_symbols.stdout','relayhush-desktop.map','pe_headers.stdout','pe_dependents.stdout','pe_imports.stdout','final_evidence_screen.stdout','desktop_self_check.stdout','native_media_tests.stdout','custom_codec_capability.stdout','rustc_version.stdout',
         # A distinct distribution-review build records server and machine compiler artifacts.
         'server.map','server_headers.stdout','server_dependents.stdout','server_imports.stdout','desktop_artifacts.jsonl','server_artifacts.jsonl','package_runtime_acceptance.json','native_toolchain_provenance.json'}
@@ -615,7 +648,10 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         require(sys.platform=='win32' and actual['host']==TARGET,'actual Windows x64 compiler required (not model)')
         require(os.environ.get('RUSTFLAGS')==actual['rustflags'] and not os.environ.get('CARGO_ENCODED_RUSTFLAGS') and not os.environ.get('RUSTC') and not os.environ.get('RUSTC_WRAPPER'),'unexpected native CRT/compiler flags or wrapper')
         require(Path(os.environ.get('LK_CUSTOM_WEBRTC','')).resolve()==sdk.resolve(),'native source SDK path not exact')
-        inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic',source,proof)
+        if features==FINAL_FEATURES:
+            selected_sources.collect_selected_inventory(source,project,stage_provenance.absolute(),out/'rust-inventory.json',out/'rust-diagnostic')
+        else:
+            inventory.inventory(project,out/'rust-inventory.json',features,out/'rust-diagnostic',source,proof)
         actual['rust_inventory']=read_json(out/'rust-inventory.json')
         try:
             expected_scope=expected_scope_graph(features,project);fields=('packages','workspace','patched_packages','cargo_lock_sha256','rust_commit','feature','target')

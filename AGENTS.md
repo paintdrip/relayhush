@@ -1,7 +1,5 @@
 # Relayhush
 
-The ordinary Windows prepared-member build uses an external Cargo target. Its schema-2 inventory must reconstruct both original media crates and GPUI before and after the real member journey; never treat a Linux projection as actual Windows or a source receipt as package permission. [Scope and reproduce](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
-
 Regular member download, source build, and server administration are three different paths; the [README](README.md) leads with the only published, text-only ZIP. The Windows developer wizard must build `gpui-shell,voice-vp8-only` by default, hold the checked files through Launch, and open the ordinary invitation view. `-WindowsNativeRenderer` is an explicit legacy evidence mode in a different target directory; it cannot satisfy normal Verify. For the double-click smoke require a held child process identity, the two real invitation fields, one exact visible root-window WM_CLOSE and a signaled exit code of zero; do not infer a process exit from disappearance of its window. No Windows binaries are exported by either diagnostic. [Source helper contract and tests](tools/voice-setup/README.md).
 
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
@@ -114,6 +112,8 @@ Read this file and docs before changes. Work test-first; reproduce failures, ver
 - Official platform process audio: https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/ ; MFT: https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mftenumex ; https://learn.microsoft.com/en-us/windows/win32/medfound/asynchronous-mfts ; SDK backend preference: https://docs.rs/libwebrtc/0.5.2/libwebrtc/rtp_sender/enum.VideoEncoderBackend.html .
 
 ## GitHub and binary distribution
+
+The private candidate's normal entry is `scripts/final_native_candidate.py` → `prepare_gpui_candidate_sources.py prepare-and-check-native`; it repeatedly verifies schema 2 with both original intermediate records and the full Windows graph. The separate ordinary Windows job checks the real compiler identities and every retained Cargo notice, and leaves all binaries on the ephemeral runner. Never replace the reserved exact-SHA approval, independent rights/privacy obligations, or physical acceptance with this source check. [Current route, evidence and reproduction](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#current-source-entry-point). Keep ordinary compiler targets outside the sealed sources; no intermediate or source-only proof authorizes a binary.
 
 - `crates/relayhush-enum-compat` is the documented first-party MIT procedural macro used by the pinned LiveKit data packages. Verify `[patch.crates-io]`, no registry `from_variants{,_impl}` in actual resolved native target, and upstream-required conversions. [Rationale/verification](crates/relayhush-enum-compat/README.md).
 

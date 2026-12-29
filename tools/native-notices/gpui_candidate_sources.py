@@ -120,6 +120,29 @@ def open_selection(source,outer,commit):
     return outer/'prepared/source',record
 
 
+def collector_proof(source,project,provenance):
+    require(source.resolve()==source and provenance.absolute()==provenance and provenance.name==RECORD and
+            project==provenance.parent/'prepared/source','final collector requires the separately sealed three-source Cargo tree')
+    commit=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
+    src,record=open_selection(source,provenance.parent,commit)
+    require(src==project and record==provenance,'unexpected source selection')
+    value=read_json(record.read_bytes())
+    return {'stage_provenance_sha256':sha(record.read_bytes()),'staged_manifest_hashes':value['member_manifests'],
+            'media_stage_proof_sha256':value['media_stage_proof_sha256'],'renderer_stage_proof_sha256':value['renderer_stage_proof_sha256']}
+
+
+def collect_selected_inventory(source,project,provenance,destination,notices):
+    import inventory
+    actual_windows()
+    before=collector_proof(source,project,provenance);stage=project.parent
+    require(not destination.exists() and not notices.exists(),'fresh independent final source evidence required')
+    original=destination.with_name('untransformed-three-source-observation.json')
+    inventory.inventory(project,original,model.prepared.FEATURE,notices,source,diagnostic_renderer=stage)
+    observed=bind_graph(read_json(original.read_bytes()),raw_expected(project),notices)
+    require(collector_proof(source,project,provenance)==before,'verified source or manifests changed during actual Cargo inventory')
+    with destination.open('xb') as f:f.write(stable_json(observed))
+
+
 def verify_platform_input(source,outer,commit,observed):
     actual_windows()
     src,record=open_selection(source,outer,commit)

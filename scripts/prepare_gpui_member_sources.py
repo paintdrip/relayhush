@@ -66,8 +66,9 @@ def prepare(source,stage,commit,cache):
     source=source.resolve();stage=stage.resolve();require((source/'.git').exists(),'a clean canonical Git source is required');platform_scope(source)
     raw=fetch(cache)
     repo=stage_source(source,stage,commit,cache,source/'tools/participant-gain/patch-manifest.json');base=stage/'stage-prov.json'
-    # Preserve the unmodified schema-1 intermediate. The independent FINAL bridge verifier must
-    # reject this new tree until a separate reviewed renderer source/PE audit exists.
+    # Preserve the unmodified schema-1 intermediate; the legacy verifier must always reject
+    # the expanded tree. Only the distinct, independently re-read schema-2 source wrapper
+    # can select the member source. It does not clear a PE or package.
     # Keep a byte-identical independent baseline for the unchanged gain-stage verifier. Never
     # hardlink files: replacing a diagnostic manifest must not mutate evidence for its parent.
     baseline=stage/'gain-baseline';baseline.mkdir()

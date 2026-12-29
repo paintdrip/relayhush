@@ -141,9 +141,25 @@ def blocker_rows(values):
         rows.append(row)
     return rows
 
+# Only these three previously public frozen model strings exceed the general
+# 500-character identifier bound. Keep that general bound unchanged everywhere.
+WINDOWS_FEATURE_SELECTIONS={
+    ('windows','0.62.2'):(1779,'6f795966d55a3a6045007308a5ec2f4d6861ffda1839fb196d490af4807259a8'),
+    ('windows-sys','0.52.0'):(665,'63118351b353365eb8ebe6282ed73a2364b92d80cabbb2f6fb56be11912ff916'),
+    ('windows-sys','0.61.2'):(681,'d02c20698bb52033ddd6bbfe50ae85aa23df246923b04d1374197ce71cda34a4'),
+}
+def public_source_features(package,value):
+    if not isinstance(value,str) or len(value)<=500:return feature(value)
+    identity=(package['name'],package['version'])
+    require(identity in WINDOWS_FEATURE_SELECTIONS and value.isascii() and len(value)<=1779 and
+            bool(re.fullmatch(r'[A-Za-z0-9_,]+',value)) and (len(value),sha_bytes(value.encode('ascii')))==WINDOWS_FEATURE_SELECTIONS[identity],
+            'UNREVIEWED_LONG_WINDOWS_FEATURE_SELECTION')
+    return value
+
+
 def package_rows(inventory):
     def one(row,patched=False):
-        item={'name':token(row['name']),'version':token(row['version']),'source':'patched-registry-source' if patched else public_url(row['source']),'checksum':hex64(row['checksum']),'features':[feature(v) for v in bounded(row['features'],1000)],'license':brief(row['license']) if row.get('license') else None}
+        item={'name':token(row['name']),'version':token(row['version']),'source':'patched-registry-source' if patched else public_url(row['source']),'checksum':hex64(row['checksum']),'features':[public_source_features(row,v) for v in bounded(row['features'],1000)],'license':brief(row['license']) if row.get('license') else None}
         if patched:
             require(row['source']=='patched-registry-source','PATCHED_REGISTRY_SOURCE_MARKER')
             item.update(original_source=public_url(row['original_source']),path=relative(row['path']),original_files_sha256=hex64(row['original_files_sha256']),patched_files_sha256=hex64(row['patched_files_sha256']),patch_manifest_sha256=hex64(row['patch_manifest_sha256']),changed_files=[{'path':relative(x['path']),'before_sha256':hex64(x['before_sha256']),'after_sha256':hex64(x['after_sha256'])} for x in bounded(row['changed_files'],1000)])
@@ -161,7 +177,17 @@ def package_rows(inventory):
             inherited.append({'url':public_url(notice['url']),'revision':hex40(notice['revision']),'sha256':hex64(notice['sha256']),'repository':public_url(notice['repository']),'upstream_path':relative(notice['upstream_path'])})
         item['inherited_notices']=inherited;return item
     rows=[one(row) for row in bounded(inventory.get('packages',[]),2000)]
-    patched=[one(row,True) for row in bounded(inventory.get('patched_packages',[]),2)]
+    modified=bounded(inventory.get('patched_packages',[]),3);names={(p['name'],p['version']) for p in modified}
+    known={('libwebrtc','0.5.2'),('webrtc-sys','0.4.2')}
+    require(len(names)==len(modified) and (names<=known or names==known|{('gpui','0.3.0')}),'UNREVIEWED_PATCHED_SOURCE_SET')
+    if ('gpui','0.3.0') in names:
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/native-notices'))
+        import gpui_candidate_sources as selected
+        renderer=next(p for p in modified if p['name']=='gpui')
+        expected=next(p for p in selected.expected_graph()['patched_packages'] if p['name']=='gpui')
+        require(renderer==expected,'UNREVIEWED_RENDERER_NOTICE_OR_MODIFICATIONS')
+    patched=[one(row,True) for row in modified]
     workspace=[]
     for row in bounded(inventory.get('workspace',[]),100):
         item={'name':token(row['name']),'version':token(row['version']),'features':[feature(v) for v in bounded(row['features'],1000)]}
@@ -241,7 +267,9 @@ def native_members(root):
     return {'raw':file_record(path),'rows':rows,'redacted_count':sum(row.get('redacted',False) for row in rows)}
 
 def staged_source_metadata(root):
-    path=root.parent/(root.name+'-source-stage')/'stage-prov.json'
+    # This existing schema describes the original two media sources ONLY. The
+    # sealed wrapper and renderer have their own digests among raw_evidence_records.
+    path=root.parent/(root.name+'-source-stage')/'prepared/gain-baseline/stage-prov.json'
     if not path.is_file():return {}
     data=read_json(path);require(data.get('schema')==1,'STAGED_SOURCE_PROOF_SCHEMA')
     out={'schema':1,'sha256':sha(path),'source_commit':hex40(data['source_commit']),'patch_manifest_sha256':hex64(data['patch_manifest_sha256'])}

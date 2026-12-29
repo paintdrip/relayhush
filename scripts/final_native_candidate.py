@@ -171,12 +171,15 @@ def run_private_gui(project,staged,root,desktop,server,pins,end):
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
         return {'status':'failed','evidence':'same-byte normal Windows GPUI member flow failed; private log retained where available'}
 
-def stage_participant_source(project,root,expected_source,end):
-    stage=root.parent/(root.name+'-source-stage');require(not stage.exists(),'FINAL_PARTICIPANT_STAGE_EXISTED')
-    script=regular(project/'scripts/prepare_participant_gain_source.py')
+def stage_member_source(project,root,expected_source,end):
+    stage=root.parent/(root.name+'-source-stage');work=root.parent/(root.name+'-source-only-inventory')
+    require(not stage.exists() and not work.exists(),'FINAL_FRESH_MEMBER_SOURCE_REQUIRED')
+    script=regular(project/'scripts/prepare_gpui_candidate_sources.py')
     require(not git(project,'status','--porcelain','--untracked-files=normal'),'FINAL_ORIGINAL_SOURCE_NOT_CLEAN')
-    result=subprocess.run([sys.executable,str(script),'--source',str(project),'--stage',str(stage),'--source-commit',expected_source['commit']],cwd=project,env=builder.clean_env(os.environ),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=remaining(end,6*60))
-    require(result.returncode==0 and b'PARTICIPANT_GAIN_STAGED' in result.stdout,'FINAL_PARTICIPANT_STAGE_FAILED')
+    result=subprocess.run([sys.executable,'-B',str(script),'prepare-and-check-native','--source',str(project),'--outer',str(stage),
+        '--commit',expected_source['commit'],'--work',str(work)],cwd=project,env=builder.clean_env(os.environ),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=remaining(end,13*60))
+    require(result.returncode==0 and result.stdout.splitlines().count(b'GPUI_FROZEN_THREE_SOURCE_INPUT_VERIFIED only source, no PE, package or distribution clearance')==1,
+            'FINAL_VERIFIED_GPUI_SOURCE_AND_SEPARATE_WINDOWS_EXPECTATION_REQUIRED')
     return verify_staged_source(project,stage,expected_source)
 
 def source_tree_hashes(directory):
@@ -191,24 +194,17 @@ def source_tree_hashes(directory):
     return result
 
 def verify_staged_source(project,stage,expected_source):
-    actual=stage/'source';prov=regular(stage/'stage-prov.json');data=json.loads(prov.read_text(encoding='utf-8-sig'))
-    required={'schema','source_commit','source_manifest_hashes','staged_manifest_hashes','patch_manifest_sha256','source_crates_inventory','staged_crates_inventory','inherited_legal','path_packages'}
-    require(stage.is_dir() and stage.resolve()==stage and actual.is_dir() and actual.resolve()==actual and set(data)==required and data['schema']==1 and data['source_commit']==expected_source['commit'],'FINAL_PARTICIPANT_SOURCE_PROVENANCE_SCOPE')
-    for area,folder in [('source_manifest_hashes',project),('staged_manifest_hashes',actual)]:
-        require(set(data[area])=={'Cargo.toml','Cargo.lock'},'FINAL_STAGED_MANIFEST_SET')
-        for name,digest in data[area].items():require(sha(regular(folder/name))==digest,'FINAL_STAGED_MANIFEST_DIGEST_MISMATCH')
-    require(sha(regular(project/'tools/participant-gain/patch-manifest.json'))==data['patch_manifest_sha256'],'FINAL_PARTICIPANT_PATCH_DIGEST_MISMATCH')
-    require(source_tree_hashes(project/'crates')==data['source_crates_inventory'] and source_tree_hashes(actual/'crates')==data['staged_crates_inventory'],'FINAL_STAGED_CRATE_SOURCE_INVENTORY_MISMATCH')
-    expected={('libwebrtc','0.5.2'),('webrtc-sys','0.4.2')}
-    require({(p['name'],p['version']) for p in data['path_packages']}==expected and len(data['path_packages'])==2,'FINAL_PARTICIPANT_PATH_PACKAGE_SET')
-    for p in data['path_packages']:
-        slug=p['name']+'-'+p['version']
-        require(p['path']=='patched-upstream/'+slug and p['archive_path']=='original-archives/'+slug+'.crate','FINAL_PARTICIPANT_PACKAGE_PATH')
-        require(sha(regular(stage/p['archive_path']))==p['archive_sha256'],'FINAL_PARTICIPANT_ORIGINAL_ARCHIVE_MISMATCH')
-        require(regular(actual/p['path']/'Cargo.toml').is_file(),'FINAL_PARTICIPANT_PACKAGE_MANIFEST_MISSING')
-        require(source_tree_hashes(actual/p['path'])==p['patched_files'],'FINAL_PARTICIPANT_PATCHED_SOURCE_BYTES_MISMATCH')
-    require(regular(actual/'crates/media/.relayhush-participant-gain').read_bytes()==b'reviewed-pinned-remote-gain-v1\n','FINAL_PARTICIPANT_REVIEW_MARKER_MISSING')
-    return actual,prov
+    # No legacy fallback. The untouched original two-crate verifier is run on its
+    # actual baseline first. A distinct second proof reconstructs all GPUI sources.
+    import prepare_gpui_candidate_sources as member
+    try:
+        actual,record=member.selected.open_selection(project,stage,expected_source['commit'])
+        verified=member.selected.read_json(record.read_bytes())
+        require(verified['source_tree']==expected_source['tree'] and verified['release_clearance'] is False,
+                'FINAL_GPUI_SOURCE_TREE_OR_SCOPE_CHANGED')
+        return actual,record
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+        raise FinalError('FINAL_SEPARATE_THREE_SOURCE_INPUT_REFUSED') from exc
 
 def independent_diagnostic(project,staged,stage_provenance,root,end,*,reference=None,prior_inventory=None):
     tool=regular(project/'tools/native-notices/native_package_evidence.py')
@@ -359,7 +355,7 @@ def main():
         require(not root.exists(),'FINAL_PRIVATE_BUILD_ROOT_EXISTED')
         end=time.monotonic()+169*60
         # Reserve a bounded same-host acceptance/inventory and review window.
-        staged,stage_provenance=stage_participant_source(project,root,source,end)
+        staged,stage_provenance=stage_member_source(project,root,source,end)
         code=builder.main(final_mode=True,absolute_deadline=end-50*60,staged_project=staged)
         verify_staged_source(project,stage_provenance.parent,source)
         evidence=root/'evidence'

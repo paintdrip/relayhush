@@ -1,6 +1,4 @@
 <p align="center">
-
-[Windows source and license verification](docs/GPUI-WINDOWS-SOURCE-AUDIT.md): the complete staged member inventory now distinguishes the 433 registry sources, seven workspace crates and three explicitly modified upstream crates from an approved installer. This is not a new binary release.
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
     <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="344">
@@ -59,7 +57,7 @@ The test server listens on loopback by default. To host a private group, see [ad
 | Build native voice locally on Windows | [Private GPUI source-build wizard](tools/voice-setup/README.md). Developer fallback, **not** a member installer or redistributable EXE. |
 | Build or test the native workspace | [Architecture, packages and commands](AGENTS.md) · [native media dependencies](crates/media/README.md) · [GPUI build and checks](docs/GPUI-WORKBENCH.md) |
 | Review the interface | [Design system](DESIGN.md) · [actual native screenshots](docs/gpui-screens/README.md) · [what a real call test proves](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#independent-calibrated-first-utterance-acquisition-on-the-ordinary-branch) |
-| Review Windows packaging and verification | [Member MSI/portable design](docs/WINDOWS-USER-INSTALLER.md) · [GPUI source/PE audit and independently modeled Windows source inventory](docs/GPUI-WINDOWS-SOURCE-AUDIT.md) · [native third-party notices](docs/THIRD_PARTY.md) |
+| Review Windows packaging and verification | [Member MSI/portable design](docs/WINDOWS-USER-INSTALLER.md) · [GPUI source/PE audit and verified three-source Windows input](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#current-source-entry-point) · [native third-party notices](docs/THIRD_PARTY.md) |
 | Help with release acceptance | [Two-person Windows/WAN checklist](docs/WINDOWS-WAN-ACCEPTANCE-RU.md) · [changes](CHANGELOG.md) · [release history](docs/RELEASE-RECORD.md) |
 
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. This is an independent project, not affiliated with Discord.
