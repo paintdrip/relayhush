@@ -130,6 +130,14 @@ def run(controls,desktop,root,envs,processes,accounts,call):
     try:a.verify_assisted_level()
     except (LabError,RuntimeError,ValueError,TypeError):
         extra_error=LabError('FAIL_GPUI_NATIVE_ASSISTIVE_RANGE_OR_RETAINED_FOCUS')
+    # Only after the last original PCM result. Never wait for this status before a stimulus,
+    # use it as evidence of hearing, or erase an independently failed range action.
+    try:
+        for g in people.values():g.node('На связи · Lobby',role_type='status bar',timeout=5)
+        print('GPUI_NATIVE_ROOM_STATUS_SETTLED_AFTER_MEASURED_SPEECH_THREE_WINDOWS',flush=True)
+    except (LabError,RuntimeError,ValueError,TypeError):
+        print('FAIL_GPUI_NATIVE_RESUME_STATUS_AFTER_MEASURED_SPEECH',flush=True)
+        if extra_error is None:extra_error=LabError('FAIL_GPUI_NATIVE_RESUME_STATUS_AFTER_MEASURED_SPEECH')
     for g in people.values():g.leave();g.verify_named_capture(False)
     deadline=time.monotonic()+15
     while time.monotonic()<deadline:

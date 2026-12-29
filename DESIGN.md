@@ -5,6 +5,8 @@
 
 The update corner names the actual version, never a generic promotional badge. One short status, one primary action and a separate quiet publisher section distinguish downloading a package from running a temporary verifier. Hide controls with no channel; show real byte progress only for the active job. Keep both languages and narrow layouts scrollable.
 
+After a group member turns listening back on, the dock uses a quiet amber text state only while an actual permitted voice subscription is still detached. The microphone remains a separate explicit action. Neither a green connection dot nor an attachment asserts that speech reached a physical headset.
+
 ## Product and usage
 Relayhush is a native private communication tool for small gaming groups.
 A person uses it beside a running game: read a channel, message a friend,

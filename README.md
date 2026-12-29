@@ -25,6 +25,8 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 **Updates:** in a packaged Windows GPUI client, the corner shows a compatible version, transfer, ready file or retry. It only opens details. The normal download never runs an external helper; publisher verification is a separate disclosed action. MSI and portable builds keep their own channels. [Manual steps and verification boundaries](docs/UPDATER-UI.md). No new download is published here.
 
+When turning group sound back on, the source client now distinguishes a connected room from a still-detached incoming voice. It never uses this status as evidence that audio reached a headset. See [the controlled resume study, changes and remaining failures](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). Select your own avatar in the channel strip (or **Settings → Edit profile photo**) to change your picture. The source workbench also includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 
 [![Actual dark GPUI room with text/voice channels](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)

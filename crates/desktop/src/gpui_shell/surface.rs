@@ -1229,20 +1229,33 @@ impl Shell {
                 } else {
                     &s.call_label
                 };
-                row = row
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(if connected {
-                        p.live
-                    } else {
-                        p.accent
-                    })))
-                    .child(div().flex_1().min_w_0().truncate().child(format!(
-                        "{} · {title}",
-                        if connected {
-                            tr("Voice", "На связи")
+                let waiting =
+                    connected && !deaf && !s.peer.active() && s.voice.shell_waiting_for_voice();
+                let status = if waiting {
+                    tr("Waiting for incoming voice", "Ждём подключения голоса")
+                } else if connected {
+                    tr("Voice", "На связи")
+                } else {
+                    tr("Connecting", "Соединение")
+                };
+                row =
+                    row.child(div().size(px(7.)).rounded_full().bg(rgb(
+                        if connected && !waiting {
+                            p.live
                         } else {
-                            tr("Connecting", "Соединение")
-                        }
-                    )));
+                            p.accent
+                        },
+                    )))
+                    .child(
+                        div()
+                            .id("voice-dock-status")
+                            .role(Role::Status)
+                            .aria_label(format!("{status} · {title}"))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("{status} · {title}")),
+                    );
                 if connected {
                     row = row
                         .child(btn(

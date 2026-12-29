@@ -42,3 +42,26 @@ There is no processing override, test marker or environment switch in the member
 ### Retained native focus and independent amplitude regression
 
 [Same source, two complete acquisitions](https://github.com/paintdrip/relayhush/actions/runs/52436991732/job/162210419126): all 19 independent speech turns passed. The system accessibility client set the named voice range to 41%; a single Left without refocusing was acknowledged at 40%. The requested simultaneous 40% path measured 0.403 of its untouched reference. In the separate carrier scenario at B's fourth deafen, both listeners correctly stopped hearing B, but C received A at 0.91/1.27/1.94 times baseline (min/median/max): too loud under the original bound. C had 169 A packets/3.37 s, zero reported concealment or time adjustment. B's revoked stream had no readable C track; unknown is not a fabricated zero. Neither successful speech nor controls erase this failure.
+
+
+### B-only private device differential
+
+[Five fresh rooms, one disposable Linux binary](https://github.com/paintdrip/relayhush/actions/runs/52437170080/job/162211018267). A and C, and every actor's AGC, always kept their stock setting. Nothing from this test branch goes into a release. All five retained their failures:
+
+| B only | Original observation |
+|---|---|
+| Stock / carriers | While C withdrew stream audio, B's independent mic (700 Hz) fell to median 0.46 at both A and C; B input median was 1.00. C received 101 packets over 2.01 s with zero reported concealment and 685 inserted samples. |
+| No echo canceller / carriers | B's 700 Hz remained near 1.00 for both listeners at the first failing interval. A's 400 Hz at B exceeded the upper bound after A explicitly unmuted, 0.78/1.02/1.69 (min/median/max). |
+| No noise suppressor / carriers | The initial independent received-spectrum check failed, before later phases. No later gain observation. |
+| Stock / speech only | After A resumed listening, the first third of B's phrase did not match at A (last two did). Own B input and independent C passed all thirds. Whole A score 0.60, below 0.61. |
+| No echo canceller / speech only | After B resumed listening, the first third of A's phrase did not match at B, but the last two, A's own input, and independent C did. Whole score printed as 0.61 after rounding, but failed the original full-precision test. |
+
+This does not justify turning off the user's echo cancellation, noise suppression or automatic gain. It also does not identify a physical headset defect.
+
+### An explicit hearing edge, not automatic resubscription
+
+The [pinned SDK publication](https://github.com/livekit/rust-sdks/blob/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/livekit/src/room/publication/remote.rs) keeps *desired subscription* and *forwarding enabled* separately. A stop sets both false. Asking to subscribe again does **not** reset forwarding; the [SDK sends current forwarding settings](https://github.com/livekit/rust-sdks/blob/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/livekit/src/room/participant/remote_participant.rs). Previously the client waited for a track-attached event before it re-armed forwarding on *every* microphone. See [official subscription lifecycle](https://docs.livekit.io/transport/media/subscribe/).
+
+Only for a real, still-current stopped→listening epoch, a detached unmuted/allowed ordinary microphone at local **100%** can now re-arm forwarding immediately after requesting the subscription. Partial or zero user gain, local mute, a stream of any kind, an ineligible publication, a superseded resume and revocation cannot use this path. If stop wins during dispatch, the client disables the track, gain and forwarding and drops the subscription. No sender input is opened. No new retry, remembered remote consent, backend policy or processing change. This fixes a signaling order, not an assurance of delivered speech.
+
+The dock's temporary text describes a *known* desired, allowed, unmuted and detached remote microphone after that exact hearing action. It stops applying as soon as the source attaches, is removed, is locally muted, the room disconnects or a newer stop wins. It issues no requests and never samples audio. The private test checks the final ordinary status in all three OS windows only **after** judging the original PCM; there is no wait before an utterance, and a status label is not a hearing oracle.

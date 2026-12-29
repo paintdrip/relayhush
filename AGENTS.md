@@ -26,6 +26,8 @@ Private audio files from distinct virtual sinks have independent start times. Re
 
 The native update corner uses `UpdateUi::corner_label`; `member_update_view.rs` builds the read-only, localized panel model. Use typed `DownloadChoice::Integrity` for the ordinary package button. Only a separate, disclosed click may request the pinned temporary publisher helper. Markerless builds have no update controls. Test both true installed family markers and the unsupported build without triggering a check in [the ordinary Windows smoke](scripts/smoke_gpui_windows.ps1). [Update UI](docs/UPDATER-UI.md).
 
+On an explicit SFU hearing resume, only a not-yet-attached, already-allowed unmuted microphone at full local gain may re-arm forwarding early. Keep attenuated/stream lanes behind their original gain/consent checks; a new stop revokes the exact resume epoch. The dock's localized pending attachment state is read-only, scoped to this resume and cleared on native events or local mute. [Exact SDK semantics and verification](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
