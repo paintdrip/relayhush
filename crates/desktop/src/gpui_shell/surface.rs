@@ -617,6 +617,18 @@ impl Shell {
         if let Some(a) = self.session.account.as_ref() {
             panel = panel.child(
                 div()
+                    .id("open-own-profile")
+                    .role(Role::Button)
+                    .aria_label(tr("My profile", "Мой профиль"))
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(move |e| e.bg(rgb(p.hover)))
+                    .active(move |e| e.bg(rgb(p.line)))
+                    .focus_visible(move |e| e.border_1().border_color(rgb(p.accent)))
+                    .on_click(cx.listener(|me, _: &ClickEvent, w, c| {
+                        me.action(Intent::Pane(Pane::Profile), w, c)
+                    }))
                     .h(px(58.))
                     .flex_none()
                     .flex()
@@ -657,6 +669,7 @@ impl Shell {
             #[cfg(feature = "voice")]
             Pane::Audio => tr("Voice and audio", "Микрофон и звук").into(),
             Pane::Contacts => tr("Contacts", "Контакты").into(),
+            Pane::Profile => tr("My profile", "Мой профиль").into(),
             Pane::Settings => tr("Settings", "Настройки").into(),
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
             Pane::Updates => tr("Updates", "Обновления").into(),
@@ -692,7 +705,11 @@ impl Shell {
                 "go-back",
                 tr("Back", "Назад"),
                 Some("back"),
-                Intent::Pane(Pane::Conversation),
+                Intent::Pane(if self.pane == Pane::Profile {
+                    self.profile_return
+                } else {
+                    Pane::Conversation
+                }),
                 p,
                 cx,
                 Look::Symbol,
@@ -751,6 +768,9 @@ impl Shell {
             }
             Pane::Settings => {
                 body = body.child(self.settings(p, cx));
+            }
+            Pane::Profile => {
+                body = body.child(self.profile(p, cx));
             }
             Pane::Updates => {
                 body = body.child(self.updates(p, cx));
@@ -1018,6 +1038,17 @@ impl Shell {
                 cx,
                 Look::Option,
             ))
+            .when(self.session.account.is_some(), |e| {
+                e.child(btn(
+                    "settings-open-profile",
+                    tr("Edit profile photo", "Изменить фото профиля"),
+                    Some("people"),
+                    Intent::Pane(Pane::Profile),
+                    p,
+                    cx,
+                    Look::Plain,
+                ))
+            })
             .child(
                 heading("settings-application", tr("Application", "Приложение"), 20.).mt(px(14.)),
             )
@@ -1122,80 +1153,6 @@ impl Shell {
             cx,
             Look::Option,
         ));
-        if let Some(account) = &self.session.account {
-            let (file, valid, busy, notice) = self.session.avatars.shell_details();
-            list = list
-                .child(
-                    heading(
-                        "settings-profile-photo",
-                        tr("Profile photo", "Фото профиля"),
-                        20.,
-                    )
-                    .mt(px(12.)),
-                )
-                .child(avatar(
-                    "profile-settings-avatar",
-                    &account.name,
-                    56.,
-                    p,
-                    self.session.avatars.shell_picture(account.user_id),
-                ))
-                .child(fine(
-                    tr(
-                        "PNG up to 2 MB. Visible to friends and shared group members.",
-                        "PNG до 2 МБ. Видно друзьям и участникам общих групп.",
-                    ),
-                    p,
-                ));
-            if !busy {
-                #[cfg(windows)]
-                {
-                    list = list.child(btn(
-                        "pick-avatar",
-                        tr("Choose a PNG…", "Выбрать PNG…"),
-                        None,
-                        Intent::AvatarPicker,
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
-                }
-                list = list.child(btn(
-                    "paste-avatar",
-                    tr("Paste local PNG path", "Вставить путь к PNG"),
-                    None,
-                    Intent::AvatarClipboard,
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-                if valid && let Some(file) = file {
-                    list = list.child(fine(file, p)).child(btn(
-                        "apply-avatar",
-                        tr("Upload this photo", "Загрузить это фото"),
-                        None,
-                        Intent::AvatarApply(false),
-                        p,
-                        cx,
-                        Look::Primary,
-                    ));
-                }
-                list = list.child(btn(
-                    "remove-avatar",
-                    tr("Remove my photo", "Удалить моё фото"),
-                    None,
-                    Intent::AvatarApply(true),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            } else {
-                list = list.child(fine(tr("Waiting for your photo…", "Ожидаем фото…"), p));
-            }
-            if let Some(n) = notice {
-                list = list.child(fine(n, p));
-            }
-        }
         if self.session.account.is_some() {
             list = list
                 .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))
@@ -1741,3 +1698,4 @@ impl Render for Shell {
 mod contacts;
 #[cfg(feature = "voice")]
 mod native_media;
+mod profile;

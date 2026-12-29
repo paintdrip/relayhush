@@ -13,6 +13,6 @@ class ReadmeMark(unittest.TestCase):
             self.assertEqual(el.find(svg+'text').text,'Relayhush')
             self.assertEqual(el.find(svg+'path').get('d'),dark.find(svg+'path').get('d'))
             self.assertFalse(any(n.tag in {svg+'script',svg+'image'} for n in el.iter()))
-        readme=(ROOT/'README.md').read_text()
+        readme=(ROOT/'README.md').read_text(encoding='utf-8')
         self.assertIn('prefers-color-scheme: light',readme)
         self.assertNotIn('65ead5',readme.lower())

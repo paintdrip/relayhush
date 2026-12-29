@@ -14,6 +14,14 @@ def start_private_accessibility():
     if 'true' not in sp.check_output(base+['--method','org.freedesktop.DBus.Properties.Get','org.a11y.Status','IsEnabled'],text=True,timeout=5):
         raise LabError('FAIL_GPUI_PRIVATE_ACCESSIBILITY_NOT_ENABLED')
 
+def owned_control_class(key):
+    # Fixed allowlist. Names, member IDs, clipboard, and arbitrary accessible text never leave the fixture.
+    named={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS',
+           'Мой профиль':'OWN_PROFILE','Вставить путь к PNG':'PHOTO_PATH','Загрузить это фото':'PHOTO_CONFIRM',
+           'Удалить моё фото':'PHOTO_REMOVE'}
+    if key.startswith('Открыть личный чат: '):return 'CONTACT_ROW'
+    return named.get(key,'OTHER')
+
 class GpuiGui(Gui):
     def __init__(self,role,desktop,root,env,processes):
         private=env | {'DBUS_SESSION_BUS_ADDRESS':os.environ['DBUS_SESSION_BUS_ADDRESS'],'NO_AT_BRIDGE':'0','GPUI_X11_SCALE_FACTOR':'1'}
@@ -41,11 +49,10 @@ class GpuiGui(Gui):
             if len(found)==1:return found[0]
             if len(found)>1:
                 # Fixed semantic class only; do not print any passed label, ID, field or role text.
-                tag={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS'}.get(key)
-                if key.startswith('Открыть личный чат: '):tag='CONTACT_ROW'
-                raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL_'+(tag or 'OTHER')+'_'+self.role.upper())
+                raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL_'+owned_control_class(key)+'_'+self.role.upper())
             time.sleep(.15)
         # No field contents, clipboard bytes, window text or tokens in diagnostic output.
+        if timeout>=10:print('GPUI_MISSING_OWNED_ACTION_'+owned_control_class(key)+'_'+self.role.upper(),flush=True)
         raise LabError('FAIL_GPUI_REQUIRED_OWNED_CONTROL')
 
     def press(self,key,**kwargs):

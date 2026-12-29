@@ -161,3 +161,6 @@ GPUI interactions use short input-triggered opacity transitions (95 ms), native 
 The screen view shows a confirmed incoming frame only after explicit watch. Watching video never subscribes to process sound. Stopping either track does not change the other.
 
 Preferences use 36-logical-pixel rows within a 580-pixel reading column. Labels stay aligned while current values and shortcut keycaps sit on the right, with a single complete accessible button name. The natural-height preference list scrolls instead of shrinking controls when space is limited.
+
+
+The account strip is an actual “My profile” button, keeping the avatar/name composition intact. Its dedicated pane makes the ordinary photo action reachable without scrolling past sound and hotkey options. Narrow workbenches have the same photo entry in Settings. Selecting is local; upload is separate. Recovery credentials and sign-out stay in Settings, away from routine photo changes.

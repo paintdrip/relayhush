@@ -59,14 +59,18 @@ def run(a,b,users,root):
     outsider=api('POST','/api/register',{'name':'Rowan'})
     member=users['a']['user_id']
     if remote_photo(users['b'],member) is not None:raise LabError('FAIL_GPUI_AVATAR_PREEXISTING_FIXTURE')
+    print('GPUI_AVATAR_OPEN_REMOTE_CONTACTS',flush=True)
     b.press('Контакты');b.node(f'Открыть личный чат: Morgan (#{member})')
     observed(b,'Инициалы: Morgan',None,present=False)
-    a.press('Настройки')
+    print('GPUI_AVATAR_INITIALS_ACTUALLY_OBSERVED_OPEN_OWN_PROFILE',flush=True)
+    a.press('Мой профиль');a.node('Вставить путь к PNG')
     last=None
     for i,color in enumerate(COLORS):
         # Both authored files are created locally inside this disposable root.
         fixture=root/f'owned-fixture-{i}.png';png(fixture,color)
-        a.clipboard(str(fixture));a.press('Вставить путь к PNG');a.press('Загрузить это фото');a.clipboard('')
+        a.clipboard(str(fixture));a.press('Вставить путь к PNG')
+        print('GPUI_AVATAR_SELECT_FIXTURE_LOCALLY_SHOW_UPLOAD',flush=True)
+        a.press('Загрузить это фото');a.clipboard('')
         deadline=time.monotonic()+12
         while time.monotonic()<deadline:
             received=remote_photo(users['b'],member)

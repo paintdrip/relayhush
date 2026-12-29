@@ -27,6 +27,7 @@ enum Pane {
     Conversation,
     Contacts,
     Settings,
+    Profile,
     Screen,
     #[cfg(feature = "voice")]
     Participants,
@@ -157,6 +158,7 @@ struct Shell {
     compat: egui::Context,
     store: Store,
     pane: Pane,
+    profile_return: Pane,
     nav: bool,
     scroller: gpui::ScrollHandle,
     last_message: Option<(i64, i64)>,
@@ -267,6 +269,7 @@ impl Shell {
             compat,
             store,
             pane: Pane::Conversation,
+            profile_return: Pane::Conversation,
             nav: false,
             scroller: gpui::ScrollHandle::new(),
             last_message: None,
@@ -477,6 +480,13 @@ impl Shell {
         }
         if p != Pane::Channel {
             self.channel_parent = None;
+        }
+        if p == Pane::Profile && self.pane != Pane::Profile {
+            self.profile_return = if self.pane == Pane::Settings {
+                Pane::Settings
+            } else {
+                Pane::Conversation
+            };
         }
         self.pane = p;
         if p == Pane::Contacts {

@@ -118,17 +118,37 @@ def run(desktop_json,control_json,host_inode,scenario):
                 print('GPUI_DM_REAL_RELAY_ONLY_CANDIDATES_BOTH_MEMBERS_SILENT_BY_DEFAULT',flush=True)
                 for member in clients.values():member.unmute()
                 time.sleep(2)
-                pcm=lab.capture(root,envs,processes)
+                pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
                 ref={}
                 for r,f,own in [('a',700,400),('b',400,700)]:
                     ref[r]=trace(pcm[r],f);lab.verify_audio(pcm[r],f,own)
                     if min(ref[r])<=40:raise LabError('FAIL_GPUI_DM_UNSTABLE_DUPLEX_REFERENCE')
+                # All diagnostics address these four invented, isolated signals only.
+                signal_roles=(('a',700),('b',400),('a_input',400),('b_input',700))
+                base_raw=pcm
                 print('GPUI_DM_ACTUAL_TWO_NATIVE_PROCESSES_RECEIVED_DISTINCT_DUPLEX_OPUS',flush=True)
                 def phase(which,a_hears,b_hears):
-                    pcm=lab.capture(root,envs,processes)
-                    for r,f,on in [('a',700,a_hears),('b',400,b_hears)]:
-                        if not check(trace(pcm[r],f),ref[r],*( (.55,1.45) if on else (0,.12) )):
-                            raise LabError('FAIL_GPUI_DM_'+which+'_'+r.upper())
+                    pcm=lab.capture(root,envs,processes,include_fixture_inputs=True)
+                    wrong=[r for r,f,on in [('a',700,a_hears),('b',400,b_hears)]
+                           if not check(trace(pcm[r],f),ref[r],*( (.55,1.45) if on else (0,.12) ))]
+                    if wrong:
+                        # Keep the original result. No reconnect, automatic mic or second attempt.
+                        from gui_mix_signal import ratios
+                        from gui_mix_spectrum import fingerprint
+                        from statistics import median
+                        try:
+                            for role,hz in signal_roles:
+                                blocks=ratios(trace(pcm[role],hz),trace(base_raw[role],hz))
+                                now=fingerprint(pcm[role],(hz,))[hz]
+                                old=fingerprint(base_raw[role],(hz,))[hz]
+                                if blocks:
+                                    print(f'GPUI_DM_EXACT_FAILED_WINDOW {which} {role}{hz} '
+                                          f'fixed={min(blocks):.2f}/{median(blocks):.2f}/{max(blocks):.2f} '
+                                          f'band_rms={now["rms"]:.0f}/{old["rms"]:.0f} peak_hz={now["hz"]:.1f} '
+                                          f'windows={now["windows"]}',flush=True)
+                        except (ValueError,TypeError,KeyError,ArithmeticError):
+                            print('GPUI_DM_SPECTRUM_UNKNOWN_ORIGINAL_FAILURE_RETAINED',flush=True)
+                        raise LabError('FAIL_GPUI_DM_'+which+'_'+wrong[0].upper())
                     print('GPUI_DM_RECEIVED_'+which,flush=True)
                 a,b=clients['a'],clients['b']
                 a.press('Выключить звук');a.node('Включить звук');a.verify_named_capture(False)

@@ -2,6 +2,7 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Added a one-click **My profile** pane for member photos, with a compact Settings fallback. File selection remains local until explicit upload. The two-window DM relay now has separate evidence for initial duplex and deafen versus a still-failing resume check.
 - Contact actions now distinguish opening a specific friend’s DM from an existing sidebar conversation, including accounts with identical display names. An uninterrupted six-cycle mixer run and conflicting failing runs are documented separately; no new native binary is released.
 - Profile photos and initials now have separate localized accessible names, including in the friend list. The original README mark follows the actual Gruvbox dark/light colors instead of the previous mint artwork.
 
