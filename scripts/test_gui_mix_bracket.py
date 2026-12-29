@@ -10,6 +10,32 @@ class CaptureBracketWindow(unittest.TestCase):
         for a,b,c in [(None,2120,100),(701,2100,24),(-1,2100,24),(120,1250,20),
                        (120,3801,20),(120,2220,801),(120,2220,-1),(True,2100,30)]:
             self.assertFalse(covered(a,b,c))
+    def test_window_reductions_admit_only_fixed_numeric_slices_and_require_real_coverage(self):
+        from gui_mix_bracket import checked_tenths
+        self.assertEqual(checked_tenths([[100,140]]*7), (7,100,100,100,140,140,140))
+        self.assertIsNone(checked_tenths(None))
+        for bad in ([],[[100,140]]*4,[[100,140]]*17,[[True,30]]*10,[[0,70000]]*10,[[1,2,3]]*10):
+            self.assertIsNone(checked_tenths(bad))
+    @unittest.skipUnless(sys.platform=='linux','private Linux fixture')
+    def test_only_c_original_output_in_opt_in_room_may_mark_the_scored_second(self):
+        from gui_capture_clock import DeliveryClock
+        from gui_mix_bracket import CaptureBrackets
+        from pathlib import Path
+        import tempfile
+        for enabled in (False,True):
+            with tempfile.TemporaryDirectory(prefix='rhgui-',dir='/tmp') as td:
+                p=Path(td)/'c';p.mkdir(mode=0o700)
+                if enabled:(p/'enable-private-decoder-overlap').write_bytes(b'1')
+                obs=CaptureBrackets(p)
+                clock=DeliveryClock(0,on_delivery=obs.primary_delivery)
+                with obs.capture():
+                    for role in ('c_input','b','c'):clock.started(role,.1)
+                    clock.read('c_input',192000,1.);clock.read('b',192000,1.)
+                    clock.read('c',95999,1.)
+                    self.assertFalse((p/'rtc-1-core-start').exists())
+                    clock.read('c',96009,1.1);self.assertEqual((p/'rtc-1-core-start').is_file(),enabled)
+                    self.assertFalse((p/'rtc-1-core-stop').exists())
+                    clock.read('c',192000,2.1);self.assertEqual((p/'rtc-1-core-stop').is_file(),enabled)
     def test_non_linux_rejects_before_any_fixture_filesystem_touch(self):
         from unittest.mock import patch
         from gui_mix_bracket import CaptureBrackets

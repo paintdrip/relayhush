@@ -2,6 +2,7 @@
 from contextlib import contextmanager, suppress
 import json
 import os
+from statistics import median_low
 from pathlib import Path
 import sys
 import threading
@@ -13,6 +14,13 @@ def covered(ack_ms,elapsed_ms,tail_ms):
     return all(type(x) is int for x in (ack_ms,elapsed_ms,tail_ms)) and (
         0<=ack_ms<=700 and 1800<=elapsed_ms<=3800 and 0<=tail_ms<=800)
 
+def checked_tenths(values):
+    if (not isinstance(values,list) or not 5<=len(values)<=16 or
+        any(not isinstance(row,list) or len(row)!=2 or not all(type(v) is int for v in row) or
+            not 0<=row[0]<=32768 or not 0<=row[1]<=65536 for row in values)):return None
+    rms,tone=zip(*values)
+    return (len(values),min(rms),median_low(rms),max(rms),min(tone),median_low(tone),max(tone))
+
 class CaptureBrackets:
     def __init__(self,directory):
         if sys.platform!='linux':raise LabError('FAIL_MIX_BRACKET_LINUX_ONLY')
@@ -21,6 +29,33 @@ class CaptureBrackets:
                 or self.dir.resolve()!=self.dir or not self.dir.is_dir()
                 or any(p.stat().st_uid!=os.geteuid() or p.stat().st_mode&0o077 for p in (root,self.dir))):
             raise LabError('FAIL_MIX_BRACKET_PRIVATE_SCOPE')
+        flag=self.dir/'enable-private-decoder-overlap'
+        self.overlap=not flag.is_symlink() and flag.is_file() and flag.stat().st_size==1 and flag.read_bytes()==b'1'
+
+    def primary_delivery(self,tag):
+        st=self.latest
+        if not self.overlap or not st or st['end'] is not None or tag not in ('core-start','core-stop'):return
+        if tag=='core-stop' and 'core-start' not in st:return
+        if tag not in st:
+            try:st['file'].with_name(f'rtc-{self.seq}-'+tag).write_bytes(b'1');st[tag]=True
+            except OSError:pass
+
+    def decoded_report(self,label,sample):
+        if not self.overlap:return
+        if (sample and sample.get('core-start') and sample.get('core-stop') and sample.get('end') is not None):
+            f=sample['file'].with_name(sample['file'].name.removesuffix('result')+'decoded-tenths')
+            try:
+                if not f.is_symlink() and f.is_file() and 0<f.stat().st_size<=1000:
+                    obj=json.loads(f.read_text(encoding='ascii'))
+                    if isinstance(obj,dict) and set(obj)=={'a','b'}:
+                        for who in ('a','b'):
+                            row=checked_tenths(obj[who])
+                            fields=('n','rms_min','rms_med','rms_max','tone_min','tone_med','tone_max')
+                            print('GPUI_OVERLAP_C_FROM_'+who.upper()+' '+label+' '+(' '.join(f'{k}={v}' for k,v in zip(fields,row)) if row else 'UNKNOWN'),flush=True)
+                        return
+            except (OSError,ValueError,TypeError):pass
+        print('GPUI_OVERLAP_C_DECODED_INTERVAL_UNKNOWN '+label,flush=True)
+
 
     @contextmanager
     def capture(self):
@@ -70,6 +105,7 @@ class CaptureBrackets:
 
     def report(self,label,*,sample=None):
         data=self.summary(sample=sample)
+        self.decoded_report(label,self.latest if sample is None else sample)
         if data is None:
             print('GUI_MIX_ORIGINAL_ACQUISITION_COUNTERS_UNKNOWN '+label,flush=True)
             return

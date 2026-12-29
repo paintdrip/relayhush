@@ -872,7 +872,7 @@ def measure_mix(root,envs,processes,observer=None):
     from contextlib import nullcontext
     from gui_mix_signal import trace
     from gui_capture_clock import DeliveryClock
-    clock=DeliveryClock(time.monotonic()) if observer else None
+    clock=DeliveryClock(time.monotonic(),on_delivery=observer.primary_delivery if observer.overlap else None) if observer else None
     with observer.capture() if observer is not None else nullcontext():
         pcm=lab.capture(root,envs,processes,include_fixture_inputs=True,delivery_clock=clock)
     try:return {role:{freq:trace(data,freq) for freq in (400,700,900,1300)} for role,data in pcm.items()}, pcm, clock
@@ -901,7 +901,7 @@ def report_capture_after_failure(gui,root):
     print(f'GUI_MIX_PULSE_GAIN_{gui.role.upper()} source_muted={source_mute} source_pct={device_percent} capture_stream_pct={stream_percent}',flush=True)
     print(f'GUI_MIX_AFTER_FAILURE_{gui.role.upper()} exact_pid_named_mic={count} muted={muted} corked={corked}',flush=True)
 
-def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness):
+def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness,*,overlap=False):
     from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
@@ -910,6 +910,10 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     lease=api('POST',call+'/join',{},account['token'])['lease']
     grant=api('POST',call+'/token',{'lease':lease,'mode':'sfu'},account['token'])
     marker=root/'c'
+    if overlap:
+        if not getattr(a,'gpui_mix',False):raise LabError('FAIL_OVERLAP_PRIVATE_GPUI_ONLY')
+        (marker/'enable-private-decoder-overlap').write_bytes(b'1')
+        print('GPUI_ADDITIONAL_ORIGINAL_INTERVAL_ROOM not_a_retry_or_replacement_gate',flush=True)
     source_env=cenv|{'RH_GUI_SOURCE_URL':grant['url'],'RH_GUI_SOURCE_TOKEN':grant['token'],'RH_GUI_SOURCE_DIR':str(marker)}
     test_name='synthetic_gui_stream_source'
     if getattr(a,'gpui_mix',False):
@@ -1182,7 +1186,11 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
 
 def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones'):
     sfu.require_isolation(host_inode,'testnet')
-    if workload not in ('tones','speech','speech-continuous') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
+    if workload not in ('tones','speech','speech-continuous','tones-overlap','tones-control') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
+    if workload=='tones-control':
+        if renderer!='gpui' or capture_dir is not None:raise LabError('FAIL_PRIVATE_SYNTHETIC_TONE_SCOPE')
+        from gui_tone_transfer_control import run as transfer
+        return transfer()
     if renderer=='gpui':
         from gpui_fixture_controls import start_private_accessibility
         from gpui_mix_fixture import NativeMix
@@ -1285,7 +1293,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
                 from gui_mix_witness import ParticipantWitness
                 witness=ParticipantWitness(creds,ports.signal,call,accounts)
-                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness)
+                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness,overlap=workload=='tones-overlap')
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
@@ -1325,7 +1333,7 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
-    parser.add_argument('--workload',choices=('tones','speech','speech-continuous'),default='tones')
+    parser.add_argument('--workload',choices=('tones','speech','speech-continuous','tones-overlap','tones-control'),default='tones')
     args=parser.parse_args()
     try:
         run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload)

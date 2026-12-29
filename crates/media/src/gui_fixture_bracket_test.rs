@@ -1,11 +1,15 @@
 //! Test fixture only. Two bounded statistics snapshots from existing authorized
-//! mic subscriptions at receiver C. Never opens an input, taps PCM or issues signaling.
+//! mic subscriptions at receiver C. Ordinary rooms only read counters. An explicitly
+//! separate private synthetic rerun can also observe current decoded audio, without opening an input or changing signaling.
 use super::{Room, Signals, delta, read};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
+
+#[path = "gui_fixture_tone_observer.rs"]
+mod tone_observer;
 
 async fn marker(path: &Path, finish: &Path, guard: &Signals) -> bool {
     loop {
@@ -27,6 +31,16 @@ pub(super) fn listen(room: Arc<Room>, guard: Arc<Signals>, dir: PathBuf, a: Stri
                 let file = |tag: &str| dir.join(format!("rtc-{seq}-{tag}"));
                 if !marker(&file("begin"), &finish, &guard).await {
                     break;
+                }
+                if dir.join("enable-private-decoder-overlap").is_file() {
+                    tone_observer::launch(
+                        room.clone(),
+                        guard.clone(),
+                        &dir,
+                        seq,
+                        a.clone(),
+                        b.clone(),
+                    );
                 }
                 let (a0, b0) = tokio::join!(read(&room, &a), read(&room, &b));
                 if guard.revoked() || guard.output.blocked() {

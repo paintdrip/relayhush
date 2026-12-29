@@ -7,8 +7,8 @@ ROLES=frozenset(('a','b','c','a_input','b_input','c_input'))
 BYTES_PER_SECOND=96000
 
 class DeliveryClock:
-    def __init__(self,started=None):
-        self.origin=None;self.rows={}
+    def __init__(self,started=None,*,on_delivery=None):
+        self.origin=None;self.rows={};self.on_delivery=on_delivery
         if started is not None:self.begin(started)
     def begin(self,now=None):
         stamp=time.monotonic() if now is None else now
@@ -35,7 +35,11 @@ class DeliveryClock:
         else:row[5]=max(row[5],now-previous)
         if row[2] is None and count>=BYTES_PER_SECOND//10:row[2]=now
         if row[3] is None and count>=BYTES_PER_SECOND:row[3]=now
+        previous_count=row[6]
         row[4],row[6]=now,count
+        if self.on_delivery is not None and role=='c':
+            for n,tag in ((BYTES_PER_SECOND,'core-start'),(2*BYTES_PER_SECOND,'core-stop')):
+                if previous_count<n<=count:self.on_delivery(tag)
     def summary(self,role,expected):
         row=self.rows.get(role)
         if not row or type(expected) is not int or expected<BYTES_PER_SECOND or row[6]!=expected or None in row[:5]:return None

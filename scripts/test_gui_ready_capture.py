@@ -45,4 +45,10 @@ class SeparateMemberChecks(unittest.TestCase):
         from pathlib import Path
         root=Path(__file__).resolve().parents[1]
         selectors=[r.strip() for r in (root/'.github/workflows/gpui-participant-mix.yml').read_text(encoding='utf-8').splitlines() if 'run: bash scripts/run_isolated_gpui_mix.sh ' in r]
-        self.assertEqual(selectors,['run: bash scripts/run_isolated_gpui_mix.sh '+w for w in ('tones','speech','speech-continuous')])
+        run='run: bash scripts/run_isolated_gpui_mix.sh '
+        self.assertEqual(selectors[:3],[run+w for w in ('tones','speech','speech-continuous')])
+        self.assertEqual(selectors[3:],[run+w for w in ('tones-control','tones-overlap')])
+        wf=(root/'.github/workflows/gpui-participant-mix.yml').read_text(encoding='utf-8')
+        extra=wf[wf.index('      - name: Only after original failure'):]
+        self.assertIn("steps.original.outcome == 'failure'",extra)
+        self.assertNotIn('continue-on-error',wf)
