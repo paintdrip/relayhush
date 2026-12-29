@@ -24,12 +24,14 @@ Keep local faders mounted on pending receipts, with epoch-/member-/lane-specific
 
 Private audio files from distinct virtual sinks have independent start times. Retain the original sample, record monotonic delivery landmarks when diagnosing it, and never infer physical latency. For normalized Windows CPU count logical processors on the host/VM, not the PowerShell process allowance.
 
+The native update corner uses `UpdateUi::corner_label`; `member_update_view.rs` builds the read-only, localized panel model. Use typed `DownloadChoice::Integrity` for the ordinary package button. Only a separate, disclosed click may request the pinned temporary publisher helper. Markerless builds have no update controls. Test both true installed family markers and the unsupported build without triggering a check in [the ordinary Windows smoke](scripts/smoke_gpui_windows.ps1). [Update UI](docs/UPDATER-UI.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.
 - `crates/desktop`: shared authenticated member session and native desktop; `src/gpui_shell` is the developing GPUI workbench; the previously released GUI is egui. [GPUI entry points, test commands, audit boundaries](docs/GPUI-WORKBENCH.md).
 - `crates/media`: WebRTC integration and platform capture/audio.
-- `crates/updater`: bounded official GitHub alpha discovery, explicit Windows x64 ZIP verification/staging; no installer or execution.
+- `crates/updater`: official GitHub channel selection and explicit verified staging for matching Windows x64 MSI/portable clients and historical text ZIPs; no automatic installation or launch of the downloaded app.
 - `deploy`: self-host instructions, local and production constraints.
 - `docs`: design decisions, acceptance matrix, limits, measurements.
 

@@ -1,3 +1,4 @@
+mod updates;
 use super::*;
 use gpui::{AnyElement, ClickEvent, Div, FontWeight, Role, Stateful, svg};
 fn icon(name: &'static str, color: u32, size_: f32) -> impl IntoElement {
@@ -1201,98 +1202,6 @@ impl Shell {
             .child(list)
             .into_any_element()
     }
-    fn updates(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
-        let (status, supported, offer, ready, busy) = self.session.update.shell_state();
-        let mut l = div()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(fine(status, p));
-        let automatic = self
-            .session
-            .prefs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .check_updates_on_startup;
-        l = l.child(btn(
-            "auto-updates",
-            format!(
-                "{}: {}",
-                tr("Check on startup", "Проверять при запуске"),
-                if automatic {
-                    tr("On", "Вкл.")
-                } else {
-                    tr("Off", "Выкл.")
-                }
-            ),
-            None,
-            Intent::AutoUpdates,
-            p,
-            cx,
-            Look::Plain,
-        ));
-        if ready {
-            l=l.child(fine(tr("Open the verified download folder. Close Relayhush before opening the installer or replacing the portable version. Nothing runs automatically.","Откройте папку проверенной загрузки. Закройте Relayhush перед запуском установщика или заменой переносной версии. Ничего не запускается автоматически."),p));
-        }
-        if supported {
-            if busy {
-                l = l.child(btn(
-                    "cancel-update",
-                    tr("Cancel", "Отмена"),
-                    None,
-                    Intent::CancelUpdate,
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            } else if ready {
-                l = l
-                    .child(btn(
-                        "open-update",
-                        tr(
-                            "Open verified download",
-                            "Открыть папку проверенной загрузки",
-                        ),
-                        None,
-                        Intent::OpenUpdate,
-                        p,
-                        cx,
-                        Look::Primary,
-                    ))
-                    .child(btn(
-                        "discard-update",
-                        tr("Discard download", "Удалить загрузку"),
-                        None,
-                        Intent::DiscardUpdate,
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
-            } else if offer {
-                l = l.child(btn(
-                    "download",
-                    tr("Download and verify", "Скачать и проверить"),
-                    Some("download"),
-                    Intent::GetUpdate,
-                    p,
-                    cx,
-                    Look::Primary,
-                ));
-            } else {
-                l = l.child(btn(
-                    "check",
-                    tr("Check for updates", "Проверить обновления"),
-                    None,
-                    Intent::CheckUpdates,
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-        }
-        l.into_any_element()
-    }
     fn dock(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div()
             .h(px(52.))
@@ -1669,10 +1578,10 @@ impl Render for Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Relayhush"),
             );
-        if self.session.update.shell_state().2 {
+        if let Some(label) = self.session.update.corner_label() {
             header = header.child(btn(
                 "update-corner",
-                tr("Update available", "Есть обновление"),
+                label,
                 Some("download"),
                 Intent::Pane(Pane::Updates),
                 p,

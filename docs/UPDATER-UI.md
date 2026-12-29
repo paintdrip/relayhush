@@ -1,4 +1,16 @@
-# Desktop updater interface (alpha channel)
+# Desktop update controls
+
+## Native GPUI member (source candidate, not an available update)
+
+A normal corner click only opens **Settings → Updates**. Both native and fallback renderers share a version/phase decision: compatible offer, active download, verified file, or retry of a known compatible version. An empty listing, incompatible build, unsupported OS, unmarked developer executable or error with no known offer does not create an update notification. Settings identify the actual package version and channel. A marked stable Windows member receives only its own MSI or portable ZIP family.
+
+**Download and check package** validates release/asset integrity and package structure. It never requests an external verifier. On an eligible build and offer a **separate** action discloses a roughly 15 MB temporary, pinned GitHub CLI download and execution. Only that action can select `PublisherWithHelperConsent`. GitHub provenance is not Authenticode. The panel reports a verified publisher commit only if the held package has the independent receipt. Neither action runs the new app, invokes an MSI, changes install policy or applies an update. Open the verified directory manually. For portable, keep the old folder; for MSI, close Relayhush and open the checked per-user installer yourself.
+
+GPUI reads the worker's real byte counts and phase; no fabricated progress when idle. Cancellation is available for an actual check/download, not a blocking Apply or a folder-opening operation. The owned Windows test uses the real signed-in entry in Russian and English, plus two separately launched, digest-matched local copies with each truthful test marker and startup checks disabled. It presses no network/download/install action. Controller tests cover positive offer/progress/verified/retry states; a real positive upgrade requires a compatible newer published release. These checks do **not** release a package.
+
+Sources: [GitHub release asset metadata and digest](https://docs.github.com/en/rest/releases/assets), [GitHub CLI attestation verification](https://cli.github.com/manual/gh_attestation_verify), [GPUI native accessibility](https://gpui.rs/docs/app/accessibility/). [Stable package policy](superpowers/plans/2026-12-28-stable-updates.md).
+
+## Historical text preview
 
 ### Alpha.3: a useful update in the top-right corner
 
