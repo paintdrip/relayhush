@@ -152,15 +152,23 @@ try {
     function Test-OwnedPalette([string]$kind) {
       # 117 sparse, foreground/HWND/PID-checked samples. Never store a bitmap or inspect a non-app pixel.
       $palette=if($kind -ceq 'dark'){@(0x1d2021,0x242526,0x282828,0x32302f,0x3c3836)}else{@(0xe4d7ba,0xf0e3c6,0xf9eed6,0xfff6e1,0xe2d3b2)}
+      # After a true restart the signed-out Settings pane has no wide navigation rail:
+      # most of its body is intentionally a single canvas. Sample the horizontal
+      # band of the real, accessible Settings button in addition to the body.
+      $settingsName=if($kind -ceq 'dark'){'Настройки'}else{'Settings'}
+      $navigation=FindOwn $settingsName 'ControlType.Button'
       $until=(Get-Date).AddSeconds(8)
       do {
         $null=[RelayGpuiWindow]::Activate($h,$p.Id);Start-Sleep -Milliseconds 120
         $bounds=$element.Current.BoundingRectangle
         if($element.Current.ProcessId -ne $p.Id -or $bounds.IsEmpty -or $bounds.Width -lt 400 -or $bounds.Height -lt 300){throw 'Missing actual owned GPUI paint area'}
-        $count=0;$seen=[Collections.Generic.HashSet[int]]::new()
+        $navBounds=$navigation.Current.BoundingRectangle
+        if($navigation.Current.ProcessId -ne $p.Id -or $navBounds.IsEmpty -or $navigation.Current.IsOffscreen){throw 'Missing the app-owned Settings paint anchor'}
+        $bandY=[int]($navBounds.Top+$navBounds.Height/2)
+        $count=0;$ownedSamples=0;$seen=[Collections.Generic.HashSet[int]]::new()
         for($iy=1;$iy -le 9;$iy++){for($ix=1;$ix -le 13;$ix++){
-          $x=[int]($bounds.Left+$bounds.Width*$ix/14.0);$y=[int]($bounds.Top+$bounds.Height*$iy/10.0)
-          $c=[RelayGpuiWindow]::OwnedPixel($h,$p.Id,$x,$y);if($c -lt 0){continue}
+          $x=[int]($bounds.Left+$bounds.Width*$ix/14.0);$y=if($iy -eq 1){$bandY}else{[int]($bounds.Top+$bounds.Height*$iy/10.0)}
+          $c=[RelayGpuiWindow]::OwnedPixel($h,$p.Id,$x,$y);if($c -lt 0){continue};$ownedSamples++
           $rgb=(($c -band 255) -shl 16) -bor ($c -band 65280) -bor (($c -shr 16) -band 255)
           foreach($tone in $palette){
             $dr=[math]::Abs((($rgb -shr 16) -band 255)-(($tone -shr 16) -band 255))
@@ -171,7 +179,7 @@ try {
         }}
         if($count -ge 18 -and $seen.Count -ge 2){return $count}
       }while((Get-Date) -lt $until)
-      throw ('Expected two actually painted owned Gruvbox surfaces: '+$kind)
+      throw ('Expected two actually painted owned Gruvbox surfaces: '+$kind+'; owned_samples='+$ownedSamples+' matching_pixels='+$count+' matching_surfaces='+$seen.Count)
     }
     function PasteOwn([string]$name,[string]$value){
       ClickOwn $name 'ControlType.Edit'
