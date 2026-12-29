@@ -10,6 +10,8 @@ The private final candidate uses `scripts/final_gpui_contract.py` and the normal
 
 The signed-in avatar strip and the compact Settings fallback both open `gpui_shell/surface/profile.rs`; uploads still use the existing avatar service. For native social controls, address the account-specific accessible action in the contacts list, not a bare display name that can also exist in the channel navigation. Keep [the native voice/mix verification log](docs/GPUI-VERIFICATION.md) honest about both simultaneous receiver failures and positive role-crossover runs. The private speech-shaped witness uses two offline invented phrases only after both normal clients explicitly opened their owned test inputs; never substitute it for the original failed interval or a physical user check.
 
+For comparable Windows application footprint use the [paired, aggregate-only protocol](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). A signed-in hosted sample validates the sampler, not physical gameplay or a Discord comparison.
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

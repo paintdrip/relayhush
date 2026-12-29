@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
+$familyProblem=$false
 $exe=(Resolve-Path $Executable).Path
 $server=if($ServerExecutable){(Resolve-Path $ServerExecutable).Path}else{$null}
 if([bool]$ExpectedDesktopSha256 -ne [bool]$ExpectedServerSha256){throw 'Both exact PE digests are required together'}
@@ -215,6 +216,16 @@ try {
     $null=FindOwn 'Theme: Light' 'ControlType.Button';$lightHits=Test-OwnedPalette 'light'
     'WINDOWS_GPUI_REAL_INVITE_CHAT_AND_SETTINGS_PASS'
     Measure-OwnedFootprint $p 'signed-in-settings-idle'
+    if($MeasureOwnedFamily){
+      try{
+        $report=(& (Join-Path $PSScriptRoot 'measure_windows_member.ps1') -App Relayhush -Scenario Idle -Seconds 6 -RootProcessId $p.Id) | ConvertFrom-Json
+        if($report.schema -ne 1 -or $report.app -cne 'Relayhush' -or $report.scenario -cne 'Idle' -or $report.sample_count -ne 7 -or $report.members -lt 1 -or $report.private_resident_p95_bytes -le 0 -or $report.private_resident_p95_bytes -gt $report.summed_working_set_p95_bytes){throw 'Incomplete aggregate'}
+        Write-Host ('WINDOWS_GPUI_OWNED_FAMILY phase=settings-idle members='+$report.members+' private_resident_p95_bytes='+$report.private_resident_p95_bytes+' summed_working_set_p95_bytes='+$report.summed_working_set_p95_bytes+' private_committed_p95_bytes='+$report.private_committed_p95_bytes+' cpu_one_core_mean_pct='+$report.cpu_one_core_mean_pct+' cpu_machine_mean_pct='+$report.cpu_machine_mean_pct+' samples=7; hosted_not_physical_no_Discord')
+      }catch{
+        $familyProblem=$true
+        Write-Host 'WINDOWS_GPUI_OWNED_FAMILY_REFUSED (continue independent GUI checks)'
+      }
+    }
     if($CheckOwnedWgc){
       $nonce=[guid]::NewGuid().ToString('N'); $caption="Relayhush WGC fixture $nonce"
       $patternSource=(Resolve-Path (Join-Path $PSScriptRoot 'windows_gpui_owned_pattern.cs')).Path
@@ -296,3 +307,4 @@ try {
   if($ExpectedDesktopSha256){"WINDOWS_GPUI_EXACT_HELD_DESKTOP_SERVER_PASS desktop=$ExpectedDesktopSha256 server=$ExpectedServerSha256"}
   'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)'
 } finally {if($ownedPattern -and !$ownedPattern.HasExited){$ownedPattern.Kill();$ownedPattern.WaitForExit()};if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($ctrl -and -not $ctrl.HasExited){$ctrl.Kill();$ctrl.WaitForExit()};if($ServerExecutable){Set-Clipboard -Value ''}}
+if($familyProblem){throw 'Aggregate-only comparison sampler failed; independent Windows GUI checks ran separately.'}
