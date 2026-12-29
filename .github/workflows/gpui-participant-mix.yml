@@ -12,6 +12,7 @@ on:
       - 'scripts/test_gui_mix_spectrum.py'
       - 'crates/media/src/gui_fixture_witness_test.rs'
       - 'crates/media/src/gui_fixture_counts.rs'
+      - 'crates/media/src/gui_fixture_pcm_bands.rs'
       - 'crates/media/tests/support/participant_mix_source.rs'
       - 'scripts/test_gui_mix_witness.py'
       - 'scripts/run_native_gui_mix_lab.py'

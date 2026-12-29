@@ -971,6 +971,16 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 if not f.is_file() or f.stat().st_size>2048:raise LabError('FAIL_MIX_COUNTER_WITNESS_MISSING')
                 for role,row in validated_receiver_stats(json.loads(f.read_text())).items():
                     print(f'GUI_MIX_RTC_COUNTERS_C_FROM_{role.upper()} '+' '.join(f'{k}={row[k]}' for k in sorted(row)),flush=True)
+                try:
+                    from gui_mix_witness import validated_decoder_bands
+                    bf=marker/'active-decoder-bands'
+                    if not bf.is_file() or bf.stat().st_size>512:raise ValueError('unknown')
+                    for who,row in validated_decoder_bands(json.loads(bf.read_text())).items():
+                        label='GUI_MIX_C_AUTHORIZED_SINGLE_DECODED_MIC_'+who.upper()
+                        if row is None: print(label+' UNKNOWN',flush=True)
+                        else: print(label+' '+' '.join(f'{k}={v}' for k,v in zip(('all_rms','hz400','hz700','hz900','hz1300','other_rms','other_peak_hz'),row)),flush=True)
+                except (LabError,ValueError,OSError):
+                    print('GUI_MIX_C_SINGLE_DECODED_MIC_WITNESS_UNKNOWN',flush=True)
                 # Process only after original/follow-up captures and receiver stats. This
                 # computation cannot create a gap inside the windows it reports.
                 from gui_mix_spectrum import report

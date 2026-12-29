@@ -93,3 +93,11 @@ def validated_receiver_stats(data):
             not lo<=row[k]<=hi for k,(lo,hi) in limits.items()):
             raise LabError('FAIL_MIX_COUNTER_WITNESS_SCHEMA')
     return data
+
+def validated_decoder_bands(data):
+    if not isinstance(data,dict) or set(data)!={'a','b'}:raise LabError('FAIL_MIX_DECODER_BAND_SCOPE')
+    for row in data.values():
+        if row is None:continue
+        if not isinstance(row,list) or len(row)!=7 or any(type(n) is not int or not 0<=n<=32768 for n in row[:6]) or type(row[6]) is not int or not 0<=row[6]<=6000:
+            raise LabError('FAIL_MIX_DECODER_BAND_SCHEMA')
+    return data

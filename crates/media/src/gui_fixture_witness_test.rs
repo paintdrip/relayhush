@@ -70,6 +70,70 @@ async fn read(room: &Room, who: &str) -> Reading {
     r.energy = x.inbound.total_audio_energy;
     r
 }
+#[path = "gui_fixture_pcm_bands.rs"]
+mod bands;
+
+fn eligible_microphone(room: &Room, who: &str) -> Option<(String, RemoteAudioTrack)> {
+    let peer = room
+        .remote_participants()
+        .into_iter()
+        .find(|(id, _)| id.as_str() == who)?
+        .1;
+    let pubs = peer.track_publications();
+    let mut mics = pubs
+        .values()
+        .filter(|p| p.source() == TrackSource::Microphone && p.kind() == TrackKind::Audio);
+    let p = mics.next()?;
+    if mics.next().is_some() || !p.is_subscribed() || !p.is_enabled() || p.is_muted() {
+        return None;
+    }
+    match p.track()? {
+        RemoteTrack::Audio(t) if t.is_enabled() => Some((p.sid().to_string(), t)),
+        _ => None,
+    }
+}
+
+async fn heard_bands(room: &Room, guard: &Signals, who: &str) -> Option<[i64; 7]> {
+    use livekit::webrtc::audio_stream::native::NativeAudioStream;
+    if guard.revoked() || guard.output.blocked() {
+        return None;
+    }
+    let (sid, t) = eligible_microphone(room, who)?;
+    // No set_subscribed, enable, volume, track replacement or device access:
+    // attach a temporary passive sink only to C's existing authorized receiver.
+    let mut sink = NativeAudioStream::new(t.rtc_track(), 48000, 1);
+    let mut pcm = Vec::with_capacity(48000);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while pcm.len() < 48000 {
+            let frame = sink.next().await?;
+            if guard.revoked()
+                || guard.output.blocked()
+                || !t.is_enabled()
+                || frame.sample_rate != 48000
+                || frame.num_channels != 1
+                || frame.data.is_empty()
+                || frame.data.len() > 4800
+                || frame.samples_per_channel as usize != frame.data.len()
+            {
+                return None;
+            }
+            let n = (48000 - pcm.len()).min(frame.data.len());
+            pcm.extend_from_slice(&frame.data[..n]);
+        }
+        Some(())
+    })
+    .await
+    .ok()??;
+    drop(sink);
+    if guard.revoked() || guard.output.blocked() || eligible_microphone(room, who)?.0 != sid {
+        return None;
+    }
+    // Bounded raw buffer lives only inside this private test process. No PCM is written.
+    tokio::task::spawn_blocking(move || bands::reduce(&pcm))
+        .await
+        .ok()?
+}
+
 fn launch_witness(session: &VoiceSession, dir: &Path) {
     // Already in a private fixture that generated these members. No actor, grant,
     // address, raw stats ID, RTP payload, sample or PCM enters the output file.
@@ -89,6 +153,25 @@ fn launch_witness(session: &VoiceSession, dir: &Path) {
     let dir = dir.to_path_buf();
     let room = session.room.clone();
     let guard = session.signals.clone();
+    let band_room = room.clone();
+    let band_guard = guard.clone();
+    let band_dir = dir.clone();
+    let band_a = a.clone();
+    let band_b = b.clone();
+    tokio::spawn(async move {
+        let (ai, bi) = tokio::join!(
+            heard_bands(&band_room, &band_guard, &band_a),
+            heard_bands(&band_room, &band_guard, &band_b)
+        );
+        if band_guard.revoked() || band_guard.output.blocked() {
+            return;
+        }
+        let tmp = band_dir.join("band-pending");
+        let value = serde_json::json!({"a":ai,"b":bi});
+        if std::fs::write(&tmp, value.to_string()).is_ok() {
+            let _ = std::fs::rename(tmp, band_dir.join("active-decoder-bands"));
+        }
+    });
     tokio::spawn(async move {
         let (a0, b0) = tokio::join!(read(&room, &a), read(&room, &b));
         tokio::time::sleep(std::time::Duration::from_millis(1150)).await;

@@ -38,3 +38,12 @@ class StrictRemoteCounterEvidence(unittest.TestCase):
         for out in ({**good,'c':{}},{**good,'a':{**fields,'debug':'private'}},
                     {**good,'b':{**fields,'packets':-2}},{**good,'a':{**fields,'same':True}}):
             with self.assertRaises(LabError):validated_receiver_stats(out)
+
+class IsolatedSingleTrackBandShape(unittest.TestCase):
+    def test_only_bounded_numeric_summary_or_unknown_from_two_existing_receivers(self):
+        from gui_mix_witness import validated_decoder_bands
+        row=[700,600,0,0,10,358,1750]
+        self.assertEqual(validated_decoder_bands({'a':row,'b':None}),{'a':row,'b':None})
+        for d in ({'a':row},{'a':row,'b':row,'raw':[]},{'a':[0]*8,'b':None},
+                  {'a':row[:-1]+[7000],'b':None},{'a':[True]+row[1:],'b':None}):
+            with self.assertRaises(LabError):validated_decoder_bands(d)
