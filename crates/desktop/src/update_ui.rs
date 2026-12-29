@@ -187,10 +187,17 @@ enum Completion {
 /// Schedule best-effort cleanup of unadopted downloads (including closure
 /// while the worker publishes a result). Adopted verified archives are retained
 /// for manual installation. A forced process exit can leave an isolated temp file.
-struct PendingDownload(Option<VerifiedDownload>);
+struct PendingDownload(Option<Box<VerifiedDownload>>);
 impl PendingDownload {
+    // Keep only the unique owner in the bounded worker result. A verified Windows
+    // file carries a receipt and held handles; do not clone it or enlarge every event.
+    fn new(download: VerifiedDownload) -> Self {
+        Self(Some(Box::new(download)))
+    }
+
     fn take(mut self) -> VerifiedDownload {
-        self.0
+        *self
+            .0
             .take()
             .expect("pending download is owned exactly once")
     }
@@ -408,7 +415,7 @@ impl UpdateUi {
                 };
                 Completion::Downloaded(
                     downloaded
-                        .map(|d| PendingDownload(Some(d)))
+                        .map(PendingDownload::new)
                         .map_err(|error| error.to_string()),
                 )
             }),
@@ -438,7 +445,10 @@ impl UpdateUi {
         {
             return;
         }
-        let pending = PendingDownload(self.verified.take());
+        let Some(held) = self.verified.take() else {
+            return;
+        };
+        let pending = PendingDownload::new(held);
         self.launch(
             Operation::Download,
             Status::VerifyingStaged,
@@ -449,11 +459,7 @@ impl UpdateUi {
                     cancel,
                     progress,
                 );
-                Completion::Downloaded(
-                    checked
-                        .map(|d| PendingDownload(Some(d)))
-                        .map_err(|e| e.to_string()),
-                )
+                Completion::Downloaded(checked.map(PendingDownload::new).map_err(|e| e.to_string()))
             }),
         );
     }
@@ -1012,6 +1018,13 @@ fn open_verified_folder(directory: PathBuf, archive: PathBuf) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_completion_keeps_verified_file_ownership_out_of_the_worker_mailbox() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<PendingDownload>(), size_of::<usize>());
+        assert!(size_of::<Completion>() <= 6 * size_of::<usize>());
+    }
 
     #[test]
     fn header_only_offers_relevant_compatible_updates_and_retains_recovery() {
