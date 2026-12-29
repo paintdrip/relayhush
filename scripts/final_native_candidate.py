@@ -161,13 +161,13 @@ def run_private_gui(project,staged,root,desktop,server,pins,end):
         build=sys.getwindowsversion().build
         d=pins[desktop.name]['sha256'];s=pins[server.name]['sha256']
         r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
-        argv=['pwsh','-NoLogo','-NoProfile','-File',project/'scripts/smoke_gpui_windows.ps1','-Executable',desktop,'-ServerExecutable',server,'-RequireVoice','-RequireGain','-VerifyUnicodeClipboard','-CheckOwnedWgc','-ExpectedDesktopSha256',d,'-ExpectedServerSha256',s]
+        argv=['pwsh','-NoLogo','-NoProfile','-File',project/'scripts/smoke_gpui_windows.ps1','-Executable',desktop,'-ServerExecutable',server,'-RequireVoice','-RequireGain','-VerifyUnicodeClipboard','-CheckOwnedWgc','-VerifyShortcutEditor','-VerifyUnavailableUpdates','-ExpectedDesktopSha256',d,'-ExpectedServerSha256',s]
         if build<26100:argv.append('-ExpectLegacyWindowRefusal')
         log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,5*60))
-        require(gpui_contract.markers(log.read_text(encoding='utf-8-sig'),d,s,build),'FINAL_GPUI_MEMBER_ROUTE_INCOMPLETE')
+        require(gpui_contract.held_report(log,desktop,server,d,s,build),'FINAL_GPUI_MEMBER_ROUTE_INCOMPLETE')
         require_same_bytes(pins,desktop,server)
         capture=('pre-26100 OS: isolated-window selection correctly refused, no pixels, publishing or wider fallback' if build<26100 else 'owned synthetic WGC selected in normal UI, both expected colors inside actual preview, gone after source close')
-        return {'status':'passed','evidence':'actual held GPUI/D3D11 desktop and server, real invite and server-confirmed Unicode clipboard message, painted Gruvbox palettes, real native close and persisted English/light after process restart; '+capture+'; private log SHA-256 '+sha(log)}
+        return {'status':'passed','evidence':'held GPUI desktop/server: invite, server-confirmed Unicode paste, both palettes, normal close, persisted language and rebound shortcuts, MSI/ZIP idle update channels; '+capture+'; private log SHA-256 '+sha(log)}
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
         return {'status':'failed','evidence':'same-byte normal Windows GPUI member flow failed; private log retained where available'}
 

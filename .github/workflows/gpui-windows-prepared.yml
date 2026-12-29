@@ -18,6 +18,8 @@ on:
       - 'tools/native-notices/test_gpui_expected_inventory.py'
       - 'tools/native-notices/gpui-prepared-source-model.json'
       - 'tools/native-notices/gpui_candidate_sources.py'
+      - 'scripts/final_gpui_contract.py'
+      - 'scripts/test_final_gpui_contract.py'
       - 'scripts/rehearse_gpui_source_preflight.py'
       - 'scripts/test_ordinary_gpui_source_preflight.py'
       - 'scripts/prepare_gpui_candidate_sources.py'
@@ -149,7 +151,16 @@ jobs:
           $heldDesktopSize=(Get-Item -LiteralPath $options.Executable).Length
           $options.ExpectedServerSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.ServerExecutable).Hash.ToLowerInvariant()
           if('${{ matrix.os }}' -eq 'windows-2022'){$options.ExpectLegacyWindowRefusal=$true}
-          ./scripts/smoke_gpui_windows.ps1 @options
+          # A direct PowerShell child produces the same stream layout as the closed-candidate
+          # Runner. No extra GUI launch, no fixture injection, no private log/file upload.
+          $uiLog=Join-Path $env:RUNNER_TEMP 'gpui-actual-held-member-ui.log'
+          if (Test-Path -LiteralPath $uiLog) { throw 'User-path observation must be fresh' }
+          $arguments=@('-NoLogo','-NoProfile','-File',(Join-Path $env:GITHUB_WORKSPACE 'scripts/smoke_gpui_windows.ps1'))
+          foreach ($key in @('Executable','ServerExecutable','ExpectedDesktopSha256','ExpectedServerSha256')) { $arguments+=@("-$key",$options[$key]) }
+          foreach ($key in @('RequireVoice','RequireGain','CheckOwnedWgc','MeasureOwnedFamily','VerifyShortcutEditor','VerifyUnavailableUpdates','VerifyUnicodeClipboard','ExpectLegacyWindowRefusal')) { if ($options[$key]) { $arguments+="-$key" } }
+          & pwsh @arguments | Tee-Object -FilePath $uiLog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/final_gpui_contract.py --log $uiLog --desktop $options.Executable --server $options.ServerExecutable --desktop-sha $options.ExpectedDesktopSha256 --server-sha $options.ExpectedServerSha256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/real-member-target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
