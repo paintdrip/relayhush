@@ -15,6 +15,11 @@ on:
       - 'scripts/test_gui_mix_spectrum.py'
       - 'crates/media/src/gui_fixture_witness_test.rs'
       - 'crates/media/src/gui_fixture_counts.rs'
+      - 'crates/media/src/sfu.rs'
+      - 'crates/media/src/participant_mix.rs'
+      - 'crates/media/src/gui_fixture_bracket_test.rs'
+      - 'scripts/gui_mix_bracket.py'
+      - 'scripts/test_gui_mix_bracket.py'
       - 'crates/media/src/gui_fixture_pcm_bands.rs'
       - 'crates/media/tests/support/participant_mix_source.rs'
       - 'scripts/test_gui_mix_witness.py'
@@ -96,6 +101,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_gui_mix_signal.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_spectrum.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_mix_bracket.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
@@ -121,6 +127,8 @@ jobs:
           cargo test -p relayhush-desktop --features gpui-shell,voice --locked --bin relayhush-desktop participant_mix_ui
           cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
           cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
+          cargo test -p relayhush-media --features sfu --locked --lib same_rtp_stream_timing_counters
+          cargo test -p relayhush-media --features sfu --locked --lib mixer_subscription_scope_tests
           cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
       - name: Run unchanged consent, numeric mix and screen gates on two real member clients
         run: bash scripts/run_isolated_gpui_mix.sh tones

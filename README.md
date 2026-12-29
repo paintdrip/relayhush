@@ -21,6 +21,8 @@ Relayhush is a self-hostable desktop client and server for small private groups.
 
 **GPUI migration (source branch, not a released installer):** `cargo run --locked -p relayhush-desktop --features gpui-shell` opens the new native Gruvbox workbench on the existing Relayhush services. [Build and feature status](docs/GPUI-WORKBENCH.md) · [verified invitation/chat on both OSes, native calls, per-user mix and resource measurements](docs/GPUI-VERIFICATION.md). A [three-member audio measurement sometimes loses the microphone reference at two receivers](docs/GPUI-VERIFICATION.md); this remains a release blocker. Existing downloads have not changed. An [independent speech-only run in three actual member windows](https://github.com/paintdrip/relayhush/actions/runs/52427705803/job/162179201214) passed all 19 turns; the separate carrier/stream test on the same source did not.
 
+[Controlled group-call diagnosis](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) distinguishes a listener missing part of an utterance after turning sound back on from a separate loss at two listeners. The source change that keeps local fader edits off unrelated SFU tracks is not a claim either problem is fixed.
+
 [Windows GPUI source inventory and remaining distribution gates](docs/GPUI-WINDOWS-SOURCE-AUDIT.md). Select your own avatar in the channel strip (or **Settings → Edit profile photo**) to change your picture. The source workbench also includes contextual group channels, friend actions, independent audio controls and reduced-motion interaction feedback.
 
 [![Actual dark GPUI room with text/voice channels](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)

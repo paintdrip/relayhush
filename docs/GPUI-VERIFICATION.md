@@ -1,5 +1,7 @@
 # GPUI evidence ledger — development, not a release
 
+**Group voice remains blocked:** [controlled sender-processing experiment, distinct listener-only failure, and how to reproduce the original-interval checks](GPUI-GROUP-VOICE-DIAGNOSIS.md). This is separate from signed-in Windows controls, release licensing and physical-device acceptance.
+
 Use one verified executable for each claim. Verification on a previous egui build, a fresh GPUI window, checked-in source or a synthetic device does not establish a working physical Windows call/stream.
 
 | Observed | Scope | Not established |

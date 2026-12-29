@@ -13,6 +13,8 @@ both themes. The brief pins the Gruvbox workbench world and first surface.
 
 The wordmark uses the same parchment, charcoal and amber theme tokens as the workbench, including GitHub’s light appearance. It is an original relay pulse, not a copied service logo. Avatars expose distinct named photo/initials states through stable per-placement identities, following the [GPUI accessibility interface](https://gpui.rs/docs/app/accessibility/); screen readers need not infer whether a profile photo is present from its colors.
 
+The two participant faders mean “on my computer”: lowering a friend's voice must not subscribe again, change a video, or resubmit the stream lane. A repeated edit after a failed native apply may reconcile both local audio lanes; it still cannot authorize a screen or start the microphone.
+
 ## Critique of the incumbent actual native screenshots
 The earlier verified dark/light images in `docs/screenshots/` show useful
 labels, but equal rounded controls make the high-priority action hard to scan;

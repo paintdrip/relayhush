@@ -57,6 +57,9 @@ pub(super) async fn run() {
     } else {
         None
     };
+    if picture.is_some() {
+        super::launch_bracket_observer(&session, &dir);
+    }
     std::fs::write(dir.join("stream-ready"), b"ok").expect("ready marker");
     let pcm: Vec<i16> = (0..480)
         .flat_map(|i| {

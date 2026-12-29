@@ -32,7 +32,7 @@ class MixWitness(unittest.TestCase):
 class StrictRemoteCounterEvidence(unittest.TestCase):
     def test_only_bounded_numeric_tuple_for_expected_private_roles(self):
         from gui_mix_witness import validated_receiver_stats
-        fields={'pub':1,'sub':1,'muted':0,'enabled':1,'same':1,'packets':55,'bytes':8300,'duration_ms':1100,'rms_ppm':172000,'concealed':0}
+        fields={'pub':1,'sub':1,'muted':0,'enabled':1,'same':1,'packets':55,'bytes':8300,'duration_ms':1100,'rms_ppm':172000,'concealed':0,'inserted':192,'removed':0,'emitted':52800}
         good={'a':dict(fields),'b':dict(fields)}
         self.assertEqual(validated_receiver_stats(good),good)
         for out in ({**good,'c':{}},{**good,'a':{**fields,'debug':'private'}},

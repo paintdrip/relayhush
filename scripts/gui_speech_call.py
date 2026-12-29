@@ -28,8 +28,21 @@ def judge_turn(sender,reference,pcm,heard,*,report=True):
         rows[role]=row['band_level'];valid=valid and ok
         if report:
             print(f'GPUI_SPEECH_ONLY_{sender.upper()}_TO_{role.upper()} expected={int(expected)} score={row["score"]:.2f} '
-                  f'reversed_foil={row["foil"]:.2f} level={row["band_level"]:.0f} quiet={int(silent)} ok={int(ok)}',flush=True)
-    if not valid:raise LabError('FAIL_GPUI_SPEECH_ONLY_ACTUAL_PATH_'+sender.upper())
+                  f'reversed_foil={row["foil"]:.2f} aligned_ms={row["offset_ms"]} level={row["band_level"]:.0f} quiet={int(silent)} ok={int(ok)}',flush=True)
+    if not valid:
+        if report:
+            # Inspect only the first failed turn's already-captured private inputs.
+            # Nothing here can retry, acquire input, unmute or change the full-phrase gate.
+            from gui_speech_witness import section_matches
+            for role in [sender+'_input',*(r for r in sorted(heard) if heard[r])]:
+                try:
+                    parts=section_matches(reference,pcm[role])
+                    fields=' '.join(f'p{i}={int(v["hit"])}/{v["score"]:.2f}/{v["foil"]:.2f}/'
+                                    + (str(v["lag_ms"]) if v["lag_ms"] is not None else "NA") for i,v in enumerate(parts,1))
+                    print('GPUI_SPEECH_SAME_TURN_PARTS_'+sender.upper()+'_TO_'+role.upper()+' '+fields,flush=True)
+                except (ValueError,TypeError,ArithmeticError):
+                    print('GPUI_SPEECH_SAME_TURN_PARTS_UNKNOWN',flush=True)
+        raise LabError('FAIL_GPUI_SPEECH_ONLY_ACTUAL_PATH_'+sender.upper())
     return rows
 
 

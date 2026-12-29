@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- A participant's local voice/stream fader no longer revisits unrelated publications or sends a new subscribe for a wanted attached track. Mute, deafen, stop and explicit opt-in still have independent fail-closed paths. [Two different outstanding group-audio failures](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) are not treated as resolved by this change.
+
 - Shortcut recording uses its own GPUI key context and keeps focus on its row. Windows automation found that cancelling a duplicate chord previously navigated away from Settings. The [Russian development report](docs/V020-USER-REPORT-RU.md) distinguishes working three-member speech turns from the still-failing carrier test.
 
 - Added a one-click **My profile** pane for member photos, with a compact Settings fallback. File selection remains local until explicit upload. The two-window DM relay has both a fully passed run and earlier failed resume checks; actual remote avatar replacement/deletion and unauthorized denial passed.

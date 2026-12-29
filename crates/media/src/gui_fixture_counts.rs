@@ -11,6 +11,9 @@ pub(super) struct Reading {
     pub(super) packets: u64,
     pub(super) bytes: u64,
     pub(super) concealed: u64,
+    pub(super) inserted: u64,
+    pub(super) removed: u64,
+    pub(super) emitted: u64,
     pub(super) seconds: f64,
     pub(super) energy: f64,
 }
@@ -46,7 +49,8 @@ pub(super) fn delta(before: &Reading, after: &Reading) -> serde_json::Value {
     };
     serde_json::json!({"pub":after.published,"sub":after.sub,"muted":after.muted,"enabled":after.enabled,
         "same":i64::from(same),"packets":count(before.packets,after.packets),"bytes":count(before.bytes,after.bytes),
-        "concealed":count(before.concealed,after.concealed),"duration_ms":if time {(seconds*1000.0).round() as i64} else {-1},"rms_ppm":rms})
+        "inserted":count(before.inserted,after.inserted),"removed":count(before.removed,after.removed),
+        "emitted":count(before.emitted,after.emitted),"concealed":count(before.concealed,after.concealed),"duration_ms":if time {(seconds*1000.0).round() as i64} else {-1},"rms_ppm":rms})
 }
 
 #[test]
@@ -82,4 +86,26 @@ fn receiver_delta_requires_newer_exact_track_and_never_treats_no_duration_as_sil
         delta(&a, &reading("A", 2, 151, 7200, 8., 0.4))["rms_ppm"],
         0
     );
+}
+
+#[test]
+fn same_rtp_stream_timing_counters_reject_reset_or_another_source() {
+    fn reading(id: &str, t: i64, n: u64) -> Reading {
+        Reading {
+            sid: "private".into(),
+            stream: id.into(),
+            stamp: t,
+            inserted: n,
+            removed: n + 1,
+            emitted: n * 100,
+            ..Default::default()
+        }
+    }
+    let base = reading("x", 2, 4);
+    let ok = delta(&base, &reading("x", 3, 11));
+    assert_eq!(ok["inserted"], 7);
+    assert_eq!(ok["removed"], 7);
+    assert_eq!(ok["emitted"], 700);
+    assert_eq!(delta(&base, &reading("y", 3, 11))["inserted"], -1);
+    assert_eq!(delta(&base, &reading("x", 3, 1))["removed"], -1);
 }

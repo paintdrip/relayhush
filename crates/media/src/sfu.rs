@@ -95,6 +95,8 @@ struct State {
     listening_app_audio: Option<(TrackSid, AppAudioListenPermit)>,
     receiving_screen: Option<(TrackSid, ScreenPermit)>,
     participant_mix: std::collections::HashMap<ParticipantIdentity, ParticipantMix>,
+    // Only IDs already admitted to the bounded preference map can enter this set.
+    unapplied_mix: std::collections::HashSet<ParticipantIdentity>,
 }
 struct ScreenState {
     permit: ScreenPermit,
@@ -178,6 +180,31 @@ impl State {
     }
 }
 
+// On the pinned SDK set_subscribed(true) always sends a new SFU request. A
+// local fader edit or notification for an attached, wanted track is not a join.
+use crate::participant_mix::needs_positive_subscription;
+
+fn ensure_positive_subscription(publication: &RemoteTrackPublication) {
+    if needs_positive_subscription(publication.is_desired(), publication.is_subscribed()) {
+        publication.set_subscribed(true);
+    }
+}
+
+fn mix_edits_source(
+    old: ParticipantMix,
+    new: ParticipantMix,
+    kind: TrackKind,
+    source: TrackSource,
+    retry: bool,
+) -> bool {
+    let stream = match (kind, source) {
+        (TrackKind::Audio, TrackSource::Microphone) => false,
+        (TrackKind::Audio, TrackSource::ScreenshareAudio) => true,
+        _ => return false,
+    };
+    retry || old.changed_lane(new, stream)
+}
+
 fn apply_subscription(
     publication: &RemoteTrackPublication,
     identity: &ParticipantIdentity,
@@ -223,7 +250,7 @@ fn apply_subscription(
                 return false;
             }
             if selected() && !state.signals.revoked() {
-                publication.set_subscribed(true);
+                ensure_positive_subscription(publication);
                 if selected() && !state.signals.revoked() {
                     publication.set_enabled(true);
                     track.enable();
@@ -237,7 +264,7 @@ fn apply_subscription(
                 publication.set_subscribed(false);
             }
         } else if selected() && !state.signals.revoked() {
-            publication.set_subscribed(true);
+            ensure_positive_subscription(publication);
             if !selected() || state.signals.revoked() {
                 publication.set_subscribed(false);
             }
@@ -255,7 +282,7 @@ fn apply_subscription(
                 sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
             });
     if receive {
-        publication.set_subscribed(true);
+        ensure_positive_subscription(publication);
         publication.set_enabled(true);
     } else {
         publication.set_enabled(false);
@@ -1119,10 +1146,23 @@ impl VoiceSession {
         if state.participant_mix.len() >= 512 && !state.participant_mix.contains_key(&identity) {
             return Err(MediaError::DeviceUnavailable);
         }
-        state.participant_mix.insert(identity.clone(), mix);
+        // Save the requested choice before dispatch so racing arrivals and a
+        // new publication use the same local (possibly more restrictive) intent.
+        let prior = state
+            .participant_mix
+            .insert(identity.clone(), mix)
+            .unwrap_or_default();
+        let retry = state.unapplied_mix.remove(&identity);
         let mut applied = true;
         for publication in participant.track_publications().values() {
-            applied &= apply_subscription(publication, &identity, &state);
+            if mix_edits_source(prior, mix, publication.kind(), publication.source(), retry) {
+                applied &= apply_subscription(publication, &identity, &state);
+            }
+        }
+        if !applied {
+            // Do not restore an earlier, more permissive intent. A subsequent
+            // request must genuinely reapply both audio lanes, never video.
+            state.unapplied_mix.insert(identity);
         }
         applied.then_some(()).ok_or(MediaError::DeviceOperation)
     }
@@ -1943,3 +1983,83 @@ pub use diagnostic_sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
 #[cfg(all(test, target_os = "linux"))]
 #[path = "gui_fixture_witness_test.rs"]
 mod gui_fixture_witness;
+
+#[cfg(test)]
+mod mixer_subscription_scope_tests {
+    use super::*;
+    #[test]
+    fn editing_one_local_lane_does_not_signal_other_sfu_publications() {
+        let before = ParticipantMix::default();
+        let voice = ParticipantMix {
+            voice_gain: 40,
+            ..before
+        };
+        let both = ParticipantMix {
+            stream_muted: true,
+            ..voice
+        };
+        let applies = |old, next, kind, src, retry| mix_edits_source(old, next, kind, src, retry);
+        assert!(applies(
+            before,
+            voice,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        assert!(!applies(
+            before,
+            voice,
+            TrackKind::Audio,
+            TrackSource::ScreenshareAudio,
+            false
+        ));
+        assert!(!applies(
+            voice,
+            both,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        assert!(applies(
+            voice,
+            both,
+            TrackKind::Audio,
+            TrackSource::ScreenshareAudio,
+            false
+        ));
+        assert!(!applies(
+            both,
+            both,
+            TrackKind::Audio,
+            TrackSource::Microphone,
+            false
+        ));
+        // A failed native application is genuinely retried even when the intent is unchanged.
+        for src in [TrackSource::Microphone, TrackSource::ScreenshareAudio] {
+            assert!(applies(both, both, TrackKind::Audio, src, true));
+        }
+        for retry in [false, true] {
+            assert!(!applies(
+                before,
+                both,
+                TrackKind::Video,
+                TrackSource::Screenshare,
+                retry
+            ));
+            assert!(!applies(
+                before,
+                both,
+                TrackKind::Audio,
+                TrackSource::Unknown,
+                retry
+            ));
+        }
+    }
+    #[test]
+    fn already_wanted_and_attached_only_updates_local_playout() {
+        assert!(!needs_positive_subscription(true, true));
+        for (wanted, attached) in [(false, false), (true, false), (false, true)] {
+            assert!(needs_positive_subscription(wanted, attached));
+        }
+    }
+}

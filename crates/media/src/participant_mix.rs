@@ -16,7 +16,22 @@ impl Default for ParticipantMix {
         }
     }
 }
+// The SDK's positive subscription operation always queues a signaling request.
+// A settled positive edge is not another subscribe on a local fader edit.
+#[cfg(any(feature = "sfu", test))]
+pub(crate) fn needs_positive_subscription(wanted: bool, attached: bool) -> bool {
+    !wanted || !attached
+}
+
 impl ParticipantMix {
+    #[cfg(any(feature = "sfu", test))]
+    pub(crate) fn changed_lane(self, next: Self, stream: bool) -> bool {
+        if stream {
+            (self.stream_gain, self.stream_muted) != (next.stream_gain, next.stream_muted)
+        } else {
+            (self.voice_gain, self.voice_muted) != (next.voice_gain, next.voice_muted)
+        }
+    }
     pub fn checked(self) -> Self {
         Self {
             voice_gain: self.voice_gain.min(100),
@@ -66,6 +81,46 @@ pub(crate) fn apply_remote_gain(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_changed_gain_or_mute_only_updates_its_own_playout_lane() {
+        let start = ParticipantMix::default();
+        for (next, stream) in [
+            (
+                ParticipantMix {
+                    voice_gain: 41,
+                    ..start
+                },
+                false,
+            ),
+            (
+                ParticipantMix {
+                    voice_muted: true,
+                    ..start
+                },
+                false,
+            ),
+            (
+                ParticipantMix {
+                    stream_gain: 61,
+                    ..start
+                },
+                true,
+            ),
+            (
+                ParticipantMix {
+                    stream_muted: true,
+                    ..start
+                },
+                true,
+            ),
+        ] {
+            assert!(start.changed_lane(next, stream));
+            assert!(!start.changed_lane(next, !stream));
+            assert!(!next.changed_lane(next, stream));
+        }
+        assert!(!needs_positive_subscription(true, true));
+        assert!(needs_positive_subscription(true, false));
+    }
     #[test]
     fn independent_lanes_and_global_deafen_restore_preferences() {
         let mix = ParticipantMix {

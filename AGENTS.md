@@ -16,6 +16,8 @@ The separate three-member speech-only scenario starts fresh, without continuous 
 
 Shortcut recording owns a distinct native key context and persistent per-row focus: Esc cancels the recording, and a recordable Ctrl+W must not close the app. The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.
 
+A local mixer edit may change only the relevant audio lane; do not renew an already wanted, attached SFU subscription, and never touch video through a volume adjustment. Keep native retry on a failed application and the unconditional fail-closed paths for mute, deafen, stop and revocation. [Controlled results and exact same-recording diagnostics](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md).
+
 ## Layout
 - `crates/core`: UI-independent room, call, privacy and quality state.
 - `crates/server`: authoritative authenticated signaling, invite-only spaces and persisted chat.

@@ -86,7 +86,8 @@ def private_source_levels(sources, outputs, pid):
 
 def validated_receiver_stats(data):
     limits={'pub':(0,2),'sub':(0,1),'muted':(0,1),'enabled':(0,1),'same':(0,1),'packets':(-1,100000000),
-            'bytes':(-1,100000000),'duration_ms':(-1,4000),'rms_ppm':(-1,1000000),'concealed':(-1,100000000)}
+            'bytes':(-1,100000000),'duration_ms':(-1,4000),'rms_ppm':(-1,1000000),'concealed':(-1,100000000),
+            'inserted':(-1,100000000),'removed':(-1,100000000),'emitted':(-1,100000000)}
     if not isinstance(data,dict) or set(data)!= {'a','b'}:raise LabError('FAIL_MIX_COUNTER_WITNESS_SCOPE')
     for row in data.values():
         if not isinstance(row,dict) or set(row)!=set(limits) or any(type(row[k]) is not int or
