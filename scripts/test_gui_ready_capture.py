@@ -47,7 +47,7 @@ class SeparateMemberChecks(unittest.TestCase):
         selectors=[r.strip() for r in (root/'.github/workflows/gpui-participant-mix.yml').read_text(encoding='utf-8').splitlines() if 'run: bash scripts/run_isolated_gpui_mix.sh ' in r]
         run='run: bash scripts/run_isolated_gpui_mix.sh '
         self.assertEqual(selectors[:3],[run+w for w in ('tones','speech','speech-continuous')])
-        self.assertEqual(selectors[3:],[run+w for w in ('tones-control','tones-overlap')])
+        self.assertEqual(selectors[3:],[run+w for w in ('tones-control','tones-overlap','speech-covered')])
         wf=(root/'.github/workflows/gpui-participant-mix.yml').read_text(encoding='utf-8')
         extra=wf[wf.index('      - name: Only after original failure'):]
         self.assertIn("steps.original.outcome == 'failure'",extra)

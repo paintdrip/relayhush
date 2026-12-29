@@ -64,7 +64,7 @@ def check_prearmed(sender,sample,pcm,heard,reader,click,player,*,report=True):
     if not valid:raise LabError('FAIL_PRIVATE_PREARM_FIRST_UTTERANCE_OR_SECTION')
 
 
-def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None,prearmed=None):
+def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None,prearmed=None,window=None):
     if (set(people)!=MEMBERS or set(open_mics)!=MEMBERS or any(type(v) is not bool for v in open_mics.values())
             or sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values())
             or (not open_mics[sender] and any(heard.values()))):
@@ -77,7 +77,11 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_liste
     clock=DeliveryClock()
     sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock,prearmed=prearmed)
     if prearmed is not None:check_prearmed(sender,sample,pcm,heard,prearmed,after_listen,clock.origin)
-    try:return judge_turn(sender,sample,pcm,heard)
+    try:
+        if window is None:return judge_turn(sender,sample,pcm,heard)
+        if prearmed is not None:raise LabError('FAIL_PRIVATE_SPEECH_MODE_CONFLICT')
+        from gui_speech_window import judge
+        return judge(sample,pcm,clock,sender,heard,window)
     except LabError:
         if after_listen is not None and clock.origin is not None:
             elapsed=clock.origin-after_listen
@@ -100,10 +104,9 @@ def check_local_gain(baseline,adjusted):
     return ratio_a,ratio_b,relative
 
 
-def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False):
-    if type(continuous) is not bool:raise LabError('FAIL_PRIVATE_READER_MODE')
-    import run_two_peer_media_lab as lab
-    from run_native_gui_mix_lab import api,verify_call_members,verify_gui_endpoint_names
+def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False,covered=False):
+    if type(continuous) is not bool or type(covered) is not bool or (covered and continuous):raise LabError('FAIL_PRIVATE_READER_MODE')
+    from run_native_gui_mix_lab import verify_call_members,verify_gui_endpoint_names
     from run_native_gui_voice_lab import choose_owned_fixture_defaults
     if set(accounts)!=MEMBERS or set(envs)!={'a','b'}:raise LabError('FAIL_SPEECH_THREE_MEMBERS')
     envs['c']=lab.start_pulse(root,'c',processes,gui_names=True)
@@ -114,13 +117,24 @@ def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False):
     for role,g in people.items():g.login(accounts[role]);g.join_call(accounts[role],call)
     verify_call_members(call,accounts)
     for g in people.values():g.verify_named_capture(False)
+    if covered:
+        # Supplemental room only. Ordinary cold and edge-prearmed observations remain separate.
+        from gui_speech_window import PrivateWindow
+        with PrivateWindow(root,envs) as window:
+            return _turns(people,root,envs,processes,accounts,call,continuous,window)
+    return _turns(people,root,envs,processes,accounts,call,continuous,None)
+
+
+def _turns(people,root,envs,processes,accounts,call,continuous,window):
+    import run_two_peer_media_lab as lab
+    from run_native_gui_mix_lab import api
     raw=lab.capture(root,envs,processes,seconds=2,include_fixture_inputs=True)
     if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
         raise LabError('FAIL_SPEECH_NO_CARRIER_INITIAL_SILENCE')
     open_mics={r:False for r in 'abc'}
     def turn(stage,sender,*,after_listen=None,prearmed=None,**heard):
         print('GPUI_SPEECH_ONLY_PHASE '+stage,flush=True)
-        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen,prearmed=prearmed)
+        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen,prearmed=prearmed,window=window)
     a,b,c=(people[r] for r in 'abc')
     turn('ALL_JOIN_MUTED','a',b=False,c=False)
     for r,g in people.items():g.unmute();open_mics[r]=True
@@ -128,6 +142,9 @@ def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False):
     baseline=turn('C_BASELINE','c',a=True,b=True)
     a.open_mix('Casey');a.set_level('Participant volume',100,40)
     adjusted=turn('C_A_HEARS_40_B_UNCHANGED','c',a=True,b=True)
+    if window is not None:
+        _,_,ordinary_relative=check_local_gain(baseline.original,adjusted.original)
+        print(f'GPUI_RESIDENT_INDEPENDENT_ORDINARY_GAIN simultaneous={ordinary_relative:.3f}',flush=True)
     ratio_a,ratio_b,relative=check_local_gain(baseline,adjusted)
     print(f'GPUI_SPEECH_ONLY_C_LOCAL_GAIN a={ratio_a:.2f} b={ratio_b:.2f} simultaneous={relative:.3f}',flush=True)
     turn('A_STILL_HEARD_AFTER_CHANGING_C','a',b=True,c=True)
@@ -182,3 +199,4 @@ def run(controls,desktop,root,envs,processes,accounts,call,*,continuous=False):
     print('GPUI_SPEECH_ONLY_THREE_REAL_CLIENTS_PASS no_continuous_carriers consent_mixer_duplex_both_resumes_leases_revoked virtual_not_WAN',flush=True)
     if extra_error:raise extra_error
     if continuous:print('GPUI_PREARMED_THREE_REAL_CLIENTS_19_TURNS_FIRST_UTTERANCE_AND_SECTIONS_PASS virtual_not_WAN',flush=True)
+    if window is not None:print('GPUI_VIRTUAL_SIX_WHOLE_WINDOWS_19_ORIGINAL_TURNS_PASS',flush=True)

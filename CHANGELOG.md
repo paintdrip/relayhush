@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Added an independent full-window group speech check alongside, not instead of, the original cold and prearmed scenarios. It verifies source, permitted listeners, silence, all thirds and relative gain on three real GPUI processes with synthetic devices. It does not change call processing or clear the outstanding tone, device, rights or release gates.
+
 - GPUI lets members explicitly verify the publisher of their already downloaded update without downloading the package twice. Stable ZIP/MSI and historical text now share one truthful verifier eligibility rule; integrity-only files no longer prompt installation. No stable delivery or automatic apply is implied.
 
 - The closed Windows candidate route now verifies the GPUI source, all three explicitly modified upstream crates and the real rather than ANSI-decorated Cargo features. It refuses to mistake the old egui graph or an intermediate media proof for the complete client, and requires exact reviewer decisions and native tests before any packaging. No new release or binary is available.

@@ -11,6 +11,8 @@ on:
       - 'scripts/gui_speech_witness.py'
       - 'scripts/gui_speech_call.py'
       - 'scripts/test_gui_speech_call.py'
+      - 'scripts/gui_speech_window.py'
+      - 'scripts/test_gui_speech_window.py'
       - 'scripts/gui_ready_capture.py'
       - 'scripts/test_gui_ready_capture.py'
       - 'scripts/run_isolated_gpui_mix.sh'
@@ -43,7 +45,7 @@ jobs:
   isolated-native-participant-mix:
     if: github.repository == 'paintdrip/relayhush'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 57
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -160,5 +162,8 @@ jobs:
       - name: Only after original failure, localize the same interval on C's two separate synthetic decoders in another room
         if: ${{ !cancelled() && steps.original.outcome == 'failure' && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh tones-overlap
+      - name: Independently cover whole source and silent output intervals without replacing any cold-reader verdict
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech-covered
       # Neither passing this extra private room nor missing a witness overrides the original.
       # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.

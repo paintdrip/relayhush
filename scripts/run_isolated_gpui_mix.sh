@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${1:-}" in tones|speech|speech-continuous|tones-overlap|tones-control) ;; *) echo "Refused unknown isolated workload"; exit 2 ;; esac
+case "${1:-}" in tones|speech|speech-continuous|speech-covered|tones-overlap|tones-control) ;; *) echo "Refused unknown isolated workload"; exit 2 ;; esac
 host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
 runner_user="$(id -un)"
 # Only root sets up a new isolated network namespace. The actual lab,

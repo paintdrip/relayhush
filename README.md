@@ -36,6 +36,8 @@ Relayhush is a native Rust chat and voice project for small private gaming group
 
 The GPUI call-sound switch supports its own native accessibility action even below the visible settings rows; it does not play a preview or open the microphone. [How this is tested](docs/GPUI-VERIFICATION.md#the-call-sound-switch-and-assistive-technology).
 
+[Three ordinary GPUI clients passed 19 speech turns](https://github.com/paintdrip/relayhush/actions/runs/52477044194/job/162342206125), including both explicit microphone resumes, correctly silent receivers, and independent local gain. A [separate synthetic-carrier measurement](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#same-call-microphone-processing-and-whole-speech-windows) found a real drop before encoding. Neither is a physical headset test.
+
 **What is still blocked:** isolated clients have exchanged real Opus speech and changing VP8 frames, but group and direct call tests still record out-of-bounds levels or an unmatched start of speech after resuming. A known-file control also found a cold-start fault in the virtual audio observer; it does not clear those failures. An available update must verify the same staged file, not just its published hash ([update behavior](docs/UPDATER-UI.md)). A numbered release also needs an exact redistributable Windows package, two physical Windows clients with headsets on separate networks and independent privacy/licensing review. [GPUI test ledger](docs/GPUI-VERIFICATION.md) · [controlled audio results and fixture limits](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) · [original local call cues and preference](docs/LOCAL-CALL-CUES.md) · [release gates](docs/ACCEPTANCE.md).
 
 ## Resource use
