@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import gpui_prepared_inventory as prepared
@@ -35,6 +36,56 @@ def compare_observed(actual,model):
     for field in FIELDS:require(actual[field]==model[field],'independent Windows source expectation differs: '+field)
 
 
+def difference_rows(actual,model):
+    """Only enumerate known field names and package identities from the separate reference.
+    Never echo arbitrary native strings, paths, feature names, notices, compiler data or bodies.
+    """
+    rows=[]
+    fields={'packages','patched_packages','workspace'}
+    row_fields={'name','version','features','license','source','checksum','repository','archive_notices','inherited_notices',
+                'embedded_notices','vcs','first_party_source','original_source','path','original_files_sha256','patched_files_sha256',
+                'changed_files','patch_manifest_sha256','modification_notice'}
+    known_flags={'default','gpui-shell','isolated-media-evidence','stable-client','voice','voice-vp8-only','vp8-only-screen',
+                 'sfu','local-call-cues','portable-provenance','stable-member-package'}
+    for key in FIELDS:
+        if actual.get(key)==model.get(key):continue
+        if key not in fields:
+            rows.append('section='+key+' differs=true');continue
+        old=prepared.indexed(model[key]);new=prepared.indexed(actual[key])
+        extra=len(new.keys()-old.keys())
+        if extra:rows.append(f'section={key} unrecognized_rows={extra}')
+        found=0
+        for ident,source in old.items():
+            n,v=ident
+            if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}',n):continue
+            base=f'section={key} crate={n}';target=new.get(ident)
+            if target is None:
+                found+=1
+                if found<=15:rows.append(base+' missing=true')
+                continue
+            for f in sorted(set(source)|set(target)):
+                if source.get(f)==target.get(f):continue
+                found+=1
+                if found>15:continue
+                field=f if f in row_fields else 'unrecognized-field';rows.append(base+' field='+field)
+                if f=='features' and key=='workspace':
+                    for label,data in [('projected',source),('observed',target)]:
+                        items=data.get(f,[])
+                        if not isinstance(items,list) or not all(isinstance(x,str) for x in items):continue
+                        # Preserve features per Cargo instance, using reviewed names only.
+                        groups=[]
+                        for entry in items[:8]:
+                            values=set(filter(None,entry.split(',')))
+                            groups.append('+'.join(sorted(values&known_flags))+'?'+str(len(values-known_flags)))
+                        rows.append(base+' '+label+'_feature_groups='+','.join(groups))
+                if f=='first_party_source':
+                    for sub in ('license','manifest_path','manifest_sha256','source_files'):
+                        if source.get(f,{}).get(sub)!=target.get(f,{}).get(sub):
+                            rows.append(base+' first_party_field='+sub)
+        if found==0 and not extra:rows.append(f'section={key} order_only=true')
+        if found>15:rows.append(f'section={key} differences_total={found}')
+    return rows
+
 def delta(raw,source):
     require(sys.platform.startswith('linux') and not os.getenv('GITHUB_ACTIONS') and
             raw['scope']==RAW_SCOPE and raw['host']==LINUX and raw['blockers']==MODEL_BLOCKERS and
@@ -59,7 +110,9 @@ def check(source,stage,actual_path):
     ref=read_json(REF.read_bytes())
     require(ref['status']==STATUS and ref['baseline_file']==BASELINE and ref['baseline_sha256']==BASELINE_SHA and
             ref['canonical_source_lock_sha256']==hashlib.sha256((source/'Cargo.lock').read_bytes()).hexdigest(),'unknown source expectation')
-    actual=read_json(actual_path.read_bytes());expected=derive(REF,stage/'source');compare_observed(actual,expected)
+    actual=read_json(actual_path.read_bytes());expected=derive(REF,stage/'source')
+    for line in difference_rows(actual,expected):print('GPUI_SOURCE_DISAGREEMENT '+line,flush=True)
+    compare_observed(actual,expected)
     print(f'GPUI_WINDOWS_SOURCE_EXPECTATION_MATCH registry={len(actual["packages"])} workspace={len(actual["workspace"])} verified_modified={len(actual["patched_packages"])} all_feature_license_source_rows=true no_PE_or_release')
 
 
