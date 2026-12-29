@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build -p relayhush-desktop --features gpui-shell,voice --locked --message-format=json-render-diagnostics \
+          cargo build -p relayhush-desktop --features voice --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"

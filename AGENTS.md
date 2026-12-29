@@ -4,6 +4,8 @@ Regular member download, source build, and server administration are three diffe
 
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
 
+`relayhush-desktop` defaults to GPUI even with no feature flags, and `--features voice` adds the existing native media workers. Legacy shell/screenshots and the historical text distribution must opt out with `--no-default-features`; do not change their reviewed dependency scopes. [Cargo feature defaults](https://doc.rust-lang.org/cargo/reference/features.html#the-default-feature).
+
 Native Rust desktop communications for private gaming groups. Windows 11 x64 is the target; Linux is experimental. Do not equate compilation or simulation with physical media verification.
 
 Selected-window capture must refuse if Windows cannot exclude secondary windows; never silently fall back to a monitor. CI separates the pre-26100 refusal from the 26100+ real-preview-and-source-close test. See the [OS capability and device verification notes](docs/GPUI-WORKBENCH.md).

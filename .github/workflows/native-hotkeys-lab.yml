@@ -21,10 +21,10 @@ jobs:
           toolchain: 1.101.0
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      - run: cargo test -p relayhush-desktop --locked --test hotkey_chords --test controller --bin relayhush-desktop
-      - run: cargo clippy -p relayhush-desktop --locked --test native_hotkeys --test hotkey_chords -- -D warnings
+      - run: cargo test --no-default-features -p relayhush-desktop --locked --test hotkey_chords --test controller --bin relayhush-desktop
+      - run: cargo clippy --no-default-features -p relayhush-desktop --locked --test native_hotkeys --test hotkey_chords -- -D warnings
       - name: Test-only known keys in own focused HWND, no hook
         env:
           RELAYHUSH_OWN_HOTKEY_TEST: '1'
-        run: cargo test -p relayhush-desktop --locked --test native_hotkeys -- --ignored --nocapture --test-threads=1
+        run: cargo test --no-default-features -p relayhush-desktop --locked --test native_hotkeys -- --ignored --nocapture --test-threads=1
       # No artifact upload or live hardware/game claim.

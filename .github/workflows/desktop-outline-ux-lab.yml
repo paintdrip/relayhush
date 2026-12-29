@@ -20,9 +20,9 @@ jobs:
           components: rustfmt, clippy
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-rus libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils
       - run: cargo fmt --all -- --check
-      - run: cargo test --workspace --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --workspace --locked
+      - run: cargo test --no-default-features --workspace --locked
+      - run: cargo clippy --no-default-features --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --no-default-features --workspace --locked
       - name: Actual headless X11 desktop capture, text-only and synthetic local accounts
         run: >-
           xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp +extension GLX +render'
@@ -100,7 +100,7 @@ jobs:
           "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
       - run: cargo test --workspace --all-features --locked
       - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
-      - run: cargo build -p relayhush-desktop --features voice --locked
-      - run: cargo run -p relayhush-desktop --features voice --locked -- --self-check
+      - run: cargo build --no-default-features -p relayhush-desktop --features voice --locked
+      - run: cargo run --no-default-features -p relayhush-desktop --features voice --locked -- --self-check
       # Do not publish native SDK binaries: the pinned bundle includes static LGPL FFmpeg.
       # See docs/THIRD_PARTY.md. Hosted CI validates compilation, not physical devices.

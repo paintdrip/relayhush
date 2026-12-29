@@ -42,12 +42,12 @@ There is no measured Discord comparison on matching hardware and no final voice 
 
 ## For developers and administrators
 
-Regular members should not need these steps. For a local text session in the **GPUI** development UI, use the tested Rust 1.101.0 toolchain and the [platform prerequisites](docs/GPUI-WORKBENCH.md):
+Regular members should not need these steps. GPUI is now the default member interface; no renderer flag is needed. For a local text session in the **GPUI** development UI, use the tested Rust 1.101.0 toolchain and the [platform prerequisites](docs/GPUI-WORKBENCH.md):
 
 ```sh
 cargo run --locked -p relayhush-server
 # in a second terminal
-cargo run --locked -p relayhush-desktop --features gpui-shell
+cargo run --locked -p relayhush-desktop
 ```
 
 The test server listens on loopback by default. To host a private group, see [administrator setup: server, LiveKit and coturn](deploy/README.md); do not expose the development preview to strangers or use it for sensitive calls. No turnkey public service, hardware-encoding guarantee or verified end-to-end encryption is claimed.

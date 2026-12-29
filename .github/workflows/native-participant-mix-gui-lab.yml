@@ -80,7 +80,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
-          cargo build -p relayhush-desktop --features voice --locked --message-format=json \
+          cargo build --no-default-features -p relayhush-desktop --features voice --locked --message-format=json \
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"
@@ -90,8 +90,8 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
-          cargo test -p relayhush-desktop --features voice --locked --bin relayhush-desktop participant_mix_ui
-          cargo clippy -p relayhush-desktop --features voice --all-targets --locked -- -D warnings
+          cargo test --no-default-features -p relayhush-desktop --features voice --locked --bin relayhush-desktop participant_mix_ui
+          cargo clippy --no-default-features -p relayhush-desktop --features voice --all-targets --locked -- -D warnings
           cargo clippy -p relayhush-media --features sfu --locked --test participant_mix_gui_source -- -D warnings
       - name: Run two actual GUI voice clients in isolated TEST-NET namespace
         shell: bash

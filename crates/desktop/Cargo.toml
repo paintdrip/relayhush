@@ -36,7 +36,9 @@ axum = "0.8"
 tokio = {version = "1",features = ["rt", "net"]}
 
 [features]
-default = []
+# The published historical text package explicitly disables defaults.
+# Ordinary source users should open the same native member UI as the prepared client.
+default = ["gpui-shell"]
 gpui-shell = ["dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel"]
 windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
 stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]

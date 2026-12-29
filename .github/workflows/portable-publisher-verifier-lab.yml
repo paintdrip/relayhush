@@ -22,8 +22,8 @@ jobs:
       - run: cargo test -p relayhush-updater --locked
       - run: cargo test -p relayhush-updater --locked --features portable-provenance
       - run: cargo clippy -p relayhush-updater --locked --features portable-provenance --all-targets -- -D warnings
-      - run: cargo test -p relayhush-desktop --locked --features portable-provenance --bin relayhush-desktop
-      - run: cargo clippy -p relayhush-desktop --locked --features portable-provenance --all-targets -- -D warnings
+      - run: cargo test --no-default-features -p relayhush-desktop --locked --features portable-provenance --bin relayhush-desktop
+      - run: cargo clippy --no-default-features -p relayhush-desktop --locked --features portable-provenance --all-targets -- -D warnings
       - name: Explicit historical public TextPreview verifier (no execution of Relayhush)
         env:
           RELAYHUSH_PORTABLE_PUBLISHER_LAB: '1'

@@ -38,8 +38,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers libx11-dev libgl1-mesa-dev xvfb xclip xdotool imagemagick python3-pyatspi at-spi2-core dbus-x11 fonts-dejavu-core
-      - name: Build exact normal executables, no native media binary uploads
-        run: cargo build --locked -p relayhush-desktop -p relayhush-server --features relayhush-desktop/gpui-shell
+      - name: Build normal member executables with no renderer flag or native media uploads
+        run: cargo build --locked -p relayhush-desktop -p relayhush-server
       - name: Record actual Windows MSVC host source graph, not linked-byte clearance
         if: runner.os == 'Windows'
         shell: pwsh

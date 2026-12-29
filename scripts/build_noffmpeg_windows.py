@@ -610,7 +610,8 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
         feature_args=FINAL_FEATURE_ARGS if final_mode else 'voice-vp8-only'
-        desktop_opts=opts+(['--no-default-features'] if final_mode else [])
+        # Preserve both frozen scopes independently of the workspace's normal renderer.
+        desktop_opts=opts+['--no-default-features']
         if final_mode:
             r.env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER']=str(msvc_link)
             print('NOFFMPEG_FINAL_EXPLICIT_LINKER sha256='+sha(msvc_link)+' msvc_version='+msvc_link.parents[3].name,flush=True)
@@ -653,7 +654,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             held_inputs={'desktop':observe_link_inputs(root,'desktop',input_roots,map_path),'server':observe_link_inputs(root,'server',input_roots,root/'evidence/server.map')}
             observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
             (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
-        cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none']+(['--no-default-features'] if final_mode else []),cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
+        cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
         media_args=cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts
         # Compile all sources/tests, but execute only the reviewed local
         # policy/synthetic-track suite. No --ignored RTC/SFU/DM transport.

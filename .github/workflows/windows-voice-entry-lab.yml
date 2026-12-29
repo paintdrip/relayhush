@@ -54,7 +54,7 @@ jobs:
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted-legacy-dx12'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
-          cargo test --frozen --target x86_64-pc-windows-msvc --release -p relayhush-desktop --features windows-native-renderer windows_renderer::tests::hardware_first_software_allowed_and_no_other_backend
+          cargo test --no-default-features --frozen --target x86_64-pc-windows-msvc --release -p relayhush-desktop --features windows-native-renderer windows_renderer::tests::hardware_first_software_allowed_and_no_other_backend
           if ($LASTEXITCODE -ne 0) { throw 'Renderer policy test failed' }
       - name: Synthetic own-client screenshots only; never upload compiled binaries or native SDK
         if: always()

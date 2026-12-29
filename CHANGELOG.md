@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Ordinary `cargo run -p relayhush-desktop` now opens the real GPUI member interface. Native two-person calling uses the standard `voice` feature, while the historical egui fixtures and text package opt out explicitly. The source change does not add a downloadable installer or start a microphone.
+
 - Added a separately pinned GPUI Windows source alternative that no longer needs `seahash` for optional clipboard metadata. It leaves normal plain-text behavior and the protected acceptance policy intact; the prepared-app test checks Cyrillic, accents and emoji through native clipboard and authenticated chat. A second source consumer compares the real upstream archive, all original legal text and both complete manifests before building. It never approves the linked program. Nothing is distributed by this diagnostic.
 
 - The Windows source-wizard smoke now distinguishes observing the actual member interface from a successful clean close. A separate same-file virtual-output control found a delayed recorder start even with no WebRTC or member app; earlier audio failures remain recorded.
