@@ -16,6 +16,8 @@ The signed-in avatar strip and the compact Settings fallback both open `gpui_she
 
 For comparable Windows application footprint use the [paired, aggregate-only protocol](docs/benchmarks/WINDOWS-PAIRED-MEMBER-RU.md). A signed-in hosted sample validates the sampler, not physical gameplay or a Discord comparison.
 
+The calibrated `speech-continuous` room supplements, never replaces, the original `tones` and cold `speech` rooms. Six owned synthetic pipes must be delivering before Listen; never add a post-click wait, auto-open a mic, retry a failed turn, or export PCM. [Protocol and calibration](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#independent-calibrated-first-utterance-acquisition-on-the-ordinary-branch).
+
 The separate three-member speech-only scenario starts fresh, without continuous tones. Each actual client has an independently owned X display, Pulse instance and normal app entry. It checks all listeners and fails on a loud wrong utterance, unchanged local gain, any quiet-path violation or missing explicit mic reactivation. Neither synthetic scenario replaces the other.
 
 Shortcut recording owns a distinct native key context and persistent per-row focus: Esc cancels the recording, and a recordable Ctrl+W must not close the app. The ordinary Windows GPUI smoke checks shortcut rebinding and restart via app-owned controls, separately from [out-of-focus native polling](docs/GLOBAL-HOTKEYS.md). Never synthesize keys without verifying the actual foreground HWND/PID.

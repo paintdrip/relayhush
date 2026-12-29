@@ -1182,7 +1182,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
 
 def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones'):
     sfu.require_isolation(host_inode,'testnet')
-    if workload not in ('tones','speech') or workload=='speech' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
+    if workload not in ('tones','speech','speech-continuous') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
     if renderer=='gpui':
         from gpui_fixture_controls import start_private_accessibility
         from gpui_mix_fixture import NativeMix
@@ -1239,11 +1239,11 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 for env in envs.values():
                     verify_gui_endpoint_names(env)
                     choose_owned_fixture_defaults(env,'system-default')
-                if workload=='speech':
+                if workload in ('speech','speech-continuous'):
                     from gui_speech_call import run as speech_call
                     # A clean namespace and fresh private inputs. None of the four original
                     # continuous tones or the synthetic C publisher are started in this mode.
-                    return speech_call(controls,desktop,root,envs,processes,{**accounts,'c':publisher_account},call)
+                    return speech_call(controls,desktop,root,envs,processes,{**accounts,'c':publisher_account},call,continuous=workload=='speech-continuous')
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 bounded_gui_tone(root,'a',envs['a'],processes,400)
                 bounded_gui_tone(root,'b',envs['b'],processes,700)
@@ -1325,7 +1325,7 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
-    parser.add_argument('--workload',choices=('tones','speech'),default='tones')
+    parser.add_argument('--workload',choices=('tones','speech','speech-continuous'),default='tones')
     args=parser.parse_args()
     try:
         run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload)

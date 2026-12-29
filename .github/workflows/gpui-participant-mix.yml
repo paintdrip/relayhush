@@ -9,6 +9,8 @@ on:
       - 'scripts/gui_speech_witness.py'
       - 'scripts/gui_speech_call.py'
       - 'scripts/test_gui_speech_call.py'
+      - 'scripts/gui_ready_capture.py'
+      - 'scripts/test_gui_ready_capture.py'
       - 'scripts/run_isolated_gpui_mix.sh'
       - 'scripts/test_gui_speech_witness.py'
       - '.github/workflows/gpui-participant-mix.yml'
@@ -61,6 +63,7 @@ jobs:
           /usr/bin/python3 -c 'import numpy'
           espeak-ng --version
           /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_speech*.py'
+          /usr/bin/python3 -B -m unittest discover -s scripts -p 'test_gui_ready_capture.py'
       - name: Check then install known desktop-X11 runtime prerequisites
         shell: bash
         run: |
@@ -143,4 +146,7 @@ jobs:
       - name: Independently exercise three normal clients with only utterances, local gain and both explicit mic resumes
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh speech
+      - name: Separately exercise both first post-Listen phrases with six already-reading private endpoints
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
+        run: bash scripts/run_isolated_gpui_mix.sh speech-continuous
       # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.
