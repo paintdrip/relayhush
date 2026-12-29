@@ -10,7 +10,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$work = Join-Path $root 'target/voice-assisted'
+. (Join-Path $PSScriptRoot 'member-flavour.ps1')
+$work = if ($WindowsNativeRenderer) { Join-Path $root 'target/voice-assisted-legacy-dx12' } else { Join-Path $root 'target/voice-assisted' }
 $triple = 'x86_64-pc-windows-msvc'
 $toolchain = '1.101.0-' + $triple
 $sdkUrl = 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-x64-release.zip'
@@ -28,8 +29,8 @@ function Assert-Binaries {
         throw 'Local voice executables unavailable. Successfully run -Action Build first.'
     }
     $output = & $desktop --self-check | Out-String
-    if ($LASTEXITCODE -ne 0 -or $output -notmatch 'native voice compiled: true') {
-        throw 'Desktop native-media feature check failed; refusing text-only substitution'
+    if ($LASTEXITCODE -ne 0 -or !(Test-VoiceSourceSelfCheck $output ([bool]$WindowsNativeRenderer))) {
+        throw 'The local executable is not the selected native UI/voice flavour. Rebuild from this source. No text-only or legacy substitution.'
     }
     Write-Host $output.Trim()
     Write-Host ("PRIVATE_VOICE_WINDOWS_RELEASE_BYTES desktop={0} server={1} (EXEs only; not ZIP or install size)" -f (Get-Item -LiteralPath $desktop).Length,(Get-Item -LiteralPath $server).Length)
@@ -61,6 +62,13 @@ function Assert-Prerequisites {
         Write-Host ('Available volume space: {0:N1} GiB' -f ($drive.AvailableFreeSpace / 1GB))
         if ($drive.AvailableFreeSpace -lt 15GB) { Write-Warning 'Reserve approximately 15 GiB for the SDK and full optimized build; exact needs vary.' }
     } catch { Write-Warning 'Could not estimate workspace volume free space.' }
+    if (!$WindowsNativeRenderer) {
+        $binRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+        $fxc = @(Get-ChildItem -LiteralPath $binRoot -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -match '^10\.0\.\d+\.\d+$' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'x64/fxc.exe') -PathType Leaf)
+        })
+        if (!$fxc.Count) { Write-Warning 'No fxc.exe in the standard Windows SDK x64 path. GPUI also searches the registered SDK. If the build cannot find fxc.exe, add Windows SDK in Visual Studio Installer.' }
+    }
     Write-Host 'PASS: exact Rust compiler, MSVC x64 component and Windows SDK headers found. Build remains the final toolchain check.'
 }
 function Invoke-LocalBuild {
@@ -72,7 +80,7 @@ function Invoke-LocalBuild {
     }
     Assert-Prerequisites
     # Compilation intentionally uses the reviewed native CRT configuration only.
-    foreach ($name in @('CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','RUSTC','CARGO_BUILD_TARGET')) {
+    foreach ($name in @('CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','RUSTC','CARGO_BUILD_TARGET','GPUI_SHADERS_DIR','GPUI_FXC_PATH')) {
         if ([Environment]::GetEnvironmentVariable($name,'Process')) {
             throw "Unexpected build override $name; use a clean developer PowerShell."
         }
@@ -111,8 +119,7 @@ function Invoke-LocalBuild {
             if ($LASTEXITCODE -ne 0) { throw 'Locked Cargo dependency fetch failed' }
         }
         Write-Host 'Compiling native Rust desktop with voice + local control server. This can take many minutes.'
-        $features = 'relayhush-desktop/voice'
-        if ($WindowsNativeRenderer) { $features += ',relayhush-desktop/windows-native-renderer' }
+        $features = Get-VoiceSourceFeatures ([bool]$WindowsNativeRenderer)
         & rustup run $toolchain cargo build --frozen --target $triple --release -p relayhush-desktop --features $features -p relayhush-server
         if ($LASTEXITCODE -ne 0) { throw 'Local build failed; check official MSVC/SDK prerequisites and Cargo output' }
         Assert-Binaries
@@ -204,11 +211,11 @@ function Start-LocalGui {
     try {
         $instance = Local-Server 8080 (Join-Path $data 'relayhush.sqlite') $env:RELAYHUSH_LIVEKIT_URL $env:RELAYHUSH_LIVEKIT_KEY $env:RELAYHUSH_LIVEKIT_SECRET
         Wait-Health $instance 8080
-        # The GUI never receives the operator's SFU key or secret as environment variables.
+        # Member process does not inherit local server storage, SFU configuration or the operator's long-lived relay secret.
         $psi = [Diagnostics.ProcessStartInfo]::new($desktop)
         $psi.UseShellExecute = $false
         $psi.WorkingDirectory = $data
-        foreach ($name in @('RELAYHUSH_LIVEKIT_URL','RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET')) {
+        foreach ($name in @('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_LIVEKIT_URL','RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_TURN_URL','RELAYHUSH_TURN_SHARED_SECRET')) {
             [void]$psi.Environment.Remove($name)
         }
         Write-Host 'Native GUI is launching against http://127.0.0.1:8080. Open the same local EXE separately for a second identity.'

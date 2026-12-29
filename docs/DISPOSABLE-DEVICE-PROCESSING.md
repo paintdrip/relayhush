@@ -1,24 +1,26 @@
-# Disposable: B’s automatic gain and the timing of two private virtual endpoints
+# Disposable: calibrate the private output observer independently of WebRTC
 
-**Not the product, and never an input for packaging.** Base: [ordinary GPUI source 27dfa44](https://github.com/paintdrip/relayhush/commit/27dfa44339a02a1b4e7a4692f4fa21b8ce63c284). This branch changes only the disposable source staging, the private Linux fixture and this branch’s own read-only testing workflow. No audio processing environment flag is added to the application or published SDK.
+**Do not merge or publish this branch as an application.** Ordinary source basis: [c9a6404](https://github.com/paintdrip/relayhush/commit/c9a6404b0a2d4d764d9878c115c1854fcf45ab5d). This is a fixed control with **no app build**, no SFU, no network service, and no observation of a person or real device. It cannot grant an application pass, change a failed interval, clear a license or install anything for a member.
 
-The [five previous B-only arms](https://github.com/paintdrip/relayhush/actions/runs/52437170080/job/162211018267) did not justify disabling echo cancellation or noise suppression. The [ordinary delivery clocks](https://github.com/paintdrip/relayhush/actions/runs/52438612865/job/162215780366) distinguished two observations: B’s generated input remained present but a carrier fell at two receivers; in a fresh speech-only room a listener’s first virtual sink bytes arrived late and its first third of a phrase did not match. These may have different causes. Neither is evidence about a physical laptop.
+## Why this control
 
-## Before running: four fixed arms, no retry to obtain a pass
+[Four previous predeclared B-only processing rooms](https://github.com/paintdrip/relayhush/actions/runs/52442443216/job/162228557125) all failed their original gates. Disabling only B automatic gain did not prevent the generated 700 Hz reference from dropping to 0.02× at both A and C while the virtual source stayed 1.00×. All observed Pulse source/stream gains remained unity. This is separate from the receiver-only missing onset.
 
-| Fresh private room | A and C | Normal B device source |
+After A resumed listening to B, in both speech rooms A’s own private output stream was running and uncorked by the +350 ms snapshot. The existing speech player started +660/+670 ms after the click; the first original A recorder bytes came 1361/1352 ms **after the player started** versus 13/11 ms on independent C. A’s mic stayed closed. A’s first third did not independently match, last two did. Neither a stream state nor a pipe clock tells when a physical user heard a word.
+
+## Predetermined matrix, one free Linux job
+
+Two fresh independent [PulseAudio null-device servers](https://www.freedesktop.org/wiki/Software/PulseAudio/Documentation/User/Modules/#module-null-sink) in a new loopback-only network namespace. An already-authored offline voice fixture is synthesized to memory using eSpeak NG stdout, never a microphone. Its *identical complete bytes* are written by independent output players to the two known private `out` sinks. The original acquisition tool is used unchanged to read only their monitors; no normalization, trimming, replay or post-failure retry. No SDK, codec, AGC/AEC/NS, group, permissions, GUI or server is in this path.
+
+| Fresh run | Output A | Output B |
 |---|---|---|
-| Original carrier/stream test | Stock | Stock |
-| Original carrier/stream test | Stock | Only automatic gain disabled |
-| Three actual GPUI clients, speech only | Stock | Stock |
-| Three actual GPUI clients, speech only | Stock | Only automatic gain disabled |
+| BOTH_WARM | Continuously playing silence | Continuously playing silence |
+| A_STOPPED | Stop for 6 s, resume silence before recording | Continuously playing silence |
+| B_STOPPED | Continuously playing silence | Stop for 6 s, resume silence before recording |
+| BOTH_STOPPED | Stop for 6 s, resume silence before recording | Same |
 
-One executable and one ordered matrix on a free standard Linux runner. The [locked upstream C++ function](https://github.com/livekit/rust-sdks/blob/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/webrtc-sys/src/peer_connection_factory.cpp) is changed only in a freshly staged temporary copy after validating the exact original registry archive, reviewed bridge, normal entry and provenance. All modes preserve echo cancellation and noise suppression. A source change, unmarked binary, inherited override, non-owned actor or unapproved mode refuses the differential. Each arm gets its own fresh TEST-NET-only network namespace, no uplink, private audio servers and generated fixtures. Original limits, silence, consent clicks, unequal-resource failure, typed gates and controls remain intact. Failure in an earlier arm is retained; later rooms are independently reported.
+Both sinks must have their own process-matched, uncorked player and report RUNNING before the first recording is requested. For the restarted endpoint the creation time must be 300–650 ms before the recording (nominal 350 ms). At +1250 ms both write the same entire phrase; actual launch times are printed and bounded. Every captured 6 seconds must be present. The original whole-utterance checker and all three existing section scores are logged, alongside integer userspace delivery timestamps. A missing original whole match makes this control red after all four arms, not a product failure by itself.
 
-## What the optional observation can and cannot tell us
+An independent **file-only** alignment example reports how the unchanged matcher responds to known removed prefixes of 0–60 ms. In that example only, the input deliberately starts late. It makes no claim that any real recording lost exactly that much. No instrument fills in missing data on a product test. If the null-only case also loses evidence the observation path matters; if all pass, null sinks alone under these conditions have not explained the product failure. Neither possibility can replace the actual call.
 
-During original acquisitions a background reader uses only [PulseAudio’s documented CLI](https://wiki.freedesktop.org/Software/PulseAudio/Documentation/User/CLI/) to **list** four categories on A and B’s independently created null-device servers. It never uses the host socket, chooses a new input, records another stream, changes volume, opens a mic, adds a sleep in front of the stimulus or retries a failed interval. An explicit no-autospawn configuration, owner-private directory, exact socket identity and already-running normal app PID/executable are required.
-
-For each A/B app, output contains only nominal role, actual elapsed begin/end, counts and numeric source/stream configuration. `*_pa` is the configured equal-channel Pulse value (65536 means unity), **not received signal level**. Counts match only an exact app PID reporting a stream on the exact named endpoint; zero is not proof of silence. `out_state`: 0 idle, 1 running, 2 suspended. Unknown, missing or ambiguous values remain -1/UNKNOWN; an independently unavailable probe cannot make a failed acoustic gate pass. No PID, socket, source name, session identity, address, waveform, unfiltered dump or binary is exported. Aggregate readers can overlap in time but do not claim a sample-accurate common clock.
-
-Carrier snapshots: 0.10/1.10/1.75/2.50 seconds from that acquisition; any point beyond its actual end is absent. Speech: 0/0.35/0.80/1.30/1.90/2.60/3.80/5.00 seconds from just before the actual Listen click, without waiting to start the original utterance. Repeated read-only calls may themselves slightly change OS scheduling; compare the independent [ordinary, unmodified scenario](https://github.com/paintdrip/relayhush/actions/runs/52441199184). Never substitute this branch for that acceptance, actual hardware, independent review or distribution permission.
+No encoded or decoded sound, screen, URL, source name, PID or credentials are kept/exported. Only known roles, counts, scores and timings. No private releases, uploads or packaging workflow.

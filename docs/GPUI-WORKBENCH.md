@@ -1,5 +1,8 @@
 # GPUI member workbench (development source)
 
+The [Windows source wizard](../tools/voice-setup/README.md) now selects the same GPUI entry instead of the legacy shell when used normally. This stock, private developer fallback and the staged end-user candidate have different capabilities; only the latter includes the audited participant gain bridge. Do not present a local source build as a downloadable member package.
+
+
 `cargo run --locked -p relayhush-desktop --features gpui-shell` uses the ordinary desktop binary with a GPUI 0.3.0 window. The optional `voice` feature also builds the existing native media workers: `cargo build --locked -p relayhush-desktop --features gpui-shell,voice-vp8-only`. Source/developer commands are **not** a substitute for the requested end-user installer. The released alpha remains unchanged.
 
 `crates/desktop/src/main.rs` owns one shared authenticated `App` session; `from_services` initializes it, `pulse` advances the existing HTTP worker, credential, lease, media and contact results. `gpui_shell` creates the actual GPUI window and its actions, native IME input, authored icon asset source and preference store. A compatibility context currently signals existing worker wakes; it does not display any egui panels. The earlier renderer remains the non-GPUI build while parity and redistribution are under review. No routes, fake participants, recovery credentials or capture permissions are synthesized by the new renderer.

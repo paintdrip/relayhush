@@ -1,5 +1,8 @@
 # Optional native Windows DX12 renderer candidate
 
+> Historical egui/DX12 entry only. The normal Windows source wizard now requests GPUI/D3D11. Its explicit DX12 diagnostic flag selects `target/voice-assisted-legacy-dx12` and cannot satisfy normal member verification. The statements below describe the older renderer revision.
+
+
 The existing stock Windows voice binary was actually built and launched without arguments on GitHub's isolated hosted runner (run [52265532740](https://github.com/paintdrip/relayhush/actions/runs/52265532740)). It exited code 1: `egui_glow requires opengl 2.0+`; no visible HWND existed. Separate WGL context probe failed and D3D11 WARP succeeded, which alone is **not** D3D12 proof. No app/device capture or personal machine was used.
 
 This isolated candidate adds explicit opt-in `relayhush-desktop/windows-native-renderer` with WGPU 24.0.5's native DX12 backend only, selects hardware first then surface-compatible software adapters, and uses the built-in Microsoft FXC compiler. No external Mesa/ANGLE/DXC DLL is downloaded or bundled. Unmodified default and Linux entry keep Glow explicitly (egui defaults to WGPU when both features compile). The Windows source helper supports `-Action Build -DownloadSdk -AllowNetwork -WindowsNativeRenderer` for private builds. The existing default helper/wizard/release path remains unchanged. This branch's ordinary GUI entry, local HWND/readback, settings interaction, closing and actual graphics adapter class are independently gated by hosted Windows CI; its isolated D3D12 WARP probe directly invokes the official DXGI EnumWarpAdapter and D3D12CreateDevice, not D3D11. No physical Windows/call/game acceptance inferred.

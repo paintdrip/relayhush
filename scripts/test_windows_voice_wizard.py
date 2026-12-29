@@ -53,4 +53,43 @@ class WizardContract(unittest.TestCase):
         for marker in ('WM_LBUTTONDOWN','WM_LBUTTONUP','CheckBoxClick','WIZARD_OPT_IN_REVOCATION_CONFIRMED'):
             self.assertIn(marker,lab)
         self.assertNotIn("throw 'Opt-in checkbox failed to change'",lab)
+    def test_normal_source_entry_requires_gpui_and_is_separate_from_historical_dx12(self):
+        helper=(ROOT/'tools/voice-setup/voice-setup.ps1').read_text(encoding='utf-8')
+        flavor=ROOT/'tools/voice-setup/member-flavour.ps1'
+        self.assertTrue(flavor.is_file(),'missing independently testable member/legacy build selector')
+        f=flavor.read_text(encoding='utf-8')
+        for line in ('relayhush-desktop/gpui-shell','relayhush-desktop/voice-vp8-only',
+                     'Windows GPUI D3D11 renderer selected','Windows native DX12 renderer compiled','GPUI workbench compiled'):
+            self.assertIn(line,f)
+        self.assertIn('Get-VoiceSourceFeatures',helper)
+        self.assertIn('Test-VoiceSourceSelfCheck',helper)
+        self.assertIn('voice-assisted-legacy-dx12',helper)
+        lab=(ROOT/'.github/workflows/windows-voice-entry-lab.yml').read_text(encoding='utf-8')
+        self.assertIn('voice-assisted-legacy-dx12',lab)
+        gui=(ROOT/SOURCE).read_text(encoding='utf-8')
+        self.assertNotIn('-WindowsNativeRenderer',gui)
+    def test_same_local_files_remain_held_and_real_button_opens_first_run_not_a_shell(self):
+        wizard=(ROOT/SOURCE).read_text(encoding='utf-8')
+        test=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding='utf-8')
+        for marker in ('FileShare.Read','HoldCandidate','ReleaseCandidate','FormClosed'):
+            self.assertIn(marker,wizard)
+        for marker in ('Use-Button $launch','Ссылка-приглашение','Ваше имя','ExpectedDesktopHash',
+                       'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW','ERROR_SHARING_VIOLATION'):
+            self.assertIn(marker,test)
+        self.assertNotIn('$window.FindFirst([System.Windows.Automation.TreeScope]::Subtree',test)
+    def test_members_never_receive_operator_environment_from_either_launcher(self):
+        keys=('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_TURN_SHARED_SECRET','RELAYHUSH_TURN_URL',
+              'RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_LIVEKIT_URL')
+        for path in (SOURCE,'tools/voice-setup/voice-setup.ps1'):
+            data=(ROOT/path).read_text(encoding='utf-8')
+            section=data.split('ProcessStartInfo(desktop)' if path==SOURCE else '$psi = [Diagnostics.ProcessStartInfo]::new($desktop)',1)[1]
+            section=section.split('Process.Start(pi)' if path==SOURCE else '$gui = [Diagnostics.Process]::Start($psi)',1)[0]
+            self.assertTrue(all(k in section for k in keys),path)
+    def test_first_screen_separates_downloadable_text_from_unreleased_voice(self):
+        s=(ROOT/'README.md').read_text(encoding='utf-8')
+        download='relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip'
+        self.assertTrue(download in s[:2100],'the only real member download must precede developer build recipes')
+        self.assertIn('GPUI',s[:2100]);self.assertIn('text-only',s[:2100].lower())
+        self.assertNotIn('cargo run',s[:s.index(download)])
+        self.assertNotIn('Windows source ZIP',s[:s.index(download)])
 if __name__=='__main__':unittest.main()

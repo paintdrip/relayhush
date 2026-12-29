@@ -2,6 +2,12 @@
  
 This is a **source-only** fallback while Relayhush's public native-media binary distribution is blocked. It builds the existing native Rust desktop with the actual voice feature on your Windows computer, directly using the exact reviewed upstream SDK. No linked executable or SDK is distributed by Relayhush; this does not establish codec patent clearance or a right to distribute the locally built program. Never publish the output. See [SDK distribution audit](../../docs/THIRD_PARTY.md) and [full Windows review](../../docs/WINDOWS-DISTRIBUTION-AUDIT.md).
 
+**Which app opens?** The normal Check → Build → Verify → Open path builds the native **GPUI/D3D11** member interface with voice and the software VP8 screen policy. A voice-enabled egui/DX12 or text-only binary is not accepted. The explicit historical DX12 lab uses `-WindowsNativeRenderer` and a separate output directory. Neither is the final client: this local stock-SDK build deliberately does not include the reviewed per-track gain bridge; read the actual self-check and do not distribute its files.
+
+Verification holds the desktop and server outputs open for reading using [Windows sharing modes](https://learn.microsoft.com/dotnet/api/system.io.fileshare). Starting a new check/build or closing the wizard releases them. This protects the ordinary local verification/launch hand-off; it does not sign the software or verify a publisher. The member process does not inherit server database, TURN or LiveKit settings from the launchers. The smoke checks the actual Russian invitation and name fields through the [process-owned UI Automation tree](https://learn.microsoft.com/windows/win32/winauto/uiauto-obtainingelements). It neither enters real credentials nor starts a call.
+
+GPUI uses the installed [MSVC/Windows SDK and Direct3D renderer](https://gpui.rs/docs/platforms/windows/); the build needs the Windows SDK x64 shader compiler. The source helper does not download alternate shaders, override a compiler path or switch to egui if GPUI fails.
+
 ## Быстрый старт на Windows: запустить мастер
 
 Для разработки скачайте архив исходников проверяемой ветки через **Code → Download ZIP** и полностью распакуйте в новую локальную папку. Готового официального релиза alpha.3 нет. Не путайте этот путь с установкой обычного клиентского пакета. Дважды щёлкните **`SETUP-VOICE-WINDOWS.cmd`** в корне. Это открытый текстовый файл: штатный .NET Framework x64 локально компилирует небольшой графический мастер; он не содержит ни SDK, ни готового голосового клиента.
@@ -29,7 +35,7 @@ This is a **source-only** fallback while Relayhush's public native-media binary 
 
     Omit `-AllowNetwork` for a pre-cached offline Cargo build; Cargo uses `--frozen` and fails rather than fetch missing packages. The archive is verified before extraction (exact SHA-256 `464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c`); the root notice bytes must match too. The temporary extraction is deleted, and the original downloaded file supplied by the user is preserved. Rust uses the exact pinned toolchain, locked crates, native static CRT and local SDK override. User-controlled local toolchains and Cargo config remain a trust boundary. Do not execute this script from an untrusted source tree.
 
-3. The optimized local result is in `target/voice-assisted/x86_64-pc-windows-msvc/release` (not the published text portable ZIP). The build invokes the actual desktop `--self-check` and rejects a false voice feature. Run a no-device, loopback-only JWT/authorization smoke against an isolated temporary database and actual server process:
+3. The optimized local result is in `target/voice-assisted/x86_64-pc-windows-msvc/release` (not the published text portable ZIP). The build invokes the actual desktop `--self-check` and checks the exact requested voice/renderer markers and refuses stale or contradictory reports. Run a no-device, loopback-only JWT/authorization smoke against an isolated temporary database and actual server process:
 
     ```powershell
     ./tools/voice-setup/voice-setup.ps1 -Action Verify

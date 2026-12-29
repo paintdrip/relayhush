@@ -120,15 +120,9 @@ def run(controls,desktop,root,envs,processes,accounts,call):
         g.click_label('Deafen','DEAFEN');open_mics[who]=False
         turn(tag+'_DEAFEN_STOPS_OWN_VOICE',who,**{r:False for r in MEMBERS-{who}})
         turn(tag+'_DEAFEN_BLOCKS_INCOMING',other,**{who:False,'c':True})
-        from gui_endpoint_trace import Owned,Trace
-        taps=[Trace(Owned(root,r,people[r].proc,envs[r]),(0,.35,.80,1.3,1.9,2.6,3.8,5.0)) for r in ('a','b')]
-        with taps[0],taps[1]:
-            since=time.monotonic() # Before the native click, never a promise that a track is attached.
-            g.click_label('Listen','LISTEN')
-            try:
-                turn(tag+'_LISTEN_ONLY',other,after_listen=since,**{who:True,'c':True})
-            finally:
-                for tap in taps:tap.report(tag+'_LISTEN_ONLY')
+        since=time.monotonic() # Before the native click, never a promise that a track is attached.
+        g.click_label('Listen','LISTEN')
+        turn(tag+'_LISTEN_ONLY',other,after_listen=since,**{who:True,'c':True})
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})

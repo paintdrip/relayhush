@@ -27,20 +27,20 @@ jobs:
       - name: Preflight built-in own-window graphics capability (no app binary yet)
         shell: pwsh
         run: ./scripts/smoke_windows_voice_entry.ps1 -ProbeOnly
-      - name: Build private voice EXE through the exact user source helper
+      - name: Build private voice EXE through the explicitly selected historical DX12 helper
         shell: pwsh
         run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork -WindowsNativeRenderer
       - name: Build exact HWND WGC witness (no native SDK linked into witness)
         shell: pwsh
         run: |
-          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted-legacy-dx12'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           cargo build --locked --target x86_64-pc-windows-msvc --release -p relayhush-platform --example owned_gui_wgc
           if ($LASTEXITCODE -ne 0) { throw 'WGC witness build failed' }
       - name: Stage and hash exact private voice EXE, ordinary native GUI acceptance
         shell: pwsh
         run: |
-          $build = Join-Path $PWD 'target/voice-assisted/x86_64-pc-windows-msvc/release'
+          $build = Join-Path $PWD 'target/voice-assisted-legacy-dx12/x86_64-pc-windows-msvc/release'
           $stage = Join-Path $env:RUNNER_TEMP 'rh-exact-native-voice-entry'
           New-Item -ItemType Directory -Path $stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $build 'relayhush-desktop.exe'),(Join-Path $build 'relayhush-server.exe') -Destination $stage
@@ -52,7 +52,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted-legacy-dx12'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           cargo test --frozen --target x86_64-pc-windows-msvc --release -p relayhush-desktop --features windows-native-renderer windows_renderer::tests::hardware_first_software_allowed_and_no_other_backend
           if ($LASTEXITCODE -ne 0) { throw 'Renderer policy test failed' }

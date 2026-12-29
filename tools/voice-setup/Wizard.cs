@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 internal sealed class VoiceWizard : Form
 {
-    readonly string root, helper, pwsh, desktop, guide;
+    readonly string root, helper, pwsh, desktop, server, guide;
     readonly Button check = new Button(), build = new Button(), verify = new Button(),
                     launch = new Button(), folder = new Button(), stop = new Button();
     readonly CheckBox consent = new CheckBox();
@@ -65,6 +65,18 @@ internal sealed class VoiceWizard : Form
         lock(sync) { if(!dirty) return; buffered=lines.ToArray(); dirty=false; }
         log.Lines=buffered; log.SelectionStart=log.TextLength; log.ScrollToCaret();
     }
+    FileStream heldDesktop, heldServer;
+    void ReleaseCandidate() {
+        verified=false;
+        if(heldServer!=null) { heldServer.Dispose(); heldServer=null; }
+        if(heldDesktop!=null) { heldDesktop.Dispose(); heldDesktop=null; }
+    }
+    void HoldCandidate() {
+        try {
+            heldDesktop=new FileStream(desktop,FileMode.Open,FileAccess.Read,FileShare.Read);
+            heldServer=new FileStream(server,FileMode.Open,FileAccess.Read,FileShare.Read);
+        } catch { ReleaseCandidate(); throw; }
+    }
     void ControlsForState() {
         bool running=proc!=null; check.Enabled=!running;
         consent.Enabled=!running; build.Enabled=!running&&prerequisites&&consent.Checked;
@@ -75,6 +87,7 @@ internal sealed class VoiceWizard : Form
     }
     void StartPhase(string name) {
         if(proc!=null) return;
+        ReleaseCandidate();
         if(!File.Exists(pwsh)) { prerequisites=false; ShowError("Установите 64-разрядный PowerShell 7.2+ по ссылке выше, затем повторите проверку."); FlushLog(); ControlsForState(); return; }
         if(!File.Exists(helper)) { ShowError("Распакуйте архив целиком: tools/voice-setup/voice-setup.ps1 отсутствует."); FlushLog(); return; }
         if(name=="Build"&&(!prerequisites||!consent.Checked)) return;
@@ -84,6 +97,7 @@ internal sealed class VoiceWizard : Form
         else if(name=="Verify") { verified=false; args="-Action Verify"; }
         else throw new InvalidOperationException();
         try {
+            if(name=="Verify") HoldCandidate();
             ProcessStartInfo pi=new ProcessStartInfo(pwsh,"-NoLogo -NoProfile -NonInteractive -File "+Quote(helper)+" "+args) {
                 UseShellExecute = false, WorkingDirectory=root, CreateNoWindow=true,
                 RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8 };
@@ -94,7 +108,7 @@ internal sealed class VoiceWizard : Form
             Append("› "+args); p.BeginOutputReadLine(); p.BeginErrorReadLine();
             Mark(name=="Check"?"Проверяю установленные инструменты…":name=="Build"?"Скачиваю зависимости и собираю клиент…":"Проверяю голосовую сборку и локальную авторизацию…", name=="Build"?"Сборка | Relayhush":"Проверка | Relayhush");
             timer.Start(); ControlsForState();
-        } catch(Exception e) { if(proc==null) {clock.Stop(); timer.Stop();} ShowError(e.Message); FlushLog(); ControlsForState(); }
+        } catch(Exception e) { ReleaseCandidate(); if(proc==null) {clock.Stop(); timer.Stop();} ShowError(e.Message); FlushLog(); ControlsForState(); }
     }
     void OnTimer(object sender,EventArgs e) {
         if(proc==null) { timer.Stop(); return; }
@@ -102,12 +116,12 @@ internal sealed class VoiceWizard : Form
         if(!proc.HasExited) return;
         proc.WaitForExit(); int result=proc.ExitCode; proc.Dispose(); proc=null; timer.Stop(); clock.Stop(); FlushLog();
         string finished=phase; phase="";
-        if(result!=0) { if(finished=="Check") prerequisites=false; verified=false; Mark("Ошибка ("+result+"). Подробности ниже; исправьте причину и повторите.","Ошибка | Relayhush"); }
+        if(result!=0) { ReleaseCandidate(); if(finished=="Check") prerequisites=false; Mark("Ошибка ("+result+"). Подробности ниже; исправьте причину и повторите.","Ошибка | Relayhush"); }
         else if(finished=="Check") { prerequisites=true; Mark("Инструменты готовы. Разрешите загрузку, чтобы начать сборку.","Инструменты готовы | Relayhush"); }
         else if(finished=="Build"&&!halt) { StartPhase("Verify"); return; }
         else if(finished=="Build") { Mark("Сборка закончилась. Следующий шаг отменён; доступна отдельная проверка."); }
-        else if(finished=="Verify"&&File.Exists(desktop)) { verified=true; Mark("Голосовая сборка проверена. Теперь можно открыть клиент.","Голосовая сборка проверена | Relayhush"); }
-        else { verified=false; Mark("Не найден итоговый EXE. Проверьте журнал и путь к исходникам."); }
+        else if(finished=="Verify"&&heldDesktop!=null&&heldServer!=null) { verified=true; Mark("Клиент GPUI проверен. Теперь можно открыть приглашение друга.","Голосовая сборка проверена | Relayhush"); }
+        else { ReleaseCandidate(); Mark("Не найден итоговый EXE. Проверьте журнал и путь к исходникам."); }
         ControlsForState();
     }
     VoiceWizard(string directory) {
@@ -115,6 +129,7 @@ internal sealed class VoiceWizard : Form
         helper=Path.Combine(root,@"tools\voice-setup\voice-setup.ps1");
         guide=Path.Combine(root,@"tools\voice-setup\FIRST-CALL.md");
         desktop=Path.Combine(root,@"target\voice-assisted\x86_64-pc-windows-msvc\release\relayhush-desktop.exe");
+        server=Path.Combine(Path.GetDirectoryName(desktop),"relayhush-server.exe");
         pwsh=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"PowerShell\7\pwsh.exe");
         Text="Relayhush | Мастер голосовой связи"; Name="RelayhushVoiceWizard";
         Font=new Font("Segoe UI",10); AutoScaleMode=AutoScaleMode.Dpi; StartPosition=FormStartPosition.CenterScreen;
@@ -125,7 +140,7 @@ internal sealed class VoiceWizard : Form
         TableLayoutPanel page=new TableLayoutPanel { Dock=DockStyle.Top, AutoSize=true, ColumnCount=1, Padding=new Padding(20,14,20,16) };
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); scroll.Controls.Add(page);
         Label title=Description("Голос и демонстрация экрана"); title.Font=new Font(Font.FontFamily,18,FontStyle.Bold); page.Controls.Add(title);
-        page.Controls.Add(Description("Личная сборка из исходников для Windows x64. Инструменты разработчика устанавливаете вы; мастер не запрашивает права администратора и не открывает сетевые порты."));
+        page.Controls.Add(Description("Для разработчиков: локальная сборка GPUI из исходников, не установщик для друзей. Инструменты разработчика устанавливаете вы; мастер не запрашивает права администратора и не открывает сетевые порты."));
         page.Controls.Add(Description("Понадобятся PowerShell 7.2+, Rust 1.101.0 MSVC x64, Visual Studio Build Tools с C++ и Windows SDK. Рекомендуется 15 ГБ свободного места. Время зависит от компьютера и сети."));
         FlowLayoutPanel links=Row(); page.Controls.Add(links);
         Link(links,"PowerShell 7",delegate{OpenOfficial("https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows");});
@@ -148,15 +163,17 @@ internal sealed class VoiceWizard : Form
         Id(log,"BuildLog",""); log.AccessibleName="Журнал текущего запуска"; log.ReadOnly=true; log.Multiline=true; log.WordWrap=false; log.Dock=DockStyle.Fill;
         log.Height=125; log.ScrollBars=ScrollBars.Both; log.Font=new Font("Consolas",9); log.BackColor=Color.White; page.Controls.Add(log);
         FlowLayoutPanel last=Row(); page.Controls.Add(last); last.Controls.Add(ActionButton(launch,"LaunchVerified","3. Открыть проверенный клиент")); last.Controls.Add(ActionButton(folder,"OpenOutput","Папка сборки"));
-        launch.Click+=delegate { try { if(!verified || !File.Exists(desktop))return;
+        launch.Click+=delegate { try { if(!verified || heldDesktop==null || heldServer==null)return;
             ProcessStartInfo pi=new ProcessStartInfo(desktop) {UseShellExecute = false, WorkingDirectory=Path.GetDirectoryName(desktop)};
-            pi.EnvironmentVariables.Remove("RELAYHUSH_LIVEKIT_SECRET"); pi.EnvironmentVariables.Remove("RELAYHUSH_LIVEKIT_KEY"); Process.Start(pi);
+            foreach(string name in new string[]{"RELAYHUSH_BIND","RELAYHUSH_DB","RELAYHUSH_LIVEKIT_URL","RELAYHUSH_LIVEKIT_KEY","RELAYHUSH_LIVEKIT_SECRET","RELAYHUSH_TURN_URL","RELAYHUSH_TURN_SHARED_SECRET"}) pi.EnvironmentVariables.Remove(name);
+            using(Process child=Process.Start(pi)) { if(child==null) throw new InvalidOperationException("Не удалось открыть клиент GPUI."); }
         } catch(Exception e){ShowError(e.Message);FlushLog();}};
         folder.Click+=delegate{try { if(verified) Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),Quote(Path.GetDirectoryName(desktop))){UseShellExecute = false}); } catch(Exception e){ShowError(e.Message);FlushLog();}};
         page.Controls.Add(Description("Для звонка нужен собственный сервер или адрес сервера друзей. Мастер не включает микрофон, не захватывает экран и не запускает сервер автоматически."));
         FlowLayoutPanel docs=Row(); page.Controls.Add(docs);
         Link(docs,"Первый звонок: инструкция",delegate{if(File.Exists(guide)) Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe"),Quote(guide)){UseShellExecute = false});});
         timer.Interval=250; timer.Tick+=OnTimer;
+        FormClosed+=delegate { ReleaseCandidate(); };
         FormClosing+=delegate(object sender,FormClosingEventArgs e){if(proc!=null){e.Cancel=true;Mark("Сейчас идёт операция. Можно свернуть окно; дождитесь окончания текущего шага.");}};
         ControlsForState();
     }
