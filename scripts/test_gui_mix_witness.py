@@ -28,3 +28,13 @@ class MixWitness(unittest.TestCase):
         self.assertEqual(private_source_levels(sources,[out,dict(out,source=4)],52),(1,50,100))
         self.assertEqual(private_source_levels(sources,[out],53),(1,50,-1))
         self.assertEqual(private_source_levels([],[],52),(-1,-1,-1))
+
+class StrictRemoteCounterEvidence(unittest.TestCase):
+    def test_only_bounded_numeric_tuple_for_expected_private_roles(self):
+        from gui_mix_witness import validated_receiver_stats
+        fields={'pub':1,'sub':1,'muted':0,'enabled':1,'same':1,'packets':55,'bytes':8300,'duration_ms':1100,'rms_ppm':172000,'concealed':0}
+        good={'a':dict(fields),'b':dict(fields)}
+        self.assertEqual(validated_receiver_stats(good),good)
+        for out in ({**good,'c':{}},{**good,'a':{**fields,'debug':'private'}},
+                    {**good,'b':{**fields,'packets':-2}},{**good,'a':{**fields,'same':True}}):
+            with self.assertRaises(LabError):validated_receiver_stats(out)

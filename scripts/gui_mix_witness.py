@@ -82,3 +82,14 @@ def private_source_levels(sources, outputs, pid):
     mute=mic[0].get('mute')
     flag=1 if mute is True or mute=='yes' else 0 if mute is False or mute=='no' else -1
     return flag,level(mic[0]),level(stream[0]) if len(stream)==1 else -1
+
+
+def validated_receiver_stats(data):
+    limits={'pub':(0,2),'sub':(0,1),'muted':(0,1),'enabled':(0,1),'same':(0,1),'packets':(-1,100000000),
+            'bytes':(-1,100000000),'duration_ms':(-1,4000),'rms_ppm':(-1,1000000),'concealed':(-1,100000000)}
+    if not isinstance(data,dict) or set(data)!= {'a','b'}:raise LabError('FAIL_MIX_COUNTER_WITNESS_SCOPE')
+    for row in data.values():
+        if not isinstance(row,dict) or set(row)!=set(limits) or any(type(row[k]) is not int or
+            not lo<=row[k]<=hi for k,(lo,hi) in limits.items()):
+            raise LabError('FAIL_MIX_COUNTER_WITNESS_SCHEMA')
+    return data

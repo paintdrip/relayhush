@@ -6,6 +6,8 @@ Auditing the old egui executable does not clear a new GPUI binary. [GPUI 0.3.0](
 
 Nine archives have no named license/notice text. Original texts for eight of these were recovered from their immutable, crate-recorded upstream commits: AccessKit, Lyon, profiling, svg_fmt and Taffy. [Author-provided texts and provenance](../tools/native-notices/gpui-referenced-notices/reference.json) include archive VCS commits and SHA-256; identical bytes are stored once. The original [svg_fmt repository license](https://github.com/nical/rust_debug/blob/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE) is the author’s MIT text. Only [seahash 4.1.0](https://crates.io/crates/seahash/4.1.0) still lacks verified original supporting notice text here; the release metadata explicitly declares MIT. Do not fill the gap with a guessed copyright owner or modern text for an older version.
 
+[Debian’s copyright record for this exact seahash package version](https://metadata.ftp-master.debian.org/changelogs/main/r/rust-seahash/rust-seahash_4.1.0-1_copyright) separately credits the two people named by its upstream manifest and supplies MIT text. It is the distributor’s attribution, **not an original notice recovered from the pinned upstream tree**. It is an additional reference for the independent reviewer, not a change to the eight-of-nine original-text count or a release authorization.
+
 ## Reproduce the modeled input
 
 Use separate disposable checkouts of commit `b7d3e129898178b3914795eabdb41de7c44aa972` (legacy `stable-client` selected DX12/egui) and the GPUI PR checkout (new `stable-client`). On the same Linux host, with Cargo 1.101.0:

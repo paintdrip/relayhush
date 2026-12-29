@@ -6,6 +6,9 @@ on:
       - '.github/workflows/gpui-participant-mix.yml'
       - 'scripts/gpui_mix_fixture.py'
       - 'scripts/gui_mix_witness.py'
+      - 'crates/media/src/gui_fixture_witness_test.rs'
+      - 'crates/media/src/gui_fixture_counts.rs'
+      - 'crates/media/tests/support/participant_mix_source.rs'
       - 'scripts/test_gui_mix_witness.py'
       - 'scripts/run_native_gui_mix_lab.py'
       - 'crates/desktop/src/gpui_shell/surface/native_media.rs'
@@ -93,7 +96,7 @@ jobs:
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"
-          cargo test -p relayhush-media --features sfu --locked --test participant_mix_gui_source --no-run --message-format=json-render-diagnostics \
+          cargo test -p relayhush-media --features sfu --locked --lib --no-run --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-source-build.jsonl"
       - name: Strict voice-feature lint and scoped component tests
         run: |
@@ -101,7 +104,8 @@ jobs:
           cd "$RUNNER_TEMP/rh-gain-gui-stage/source"
           cargo test -p relayhush-desktop --features gpui-shell,voice --locked --bin relayhush-desktop participant_mix_ui
           cargo clippy -p relayhush-desktop --features gpui-shell,voice --all-targets --locked -- -D warnings
-          cargo clippy -p relayhush-media --features sfu --locked --test participant_mix_gui_source -- -D warnings
+          cargo test -p relayhush-media --features sfu --locked --lib receiver_delta_requires_newer_exact_track
+          cargo clippy -p relayhush-media --features sfu --locked --lib --tests -- -D warnings
       - name: Run two actual GUI voice clients in isolated TEST-NET namespace
         shell: bash
         run: |

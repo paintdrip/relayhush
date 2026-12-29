@@ -690,13 +690,17 @@ def verify_call_members(call, accounts):
     print('GUI_CONTROL_REAL_SFU_LEASES_BOTH_PARTICIPANTS',flush=True)
 
 
-def source_binary(path):
+def source_binary(path, *, receiver_witness=False):
     matches=set()
     for line in path.read_text().splitlines():
         try:row=json.loads(line)
         except ValueError:continue
         target=row.get('target',{})
-        if row.get('reason')=='compiler-artifact' and target.get('name')=='participant_mix_gui_source' and target.get('kind')==['test'] and row.get('executable'):
+        name,kind=('relayhush_media','lib') if receiver_witness else ('participant_mix_gui_source','test')
+        pkg=row.get('package_id','')
+        if (row.get('reason')=='compiler-artifact' and target.get('name')==name and target.get('kind')==[kind]
+                and row.get('profile',{}).get('test') is True and ('relayhush-media@' in pkg or '/crates/media#' in pkg)
+                and row.get('executable')):
             matches.add(Path(row['executable']).resolve())
     if len(matches)!=1:raise LabError('FAIL_GUI_EXACT_STREAM_SOURCE_BINARY')
     result=matches.pop()
@@ -903,8 +907,12 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
     grant=api('POST',call+'/token',{'lease':lease,'mode':'sfu'},account['token'])
     marker=root/'c'
     source_env=cenv|{'RH_GUI_SOURCE_URL':grant['url'],'RH_GUI_SOURCE_TOKEN':grant['token'],'RH_GUI_SOURCE_DIR':str(marker)}
-    if getattr(a,'gpui_mix',False):source_env['RH_GUI_FIXTURE_VIDEO']='1'
-    publisher=lab.spawn(processes,[str(source),'synthetic_gui_stream_source','--ignored','--exact'],source_env,marker)
+    test_name='synthetic_gui_stream_source'
+    if getattr(a,'gpui_mix',False):
+        test_name='sfu::gui_fixture_witness::synthetic_gui_stream_source'
+        source_env.update(RH_GUI_FIXTURE_VIDEO='1',RH_GUI_FIXTURE_A=witness.known['a'].removeprefix('user-'),
+                          RH_GUI_FIXTURE_B=witness.known['b'].removeprefix('user-'))
+    publisher=lab.spawn(processes,[str(source),test_name,'--ignored','--exact'],source_env,marker)
     deadline=time.monotonic()+25
     while not (marker/'stream-ready').is_file():
         if publisher.poll() is not None or time.monotonic()>deadline:raise LabError('FAIL_GUI_SYNTHETIC_SOURCE_PUBLICATION')
@@ -942,6 +950,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         def failure_tail():
             # Never turn the original failing interval green. No GUI/media action,
             # subscription change, retries, or sample/credential persistence.
+            if getattr(a,'gpui_mix',False):(marker/'observe-remote-counters').touch()
             room_report('FIRST_FAILURE')
             for g in (a,b):report_capture_after_failure(g,root)
             for i in range(2):
@@ -954,6 +963,12 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                     fields.append(f'{role}{hz}={value:.0f}/ref{scale:.0f}')
                 print(f'GUI_MIX_UNTOUCHED_FOLLOWUP_{i+1} '+' '.join(fields),flush=True)
             room_report('STILL_UNTOUCHED')
+            if getattr(a,'gpui_mix',False):
+                from gui_mix_witness import validated_receiver_stats
+                f=marker/'remote-counter-summary'
+                if not f.is_file() or f.stat().st_size>2048:raise LabError('FAIL_MIX_COUNTER_WITNESS_MISSING')
+                for role,row in validated_receiver_stats(json.loads(f.read_text())).items():
+                    print(f'GUI_MIX_RTC_COUNTERS_C_FROM_{role.upper()} '+' '.join(f'{k}={row[k]}' for k in sorted(row)),flush=True)
         def report_without_replacing_failure():
             try:failure_tail()
             except (LabError,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
@@ -1115,7 +1130,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
     else:raise LabError('FAIL_MIX_UNKNOWN_RENDERER')
     desktop = exact_binary(desktop_json,'relayhush-desktop')
     control = exact_binary(control_json,'relayhush-server')
-    source=source_binary(source_json)
+    source=source_binary(source_json,receiver_witness=renderer=='gpui')
     processes = []
     old = os.umask(0o077)
     def interrupted(_signum,_frame):

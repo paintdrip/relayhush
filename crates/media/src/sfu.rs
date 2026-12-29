@@ -1937,3 +1937,9 @@ mod screen_codec_policy_tests {
 mod diagnostic_sfu;
 #[cfg(feature = "isolated-media-evidence")]
 pub use diagnostic_sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
+
+// Only the private library test harness can inspect these counters. No added
+// interface, handler or environment switch exists in the member executable.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "gui_fixture_witness_test.rs"]
+mod gui_fixture_witness;
