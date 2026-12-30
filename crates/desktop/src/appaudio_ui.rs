@@ -48,7 +48,7 @@ impl AppAudioUi {
             source.stop();
         }
     }
-    pub fn ui(&mut self, ui: &mut egui::Ui, allowed: bool) -> Option<AppAudioSession> {
+    fn poll(&mut self) {
         if let Some(result) = self.result.lock().ok().and_then(|mut slot| slot.take()) {
             self.pending = false;
             match result {
@@ -62,6 +62,53 @@ impl AppAudioUi {
                 }
             }
         }
+    }
+    fn list(&mut self, ctx: &crate::service_ui::ServiceUi) {
+        if self.pending || !cfg!(windows) {
+            return;
+        }
+        self.pending = true;
+        self.selected = None;
+        self.targets.clear();
+        let result = self.result.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let r = relayhush_appaudio::list_targets().map_err(|e| e.to_string());
+            if let Ok(mut slot) = result.lock() {
+                *slot = Some(r);
+            }
+            ctx.request_repaint();
+        });
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_list(&mut self, ctx: &crate::service_ui::ServiceUi) {
+        self.poll();
+        self.list(ctx);
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_targets(&mut self) -> (bool, Vec<ProcessTarget>) {
+        self.poll();
+        (self.pending, self.targets.clone())
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_start(&mut self, target: &ProcessTarget) -> Option<AppAudioSession> {
+        self.poll();
+        if !cfg!(windows) || self.pending || self.active() || !self.targets.contains(target) {
+            return None;
+        }
+        match relayhush_appaudio::start(target, true) {
+            Ok(session) => {
+                self.source = Some(session.source());
+                Some(session)
+            }
+            Err(e) => {
+                self.notice = e.to_string();
+                None
+            }
+        }
+    }
+    pub fn ui(&mut self, ui: &mut egui::Ui, allowed: bool) -> Option<AppAudioSession> {
+        self.poll();
         ui.label(tr(
             "Share application sound — separate permission",
             "Передача звука приложения (отдельное разрешение)",
@@ -101,20 +148,10 @@ impl AppAudioUi {
             )
             .clicked()
         {
-            self.pending = true;
-            self.selected = None;
-            let result = self.result.clone();
-            let ctx = ui.ctx().clone();
-            std::thread::spawn(move || {
-                let targets = relayhush_appaudio::list_targets().map_err(|e| e.to_string());
-                if let Ok(mut slot) = result.lock() {
-                    *slot = Some(targets);
-                }
-                ctx.request_repaint();
-            });
+            self.list(&crate::service_ui::ServiceUi::from(ui.ctx()));
         }
         if self.pending {
-            ui.spinner();
+            crate::motion::spinner(ui);
         }
         if !self.notice.is_empty() {
             ui.colored_label(Palette::get(ui).danger, localized_error(&self.notice));

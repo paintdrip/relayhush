@@ -1,0 +1,9 @@
+# Native media delivery, 2026-12-28
+
+Goal: deliver usable authenticated native voice and screen sharing without distributing an unreviewed static codec archive. Do not count text-only packages or synthetic policy tests as a media release.
+
+1. Reproduce the old Windows tool launch error with a harmless batch marker. Verify pinned gclient help and supported flags; then, independently, check source/graph/archive/PE and notices for a custom no-FFmpeg build. No stock fallback. [Windows command semantics](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd), [official WebRTC native development](https://webrtc.googlesource.com/src/+/main/docs/native-code/development/), [pinned LiveKit build](https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/webrtc-sys/libwebrtc/build_windows.cmd), [FFmpeg distribution checklist](https://ffmpeg.org/legal.html).
+2. In an independent branch, build/run separate native clients, verify bidirectional audio and decoded changing video from an explicit selected source through the production media API. Record mute/share-stop behavior and differences between real devices and virtual fixtures.
+3. Prepare an optional source-based local native launch that explicitly retrieves pinned components without redistributing the stock bundle, refuses missing prerequisites or checksum differences and never auto-publishes a microphone or screen. Verify it on Windows.
+4. Improve desktop navigation, contacts/chat, joining and switching media, settings and narrow-window behavior, with screenshots from the actual desktop renderer. Keep authorization/consent guards intact.
+5. Integrate only reviewed, independently verified changes. Use labeled, reproducible assets; leave unverified features and physical/network limitations explicit. No personal VM, paid runners, or public deployment.

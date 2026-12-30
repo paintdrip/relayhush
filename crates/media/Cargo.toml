@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "MIT"
 
 [dependencies]
+relayhush-core = { path = "../core" }
 url = "2"
 livekit = { version = "=0.15.0", optional = true, features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt", "sync", "macros", "time"], optional = true }
@@ -19,7 +20,10 @@ futures-util = {version="0.3", optional=true}
 
 [features]
 default = []
+vp8-only-screen = []
+isolated-media-evidence = ["sfu", "vp8-only-screen"]
 sfu = ["dep:livekit", "dep:tokio", "dep:serde", "dep:serde_json", "dep:ureq", "dep:getrandom", "dep:futures-util"]
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 futures-util = "0.3"

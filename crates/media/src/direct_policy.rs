@@ -26,6 +26,23 @@ impl fmt::Display for PolicyError {
     }
 }
 impl std::error::Error for PolicyError {}
+/// Silencing output is immediate. Resuming requires both the current UI action and fresh
+/// authoritative room membership; a failed check never falls back to a cached route.
+pub fn authorize_playout_change<E>(
+    deafen: bool,
+    current: bool,
+    refresh: impl FnOnce() -> Result<(), E>,
+) -> Result<bool, E> {
+    if deafen {
+        return Ok(true);
+    }
+    if !current {
+        return Ok(false);
+    }
+    refresh()?;
+    Ok(true)
+}
+
 impl Snapshot {
     /// `route`, `lease`, and `members` must come from the authenticated route response; `local_consent` must come from this client's explicit current action.
     pub fn new(
@@ -147,6 +164,19 @@ pub fn sanitize_sdp(route: Route, sdp: &str) -> Result<String, PolicyError> {
             out.push_str(&sanitize_candidate(route, l)?);
         } else if route == Route::Relay && l.starts_with("a=rtcp:") {
             continue;
+        } else if route == Route::Relay && l.starts_with("o=") && l.ends_with(" IN IP4 127.0.0.1") {
+            // libwebrtc emits this standard, non-routing origin placeholder. Normalize
+            // only the exact anonymous numeric SDP origin; all arbitrary addresses remain rejected.
+            let fields: Vec<_> = l.split_ascii_whitespace().collect();
+            if fields.len() != 6
+                || fields[0] != "o=-"
+                || fields[1].parse::<u64>().is_err()
+                || fields[2].parse::<u64>().is_err()
+                || fields[3..] != ["IN", "IP4", "127.0.0.1"]
+            {
+                return Err(PolicyError);
+            }
+            out.push_str(&format!("o=- {} {} IN IP4 0.0.0.0", fields[1], fields[2]));
         } else if route == Route::Relay
             && (l.starts_with("a=remote-candidates:")
                 || ((l.starts_with("o=") || l.starts_with("c="))
@@ -184,6 +214,44 @@ impl IntentEpoch {
     }
     pub fn current(&self, epoch: u64) -> bool {
         !self.stopped() && self.epoch.load(std::sync::atomic::Ordering::Acquire) == epoch
+    }
+}
+
+/// Listener privacy is latched when the safety command is issued, before the
+/// serialized signaling worker can wait for HTTP. Only an authenticated,
+/// current restore epoch can clear the latch. A later mute/stop/deafen cannot
+/// be overwritten by a stale deferred resume.
+#[derive(Default)]
+pub struct PriorityDeafen(std::sync::atomic::AtomicU64);
+impl PriorityDeafen {
+    pub fn request(&self, epochs: &IntentEpoch) -> u64 {
+        use std::sync::atomic::Ordering;
+        let epoch = epochs.advance();
+        self.0.fetch_max(epoch, Ordering::SeqCst);
+        epoch
+    }
+    pub fn blocked(&self, epochs: &IntentEpoch) -> bool {
+        epochs.stopped() || self.0.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+    pub fn restore_current(&self, epochs: &IntentEpoch, epoch: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        if !epochs.current(epoch) {
+            return false;
+        }
+        let prior = self.0.load(Ordering::SeqCst);
+        if prior > epoch
+            || self
+                .0
+                .compare_exchange(prior, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
+            return false;
+        }
+        if !epochs.current(epoch) {
+            self.0.fetch_max(prior, Ordering::SeqCst);
+            return false;
+        }
+        true
     }
 }
 

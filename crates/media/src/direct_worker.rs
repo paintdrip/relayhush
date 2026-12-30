@@ -18,6 +18,9 @@ pub enum Command {
     Consent(bool, u64),
     Mute(bool),
     Deafen(bool),
+    UserMute(bool, Status),
+    UserDeafen(bool, Status),
+    ParticipantMix(i64, crate::ParticipantMix),
     Stop,
 }
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -26,6 +29,7 @@ pub enum State {
     Negotiating,
     Connected,
     SfuRequired,
+    RelayUnavailable,
     Stopped,
     Failed,
 }
@@ -33,6 +37,7 @@ pub enum State {
 pub struct Status {
     pub state: State,
     pub muted: bool,
+    pub deafened: bool,
     pub direct: bool,
     pub peer_id: Option<i64>,
     pub consent_generation: Option<u64>,
@@ -43,6 +48,7 @@ pub struct Status {
 pub struct PeerControl {
     commands: SyncSender<(Command, u64)>,
     device_commands: SyncSender<String>,
+    playout_commands: SyncSender<String>,
     intent: Arc<MicIntent>,
 }
 impl PeerControl {
@@ -57,7 +63,31 @@ impl PeerControl {
             "microphone selection unavailable"
         })
     }
+    /// Output selection is bounded and does not invalidate or grant microphone intent.
+    pub fn select_playout_device(&self, id: &str) -> Result<(), &'static str> {
+        if self.intent.stopped() || id.is_empty() || id.len() > 512 {
+            return Err("invalid playout selection");
+        }
+        self.playout_commands
+            .try_send(id.into())
+            .map_err(|_| "playout selection unavailable")
+    }
+    pub fn set_participant_mix_for(
+        &self,
+        peer_id: i64,
+        mix: crate::ParticipantMix,
+    ) -> Result<(), &'static str> {
+        if self.intent.stopped() || peer_id <= 0 {
+            return Err("invalid participant mix target");
+        }
+        self.commands
+            .try_send((Command::ParticipantMix(peer_id, mix.checked()), 0))
+            .map_err(|_| "participant mix unavailable")
+    }
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
+        if let Command::ParticipantMix(peer, mix) = command {
+            return self.set_participant_mix_for(peer, mix);
+        }
         if matches!(command, Command::Stop | Command::Consent(false, _)) {
             self.intent.stop();
             return Ok(());
@@ -65,9 +95,22 @@ impl PeerControl {
         if self.intent.stopped() {
             return Err("peer call stopped");
         }
-        let epoch = self.intent.advance();
+        let epoch = if matches!(
+            command,
+            Command::Deafen(true) | Command::UserDeafen(true, _)
+        ) {
+            self.intent.request_deafen()
+        } else {
+            self.intent.advance()
+        };
         self.commands.try_send((command, epoch)).map_err(|_| {
-            if matches!(command, Command::Mute(true) | Command::Deafen(true)) {
+            if matches!(
+                command,
+                Command::Mute(true)
+                    | Command::Deafen(true)
+                    | Command::UserMute(true, _)
+                    | Command::UserDeafen(true, _)
+            ) {
                 self.intent.stop()
             }
             "peer command unavailable"
@@ -79,10 +122,23 @@ pub struct RecordingDevices {
     pub devices: Vec<crate::AudioDevice>,
     pub selected: Option<String>,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayoutDevices {
+    pub devices: Vec<crate::AudioDevice>,
+    pub selected: Option<String>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParticipantMixAck {
+    pub peer_id: i64,
+    pub mix: crate::ParticipantMix,
+    pub applied: bool,
+}
 pub struct Worker {
     control: PeerControl,
     pub statuses: Receiver<Status>,
     pub recording_devices: Receiver<RecordingDevices>,
+    pub playout_devices: Receiver<PlayoutDevices>,
+    pub participant_mix: Receiver<ParticipantMixAck>,
 }
 impl Worker {
     /// `ice` must be explicitly configured by the operator. No public TURN/STUN defaults.
@@ -93,6 +149,33 @@ impl Worker {
         space: i64,
         ice: Vec<IceServer>,
     ) -> Result<Self, &'static str> {
+        Self::spawn_with_feedback(origin, token, user, space, ice, |_, _| {})
+    }
+
+    /// The callback receives only successful explicit local control changes;
+    /// absent on connection/reconnect, ordinary commands (PTT), failure or teardown.
+    pub fn spawn_with_feedback(
+        origin: &str,
+        token: String,
+        user: i64,
+        space: i64,
+        ice: Vec<IceServer>,
+        feedback: impl Fn(Status, Status) + Send + 'static,
+    ) -> Result<Self, &'static str> {
+        Self::spawn_with_feedback_and_mix(origin, token, user, space, ice, feedback, None)
+    }
+    pub fn spawn_with_feedback_and_mix(
+        origin: &str,
+        token: String,
+        user: i64,
+        space: i64,
+        ice: Vec<IceServer>,
+        feedback: impl Fn(Status, Status) + Send + 'static,
+        initial_mix: Option<(i64, crate::ParticipantMix)>,
+    ) -> Result<Self, &'static str> {
+        if initial_mix.is_some_and(|(id, _)| id <= 0 || id == user) {
+            return Err("invalid participant mix target");
+        }
         let origin = validate_origin(origin)?;
         if token.is_empty() || token.chars().any(char::is_whitespace) || user <= 0 || space <= 0 {
             return Err("invalid peer credentials");
@@ -101,12 +184,15 @@ impl Worker {
         let (send, recv) = mpsc::sync_channel(16);
         let (device_send, device_recv) = mpsc::sync_channel(4);
         let (devices_status, devices_rx) = mpsc::sync_channel(8);
+        let (playout_send, playout_recv) = mpsc::sync_channel(4);
+        let (playout_status, playout_rx) = mpsc::sync_channel(8);
         let (status_send, status_recv) = mpsc::sync_channel(16);
+        let (mix_status, mix_rx) = mpsc::sync_channel(16);
         let intent = Arc::new(MicIntent::default());
         let worker_intent = intent.clone();
         let guard_intent = intent.clone();
         std::thread::Builder::new()
-            .name("relayhush-mic-guard".into())
+            .name("relayhush-peer-safety".into())
             .spawn(move || {
                 while !guard_intent.stopped() {
                     guard_intent.silence_if_stale();
@@ -114,18 +200,19 @@ impl Worker {
                 }
                 guard_intent.silence_if_stale();
             })
-            .map_err(|_| "could not start microphone guard")?;
+            .map_err(|_| "could not start peer safety guard")?;
         std::thread::Builder::new()
             .name("relayhush-peer".into())
             .spawn(move || {
                 let _lease = lease;
                 let terminal = match run(
-                    (origin, token, user, space, ice),
+                    (origin, token, user, space, ice, initial_mix),
                     recv,
                     worker_intent.clone(),
-                    &status_send,
+                    (&status_send, &feedback),
                     device_recv,
                     &devices_status,
+                    (playout_recv, &playout_status, &mix_status),
                 ) {
                     Ok(s) => s,
                     Err(_) => State::Failed,
@@ -135,6 +222,7 @@ impl Worker {
                 let _ = status_send.try_send(Status {
                     state: terminal,
                     muted: true,
+                    deafened: false,
                     direct: false,
                     peer_id: None,
                     consent_generation: None,
@@ -148,10 +236,13 @@ impl Worker {
             control: PeerControl {
                 commands: send,
                 device_commands: device_send,
+                playout_commands: playout_send,
                 intent,
             },
             statuses: status_recv,
             recording_devices: devices_rx,
+            playout_devices: playout_rx,
+            participant_mix: mix_rx,
         })
     }
     pub fn control(&self) -> PeerControl {
@@ -197,6 +288,59 @@ struct WireRoute {
     route_epoch: String,
     lease: String,
     members: Vec<WireMember>,
+}
+#[derive(Deserialize)]
+struct RelayGrant {
+    url: String,
+    username: String,
+    credential: String,
+    expires_at: u64,
+}
+impl RelayGrant {
+    fn into_ice(self) -> Option<IceServer> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        let authority = self
+            .url
+            .strip_prefix("turn:")
+            .or_else(|| self.url.strip_prefix("turns:"))?;
+        let (raw, transport) = authority
+            .split_once('?')
+            .map_or((authority, None), |(a, b)| (a, Some(b)));
+        if raw.is_empty()
+            || self.url.len() > 512
+            || raw.contains(['@', '/', '\\', '#', '%'])
+            || raw
+                .chars()
+                .any(|c| !c.is_ascii() || c.is_whitespace() || c.is_control())
+            || !matches!(transport, None | Some("transport=udp" | "transport=tcp"))
+            || (self.url.starts_with("turns:") && transport == Some("transport=udp"))
+        {
+            return None;
+        }
+        let end = Url::parse(&format!("https://{raw}")).ok()?;
+        if end.host().is_none()
+            || end.port() == Some(0)
+            || raw.ends_with(':')
+            || self.expires_at <= now
+            || self.expires_at > now.saturating_add(3660)
+            || self.username.is_empty()
+            || self.username.len() > 128
+            || !self.username.bytes().all(|c| c.is_ascii_graphic())
+            || self.credential.is_empty()
+            || self.credential.len() > 256
+            || !self.credential.bytes().all(|c| c.is_ascii_graphic())
+        {
+            return None;
+        }
+        Some(IceServer {
+            urls: vec![self.url],
+            username: self.username,
+            password: self.credential,
+        })
+    }
 }
 impl WireRoute {
     fn snapshot(&self, user: i64, consent: bool) -> Option<Snapshot> {
@@ -268,15 +412,62 @@ impl Http {
         Ok(())
     }
 }
+fn same_peer_generation(observed: Status, generation: Option<u64>) -> bool {
+    observed.state == State::Connected
+        && generation.is_some()
+        && observed.consent_generation == generation
+}
+
+fn peer_feedback_change(
+    observed: Status,
+    before: Option<Status>,
+    after: Status,
+    deafen: bool,
+) -> bool {
+    let Some(before) = before else { return false };
+    if !same_peer_generation(observed, before.consent_generation)
+        || before.state != State::Connected
+        || after.state != State::Connected
+        || observed.peer_id != before.peer_id
+        || before.peer_id != after.peer_id
+        || before.consent_generation != after.consent_generation
+    {
+        return false;
+    }
+    if deafen {
+        observed.deafened == before.deafened && before.deafened != after.deafened
+    } else {
+        observed.muted == before.muted
+            && before.muted != after.muted
+            && before.deafened == after.deafened
+            && !after.deafened
+    }
+}
+
+type RunConfig = (
+    String,
+    String,
+    i64,
+    i64,
+    Vec<IceServer>,
+    Option<(i64, crate::ParticipantMix)>,
+);
 fn run(
-    config: (String, String, i64, i64, Vec<IceServer>),
+    config: RunConfig,
     commands: Receiver<(Command, u64)>,
     intent: Arc<MicIntent>,
-    status: &SyncSender<Status>,
+    feedback_sink: (&SyncSender<Status>, &dyn Fn(Status, Status)),
     device_commands: Receiver<String>,
     devices_status: &SyncSender<RecordingDevices>,
+    playout: (
+        Receiver<String>,
+        &SyncSender<PlayoutDevices>,
+        &SyncSender<ParticipantMixAck>,
+    ),
 ) -> Result<State, ()> {
-    let (origin, token, user, space, ice) = config;
+    let (origin, token, user, space, ice, mut selected_mix) = config;
+    let (status, feedback) = feedback_sink;
+    let (playout_commands, playout_status, mix_status) = playout;
     let agent = ureq::Agent::new_with_config(
         ureq::config::Config::builder()
             .timeout_global(Some(Duration::from_secs(2)))
@@ -298,6 +489,21 @@ fn run(
         if !intent.authorize() {
             return Ok(State::Stopped);
         }
+        let fetch_relay = || {
+            let grant = http
+                .request::<RelayGrant>("/relay", Some(json!({"lease":initial_lease})))
+                .ok()?;
+            let expiry = grant.expires_at;
+            grant.into_ice().map(|server| (expiry, server))
+        };
+        let mut managed = if ice.is_empty() {
+            match fetch_relay() {
+                Some(v) => Some(v),
+                None => return Ok(State::RelayUnavailable),
+            }
+        } else {
+            None
+        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -308,8 +514,10 @@ fn run(
         let mut consent = false;
         let mut deafened = false;
         let mut selected_recording: Option<String> = None;
+        let mut selected_playout: Option<String> = None;
         let mut cursor = 0;
         let mut last_status = None;
+        let mut effective_status: Option<Status> = None;
         let mut deadline = Instant::now();
         loop {
             if intent.stopped() {
@@ -325,10 +533,34 @@ fn run(
                     });
                 }
             }
+            while let Ok(id) = playout_commands.try_recv() {
+                if let Some(s) = &session {
+                    s.select_playout_device(&id).map_err(|_| ())?;
+                    selected_playout = Some(id);
+                    let _ = playout_status.try_send(PlayoutDevices {
+                        devices: s.playout_devices(),
+                        selected: selected_playout.clone(),
+                    });
+                }
+            }
             // Revoking direct consent stops this call locally, then clears server consent on leave.
             // No queued unmute can survive a mute/stop.
             loop {
                 match commands.try_recv() {
+                    Ok((Command::ParticipantMix(peer, mix), _)) => {
+                        let applied = session
+                            .as_mut()
+                            .filter(|s| s.recipient() == peer)
+                            .is_some_and(|s| s.set_participant_mix(mix).is_ok());
+                        if applied {
+                            selected_mix = Some((peer, mix));
+                        }
+                        let _ = mix_status.try_send(ParticipantMixAck {
+                            peer_id: peer,
+                            mix,
+                            applied,
+                        });
+                    }
                     Ok((Command::Stop, _)) => return Ok(State::Stopped),
                     Ok((Command::Consent(allow, observed), _)) => {
                         if !allow {
@@ -358,11 +590,23 @@ fn run(
                             .iter()
                             .any(|m| m.user_id == user && m.direct);
                     }
-                    Ok((Command::Mute(m), epoch)) => {
+                    Ok((command @ (Command::Mute(_) | Command::UserMute(_, _)), epoch)) => {
+                        let (m, observed) = match command {
+                            Command::Mute(m) => (m, None),
+                            Command::UserMute(m, observed) => (m, Some(observed)),
+                            _ => unreachable!(),
+                        };
                         if let Some(s) = &mut session {
-                            if m {
-                                s.set_muted(true).map_err(|_| ())?
-                            } else if intent.current(epoch) {
+                            let current = observed.is_none_or(|o| {
+                                same_peer_generation(o, generation.displayed())
+                                    && o.peer_id == Some(s.recipient())
+                            });
+                            let connected = s.connection_state() == PeerConnectionState::Connected;
+                            let before = effective_status;
+                            let success = if m {
+                                s.set_muted(true).map_err(|_| ())?;
+                                true
+                            } else if current && intent.current(epoch) {
                                 // Do not open microphone on an earlier route snapshot.
                                 let current = http.route()?;
                                 s.check_authorization(current.snapshot(user, consent).as_ref())
@@ -370,14 +614,89 @@ fn run(
                                 if current.lease != initial_lease || !intent.authorize() {
                                     return Err(());
                                 }
-                                let _ = s.unmute_with_epoch(epoch);
+                                s.unmute_with_epoch(epoch).is_ok()
+                            } else {
+                                false
+                            };
+                            if let Some(original) = before {
+                                let mut after = original;
+                                after.muted = s.is_muted();
+                                after.deafened = deafened;
+                                if success
+                                    && current
+                                    && connected
+                                    && !intent.stopped()
+                                    && s.connection_state() == PeerConnectionState::Connected
+                                    && after.muted == m
+                                    && observed.is_some_and(|o| {
+                                        peer_feedback_change(o, before, after, false)
+                                    })
+                                {
+                                    feedback(original, after);
+                                }
+                                effective_status = Some(after);
                             }
                         }
                     }
-                    Ok((Command::Deafen(d), _)) => {
-                        deafened = d;
-                        if let Some(s) = &mut session {
-                            s.set_deafened(d).map_err(|_| ())?
+                    Ok((command @ (Command::Deafen(_) | Command::UserDeafen(_, _)), epoch)) => {
+                        let (d, observed) = match command {
+                            Command::Deafen(d) => (d, None),
+                            Command::UserDeafen(d, observed) => (d, Some(observed)),
+                            _ => unreachable!(),
+                        };
+                        let current = observed.is_none_or(|o| {
+                            same_peer_generation(o, generation.displayed())
+                                && o.peer_id == session.as_ref().map(PeerSession::recipient)
+                        });
+                        // A stale request may silence, but cannot undo deafen or announce anything.
+                        if d || current {
+                            if let Some(s) = &mut session {
+                                let before = effective_status;
+                                let connected =
+                                    s.connection_state() == PeerConnectionState::Connected;
+                                let permitted = crate::direct_policy::authorize_playout_change(
+                                    d,
+                                    current && intent.current(epoch),
+                                    || {
+                                        let route = http.route()?;
+                                        s.check_authorization(
+                                            route.snapshot(user, consent).as_ref(),
+                                        )
+                                        .map_err(|_| ())?;
+                                        if route.lease != initial_lease || !intent.authorize() {
+                                            return Err(());
+                                        }
+                                        Ok(())
+                                    },
+                                )?;
+                                if !permitted {
+                                    continue;
+                                }
+                                if !s.set_deafened_with_epoch(d, epoch).map_err(|_| ())? {
+                                    continue;
+                                }
+                                deafened = d;
+                                if let Some(original) = before {
+                                    let mut after = original;
+                                    after.deafened = deafened;
+                                    after.muted = s.is_muted();
+                                    if current
+                                        && connected
+                                        && !intent.stopped()
+                                        && s.connection_state() == PeerConnectionState::Connected
+                                        && (!d || after.muted)
+                                        && observed.is_some_and(|o| {
+                                            peer_feedback_change(o, before, after, true)
+                                        })
+                                    {
+                                        feedback(original, after);
+                                    }
+                                    effective_status = Some(after);
+                                }
+                            } else if d {
+                                // Before a session exists, only a request to silence is meaningful.
+                                deafened = true;
+                            }
                         }
                     }
                     Err(mpsc::TryRecvError::Disconnected) => return Ok(State::Stopped),
@@ -411,6 +730,10 @@ fn run(
                         devices: vec![],
                         selected: selected_recording.clone(),
                     });
+                    let _ = playout_status.try_send(PlayoutDevices {
+                        devices: vec![],
+                        selected: selected_playout.clone(),
+                    });
                 } else {
                     s.tick().map_err(|_| ())?;
                 }
@@ -421,15 +744,46 @@ fn run(
             if session.is_none()
                 && let Some(snapshot) = snapshot
             {
-                let mut s = PeerSession::new(snapshot, ice.clone(), deafened)
-                    .map_err(|_| ())?
-                    .with_intent(intent.clone());
+                let session_ice = if let Some((expiry, _)) = managed.as_ref() {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| ())?
+                        .as_secs();
+                    if *expiry <= now.saturating_add(60) {
+                        managed = fetch_relay();
+                    }
+                    let Some((_, server)) = &managed else {
+                        return Ok(State::RelayUnavailable);
+                    };
+                    vec![server.clone()]
+                } else {
+                    ice.clone()
+                };
+                let mix = selected_mix
+                    .filter(|(peer, _)| *peer == snapshot.peer())
+                    .map(|(_, mix)| mix)
+                    .unwrap_or_default();
+                let mut s = PeerSession::new_with_participant_mix(
+                    snapshot,
+                    session_ice,
+                    deafened,
+                    mix,
+                    intent.clone(),
+                )
+                .map_err(|_| ())?;
                 if let Some(id) = selected_recording.as_ref() {
                     s.select_recording_device(id).map_err(|_| ())?;
+                }
+                if let Some(id) = selected_playout.as_ref() {
+                    s.select_playout_device(id).map_err(|_| ())?;
                 }
                 let _ = devices_status.try_send(RecordingDevices {
                     devices: s.recording_devices(),
                     selected: selected_recording.clone(),
+                });
+                let _ = playout_status.try_send(PlayoutDevices {
+                    devices: s.playout_devices(),
+                    selected: selected_playout.clone(),
                 });
                 if let Some(start) = runtime
                     .block_on(async {
@@ -502,10 +856,12 @@ fn run(
                     _ => State::Negotiating,
                 },
                 muted: session.as_ref().is_none_or(|s| s.is_muted()),
+                deafened,
                 direct: route.route == "direct" && session.is_some(),
                 peer_id: session.as_ref().map(|s| s.recipient()),
                 consent_generation: generation.displayed(),
             };
+            effective_status = Some(new);
             if last_status != Some(new) && status.try_send(new).is_ok() {
                 last_status = Some(new)
             }
@@ -521,13 +877,54 @@ fn run(
 mod control_tests {
     use super::*;
     #[test]
+    fn only_confirmed_current_peer_toggle_is_feedback() {
+        let before = Status {
+            state: State::Connected,
+            muted: false,
+            deafened: false,
+            direct: false,
+            peer_id: Some(3),
+            consent_generation: Some(9),
+        };
+        let muted = Status {
+            muted: true,
+            ..before
+        };
+        let deafened = Status {
+            deafened: true,
+            ..muted
+        };
+        assert!(peer_feedback_change(before, Some(before), muted, false));
+        assert!(peer_feedback_change(before, Some(before), deafened, true));
+        assert!(!peer_feedback_change(before, Some(muted), muted, false));
+        assert!(!peer_feedback_change(before, Some(before), deafened, false));
+        assert!(!peer_feedback_change(
+            before,
+            Some(deafened),
+            deafened,
+            true
+        ));
+        assert!(!peer_feedback_change(
+            before,
+            Some(Status {
+                consent_generation: Some(10),
+                ..before
+            }),
+            muted,
+            false
+        ));
+        assert!(!peer_feedback_change(before, None, muted, false));
+    }
+    #[test]
     fn cloned_control_invalidates_queued_unmute_without_render() {
         let (commands, rx) = mpsc::sync_channel(2);
         let intent = Arc::new(MicIntent::default());
         let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         let hotkey = c.clone();
@@ -540,13 +937,56 @@ mod control_tests {
         assert!(!intent.stopped());
     }
     #[test]
+    fn user_deafen_latches_before_queued_worker_and_late_restore_does_not_clear() {
+        let (commands, rx) = mpsc::sync_channel(4);
+        let intent = Arc::new(MicIntent::default());
+        let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
+        let c = PeerControl {
+            commands,
+            device_commands,
+            playout_commands,
+            intent: intent.clone(),
+        };
+        let observed = Status {
+            state: State::Connected,
+            muted: false,
+            deafened: false,
+            direct: false,
+            peer_id: Some(9),
+            consent_generation: Some(8),
+        };
+        c.send(Command::UserMute(false, observed)).unwrap();
+        let (_, old_mic) = rx.try_recv().unwrap();
+        assert!(intent.current(old_mic));
+        c.send(Command::UserDeafen(true, observed)).unwrap();
+        assert!(intent.priority_blocked(), "before consuming the command");
+        assert!(!intent.current(old_mic));
+        c.send(Command::UserDeafen(false, observed)).unwrap();
+        assert!(
+            intent.priority_blocked(),
+            "queueing restore is not authorization"
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap().0,
+            Command::UserDeafen(true, _)
+        ));
+        assert!(matches!(
+            rx.try_recv().unwrap().0,
+            Command::UserDeafen(false, _)
+        ));
+        assert!(intent.priority_blocked());
+    }
+    #[test]
     fn safety_command_on_full_queue_stops_call_and_stop_never_waits() {
         let (commands, _rx) = mpsc::sync_channel(1);
         let intent = Arc::new(MicIntent::default());
         let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         c.send(Command::Mute(false)).unwrap();
@@ -559,9 +999,11 @@ mod control_tests {
         let (commands, rx) = mpsc::sync_channel(2);
         let (device_commands, device_rx) = mpsc::sync_channel(1);
         let intent = Arc::new(MicIntent::default());
+        let (playout_commands, _playout_rx) = mpsc::sync_channel(1);
         let c = PeerControl {
             commands,
             device_commands,
+            playout_commands,
             intent: intent.clone(),
         };
         c.send(Command::Mute(false)).unwrap();
@@ -570,5 +1012,29 @@ mod control_tests {
         c.select_recording_device("verified-guid").unwrap();
         assert!(!intent.current(permit));
         assert_eq!(device_rx.try_recv().unwrap(), "verified-guid");
+    }
+    #[test]
+    fn output_selection_is_bounded_and_does_not_change_microphone_intent() {
+        let (commands, rx) = mpsc::sync_channel(2);
+        let intent = Arc::new(MicIntent::default());
+        let (device_commands, _device_rx) = mpsc::sync_channel(1);
+        let (playout_commands, playout_rx) = mpsc::sync_channel(1);
+        let c = PeerControl {
+            commands,
+            device_commands,
+            playout_commands,
+            intent: intent.clone(),
+        };
+        c.send(Command::Mute(false)).unwrap();
+        let (_, permit) = rx.try_recv().unwrap();
+        c.select_playout_device("verified-output").unwrap();
+        assert!(intent.current(permit));
+        assert_eq!(playout_rx.try_recv().unwrap(), "verified-output");
+        assert!(c.select_playout_device("").is_err());
+        c.select_playout_device("one").unwrap();
+        assert!(c.select_playout_device("full").is_err());
+        assert!(intent.current(permit));
+        c.send(Command::Stop).unwrap();
+        assert!(c.select_playout_device("stopped").is_err());
     }
 }

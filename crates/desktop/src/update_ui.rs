@@ -1,3 +1,12 @@
+use crate::icons::{self, Icon};
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum DownloadChoice {
+    Integrity,
+    /// Only after the user chooses the button that explicitly discloses executing a helper.
+    #[cfg(feature = "portable-provenance")]
+    PublisherWithHelperConsent,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Operation {
     Check,
@@ -53,6 +62,14 @@ impl OperationGate {
     }
 }
 
+#[cfg(feature = "portable-provenance")]
+#[path = "portable_publisher_ui.rs"]
+mod portable_publisher_ui;
+
+#[cfg(feature = "gpui-shell")]
+#[path = "member_update_view.rs"]
+mod member_view;
+
 // GUI and I/O orchestration: terminal events occupy one bounded slot;
 // download progress overwrites one snapshot rather than queuing packets.
 use eframe::egui;
@@ -79,22 +96,68 @@ fn verified_actions(_signature_verified: bool) -> [Operation; 2] {
     [Operation::OpenFolder, Operation::Discard]
 }
 
-fn flavor() -> BuildFlavor {
-    if cfg!(feature = "voice") {
-        BuildFlavor::NativeVoice
-    } else {
-        BuildFlavor::TextPreview
+fn flavor() -> Option<BuildFlavor> {
+    #[cfg(feature = "stable-client")]
+    {
+        // Read once. This marker only chooses the appropriate *independently verified*
+        // official artifact. It is not a signature, and its absence disables updates.
+        static MARKER: std::sync::OnceLock<Option<BuildFlavor>> = std::sync::OnceLock::new();
+        *MARKER.get_or_init(|| {
+            use std::io::Read;
+            let file = std::env::current_exe()
+                .ok()?
+                .parent()?
+                .join("relayhush-installation.txt");
+            let inspected = std::fs::symlink_metadata(&file).ok()?;
+            if !inspected.is_file() || inspected.file_type().is_symlink() || inspected.len() > 64 {
+                return None;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if inspected.file_attributes() & 0x400 != 0 {
+                    return None;
+                }
+            }
+            let mut raw = Vec::new();
+            std::fs::File::open(file)
+                .ok()?
+                .take(65)
+                .read_to_end(&mut raw)
+                .ok()?;
+            BuildFlavor::from_installation_marker(&raw)
+        })
+    }
+    #[cfg(not(feature = "stable-client"))]
+    {
+        // Historical text previews keep their own update channel; private development
+        // voice binaries must not be silently offered an unrelated product.
+        if cfg!(feature = "voice") {
+            None
+        } else {
+            Some(BuildFlavor::TextPreview)
+        }
     }
 }
 fn supported() -> bool {
-    cfg!(all(target_os = "windows", target_arch = "x86_64"))
+    cfg!(all(target_os = "windows", target_arch = "x86_64")) && flavor().is_some()
 }
 
 #[derive(Copy, Clone)]
 enum DisplayProgress {
     Checking,
-    Downloading { received: u64, total: u64 },
+    Downloading {
+        received: u64,
+        total: u64,
+    },
     Validating,
+    #[cfg(feature = "portable-provenance")]
+    DownloadingPublisherHelper {
+        received: u64,
+        total: u64,
+    },
+    #[cfg(feature = "portable-provenance")]
+    CheckingPublisher,
     Complete,
 }
 impl From<Progress> for DisplayProgress {
@@ -103,6 +166,12 @@ impl From<Progress> for DisplayProgress {
             Progress::CheckingChecksums => Self::Checking,
             Progress::Downloading { received, total } => Self::Downloading { received, total },
             Progress::ValidatingArchive => Self::Validating,
+            #[cfg(feature = "portable-provenance")]
+            Progress::DownloadingPublisherHelper { received, total } => {
+                Self::DownloadingPublisherHelper { received, total }
+            }
+            #[cfg(feature = "portable-provenance")]
+            Progress::CheckingPublisher => Self::CheckingPublisher,
             Progress::Complete => Self::Complete,
         }
     }
@@ -118,10 +187,17 @@ enum Completion {
 /// Schedule best-effort cleanup of unadopted downloads (including closure
 /// while the worker publishes a result). Adopted verified archives are retained
 /// for manual installation. A forced process exit can leave an isolated temp file.
-struct PendingDownload(Option<VerifiedDownload>);
+struct PendingDownload(Option<Box<VerifiedDownload>>);
 impl PendingDownload {
+    // Keep only the unique owner in the bounded worker result. A verified Windows
+    // file carries a receipt and held handles; do not clone it or enlarge every event.
+    fn new(download: VerifiedDownload) -> Self {
+        Self(Some(Box::new(download)))
+    }
+
     fn take(mut self) -> VerifiedDownload {
-        self.0
+        *self
+            .0
             .take()
             .expect("pending download is owned exactly once")
     }
@@ -146,12 +222,49 @@ enum Status {
     UpToDate,
     Available,
     Downloading,
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    VerifyingStaged,
     Verified,
     Error,
     Cancelled,
     Discarding,
     Opening,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CornerPhase {
+    Offer,
+    Progress,
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    Verifying,
+    Ready,
+    Retry,
+}
+
+// The release parser already checks version, platform, channel, flavor, URL and asset digest.
+// Never turn "could not contact GitHub" or an incompatible release into a notification.
+fn corner_state<'a>(
+    supported: bool,
+    status: Status,
+    offer: Option<&'a str>,
+    staged: Option<&'a str>,
+) -> Option<(CornerPhase, &'a str)> {
+    if !supported || status == Status::Discarding {
+        return None;
+    }
+    if let Some(v) = staged {
+        return Some((CornerPhase::Ready, v));
+    }
+    let v = offer?;
+    match status {
+        Status::Available => Some((CornerPhase::Offer, v)),
+        Status::Downloading => Some((CornerPhase::Progress, v)),
+        #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+        Status::VerifyingStaged => Some((CornerPhase::Verifying, v)),
+        Status::Cancelled | Status::Error => Some((CornerPhase::Retry, v)),
+        _ => None,
+    }
+}
+
 struct Job {
     ticket: Ticket,
     cancel: Arc<AtomicBool>,
@@ -160,7 +273,7 @@ struct Job {
 }
 type JobAction = dyn FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> Completion + Send + 'static;
 pub struct UpdateUi {
-    ctx: egui::Context,
+    ctx: crate::service_ui::ServiceUi,
     gate: OperationGate,
     job: Option<Job>,
     status: Status,
@@ -172,7 +285,7 @@ pub struct UpdateUi {
 }
 
 impl UpdateUi {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi) -> Self {
         Self {
             ctx,
             gate: OperationGate::default(),
@@ -199,7 +312,12 @@ impl UpdateUi {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(Mutex::new(DisplayProgress::Checking));
+        let initial = match status {
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            Status::VerifyingStaged => DisplayProgress::CheckingPublisher,
+            _ => DisplayProgress::Checking,
+        };
+        let progress = Arc::new(Mutex::new(initial));
         let (send, result) = mpsc::sync_channel(1);
         let worker_cancel = cancel.clone();
         let worker_progress = progress.clone();
@@ -234,7 +352,31 @@ impl UpdateUi {
         self.ctx.request_repaint();
     }
 
-    fn check(&mut self) {
+    fn compatible_offer(&self) -> Option<&Offer> {
+        self.offer
+            .as_deref()
+            .filter(|o| Some(o.flavor()) == flavor())
+    }
+
+    /// The corner only navigates. Parsing, flavour selection and staging stay in the updater.
+    pub(super) fn corner_label(&self) -> Option<String> {
+        let (phase, version) = corner_state(
+            supported(),
+            self.status,
+            self.compatible_offer().map(Offer::version),
+            self.verified.as_ref().map(VerifiedDownload::version),
+        )?;
+        let label = match phase {
+            CornerPhase::Offer => tr("Update", "Обновление"),
+            CornerPhase::Progress => tr("Downloading", "Загрузка"),
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            CornerPhase::Verifying => tr("Verifying", "Проверка"),
+            CornerPhase::Ready => tr("Downloaded", "Загружено"),
+            CornerPhase::Retry => tr("Retry update", "Повторить"),
+        };
+        Some(format!("{label} {version}"))
+    }
+    pub(super) fn check(&mut self) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
@@ -242,27 +384,87 @@ impl UpdateUi {
         self.launch(Operation::Check, Status::Checking, Box::new(check_job));
     }
 
-    fn download(&mut self) {
+    pub(super) fn download(&mut self, choice: DownloadChoice) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
             return;
         }
-        let Some(offer) = self.offer.clone() else {
+        let Some(offer) = self
+            .offer
+            .as_ref()
+            .filter(|o| Some(o.flavor()) == flavor())
+            .cloned()
+        else {
             return;
         };
+        #[cfg(feature = "portable-provenance")]
+        if choice == DownloadChoice::PublisherWithHelperConsent
+            && !portable_publisher_ui::available(Some(&offer))
+        {
+            return;
+        }
         self.launch(
             Operation::Download,
             Status::Downloading,
             Box::new(move |cancel, progress| {
+                let downloaded = match choice {
+                    DownloadChoice::Integrity => download_verified(&offer, cancel, progress),
+                    #[cfg(feature = "portable-provenance")]
+                    DownloadChoice::PublisherWithHelperConsent => {
+                        relayhush_updater::download_publisher_verified(&offer, cancel, progress)
+                    }
+                };
                 Completion::Downloaded(
-                    download_verified(&offer, cancel, progress)
-                        .map(|download| PendingDownload(Some(download)))
+                    downloaded
+                        .map(PendingDownload::new)
                         .map_err(|error| error.to_string()),
                 )
             }),
         );
     }
 
-    fn cancel(&mut self) {
+    /// Distinct member action, only after the temporary-helper disclosure. Reuses
+    /// the intact receipt. A generic download, startup check or folder never calls it.
+    #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+    pub(super) fn verify_staged_with_helper_consent(&mut self) {
+        if !supported() || self.gate.busy() {
+            return;
+        }
+        let Some(offer) = self
+            .offer
+            .as_ref()
+            .filter(|o| Some(o.flavor()) == flavor())
+            .cloned()
+        else {
+            return;
+        };
+        if !portable_publisher_ui::available(Some(&offer))
+            || !self
+                .verified
+                .as_ref()
+                .is_some_and(|held| held.can_verify_publisher_for(&offer))
+        {
+            return;
+        }
+        let Some(held) = self.verified.take() else {
+            return;
+        };
+        let pending = PendingDownload::new(held);
+        self.launch(
+            Operation::Download,
+            Status::VerifyingStaged,
+            Box::new(move |cancel, progress| {
+                let checked = relayhush_updater::verify_staged_publisher(
+                    &offer,
+                    pending.take(),
+                    cancel,
+                    progress,
+                );
+                Completion::Downloaded(checked.map(PendingDownload::new).map_err(|e| e.to_string()))
+            }),
+        );
+    }
+
+    pub(super) fn cancel(&mut self) {
         if self.gate.cancel()
             && let Some(job) = &self.job
         {
@@ -271,7 +473,7 @@ impl UpdateUi {
         }
     }
 
-    fn discard(&mut self) {
+    pub(super) fn discard(&mut self) {
         if self.gate.busy() {
             return;
         }
@@ -290,7 +492,7 @@ impl UpdateUi {
         );
     }
 
-    fn open_folder(&mut self) {
+    pub(super) fn open_folder(&mut self) {
         if !supported() || self.gate.busy() {
             return;
         }
@@ -312,7 +514,7 @@ impl UpdateUi {
         self.notice = sanitize_error(&message);
     }
 
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    pub fn tick(&mut self, ctx: &crate::service_ui::ServiceUi) {
         if !self.startup_done {
             self.startup_done = true;
             if self.startup_check && supported() {
@@ -400,7 +602,11 @@ impl UpdateUi {
         ui.label(format!(
             "{} · {} · {}",
             CURRENT_VERSION,
-            tr("Alpha channel", "Канал альфа-версий"),
+            match flavor().map(BuildFlavor::channel) {
+                Some(Channel::Stable) => tr("Stable channel", "Стабильный канал"),
+                Some(Channel::Alpha) => tr("Alpha channel", "Канал альфа-версий"),
+                None => tr("Development build", "Разработческая сборка"),
+            },
             if cfg!(feature = "voice") {
                 tr("Native voice build", "Сборка с голосом")
             } else {
@@ -413,8 +619,8 @@ impl UpdateUi {
         ));
         if !supported() {
             ui.weak(tr(
-                "Automatic update checks and package downloads are available only for Windows x64. On other systems, build the matching source manually.",
-                "Проверка обновлений и загрузка пакетов доступны только для Windows x64. В других системах соберите подходящую версию из исходного кода.",
+                "No automatic updates for this build. Packaged Windows x64 clients use only their own update channel.",
+                "Для этой сборки нет автоматического канала обновлений. Готовые Windows x64 клиенты получают только пакеты своего типа.",
             ));
             return;
         }
@@ -426,7 +632,11 @@ impl UpdateUi {
             if ui
                 .add_enabled(
                     !self.gate.busy() && self.verified.is_none(),
-                    egui::Button::new(tr("Check for updates", "Проверить обновления")),
+                    icons::button(
+                        ui,
+                        Icon::Refresh,
+                        tr("Check for updates", "Проверить обновления"),
+                    ),
                 )
                 .clicked()
             {
@@ -436,24 +646,36 @@ impl UpdateUi {
                 && ui
                     .add_enabled(
                         !self.gate.busy() && self.verified.is_none(),
-                        egui::Button::new(tr("Download and verify", "Скачать и проверить")),
+                        icons::button(
+                            ui,
+                            Icon::Download,
+                            tr("Download and verify", "Скачать и проверить"),
+                        ),
                     )
                     .clicked()
             {
-                self.download();
+                self.download(DownloadChoice::Integrity);
             }
             if let Some(job) = &self.job
                 && matches!(job.ticket.operation, Operation::Check | Operation::Download)
                 && ui
                     .add_enabled(
                         !job.cancel.load(Ordering::Acquire),
-                        egui::Button::new(tr("Cancel", "Отмена")),
+                        icons::button(ui, Icon::Close, tr("Cancel", "Отмена")),
                     )
                     .clicked()
             {
                 self.cancel();
             }
         });
+        #[cfg(feature = "portable-provenance")]
+        if portable_publisher_ui::consent_button(
+            ui,
+            self.offer.as_deref(),
+            !self.gate.busy() && self.verified.is_none(),
+        ) {
+            self.download(DownloadChoice::PublisherWithHelperConsent);
+        }
         self.status_ui(ui);
         if let Some(offer) = &self.offer {
             ui.label(format!(
@@ -466,6 +688,14 @@ impl UpdateUi {
                 offer.asset_name(),
                 offer.size_bytes() as f64 / 1_048_576.0
             ));
+            // The updater constructs and validates this exact GitHub repository + version URL.
+            ui.hyperlink_to(
+                tr(
+                    "Official release and build evidence",
+                    "Официальный релиз и сведения о сборке",
+                ),
+                offer.release_url(),
+            );
             ui.small(tr(
                 "Only a newer package matching the current build may be downloaded.",
                 "Загрузить можно только более новую версию, соответствующую текущей сборке.",
@@ -475,20 +705,30 @@ impl UpdateUi {
             if let Some(verified) = &self.verified {
                 ui.label(format!(
                     "{} {}",
-                    tr("Verified archive:", "Проверенный архив:"),
+                    tr("Verified package:", "Проверенный пакет:"),
                     verified.version()
                 ));
                 ui.small(verified.archive_path().display().to_string());
                 ui.small(if verified.signature_verified() {
-                    tr("A publisher signature is present and verified; automatic installation is not supported in this build.", "Подпись издателя присутствует и проверена; автоматическая установка в этой сборке не поддерживается.")
+                    tr("GitHub publisher provenance was independently verified for this held package and its signed checksums. This is not Authenticode. Installation is manual only.", "Происхождение пакета GitHub и подписанные контрольные суммы проверены независимо. Это не Authenticode. Установка только вручную.")
                 } else {
-                    tr("SHA-256 and archive checks passed. This app has not verified a publisher signature or GitHub provenance. The checksum is not proof of authenticity.", "Проверки SHA-256 и архива пройдены. Приложение не проверяло подпись издателя или происхождение сборки GitHub. Контрольная сумма не подтверждает подлинность.")
+                    tr("SHA-256 and package checks passed. This app has not verified a publisher signature or GitHub provenance. The checksum is not proof of authenticity.", "Проверки SHA-256 и пакета пройдены. Приложение не проверяло подпись издателя или происхождение сборки GitHub. Контрольная сумма не подтверждает подлинность.")
                 });
+                if let Some(commit) = verified.publisher_commit() {
+                    ui.monospace(format!("GitHub commit: {commit}"));
+                }
             }
-            ui.small(tr(
+            if let Some(BuildFlavor::StableInstaller | BuildFlavor::StablePortable) = flavor() {
+                ui.small(match flavor(){
+                   Some(BuildFlavor::StableInstaller)=>tr("Open the download folder, close Relayhush, then open the checked Windows installer. It updates this account only. The client never disables system policy or forces a restart.","Откройте папку загрузки, закройте Relayhush и откройте проверенный установщик Windows. Он обновляет приложение только для этой учётной записи, не отключая системные ограничения и не перезагружая компьютер принудительно."),
+                   _=>tr("Close Relayhush and extract the complete ZIP into a new folder. Your profile is stored separately. Keep the previous folder until you have opened the new client.","Закройте Relayhush и распакуйте весь ZIP в новую папку. Настройки хранятся отдельно. Оставьте прежнюю папку до первого успешного запуска.")
+                });
+            } else {
+                ui.small(tr(
                 "Manual installation only: close the app and local Relayhush server. Back up the current installation, relayhush.sqlite (or the file set by RELAYHUSH_DB, plus any -wal/-shm files) and %APPDATA%\\Relayhush\\data\\app.ron if present. Extract into a new folder and retain the license/notices. To keep your local chat data, copy the backed-up database into that folder or set RELAYHUSH_DB to a separate restored copy before starting the server. If the upgrade fails, stop both apps, retain the new data separately, restore the backup and start the old version. Run the new version yourself only if you trust the release. Nothing is launched or replaced automatically.",
                 "Только ручная установка: закройте приложение и локальный сервер Relayhush. Сохраните резервную копию текущей установки, relayhush.sqlite (или файла из RELAYHUSH_DB вместе с имеющимися -wal/-shm файлами) и %APPDATA%\\Relayhush\\data\\app.ron, если он существует. Распакуйте архив в новую папку, сохранив лицензии и уведомления. Для сохранения локальных чатов скопируйте туда резервную базу или укажите RELAYHUSH_DB на её отдельную восстановленную копию перед запуском сервера. При сбое закройте оба приложения, сохраните новые данные отдельно, восстановите резервную копию и запустите старую версию. Запускайте новую версию самостоятельно только если доверяете релизу. Автоматического запуска или замены файлов нет.",
             ));
+            }
             let actions = verified_actions(
                 self.verified
                     .as_ref()
@@ -501,7 +741,7 @@ impl UpdateUi {
                             tr("Open download folder", "Открыть папку загрузки")
                         }
                         Operation::Discard => {
-                            tr("Remove downloaded archive", "Удалить скачанный архив")
+                            tr("Remove downloaded package", "Удалить скачанный пакет")
                         }
                         _ => continue,
                     };
@@ -530,7 +770,7 @@ impl UpdateUi {
                 "Cancellation requested. Waiting for the ongoing operation to finish safely.",
                 "Запрошена отмена. Ожидается безопасное завершение текущей операции.",
             ));
-            ui.spinner();
+            crate::motion::spinner(ui);
             return;
         }
         match self.status {
@@ -539,7 +779,7 @@ impl UpdateUi {
             }
             Status::Checking => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    crate::motion::spinner(ui);
                     ui.label(tr(
                         "Checking official alpha releases…",
                         "Проверка официальных альфа-релизов…",
@@ -567,7 +807,7 @@ impl UpdateUi {
                     .unwrap_or(DisplayProgress::Checking);
                 match progress {
                     DisplayProgress::Checking => {
-                        ui.spinner();
+                        crate::motion::spinner(ui);
                         ui.label(tr(
                             "Checking release checksums…",
                             "Проверка контрольных сумм релиза…",
@@ -587,16 +827,49 @@ impl UpdateUi {
                         ));
                     }
                     DisplayProgress::Validating => {
-                        ui.spinner();
+                        crate::motion::spinner(ui);
                         ui.label(tr(
                             "Validating downloaded archive…",
                             "Проверка скачанного архива…",
+                        ));
+                    }
+                    #[cfg(feature = "portable-provenance")]
+                    DisplayProgress::DownloadingPublisherHelper { received, total } => {
+                        let fraction = if total > 0 {
+                            (received as f64 / total as f64).clamp(0.0, 1.0) as f32
+                        } else {
+                            0.0
+                        };
+                        ui.label(tr(
+                            "Downloading temporary pinned GitHub verifier…",
+                            "Загрузка временного закреплённого проверяющего GitHub…",
+                        ));
+                        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                        ui.small(format!(
+                            "{} / {} MiB",
+                            received / 1_048_576,
+                            total / 1_048_576
+                        ));
+                    }
+                    #[cfg(feature = "portable-provenance")]
+                    DisplayProgress::CheckingPublisher => {
+                        ui.spinner();
+                        ui.label(tr(
+                            "Authenticating GitHub publisher and signed checksums…",
+                            "Проверка издателя GitHub и подписанных контрольных сумм…",
                         ));
                     }
                     DisplayProgress::Complete => {
                         ui.label(tr("Verification finished.", "Проверка завершена."));
                     }
                 }
+            }
+            #[cfg(all(feature = "gpui-shell", feature = "portable-provenance"))]
+            Status::VerifyingStaged => {
+                ui.label(tr(
+                    "Checking the downloaded file’s publisher…",
+                    "Проверяем издателя скачанного файла…",
+                ));
             }
             Status::Verified => {
                 ui.label(tr(
@@ -627,14 +900,14 @@ impl UpdateUi {
                 ));
             }
             Status::Discarding => {
-                ui.spinner();
+                crate::motion::spinner(ui);
                 ui.label(tr(
                     "Removing staged download…",
                     "Удаление скачанного пакета…",
                 ));
             }
             Status::Opening => {
-                ui.spinner();
+                crate::motion::spinner(ui);
                 ui.label(tr(
                     "Opening verified download directory…",
                     "Открытие папки проверенной загрузки…",
@@ -643,35 +916,19 @@ impl UpdateUi {
         }
     }
 
-    /// Passive notification. No duplicated network work or automatic actions.
-    pub fn banner(&mut self, ui: &mut egui::Ui) {
-        if !supported() {
-            return;
-        }
-        if let Some(verified) = &self.verified {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{} {} · {}",
-                    tr("Update downloaded:", "Обновление загружено:"),
-                    verified.version(),
-                    tr(
-                        "manual installation in Settings",
-                        "ручная установка в настройках"
-                    )
-                ));
-            });
-        } else if self.status == Status::Available
-            && let Some(offer) = &self.offer
-        {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "{} {} · {}",
-                    tr("Alpha update available:", "Доступно альфа-обновление:"),
-                    offer.version(),
-                    tr("see Settings", "смотрите настройки")
-                ));
-            });
-        }
+    /// One keyboard-accessible header action; clicking it only opens the existing panel.
+    /// No new worker, download, external URL or installation is started from the corner.
+    pub fn corner(&self, ui: &mut egui::Ui) -> Option<bool> {
+        let text = self.corner_label()?;
+        let p = crate::theme::Palette::get(ui);
+        Some(
+            ui.add(icons::primary(ui, Icon::Download, &text, p))
+                .on_hover_text(tr(
+                    "Open update details. Nothing is installed automatically.",
+                    "Открыть обновление. Ничего не установится автоматически.",
+                ))
+                .clicked(),
+        )
     }
 }
 impl Drop for UpdateUi {
@@ -681,8 +938,16 @@ impl Drop for UpdateUi {
 }
 
 fn check_job(cancel: &AtomicBool, _: &mut dyn FnMut(Progress)) -> Completion {
+    // A cancelled operation must not touch the installed-flavor marker or network,
+    // even when this build has no eligible update channel.
+    if cancel.load(Ordering::Acquire) {
+        return Completion::Checked(Err(relayhush_updater::UpdateError::Cancelled.to_string()));
+    }
+    let Some(flavor) = flavor() else {
+        return Completion::Checked(Ok(None));
+    };
     Completion::Checked(
-        check_for_update_cancellable(CURRENT_VERSION, flavor(), Channel::Alpha, cancel)
+        check_for_update_cancellable(CURRENT_VERSION, flavor, flavor.channel(), cancel)
             .map(|offer| offer.map(Arc::new))
             .map_err(|error| error.to_string()),
     )
@@ -753,6 +1018,50 @@ fn open_verified_folder(directory: PathBuf, archive: PathBuf) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_completion_keeps_verified_file_ownership_out_of_the_worker_mailbox() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<PendingDownload>(), size_of::<usize>());
+        assert!(size_of::<Completion>() <= 6 * size_of::<usize>());
+    }
+
+    #[test]
+    fn header_only_offers_relevant_compatible_updates_and_retains_recovery() {
+        use CornerPhase as P;
+        let name = "0.1.0-alpha.4";
+        let v = Some(name);
+        for status in [
+            Status::Idle,
+            Status::Checking,
+            Status::UpToDate,
+            Status::Error,
+        ] {
+            assert_eq!(corner_state(true, status, None, None), None);
+        }
+        assert_eq!(corner_state(false, Status::Available, v, None), None);
+        assert_eq!(
+            corner_state(true, Status::Available, v, None),
+            Some((P::Offer, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Downloading, v, None),
+            Some((P::Progress, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Error, v, None),
+            Some((P::Retry, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Cancelled, v, None),
+            Some((P::Retry, name))
+        );
+        assert_eq!(
+            corner_state(true, Status::Error, None, v),
+            Some((P::Ready, name))
+        );
+        assert_eq!(corner_state(true, Status::Discarding, v, None), None);
+    }
 
     #[test]
     fn rejects_duplicate_actions_until_worker_finishes() {
@@ -844,7 +1153,7 @@ mod tests {
 
     #[test]
     fn constructor_never_starts_network_and_opt_out_consumes_startup_check() {
-        let ctx = egui::Context::default();
+        let ctx = crate::service_ui::ServiceUi::from(&egui::Context::default());
         let mut updater = UpdateUi::new(ctx.clone());
         assert!(!updater.gate.busy());
         updater.set_startup_check(false);
@@ -858,7 +1167,8 @@ mod tests {
 
     #[test]
     fn cancellation_reaches_the_check_worker_token() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let (resume, wait) = mpsc::channel();
         updater.launch(
             Operation::Check,
@@ -891,7 +1201,8 @@ mod tests {
 
     #[test]
     fn cancelled_check_response_cannot_publish_new_state() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let ticket = updater.gate.begin(Operation::Check).unwrap();
         updater.gate.cancel();
         updater.complete(ticket, Completion::Checked(Ok(None)));
@@ -902,7 +1213,8 @@ mod tests {
 
     #[test]
     fn delayed_response_does_not_override_active_status() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let old = updater.gate.begin(Operation::Check).unwrap();
         updater.gate.finish(old);
         let current = updater.gate.begin(Operation::Check).unwrap();

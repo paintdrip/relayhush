@@ -3,16 +3,42 @@
     windows_subsystem = "windows"
 )]
 use eframe::egui::{self, RichText, Vec2};
+use relayhush_desktop::invite_link::{
+    INVALID_LINK, INVALID_OR_EXPIRED, Invitation, SignInDestination,
+};
 use relayhush_desktop::{
     Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
 };
 use std::time::{Duration, Instant};
+#[cfg(feature = "gpui-shell")]
+mod gpui_shell;
+const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
+mod icons;
+#[cfg(feature = "isolated-media-evidence")]
+mod isolated_media_evidence;
+mod motion;
+mod service_ui;
+#[cfg(all(
+    windows,
+    feature = "windows-native-renderer",
+    not(feature = "gpui-shell")
+))]
+mod windows_renderer;
+use icons::Icon;
 mod key_settings;
+mod layout;
+mod session_store;
+use layout::SettingsPage;
+mod avatar_ui;
+#[cfg(any(test, feature = "voice"))]
+mod participant_mix_ui;
 mod platform_ui;
 mod theme;
 use key_settings::SharedPreferences;
 use platform_ui::PlatformUi;
-use relayhush_desktop::{Language, Preferences, language, localized_notice, set_language, tr};
+use relayhush_desktop::{
+    AuthDisposition, Language, Preferences, language, localized_notice, set_language, tr,
+};
 use theme::Palette;
 mod update_ui;
 use std::sync::{Arc, Mutex};
@@ -36,6 +62,14 @@ enum SpaceDialog {
     Channel(i64),
 }
 
+fn denied_current_messages(
+    request: Option<&Request>,
+    status: Option<u16>,
+    selected: Option<i64>,
+) -> bool {
+    matches!(status, Some(403 | 404))
+        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room))
+}
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
     active == Some(expected)
 }
@@ -43,14 +77,36 @@ fn channel_reply_matches(active: Option<i64>, pending: &Option<Request>) -> bool
     matches!(pending,Some(Request::Channels(parent)|Request::CreateChannel(parent,..)) if channel_parent_active(active,*parent))
 }
 
+// Deliberately not Debug or Serialize: a ready invitation is a one-use credential.
+struct PreparedGroupInvite {
+    group_id: i64,
+    label: String,
+    link: Invitation,
+    // Scope and lifespan are exactly those of this locally held invite, never preferences.
+    #[cfg(feature = "gpui-shell")]
+    clipboard_submitted: bool,
+}
+impl PreparedGroupInvite {
+    fn matches(&self, group: Option<&Space>, endpoint: Option<&Endpoint>) -> bool {
+        group.is_some_and(|group| group.id == self.group_id && group.can_invite())
+            && endpoint == Some(self.link.endpoint())
+    }
+}
+
 struct App {
     worker: Worker,
+    avatars: avatar_ui::AvatarUi,
     update: update_ui::UpdateUi,
     register_mode: bool,
     updates_open: bool,
+    appearance_dirty: bool,
     dialog: Option<SpaceDialog>,
     control: Controller,
     endpoint_input: String,
+    pending_invite: Option<Invitation>,
+    vault: session_store::Store,
+    remembered_origin: Option<String>,
+    remember_after_login: bool,
     endpoint: Option<Endpoint>,
     name: String,
     token_input: String,
@@ -69,13 +125,17 @@ struct App {
     draft: String,
     new_space: String,
     join_code: String,
-    invite: Option<(String, String)>,
+    invite: Option<PreparedGroupInvite>,
     notice: String,
     next_poll: Instant,
     settings: bool,
+    settings_page: SettingsPage,
+    navigation_open: bool,
     show_session: bool,
     platform: PlatformUi,
     prefs: SharedPreferences,
+    #[cfg(feature = "voice")]
+    participant_mixer: participant_mix_ui::ParticipantMixer,
     #[cfg(feature = "voice")]
     voice: VoiceUi,
     #[cfg(feature = "voice")]
@@ -92,35 +152,65 @@ struct App {
     call_media_requested: bool,
     #[cfg(feature = "voice")]
     next_heartbeat: Instant,
+    #[cfg(feature = "voice")]
+    call_members: Vec<relayhush_desktop::Friend>,
+    #[cfg(feature = "voice")]
+    next_call_members: Instant,
     pending_request: Option<Request>,
 }
 impl App {
+    #[cfg(any(not(feature = "gpui-shell"), all(test, target_os = "linux")))]
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::from_services(
+            &crate::service_ui::ServiceUi::from(&cc.egui_ctx),
+            cc.storage,
+        )
+    }
+    fn from_services(
+        ctx: &crate::service_ui::ServiceUi,
+        storage: Option<&dyn eframe::Storage>,
+    ) -> Self {
         let prefs = Arc::new(Mutex::new(
-            cc.storage
+            storage
                 .and_then(|storage| {
                     eframe::get_value::<Preferences>(storage, "relayhush-preferences-v1")
                 })
                 .unwrap_or_default()
                 .checked(),
         ));
-        let ctx = cc.egui_ctx.clone();
-        let worker = Worker::spawn(move || ctx.request_repaint());
+        let wake = ctx.clone();
+        let worker = Worker::spawn(move || wake.request_repaint());
         let current = *prefs.lock().unwrap_or_else(|e| e.into_inner());
         set_language(current.language);
-        theme::install(&cc.egui_ctx, current.dark_theme);
+        if let Some(legacy) = ctx.legacy() {
+            motion::set_reduced(legacy, current.reduce_motion);
+            theme::install(legacy, current.dark_theme);
+        }
+        let remembered_origin = if relayhush_platform::credentials::supported() {
+            storage
+                .and_then(|s| s.get_string(session_store::KEY))
+                .and_then(|s| session_store::saved_origin(&s))
+        } else {
+            None
+        };
         Self {
             worker,
+            avatars: avatar_ui::AvatarUi::new(ctx.clone()),
             update: {
-                let mut update = update_ui::UpdateUi::new(cc.egui_ctx.clone());
+                let mut update = update_ui::UpdateUi::new(ctx.clone());
                 update.set_startup_check(current.check_updates_on_startup);
                 update
             },
             register_mode: true,
             updates_open: false,
+            appearance_dirty: false,
             dialog: None,
             control: Controller::default(),
-            endpoint_input: "http://127.0.0.1:8080".into(),
+            endpoint_input: remembered_origin.clone().unwrap_or_default(),
+            vault: session_store::Store::spawn(ctx.clone()),
+            remembered_origin,
+            remember_after_login: false,
+            pending_invite: None,
             endpoint: None,
             name: String::new(),
             token_input: String::new(),
@@ -143,13 +233,25 @@ impl App {
             notice: String::new(),
             next_poll: Instant::now(),
             settings: false,
+            settings_page: SettingsPage::Account,
+            navigation_open: true,
             show_session: false,
-            platform: PlatformUi::new(cc.egui_ctx.clone()),
+            platform: PlatformUi::new(ctx.clone()),
             prefs: prefs.clone(),
             #[cfg(feature = "voice")]
-            voice: VoiceUi::new(cc.egui_ctx.clone(), prefs.clone()),
+            participant_mixer: storage
+                .and_then(|storage| {
+                    eframe::get_value::<participant_mix_ui::ParticipantMixer>(
+                        storage,
+                        participant_mix_ui::STORAGE_KEY,
+                    )
+                })
+                .unwrap_or_default()
+                .checked(),
             #[cfg(feature = "voice")]
-            peer: PeerUi::new(prefs.clone(), cc.egui_ctx.clone()),
+            voice: VoiceUi::new(ctx.clone(), prefs.clone()),
+            #[cfg(feature = "voice")]
+            peer: PeerUi::new(prefs.clone(), ctx.clone()),
             #[cfg(feature = "voice")]
             call_space: None,
             #[cfg(feature = "voice")]
@@ -162,7 +264,84 @@ impl App {
             call_media_requested: false,
             #[cfg(feature = "voice")]
             next_heartbeat: Instant::now(),
+            #[cfg(feature = "voice")]
+            call_members: Vec::new(),
+            #[cfg(feature = "voice")]
+            next_call_members: Instant::now(),
             pending_request: None,
+        }
+    }
+    /// Advance the same authenticated session, media leases, and device gates for either renderer.
+    fn pulse(&mut self, ctx: &crate::service_ui::ServiceUi) {
+        self.stored_result();
+        let selected_language = self
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .language;
+        set_language(selected_language);
+        self.update.tick(ctx);
+        self.results();
+        if self.avatars.tick(ctx) {
+            self.credential_rejected();
+        }
+        if self.account.is_none() {
+            return;
+        }
+        #[cfg(feature = "voice")]
+        let mix_scope = self.mix_scope();
+        #[cfg(feature = "voice")]
+        {
+            self.voice
+                .sync_participant_mixes(&mut self.participant_mixer, mix_scope.as_ref());
+            self.peer
+                .tick(ctx, &mut self.participant_mixer, mix_scope.as_ref());
+            let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
+            self.platform.update_hud(status, &self.prefs);
+            let (connected, connecting, error) = self.voice.state();
+            if self.call_space.is_some()
+                && self.call_media_requested
+                && !connected
+                && !connecting
+                && error.is_some()
+            {
+                let error = error.unwrap_or_default();
+                self.end_call();
+                self.notice = error;
+            }
+            if let Some(id) = self.call_space
+                && Instant::now() >= self.next_heartbeat
+                && !self.control.busy()
+            {
+                self.next_heartbeat = Instant::now() + Duration::from_secs(25);
+                if let Some(lease) = self.call_lease.clone() {
+                    self.start(Request::CallHeartbeat(id, lease));
+                }
+            }
+            // Existing server-authorized call membership endpoint is read only for
+            // names; no local mix values are transmitted. Heartbeat retains priority.
+            if connected
+                && let Some(id) = self.call_space
+                && !self.control.busy()
+                && Instant::now() >= self.next_call_members
+            {
+                self.next_call_members = Instant::now() + Duration::from_secs(5);
+                self.start(Request::CallMembers(id));
+            }
+            if self.call_space.is_some() {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            }
+        }
+        if Instant::now() >= self.next_poll && !self.control.busy() {
+            self.next_poll = Instant::now() + Duration::from_secs(2);
+            if let Some(id) = self.selected
+                && self.can_message(id)
+            {
+                self.start(Request::Messages(id));
+            }
+        }
+        if self.selected.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(2));
         }
     }
     fn start(&mut self, req: Request) {
@@ -181,19 +360,47 @@ impl App {
             self.notice = e.into();
         }
     }
+    fn connection_input(&self) -> &str {
+        if self.endpoint_input.trim().is_empty() {
+            LOCAL_DEV_ORIGIN
+        } else {
+            self.endpoint_input.trim()
+        }
+    }
     fn login(&mut self, register: bool) {
-        match Endpoint::parse(&self.endpoint_input) {
-            Ok(e) => self.endpoint = Some(e),
+        if self.control.busy() || self.vault.busy() {
+            return;
+        }
+        self.pending_invite = None;
+        let destination = match SignInDestination::parse(self.connection_input()) {
+            Ok(v) => v,
             Err(e) => {
                 self.notice = e.into();
                 return;
             }
-        }
+        };
         self.notice.clear();
         if register {
+            let (endpoint, invite) = destination.for_new_account();
+            // No existing bearer, including a failed login attempt, can accompany registration.
             self.token = None;
+            self.token_input.clear();
+            self.endpoint_input = endpoint.origin().into();
+            self.endpoint = Some(endpoint);
+            self.pending_invite = invite;
             self.start(Request::Register(self.name.trim().to_owned()));
+            if !self.control.busy() {
+                self.pending_invite = None;
+            }
         } else {
+            let endpoint = match destination.for_account_recovery() {
+                Ok(e) => e,
+                Err(e) => {
+                    self.notice = e.into();
+                    return;
+                }
+            };
+            self.endpoint = Some(endpoint);
             self.token = Some(self.token_input.trim().to_owned());
             self.start(Request::Me);
         }
@@ -204,11 +411,46 @@ impl App {
             .chain(self.channels.iter())
             .find(|s| s.id == id)
     }
+    fn current_invitation(&self) -> Option<&PreparedGroupInvite> {
+        let group = self.parent_space.and_then(|id| self.info(id));
+        self.invite
+            .as_ref()
+            .filter(|invite| invite.matches(group, self.endpoint.as_ref()))
+    }
     fn current_name(&self, id: i64) -> String {
         self.info(id).map_or_else(
             || format!("{} #{id}", tr("Room", "Комната")),
             |s| s.name.clone(),
         )
+    }
+    #[cfg(feature = "voice")]
+    fn mix_scope(&self) -> Option<participant_mix_ui::MixScope> {
+        participant_mix_ui::MixScope::new(
+            self.endpoint.as_ref()?.origin(),
+            self.account.as_ref()?.user_id,
+        )
+    }
+    #[cfg(feature = "voice")]
+    fn participant_names(&self) -> std::collections::BTreeMap<i64, String> {
+        let mut names = std::collections::BTreeMap::new();
+        for message in self.messages.iter().rev().take(256) {
+            names
+                .entry(message.user_id)
+                .or_insert_with(|| message.name.clone());
+        }
+        for dm in self.spaces.iter().filter(|s| s.is_dm()) {
+            if let Some(id) = dm.peer_user_id {
+                names.insert(id, dm.name.clone());
+            }
+        }
+        for friend in &self.friends.friends {
+            names.insert(friend.user_id, friend.name.clone());
+        }
+        for member in &self.call_members {
+            names.insert(member.user_id, member.name.clone());
+        }
+        names.retain(|_, name| !name.trim().is_empty());
+        names
     }
     fn can_message(&self, id: i64) -> bool {
         self.info(id).is_some_and(Space::can_message)
@@ -218,6 +460,9 @@ impl App {
         self.info(id).is_some_and(Space::can_call)
     }
     fn select(&mut self, id: i64) {
+        if self.selected == Some(id) {
+            return;
+        }
         #[cfg(feature = "voice")]
         if self.control.busy()
             && matches!(
@@ -249,7 +494,7 @@ impl App {
         self.next_poll = Instant::now();
         if let Some(root) = self.spaces.iter().find(|s| s.id == id) {
             self.channels.clear();
-            self.parent_space = if root.can_invite() { Some(id) } else { None };
+            self.parent_space = if root.is_group() { Some(id) } else { None };
             if self.parent_space.is_some() {
                 self.start(Request::Channels(id));
                 return;
@@ -259,17 +504,100 @@ impl App {
             self.start(Request::Messages(id));
         }
     }
+    fn save_current_login(&mut self) {
+        if let (Some(e), Some(token)) = (&self.endpoint, &self.token) {
+            if self
+                .remembered_origin
+                .as_deref()
+                .is_some_and(|o| o != e.origin())
+            {
+                self.notice = "Forget the previously saved server before saving another".into();
+                return;
+            }
+            if !self.vault.save(e.clone(), token) {
+                self.notice = "Windows could not save this login".into();
+            }
+        }
+    }
+    fn stored_result(&mut self) {
+        let Some(result) = self.vault.poll() else {
+            return;
+        };
+        let origin = result.origin.origin().to_owned();
+        match result.kind {
+            session_store::ResultKind::Saved => {
+                self.remembered_origin = Some(origin);
+                self.appearance_dirty = true;
+                self.notice = "Login saved on this Windows account".into();
+            }
+            session_store::ResultKind::Forgotten | session_store::ResultKind::Missing => {
+                if self.remembered_origin.as_deref() == Some(&origin) {
+                    self.remembered_origin = None;
+                    self.appearance_dirty = true;
+                }
+                self.notice = "No login is saved for this server".into();
+            }
+            session_store::ResultKind::Token(token) => {
+                if self.account.is_none()
+                    && !self.control.busy()
+                    && self.remembered_origin.as_deref() == Some(&origin)
+                    && session_store::matches_origin(self.connection_input(), &origin)
+                {
+                    self.endpoint = Some(result.origin);
+                    self.token = Some(token.expose().to_owned());
+                    self.pending_invite = None;
+                    self.remember_after_login = false;
+                    self.start(Request::Me);
+                }
+            }
+            session_store::ResultKind::Revoked => {
+                if self.remembered_origin.as_deref() == Some(&origin) {
+                    self.remembered_origin = None;
+                    self.appearance_dirty = true;
+                }
+            }
+            session_store::ResultKind::Unchanged => {}
+            session_store::ResultKind::Error => {
+                self.notice =
+                    "Windows credential storage is unavailable. Use manual sign-in or try again"
+                        .into()
+            }
+        }
+    }
     fn reset(&mut self) {
+        self.reset_local(true);
+    }
+    fn credential_rejected(&mut self) {
+        // The rejected bearer may not be the separately saved Windows account.
+        // Remove a vault record only if its actual secret and canonical origin match.
+        if let (Some(endpoint), Some(token)) = (&self.endpoint, &self.token) {
+            self.vault.forget_if_matches(endpoint.clone(), token);
+        }
+        self.reset_local(false);
+        self.notice = "Your sign-in expired. Sign in again.".into();
+    }
+    fn reset_local(&mut self, user_signout: bool) {
+        if user_signout
+            && let (Some(e), Some(saved)) = (&self.endpoint, &self.remembered_origin)
+            && e.origin() == saved
+        {
+            self.vault.forget(e.clone());
+        }
+        self.remember_after_login = false;
         #[cfg(feature = "voice")]
         {
-            self.end_call();
+            self.clear_group_call(user_signout);
             self.peer.clear();
         }
         self.control.cancel();
+        self.pending_request = None;
         self.platform.stop();
         self.account = None;
+        self.avatars.clear();
         self.token = None;
         self.token_input.clear();
+        self.pending_invite = None;
+        self.join_code.clear();
         self.messages.clear();
         self.spaces.clear();
         self.channels.clear();
@@ -282,6 +610,8 @@ impl App {
         self.invite = None;
         self.notice = "Disconnected locally".into();
         self.settings = false;
+        self.settings_page = SettingsPage::Account;
+        self.navigation_open = true;
         self.updates_open = false;
         self.dialog = None;
         self.show_session = false;
@@ -294,9 +624,14 @@ impl App {
             let pending = self.pending_request.take();
             match result {
                 Err(e) => {
-                    if (e.contains("HTTP 401") || e.contains("HTTP 403"))
-                        && matches!(&pending, Some(Request::Messages(_)))
-                    {
+                    #[cfg(feature = "voice")]
+                    let active_room = self.call_space;
+                    #[cfg(not(feature = "voice"))]
+                    let active_room = None;
+                    // This may coincide with losing the active call. Clear a
+                    // denied displayed message thread before either short-circuit,
+                    // never a different thread the user has just opened.
+                    if denied_current_messages(pending.as_ref(), e.status(), self.selected) {
                         self.messages.clear();
                         self.draft.clear();
                         self.selected = None;
@@ -304,18 +639,50 @@ impl App {
                         self.channels.clear();
                         self.invite = None;
                     }
+                    match e.auth_disposition(pending.as_ref(), self.token.is_some(), active_room) {
+                        AuthDisposition::Session => {
+                            self.credential_rejected();
+                            continue;
+                        }
+                        AuthDisposition::Call => {
+                            #[cfg(feature = "voice")]
+                            {
+                                self.clear_group_call(false);
+                                self.platform.stop_capture();
+                            }
+                            self.avatars.invalidate();
+                            self.notice = e.to_string();
+                            continue;
+                        }
+                        AuthDisposition::Unchanged => {}
+                    }
+
+                    #[cfg(feature = "voice")]
+                    if matches!(&pending,Some(Request::CallMembers(room)) if self.call_space==Some(*room))
+                    {
+                        self.call_members.clear();
+                        continue;
+                    }
+                    if matches!(&pending, Some(Request::Register(_) | Request::Me)) {
+                        self.pending_invite = None;
+                        self.token = None;
+                    }
+                    if matches!(&pending, Some(Request::Join(_))) && e.status() == Some(409) {
+                        self.notice = INVALID_OR_EXPIRED.into();
+                        continue;
+                    }
+                    if matches!(e.status(), Some(401 | 403)) {
+                        self.avatars.invalidate();
+                    }
                     #[cfg(feature = "voice")]
                     if matches!(
                         pending,
-                        Some(
-                            Request::CallJoin(_)
-                                | Request::CallToken(..)
-                                | Request::CallHeartbeat(..)
-                        )
+                        Some(Request::CallJoin(room) | Request::CallToken(room, _) | Request::CallHeartbeat(room, _))
+                            if self.call_space == Some(room)
                     ) {
                         self.end_call();
                     }
-                    self.notice = e;
+                    self.notice = e.to_string();
                 }
                 Ok(Reply::Account(a)) => {
                     self.notice.clear();
@@ -323,11 +690,33 @@ impl App {
                         self.token = Some(token);
                     }
                     self.token_input.clear();
+                    if let (Some(endpoint), Some(token)) =
+                        (self.endpoint.clone(), self.token.clone())
+                    {
+                        self.avatars.open(endpoint, token, a.user_id);
+                    }
                     self.account = Some(a);
+                    if self.remember_after_login {
+                        self.remember_after_login = false;
+                        self.save_current_login();
+                    }
                     self.updates_open = false;
-                    self.start(Request::Spaces);
+                    let invite = self.pending_invite.take();
+                    if let (Some(i), Some(e), Some(Request::Register(_))) =
+                        (invite, self.endpoint.as_ref(), &pending)
+                    {
+                        match i.code_on(e) {
+                            Ok(code) => self.start(Request::Join(code)),
+                            Err(err) => self.notice = err.into(),
+                        }
+                    } else {
+                        self.start(Request::Spaces);
+                    }
                 }
                 Ok(Reply::Spaces(s)) => {
+                    if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
+                        self.avatars.invalidate();
+                    }
                     self.spaces = s;
                     if let Some(id) = self.parent_space.or(self.selected)
                         && !self.spaces.iter().any(|s| s.id == id)
@@ -347,6 +736,21 @@ impl App {
                     self.select(s.id);
                 }
                 Ok(Reply::Friends(f)) => {
+                    if self
+                        .friends
+                        .friends
+                        .iter()
+                        .map(|f| f.user_id)
+                        .ne(f.friends.iter().map(|f| f.user_id))
+                        || self
+                            .friends
+                            .blocked
+                            .iter()
+                            .map(|f| f.user_id)
+                            .ne(f.blocked.iter().map(|f| f.user_id))
+                    {
+                        self.avatars.invalidate();
+                    }
                     #[cfg(feature = "voice")]
                     {
                         let revoked: Vec<_> = self
@@ -383,6 +787,7 @@ impl App {
                     self.friends = f;
                 }
                 Ok(Reply::FriendChanged) => {
+                    self.avatars.invalidate();
                     #[cfg(feature = "voice")]
                     if let Some(Request::FriendRemove(user) | Request::FriendBlock(user)) = pending
                     {
@@ -432,12 +837,27 @@ impl App {
                     self.select(space.id);
                 }
                 Ok(Reply::Invite(v)) => {
-                    if let Some(Request::Invite(destination)) = pending {
-                        self.invite = Some((
-                            v.code,
-                            format!("{} (#{destination})", self.current_name(destination)),
-                        ));
-                        self.notice = "Invitation created".into();
+                    if let Some(Request::Invite(group_id)) = pending
+                        && self.parent_space == Some(group_id)
+                        && self.info(group_id).is_some_and(Space::can_invite)
+                        && let Some(endpoint) = &self.endpoint
+                    {
+                        match Invitation::from_code(endpoint, &v.code) {
+                            Ok(link) => {
+                                self.invite = Some(PreparedGroupInvite {
+                                    group_id,
+                                    label: format!("{} (#{group_id})", self.current_name(group_id)),
+                                    link,
+                                    #[cfg(feature = "gpui-shell")]
+                                    clipboard_submitted: false,
+                                });
+                                self.notice = "Invitation created".into();
+                            }
+                            Err(problem) => {
+                                self.invite = None;
+                                self.notice = problem.into();
+                            }
+                        }
                     }
                 }
                 Ok(Reply::Messages(items)) => {
@@ -455,7 +875,8 @@ impl App {
                     Reply::CallJoined(_)
                     | Reply::CallHeartbeat
                     | Reply::CallLeft
-                    | Reply::CallToken(_),
+                    | Reply::CallToken(_)
+                    | Reply::CallMembers(..),
                 ) => {
                     self.notice = "Media engine unavailable in this build".into();
                 }
@@ -464,6 +885,8 @@ impl App {
                     self.call_lease = Some(lease.lease.clone());
                     self.voice.refresh_auth();
                     self.next_heartbeat = Instant::now() + Duration::from_secs(25);
+                    self.call_members.clear();
+                    self.next_call_members = Instant::now();
                     if let Some(id) = self.call_space
                         && !self.call_media_requested
                     {
@@ -474,14 +897,51 @@ impl App {
                 #[cfg(feature = "voice")]
                 Ok(Reply::CallToken(token)) => {
                     if self.call_space.is_some() {
-                        self.voice.connect(token.url, token.token);
+                        let initial = self
+                            .mix_scope()
+                            .as_ref()
+                            .map(|scope| self.participant_mixer.initial(scope))
+                            .unwrap_or_default();
+                        self.voice.connect(token.url, token.token, initial);
                     }
                 }
                 #[cfg(feature = "voice")]
                 Ok(Reply::CallHeartbeat) => self.voice.refresh_auth(),
                 #[cfg(feature = "voice")]
+                Ok(Reply::CallMembers(room, members)) => {
+                    if self.call_space == Some(room) {
+                        self.call_members = members.into_iter().take(100).collect();
+                    }
+                }
+                #[cfg(feature = "voice")]
                 Ok(Reply::CallLeft) => {}
             }
+        }
+    }
+    #[cfg(feature = "voice")]
+    fn group_call_button(&mut self, ui: &mut egui::Ui, id: i64) {
+        let eligible = self.call_space.is_none()
+            && !self.peer.active()
+            && !self.control.busy()
+            && self.can_call(id)
+            && self.info(id).is_some_and(|s| !s.is_dm());
+        if ui
+            .add_enabled(
+                eligible,
+                icons::primary(
+                    ui,
+                    Icon::Phone,
+                    tr("Join group call", "Групповой звонок"),
+                    Palette::get(ui),
+                ),
+            )
+            .on_hover_text(tr(
+                "Join this room with the microphone initially muted.",
+                "Войти в эту комнату с выключенным микрофоном.",
+            ))
+            .clicked()
+        {
+            self.begin_call(id);
         }
     }
     #[cfg(feature = "voice")]
@@ -497,26 +957,39 @@ impl App {
     }
     #[cfg(feature = "voice")]
     fn end_call(&mut self) {
+        self.clear_group_call(true);
+    }
+    #[cfg(feature = "voice")]
+    fn clear_group_call(&mut self, notify_server: bool) {
+        self.call_members.clear();
         self.voice.stop();
         self.call_media_requested = false;
         self.call_label.clear();
         if let Some(id) = self.call_space.take() {
             self.control.cancel();
-            if let Some(lease) = self.call_lease.take() {
+            if let Some(lease) = self.call_lease.take()
+                && notify_server
+            {
                 self.start(Request::CallLeave(id, lease));
             }
         }
     }
-    fn language_ui(&mut self, ui: &mut egui::Ui) {
+    fn language_ui(&mut self, ui: &mut egui::Ui, compact: bool) {
         let current = language();
         let selected = if ui
-            .selectable_label(current == Language::English, "EN")
+            .selectable_label(
+                current == Language::English,
+                if compact { "EN" } else { "English" },
+            )
             .on_hover_text("English")
             .clicked()
         {
             Some(Language::English)
         } else if ui
-            .selectable_label(current == Language::Russian, "RU")
+            .selectable_label(
+                current == Language::Russian,
+                if compact { "RU" } else { "Русский" },
+            )
             .on_hover_text("Русский")
             .clicked()
         {
@@ -524,7 +997,10 @@ impl App {
         } else {
             None
         };
-        if let Some(selected) = selected {
+        if let Some(selected) = selected
+            && selected != current
+        {
+            self.appearance_dirty = true;
             self.prefs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -537,31 +1013,31 @@ impl App {
         egui::TopBottomPanel::top("signin-top")
             .frame(
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 12))
+                    .inner_margin(egui::Margin::symmetric(24, 5))
                     .fill(Palette::from_dark(ctx.style().visuals.dark_mode).bg),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     theme::mark(ui, 28.0);
-                    ui.label(RichText::new("Relayhush").size(17.0).strong());
+                    ui.label(RichText::new("Relayhush").size(18.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.language_ui(ui);
-                        if ui.button(tr("Updates", "Обновления")).clicked() {
+                        self.language_ui(ui, true);
+                        if self.update.corner(ui).unwrap_or_else(|| {
+                            ui.add(icons::button(
+                                ui,
+                                Icon::Download,
+                                tr("Updates", "Обновления"),
+                            ))
+                            .clicked()
+                        }) {
                             self.updates_open = true;
                         }
                     });
                 });
-                self.update.banner(ui);
             });
         egui::CentralPanel::default().show(ctx, |ui| {
             let p = Palette::get(ui);
             let available = ui.available_size();
-            // Decorative, native vector accent. Never overlap input controls.
-            let center = ui.max_rect().center();
-            for i in 0..3 {
-                ui.painter().circle_stroke(center + Vec2::new(0.0, -22.0), 240.0 + i as f32 * 46.0,
-                    egui::Stroke::new(1.0_f32, p.border.gamma_multiply(0.26)));
-            }
             egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui, |ui| {
                 ui.add_space(((available.y-535.0)/2.0).max(10.0));
                 ui.vertical_centered(|ui| {
@@ -570,21 +1046,23 @@ impl App {
                         ui.set_width(width);
                         theme::card(p).show(ui, |ui| {
                             ui.set_width((width-42.0).max(230.0));
-                            ui.horizontal(|ui| { theme::mark(ui,52.0); ui.vertical(|ui| {
-                                theme::caption(ui,tr("PRIVATE BY DESIGN", "ПРИВАТНОЕ ОБЩЕНИЕ"));
-                                ui.label(RichText::new("Relayhush").size(31.0).strong());
+                            ui.horizontal(|ui| { theme::mark(ui,36.0); ui.vertical(|ui| {
+                                ui.label(RichText::new("Relayhush").size(27.0).strong());
                             }); });
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(tr("A quieter place to play together", "Спокойное место для совместных игр")).size(15.0).color(p.muted));
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(if self.register_mode {tr("Paste an invitation from your friend to join their server.", "Вставьте приглашение от друга, чтобы войти на его сервер.")} else {tr("Sign in to your server with your private token.", "Войдите на свой сервер с помощью личного токена.")}).size(15.0).color(p.muted));
                             ui.add_space(14.0);
                             ui.horizontal(|ui| {
                                 if ui.selectable_label(self.register_mode, tr("Create account", "Создать аккаунт")).clicked() {self.register_mode=true;self.token_input.clear();self.notice.clear();}
                                 if ui.selectable_label(!self.register_mode, tr("Sign in", "Войти")).clicked() {self.register_mode=false;self.notice.clear();}
                             });
                             ui.add_space(8.0);
-                            let server_label=theme::caption(ui,tr("SERVER ADDRESS", "АДРЕС СЕРВЕРА"));
-                            ui.add(theme::field(&mut self.endpoint_input,"https://example.com")).labelled_by(server_label.id);
-                            theme::muted(ui,tr("Remote servers require HTTPS; HTTP only on loopback.","Для удалённого сервера нужен HTTPS; HTTP только локально."));
+                            let server_label=theme::caption(ui,if self.register_mode {tr("INVITATION LINK OR SERVER", "ПРИГЛАШЕНИЕ ИЛИ СЕРВЕР")} else {tr("SERVER ADDRESS", "АДРЕС СЕРВЕРА")});
+                            let hide_invitation=self.endpoint_input.contains('#');
+                            let hint=if self.register_mode {tr("Paste your friend's invitation", "Вставьте приглашение от друга")} else {tr("https://your-server", "https://ваш-сервер")};
+                            ui.add(theme::field(&mut self.endpoint_input,hint).password(hide_invitation).char_limit(2048)).labelled_by(server_label.id);
+                            let destination=SignInDestination::parse(self.connection_input());
+                            match &destination { Ok(d)=> {let origin=d.endpoint().origin(); if self.endpoint_input.trim().is_empty() {theme::muted(ui,&format!("{} {origin}",tr("Without a link: local server", "Без ссылки: локальный сервер")));} else {theme::muted(ui,&format!("{} {origin}",tr("You will connect to:", "Подключение к:")));} }, Err(e)=>{ui.colored_label(p.danger,localized_notice(e));} }
                             ui.add_space(7.0);
                             let response = if self.register_mode {
                                 let label=theme::caption(ui,tr("DISPLAY NAME","ИМЯ ПРОФИЛЯ"));
@@ -593,22 +1071,30 @@ impl App {
                                 let label=theme::caption(ui,tr("SESSION TOKEN","ТОКЕН СЕССИИ"));
                                 ui.add(theme::field(&mut self.token_input,tr("Paste your private token","Вставьте личный токен")).password(true)).labelled_by(label.id)
                             };
-                            let busy=self.control.busy();
-                            let valid = !busy && if self.register_mode {!self.name.trim().is_empty()} else {!self.token_input.trim().is_empty()};
+                            let busy=self.control.busy() || self.vault.busy();
+                            let valid = !busy && destination.is_ok() && if self.register_mode {!self.name.trim().is_empty()} else {!self.token_input.trim().is_empty()};
                             let enter=response.lost_focus() && ui.input(|i|i.key_pressed(egui::Key::Enter));
-                            let label=if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
+                            let label=if self.register_mode && matches!(&destination,Ok(SignInDestination::Invite(_))) {tr("Create account and join", "Создать аккаунт и войти")} else if self.register_mode {tr("Create account", "Создать аккаунт")} else {tr("Connect securely","Подключиться")};
                             let width=ui.available_width();
-                            let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,theme::primary(label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
+                            let clicked=ui.allocate_ui_with_layout(Vec2::new(width,44.0),egui::Layout::top_down(egui::Align::Center),|ui|ui.add_enabled(valid,icons::primary(ui,Icon::Join,label,p).min_size(Vec2::new(width,44.0))).clicked()).inner;
                             if clicked || (valid&&enter) { self.login(self.register_mode); }
-                            if busy { ui.horizontal(|ui|{ui.spinner();theme::muted(ui,tr("Connecting…","Подключение…"));}); }
+                            if self.vault.available(){
+                                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.remember_after_login,tr("Remember me on this Windows account","Запомнить вход на этом компьютере")));
+                                if let Some(saved)=self.remembered_origin.clone() {
+                                    let matches=session_store::matches_origin(self.connection_input(),&saved);
+                                    if ui.add_enabled(!busy && matches,egui::Button::new(format!("{} {saved}",tr("Continue on","Продолжить на")))).clicked() && let Ok(e)=Endpoint::parse(&saved){self.vault.recall(e);}
+                                    if ui.add_enabled(!busy,egui::Button::new(tr("Forget saved login","Забыть сохранённый вход"))).clicked() && let Ok(e)=Endpoint::parse(&saved){self.vault.forget(e);}
+                                }
+                            }
+                            if busy { motion::indicator(ui,tr("Connecting…","Подключение…")); }
                             if !self.notice.is_empty() {ui.colored_label(p.danger,localized_notice(&self.notice));}
                             ui.add_space(10.0);
                             ui.separator();
-                            theme::muted(ui,tr("Your session token grants access to your account. Never share it in chat. It is kept in memory only; copy it privately before closing.","Токен сессии даёт доступ к аккаунту. Не отправляйте его в чат. Он хранится только в памяти; скопируйте его перед выходом."));
+                            theme::muted(ui,tr("Keep your session token private. Unless you choose to remember your login on Windows, copy it before closing.","Не отправляйте личный токен в чат. Если вход не сохранён в Windows, скопируйте токен перед выходом."));
                         });
                     });
                     ui.add_space(14.0);
-                    theme::muted(ui,tr("Development alpha  •  Text is server-readable", "Альфа-версия  •  Текст доступен серверу"));
+                    theme::muted(ui,tr("Messages can be read by the server administrator.", "Администратор сервера может читать сообщения."));
                 });
             });
         });
@@ -691,11 +1177,11 @@ impl App {
                         theme::muted(
                             ui,
                             tr(
-                                "Paste the private code from a space owner.",
-                                "Вставьте приватный код от владельца пространства.",
+                                "Paste the invitation link or code from the owner.",
+                                "Вставьте ссылку или код приглашения от владельца.",
                             ),
                         );
-                        theme::caption(ui, tr("INVITATION CODE", "КОД ПРИГЛАШЕНИЯ"));
+                        theme::caption(ui, tr("INVITATION", "ПРИГЛАШЕНИЕ"));
                         ui.add(
                             theme::field(
                                 &mut self.join_code,
@@ -703,7 +1189,17 @@ impl App {
                             )
                             .password(true),
                         );
-                        Request::Join(self.join_code.trim().to_owned())
+                        let result = self
+                            .endpoint
+                            .as_ref()
+                            .ok_or(INVALID_LINK)
+                            .and_then(|e| Invitation::join_code_for(e, &self.join_code));
+                        if let Err(e) = &result
+                            && !self.join_code.trim().is_empty()
+                        {
+                            ui.colored_label(p.danger, localized_notice(e));
+                        }
+                        Request::Join(result.unwrap_or_default())
                     }
                     SpaceDialog::Channel(id) => {
                         theme::muted(ui, &self.current_name(id));
@@ -726,7 +1222,7 @@ impl App {
                 let valid = !self.control.busy()
                     && match dialog {
                         SpaceDialog::Create => !self.new_space.trim().is_empty(),
-                        SpaceDialog::Join => !self.join_code.trim().is_empty(),
+                        SpaceDialog::Join => matches!(&req,Request::Join(code) if !code.is_empty()),
                         SpaceDialog::Channel(id) => {
                             channel_parent_active(self.parent_space, id)
                                 && self.info(id).is_some_and(Space::can_invite)
@@ -770,7 +1266,11 @@ impl App {
                     account.user_id
                 ));
                 if ui
-                    .button(tr("Copy my account ID", "Копировать мой ID"))
+                    .add(icons::button(
+                        ui,
+                        Icon::Copy,
+                        tr("Copy my account ID", "Копировать мой ID"),
+                    ))
                     .clicked()
                 {
                     ui.ctx().copy_text(account.user_id.to_string());
@@ -780,19 +1280,29 @@ impl App {
                 "Request by exact user ID; no public directory.",
                 "Запрос по точному ID; публичного каталога нет.",
             ));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(
                     theme::field(&mut self.friend_input, tr("Account ID", "ID аккаунта"))
-                        .desired_width(160.0),
+                        .desired_width(140.0),
                 );
-                if let Ok(id) = self.friend_input.trim().parse::<i64>()
-                    && id > 0
-                    && ui
-                        .add_enabled(
-                            !self.control.busy(),
-                            egui::Button::new(tr("Request friend", "Добавить друга")),
-                        )
-                        .clicked()
+                let id = self
+                    .friend_input
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|id| *id > 0);
+                if ui
+                    .add_enabled(
+                        !self.control.busy() && id.is_some(),
+                        icons::primary(
+                            ui,
+                            Icon::Invite,
+                            tr("Send request", "Отправить запрос"),
+                            Palette::get(ui),
+                        ),
+                    )
+                    .clicked()
+                    && let Some(id) = id
                 {
                     self.start(Request::FriendRequest(id));
                 }
@@ -800,7 +1310,11 @@ impl App {
             if ui
                 .add_enabled(
                     !self.control.busy(),
-                    egui::Button::new(tr("Refresh friend list", "Обновить список")),
+                    icons::button(
+                        ui,
+                        Icon::Refresh,
+                        tr("Refresh friend list", "Обновить список"),
+                    ),
                 )
                 .clicked()
             {
@@ -810,7 +1324,17 @@ impl App {
             let mut action = None;
             ui.separator();
             ui.heading(tr("Friends", "Друзья"));
-            if people.friends.is_empty() {
+            let initial_contacts = self.control.busy()
+                && matches!(self.pending_request, Some(Request::Friends))
+                && people.friends.is_empty()
+                && people.incoming.is_empty()
+                && people.outgoing.is_empty()
+                && people.blocked.is_empty();
+            if motion::loading_visual(initial_contacts, people.friends.is_empty(), false)
+                == motion::LoadingVisual::Skeleton
+            {
+                motion::skeleton(ui, tr("Loading contacts…", "Загрузка контактов…"), 3);
+            } else if people.friends.is_empty() {
                 theme::muted(ui, tr("No friends yet", "Пока нет друзей"));
             }
             egui::ScrollArea::vertical()
@@ -818,26 +1342,62 @@ impl App {
                 .show(ui, |ui| {
                     for f in people.friends {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("{} · #{}", f.name, f.user_id));
-                            if ui.button(tr("DM", "Сообщение")).clicked() {
+                            self.avatars.show(ui, &f.name, f.user_id, 34.0);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(&f.name).strong());
+                                theme::muted(ui, &format!("#{}", f.user_id));
+                            });
+                            if ui
+                                .add(icons::primary(
+                                    ui,
+                                    Icon::Message,
+                                    tr("Message", "Написать"),
+                                    Palette::get(ui),
+                                ))
+                                .clicked()
+                            {
                                 action = Some(Request::OpenDm(f.user_id));
                             }
-                            if ui.button(tr("Remove", "Удалить")).clicked() {
-                                action = Some(Request::FriendRemove(f.user_id));
-                            }
-                            if ui.button(tr("Block", "Заблокировать")).clicked() {
-                                action = Some(Request::FriendBlock(f.user_id));
-                            }
+                            ui.menu_button(tr("More", "Ещё"), |ui| {
+                                if ui
+                                    .button(tr("Remove friend", "Удалить из друзей"))
+                                    .clicked()
+                                {
+                                    action = Some(Request::FriendRemove(f.user_id));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .add(icons::danger(
+                                        ui,
+                                        Icon::Close,
+                                        tr("Block", "Заблокировать"),
+                                        Palette::get(ui),
+                                    ))
+                                    .clicked()
+                                {
+                                    action = Some(Request::FriendBlock(f.user_id));
+                                    ui.close_menu();
+                                }
+                            });
                         });
                     }
                     ui.heading(tr("Incoming", "Входящие"));
+                    if people.incoming.is_empty() && !initial_contacts {
+                        theme::muted(ui, tr("No incoming requests", "Нет входящих запросов"));
+                    }
                     for f in people.incoming {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(format!("{} · #{}", f.name, f.user_id));
-                            if ui.button(tr("Accept", "Принять")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Check, tr("Accept", "Принять")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRespond(f.user_id, true));
                             }
-                            if ui.button(tr("Reject", "Отклонить")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Close, tr("Reject", "Отклонить")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRespond(f.user_id, false));
                             }
                             if ui.button(tr("Block", "Заблокировать")).clicked() {
@@ -846,15 +1406,27 @@ impl App {
                         });
                     }
                     ui.heading(tr("Outgoing", "Исходящие"));
+                    if people.outgoing.is_empty() && !initial_contacts {
+                        theme::muted(ui, tr("No outgoing requests", "Нет исходящих запросов"));
+                    }
                     for f in people.outgoing {
                         ui.horizontal(|ui| {
                             ui.label(format!("#{}", f.user_id));
-                            if ui.button(tr("Cancel", "Отменить")).clicked() {
+                            if ui
+                                .add(icons::button(ui, Icon::Close, tr("Cancel", "Отменить")))
+                                .clicked()
+                            {
                                 action = Some(Request::FriendRemove(f.user_id));
                             }
                         });
                     }
                     ui.heading(tr("Blocked", "Заблокированные"));
+                    if people.blocked.is_empty() {
+                        theme::muted(
+                            ui,
+                            tr("No blocked accounts", "Нет заблокированных аккаунтов"),
+                        );
+                    }
                     for f in people.blocked {
                         ui.horizontal(|ui| {
                             ui.label(format!("#{}", f.user_id));
@@ -874,165 +1446,302 @@ impl App {
         });
         self.friends_open = open && self.account.is_some();
     }
+    fn show_settings(&mut self, page: SettingsPage) {
+        self.settings_page = page;
+        self.settings = true;
+    }
+    fn open_contacts(&mut self) {
+        self.friends_open = true;
+        if !self.control.busy() {
+            self.start(Request::Friends);
+        }
+    }
+    // Only the existing consent path can start screen sharing. Hiding settings
+    // or leaving the media page revokes unshared capture and hides remote view.
+    fn hide_media_settings(&mut self) {
+        #[cfg(feature = "voice")]
+        {
+            self.voice.stop_view();
+            if self.voice.is_sharing_requested() {
+                self.platform.hide_preview();
+            } else {
+                self.platform.stop_capture();
+            }
+        }
+        #[cfg(not(feature = "voice"))]
+        self.platform.stop_capture();
+    }
     fn settings_ui(&mut self, ctx: &egui::Context) {
         let mut open = self.settings;
-        egui::Window::new(tr("Settings", "Настройки")).id(egui::Id::new("settings-window")).open(&mut open).collapsible(false).resizable(true).default_width(500.0).default_height(550.0).show(ctx,|ui| {
-            let p=Palette::get(ui);
-            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-110.0).max(300.0)).show(ui,|ui| {
-                ui.heading(tr("Appearance", "Внешний вид"));
-                self.language_ui(ui);
-                {let mut prefs=self.prefs.lock().unwrap_or_else(|e|e.into_inner()); let mut dark=prefs.dark_theme;
-                    if ui.checkbox(&mut dark,tr("Dark theme","Тёмная тема")).changed(){prefs.dark_theme=dark;theme::install(ctx,dark);}
-                }
-                ui.separator();ui.heading(tr("Privacy and session","Приватность и сессия"));
-                theme::muted(ui,tr("Text is readable by your server. Remote transport uses TLS; there is no end-to-end encryption.","Текст доступен вашему серверу. Удалённое подключение использует TLS; сквозного шифрования нет."));
-                ui.checkbox(&mut self.show_session,tr("Reveal session token","Показать токен сессии"));
-                if let Some(token)=&self.token {
-                    if self.show_session{ui.label(token);}
-                    if ui.button(tr("Copy private token","Скопировать личный токен")).clicked(){ui.ctx().copy_text(token.clone());self.notice="Token copied; keep it private".into();}}
-                ui.separator();ui.heading(tr("Updates","Обновления"));
-                self.update.ui(ui);
-                self.prefs.lock().unwrap_or_else(|e|e.into_inner()).check_updates_on_startup=self.update.startup_check();
-                ui.separator();ui.heading(tr("Voice and capture","Голос и захват"));
-                theme::muted(ui,tr("Experimental media. A preview stays local until you explicitly choose Share.","Экспериментальная поддержка медиа. Предпросмотр остаётся локальным, пока вы явно не выберете трансляцию."));
-                key_settings::key_settings(ui,&self.prefs);
-                #[cfg(feature="voice")] {self.voice.settings(ui); self.peer.settings(ui);}
-                self.platform.ui(ui);
-                self.platform.hud_settings(ui,&self.prefs);
-                #[cfg(feature="voice")] {if let Some(id)=self.call_space{ui.label(format!("{}: {} (#{id})",tr("Screen destination","Получатель трансляции"),self.call_label));}self.voice.share_controls(ui,&self.platform);}
-                ui.separator();if ui.add(egui::Button::new(RichText::new(tr("Disconnect","Отключиться")).color(p.danger))).clicked(){self.reset();}
+        let previous = self.settings_page;
+        let binding = self
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkey_capture;
+        let mut close_clicked = false;
+        let screen = ctx.screen_rect();
+        let (width, height) = layout::settings_size(screen.width(), screen.height());
+        egui::Window::new(tr("Settings", "Настройки"))
+            .id(egui::Id::new("settings-window"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(Vec2::new(width, height))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let p = Palette::get(ui);
+                ui.horizontal(|ui| {
+                    ui.heading(tr("Settings", "Настройки"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close_clicked = ui.add(icons::button(ui, Icon::Close, tr("Close settings", "Закрыть настройки")))
+                            .on_hover_text(tr("Return to the app (Esc)", "Вернуться в приложение (Esc)")).clicked();
+                    });
+                });
+                ui.separator();
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(192.0, height-54.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        for (page, icon, label) in [
+                            (SettingsPage::Account, Icon::Contacts, tr("Account", "Аккаунт")),
+                            (SettingsPage::Voice, Icon::Voice, tr("Voice", "Голос")),
+                            (SettingsPage::Screen, Icon::Screen, tr("Screen", "Экран")),
+                            (SettingsPage::Updates, Icon::Download, tr("Updates", "Обновления")),
+                        ] {
+                            if icons::nav_row(ui, icon, label, self.settings_page == page, p).clicked() {
+                                self.settings_page = page;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.add_space(8.0);
+                    // ScrollArea inherits its parent's layout. Explicitly
+                    // give the content pane a bounded top-down child; using
+                    // the horizontal split as its parent lays sections out
+                    // in one long clipped row.
+                    let content_width=(width-224.0).max(120.0);
+                    ui.allocate_ui_with_layout(Vec2::new(content_width, height-54.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(content_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings-section", self.settings_page as u8))
+                            .max_height(height-54.0)
+                            .auto_shrink([false,false])
+                            .show(ui, |ui| match self.settings_page {
+                        SettingsPage::Account => {
+                            ui.heading(tr("Your appearance", "Оформление"));
+                            ui.horizontal(|ui| {
+                                ui.add_sized([112.0,34.0],egui::Label::new(tr("Language", "Язык")));
+                                self.language_ui(ui,false);
+                            });
+                            let current_dark=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).dark_theme;
+                            let mut dark=current_dark;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_sized([112.0,34.0],egui::Label::new(tr("Theme", "Тема")));
+                                ui.selectable_value(&mut dark, true, tr("Dark", "Тёмная"));
+                                ui.selectable_value(&mut dark, false, tr("Light", "Светлая"));
+                            });
+                            if dark != current_dark {
+                                self.prefs.lock().unwrap_or_else(|e|e.into_inner()).dark_theme=dark;
+                                self.appearance_dirty = true;
+                                theme::install(ctx,dark);
+                                ctx.request_repaint();
+                            }
+                            let mut reduce_motion=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion;
+                            if ui.checkbox(&mut reduce_motion,tr("Reduce motion","Уменьшить движение")).changed(){
+                                self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion=reduce_motion;
+                                self.appearance_dirty=true;
+                                motion::set_reduced(ctx,reduce_motion);
+                            }
+                            ui.small(tr("Static loading indicators and no animated transitions.","Статичные индикаторы загрузки и без анимированных переходов."));
+                            ui.add_space(12.0);
+                            if let Some(account)=&self.account {self.avatars.settings(ui,&account.name,account.user_id);}
+                            ui.add_space(12.0);
+                            ui.heading(tr("Privacy & session", "Приватность и сессия"));
+                            theme::muted(ui,tr("Messages are readable by your server. End-to-end encryption is not available.","Сообщения доступны серверу. Сквозного шифрования нет."));
+                            ui.checkbox(&mut self.show_session,tr("Reveal session token","Показать токен сессии"));
+                            if let Some(token)=&self.token {
+                                if self.show_session {ui.label(token);}
+                                if ui.add(icons::button(ui,Icon::Copy,tr("Copy private token","Скопировать личный токен"))).clicked(){
+                                    ui.ctx().copy_text(token.clone());self.notice="Token copied; keep it private".into();
+                                }
+                            }
+                            ui.separator();
+                            if self.vault.available() && let Some(e)=&self.endpoint {if self.remembered_origin.as_deref()==Some(e.origin()) {if ui.add_enabled(!self.vault.busy(),egui::Button::new(tr("Forget saved login","Забыть сохранённый вход"))).clicked(){self.vault.forget(e.clone());}} else if ui.add_enabled(!self.vault.busy(),egui::Button::new(tr("Remember me on this computer","Запомнить вход на этом компьютере"))).clicked(){ self.save_current_login(); }}
+                            if ui.add_enabled(!self.vault.busy(),egui::Button::new(RichText::new(tr("Sign out", "Выйти из аккаунта")).color(p.danger))).clicked(){self.reset();}
+                        }
+                        SettingsPage::Voice => {
+                            ui.heading(tr("Voice & devices", "Голос и устройства"));
+                            #[cfg(not(feature="voice"))]
+                            theme::muted(ui,tr("This build supports text only; voice devices and calls are not included.","Сборка поддерживает только текст; голосовые устройства и звонки недоступны."));
+                            #[cfg(feature="voice")]
+                            {self.voice.settings(ui); self.peer.settings(ui);}
+                            ui.separator();
+                            ui.heading(tr("Shortcuts", "Горячие клавиши"));
+                            ui.add_enabled_ui(cfg!(feature="voice"), |ui| key_settings::key_settings(ui,&self.prefs));
+                        }
+                        SettingsPage::Screen => {
+                            ui.heading(tr("Share a window or screen", "Демонстрация окна или экрана"));
+                            #[cfg(feature="voice")]
+                            theme::muted(ui,tr("1. Select the source. 2. Start a local preview. 3. Explicitly share to your active call.","1. Выберите источник. 2. Запустите локальный предпросмотр. 3. Явно начните демонстрацию в активном звонке."));
+                            #[cfg(not(feature="voice"))]
+                            theme::muted(ui,tr("This text-only build can preview a source on Windows but cannot share it over a call.","Эта текстовая сборка позволяет посмотреть источник на Windows, но не может передавать его в звонок."));
+                            self.platform.ui(ui);
+                            #[cfg(feature="voice")]
+                            {
+                                if let Some(id)=self.call_space{
+                                    ui.label(format!("{}: {} (#{id})",tr("Screen destination","Получатель трансляции"),self.call_label));
+                                }
+                                self.voice.share_controls(ui,&self.platform);
+                            }
+                            ui.separator();
+                            ui.heading(tr("Game overlay", "Игровой оверлей"));
+                            ui.add_enabled_ui(cfg!(feature="voice"), |ui| self.platform.hud_settings(ui,&self.prefs));
+                        }
+                        SettingsPage::Updates => {
+                            ui.heading(tr("App updates", "Обновления приложения"));
+                            self.update.ui(ui);
+                            self.prefs.lock().unwrap_or_else(|e|e.into_inner()).check_updates_on_startup=self.update.startup_check();
+                        }
+                    });
+                    });
+                });
             });
-        });
-        if !open {
-            #[cfg(feature = "voice")]
-            {
-                self.voice.stop_view();
-                if self.voice.is_sharing_requested() {
-                    self.platform.hide_preview();
-                } else {
-                    self.platform.stop_capture();
-                }
-            }
-            #[cfg(not(feature = "voice"))]
-            self.platform.stop_capture();
+        let (escape, focused) = ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+        if layout::dismiss_settings(
+            close_clicked,
+            escape,
+            binding,
+            focused && self.dialog.is_none() && !self.friends_open,
+        ) {
+            open = false;
+        }
+        if layout::capture_cleanup_required(previous, self.settings_page, open) {
+            self.hide_media_settings();
         }
         self.settings = open && self.account.is_some();
     }
 }
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(
+            session_store::KEY,
+            self.remembered_origin.clone().unwrap_or_default(),
+        );
         if let Ok(p) = self.prefs.lock() {
             eframe::set_value(storage, "relayhush-preferences-v1", &*p);
         }
+        #[cfg(feature = "voice")]
+        eframe::set_value(
+            storage,
+            participant_mix_ui::STORAGE_KEY,
+            &self.participant_mixer,
+        );
     }
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let selected_language = self
-            .prefs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .language;
-        set_language(selected_language);
-        self.update.tick(ctx);
-        self.results();
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.appearance_dirty {
+            if let Some(storage) = frame.storage_mut() {
+                self.save(storage);
+                storage.flush();
+            }
+            self.appearance_dirty = false;
+        }
+        self.pulse(&crate::service_ui::ServiceUi::from(ctx));
         if self.account.is_none() {
             self.signin_ui(ctx);
             return;
         }
         #[cfg(feature = "voice")]
-        {
-            self.peer.tick(ctx);
-            let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
-            self.platform.update_hud(status, &self.prefs);
-            let (connected, connecting, error) = self.voice.state();
-            if self.call_space.is_some()
-                && self.call_media_requested
-                && !connected
-                && !connecting
-                && error.is_some()
-            {
-                let error = error.unwrap_or_default();
-                self.end_call();
-                self.notice = error;
-            }
-            if let Some(id) = self.call_space
-                && Instant::now() >= self.next_heartbeat
-                && !self.control.busy()
-            {
-                self.next_heartbeat = Instant::now() + Duration::from_secs(25);
-                if let Some(lease) = self.call_lease.clone() {
-                    self.start(Request::CallHeartbeat(id, lease));
-                }
-            }
-            if self.call_space.is_some() {
-                ctx.request_repaint_after(Duration::from_secs(1));
-            }
-        }
-        if Instant::now() >= self.next_poll && !self.control.busy() {
-            self.next_poll = Instant::now() + Duration::from_secs(2);
-            if let Some(id) = self.selected
-                && self.can_message(id)
-            {
-                self.start(Request::Messages(id));
-            }
-        }
-        if self.selected.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(2));
-        }
+        let mix_scope = self.mix_scope();
+        #[cfg(feature = "voice")]
+        let participant_names = if self.call_space.is_some() || self.peer.active() {
+            self.participant_names()
+        } else {
+            Default::default()
+        };
         let p = Palette::from_dark(ctx.style().visuals.dark_mode);
         egui::TopBottomPanel::top("app-header")
+            .show_separator_line(true)
             .frame(
                 egui::Frame::new()
                     .fill(p.rail)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .inner_margin(egui::Margin::symmetric(16, 5)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    theme::mark(ui, 32.0);
-                    ui.label(RichText::new("Relayhush").size(21.0).strong());
-                    ui.add_space(12.0);
-                    if ui.available_width() > 430.0 {
-                        ui.label(
-                            RichText::new(tr("PRIVATE WORKSPACE", "ПРИВАТНОЕ ПРОСТРАНСТВО"))
-                                .size(11.0)
-                                .color(p.muted),
-                        );
+                    if ui
+                        .add(icons::subtle(
+                            ui,
+                            Icon::Navigation,
+                            if self.navigation_open {
+                                tr("Hide menu", "Скрыть меню")
+                            } else {
+                                tr("Show menu", "Показать меню")
+                            },
+                        ))
+                        .clicked()
+                    {
+                        self.navigation_open = !self.navigation_open;
                     }
+                    theme::mark(ui, 20.0);
+                    ui.label(RichText::new("Relayhush").size(18.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(tr("Settings", "Настройки")).clicked() {
-                            self.settings = true;
+                        if self.update.corner(ui) == Some(true) {
+                            if self.settings && self.settings_page == SettingsPage::Screen {
+                                self.hide_media_settings();
+                            }
+                            self.show_settings(SettingsPage::Updates);
                         }
-                        self.language_ui(ui);
-                        if let Some(a) = &self.account {
-                            theme::avatar(ui, &a.name, a.user_id, 30.0);
+                        if ui
+                            .add(icons::button(
+                                ui,
+                                Icon::Settings,
+                                tr("Settings", "Настройки"),
+                            ))
+                            .clicked()
+                            && !self.settings
+                        {
+                            self.show_settings(SettingsPage::Account);
                         }
-                        if self.control.busy() {
-                            ui.spinner();
+                        if self.control.busy()
+                            && !matches!(
+                                self.pending_request,
+                                Some(
+                                    Request::Messages(_)
+                                        | Request::Friends
+                                        | Request::Spaces
+                                        | Request::Channels(_)
+                                        | Request::CallHeartbeat(..)
+                                )
+                            )
+                        {
+                            motion::indicator(ui, tr("Working…", "Выполняется…"));
+                        }
+                        if ui.available_width() > 200.0 {
+                            theme::muted(ui, tr("Private workspace", "Приватное пространство"));
                         }
                     });
                 });
-                self.update.banner(ui);
             });
         egui::TopBottomPanel::bottom("call-dock")
+            .show_separator_line(true)
             .frame(
                 egui::Frame::new()
                     .fill(p.rail)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+                    .inner_margin(egui::Margin::symmetric(16, 6)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    theme::status_dot(ui, p.accent);
                     ui.label(
-                        RichText::new(tr("TEXT READY", "ТЕКСТОВЫЙ ЧАТ"))
+                        RichText::new(tr("Calls", "Звонки"))
                             .size(12.0)
                             .strong()
-                            .color(p.accent),
+                            .color(p.muted),
                     );
                     #[cfg(not(feature = "voice"))]
                     theme::muted(
                         ui,
                         tr(
-                            "Voice not included in this build",
-                            "Голос недоступен в этой сборке",
+                            "Text-only build · voice and screen sharing unavailable",
+                            "Текстовая сборка · звонки и трансляции недоступны",
                         ),
                     );
                     #[cfg(feature = "voice")]
@@ -1049,6 +1758,19 @@ impl eframe::App for App {
                             );
                         }
                         self.voice.bar(ui);
+                        if self.call_space.is_some()
+                            && self.voice.state().0
+                            && cfg!(target_os = "windows")
+                            && ui
+                                .add(icons::button(
+                                    ui,
+                                    Icon::Screen,
+                                    tr("Screen & sharing", "Экран и демонстрация"),
+                                ))
+                                .clicked()
+                        {
+                            self.show_settings(SettingsPage::Screen);
+                        }
                         if let Some(id) = self.peer.room() {
                             ui.separator();
                             ui.label(
@@ -1060,9 +1782,22 @@ impl eframe::App for App {
                                 .strong(),
                             );
                         }
-                        self.peer.bar(ui);
+                        self.peer.bar(
+                            ui,
+                            &mut self.avatars,
+                            &self.participant_mixer,
+                            mix_scope.as_ref(),
+                            &participant_names,
+                        );
                         if self.call_space.is_some() {
-                            if ui.button(tr("Leave voice", "Выйти из звонка")).clicked()
+                            if ui
+                                .add(icons::danger(
+                                    ui,
+                                    Icon::EndCall,
+                                    tr("Leave call", "Завершить звонок"),
+                                    p,
+                                ))
+                                .clicked()
                             {
                                 self.end_call();
                             }
@@ -1070,36 +1805,64 @@ impl eframe::App for App {
                             && let Some(id) = self.selected
                             && self.can_call(id)
                         {
-                            if ui
-                                .add_enabled(
-                                    !self.control.busy()
-                                        && self.info(id).is_some_and(|s| !s.is_dm()),
-                                    theme::primary(tr("Join voice • SFU", "Голос • SFU"), p),
-                                )
-                                .clicked()
-                            {
-                                self.begin_call(id);
-                            }
-                            if ui
+                            if !self.info(id).is_some_and(Space::is_dm) {
+                                self.group_call_button(ui, id);
+                            } else if ui
                                 .add_enabled(
                                     !self.control.busy(),
-                                    egui::Button::new(tr("Join private peer", "Приватный P2P")),
+                                    icons::button(
+                                        ui,
+                                        Icon::Phone,
+                                        tr("Private call", "Личный звонок"),
+                                    ),
                                 )
+                                .on_hover_text(tr(
+                                    "Use the private call relay configured by this server",
+                                    "Через приватный ретранслятор, настроенный владельцем сервера",
+                                ))
                                 .clicked()
                                 && let (Some(endpoint), Some(token), Some(account)) =
                                     (&self.endpoint, &self.token, &self.account)
                             {
                                 self.peer_label = self.current_name(id);
+                                let initial = self
+                                    .info(id)
+                                    .and_then(|room| room.peer_user_id)
+                                    .and_then(|remote| {
+                                        mix_scope.as_ref().map(|scope| {
+                                            (
+                                                remote,
+                                                self.participant_mixer.get(scope, remote).into(),
+                                            )
+                                        })
+                                    });
                                 self.peer.start(
                                     &endpoint.url(""),
                                     token.clone(),
                                     account.user_id,
                                     id,
+                                    initial,
                                 );
                             }
+                        } else if !self.peer.active() && self.call_space.is_none() {
+                            theme::muted(
+                                ui,
+                                tr(
+                                    "Select a voice channel or private chat",
+                                    "Выберите голосовой канал или личный чат",
+                                ),
+                            );
                         }
                     }
                 });
+                #[cfg(feature = "voice")]
+                self.voice.participants_bar(
+                    ui,
+                    &mut self.avatars,
+                    &self.participant_mixer,
+                    mix_scope.as_ref(),
+                    &participant_names,
+                );
                 if !self.notice.is_empty() {
                     ui.add_space(3.0);
                     ui.label(
@@ -1109,275 +1872,222 @@ impl eframe::App for App {
                     );
                 }
             });
-        egui::SidePanel::left("space-rail")
-            .resizable(false)
-            .exact_width(74.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.rail)
-                    .inner_margin(egui::Margin::symmetric(10, 12)),
-            )
-            .show(ctx, |ui| {
-                theme::caption(ui, tr("SPACES", "ГРУППЫ"));
-                ui.add_space(5.0);
-                let current = self.parent_space.or(self.selected);
-                let mut selected = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("rail-scroll")
-                    .max_height((ui.available_height() - 132.0).max(68.0))
-                    .show(ui, |ui| {
-                        for space in self.spaces.iter().filter(|s| !s.is_dm()) {
-                            let active = current == Some(space.id);
-                            let b = egui::Button::new(
-                                RichText::new(theme::initials(&space.name))
-                                    .size(17.0)
-                                    .strong()
-                                    .color(if active { p.accent } else { p.text }),
-                            )
-                            .min_size(Vec2::new(50.0, 48.0))
-                            .fill(if active { p.selected } else { p.raised })
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                if active { p.accent } else { p.border },
-                            ))
-                            .corner_radius(13);
-                            if ui.add(b).on_hover_text(&space.name).clicked() {
-                                selected = Some(space.id);
-                            }
+        let nav_width = layout::sidebar_width(ctx.screen_rect().width(), self.navigation_open);
+        if self.navigation_open {
+            egui::SidePanel::left("workspace-navigation")
+                .resizable(false)
+                .exact_width(nav_width)
+                .show_separator_line(true)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.panel)
+                        .inner_margin(egui::Margin::symmetric(12, 8)),
+                )
+                .show(ctx, |ui| {
+                    let mut selected = None;
+                    let current = self.parent_space.or(self.selected);
+                    let contact_label = if self.friends.incoming.is_empty() {
+                        tr("Contacts", "Контакты").to_owned()
+                    } else {
+                        format!(
+                            "{} ({})",
+                            tr("Contacts", "Контакты"),
+                            self.friends.incoming.len()
+                        )
+                    };
+                    if icons::nav_row(ui, Icon::Contacts, &contact_label, self.friends_open, p)
+                        .clicked()
+                    {
+                        self.open_contacts();
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(icons::button(ui, Icon::Plus, tr("New", "Создать")))
+                            .clicked()
+                        {
+                            self.dialog = Some(SpaceDialog::Create);
                         }
-                        if self.spaces.iter().all(Space::is_dm) {
-                            theme::muted(ui, "—");
+                        if ui
+                            .add(icons::button(ui, Icon::Join, tr("Join", "Войти")))
+                            .on_hover_text(tr("Join by invitation", "Войти по приглашению"))
+                            .clicked()
+                        {
+                            self.dialog = Some(SpaceDialog::Join);
                         }
                     });
-                if let Some(id) = selected {
-                    self.select(id);
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-                if ui
-                    .add_enabled(
-                        !self.control.busy(),
-                        egui::Button::new(RichText::new("+").size(23.0).color(p.accent))
-                            .min_size(Vec2::new(50.0, 42.0)),
-                    )
-                    .on_hover_text(tr("Create or join a space", "Создать пространство"))
-                    .clicked()
-                {
-                    self.dialog = Some(SpaceDialog::Create);
-                }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(tr("Join", "Вход")).size(12.0))
-                            .min_size(Vec2::new(50.0, 36.0))
-                            .truncate(),
-                    )
-                    .on_hover_text(tr("Join by invitation", "Войти по приглашению"))
-                    .clicked()
-                {
-                    self.dialog = Some(SpaceDialog::Join);
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(tr("Sync", "Обн.")).size(12.0))
-                                .min_size(Vec2::new(50.0, 34.0))
-                                .truncate(),
-                        )
-                        .on_hover_text(tr("Refresh spaces", "Обновить пространства"))
-                        .clicked()
-                        && !self.control.busy()
-                    {
-                        self.start(Request::Spaces);
-                    }
-                });
-            });
-        egui::SidePanel::left("channels-sidebar")
-            .resizable(true)
-            .default_width(228.0)
-            .width_range(180.0..=300.0)
-            .frame(egui::Frame::new().fill(p.panel).inner_margin(14))
-            .show(ctx, |ui| {
-                let mut selected = None;
-                let content_height = (ui.available_height() - 112.0).max(56.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("channel-dm-navigation")
-                    .auto_shrink([false, false])
-                    .max_height(content_height)
-                    .show(ui, |ui| {
-                        if let Some(id) = self.parent_space {
-                            let root = self.current_name(id);
-                            theme::caption(ui, tr("CURRENT SPACE", "ТЕКУЩЕЕ ПРОСТРАНСТВО"));
-                            ui.add(
-                                egui::Label::new(RichText::new(&root).size(19.0).strong())
-                                    .truncate(),
-                            )
-                            .on_hover_text(&root);
+                    ui.separator();
+                    let height = (ui.available_height() - 64.0).max(48.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("workspace-nav-scroll")
+                        .auto_shrink([false, false])
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.spacing_mut().interact_size.y = 34.0;
                             ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        !self.control.busy(),
-                                        theme::subtle(tr("Refresh", "Обновить")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.start(Request::Channels(id));
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !self.control.busy(),
-                                        theme::subtle(tr("Invite", "Пригласить")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.start(Request::Invite(id));
-                                }
-                            });
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                theme::caption(ui, tr("CHANNELS", "КАНАЛЫ"));
+                                theme::caption(ui, tr("Groups", "Группы"));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if ui
-                                            .add(theme::subtle("+"))
-                                            .on_hover_text(tr(
-                                                "Create channel (owner only)",
-                                                "Создать канал (владелец)",
-                                            ))
+                                            .add_enabled(
+                                                !self.control.busy(),
+                                                icons::subtle(
+                                                    ui,
+                                                    Icon::Refresh,
+                                                    tr("Refresh", "Обновить"),
+                                                ),
+                                            )
+                                            .on_hover_text(tr("Refresh groups", "Обновить группы"))
                                             .clicked()
                                         {
-                                            self.dialog = Some(SpaceDialog::Channel(id));
+                                            self.start(Request::Spaces);
                                         }
                                     },
                                 );
                             });
-                            let row = |ui: &mut egui::Ui,
-                                       id: i64,
-                                       name: &str,
-                                       active: bool,
-                                       kind: &str| {
-                                let t = format!("{kind}  {name}");
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new(t).color(if active {
-                                            p.accent
-                                        } else {
-                                            p.text
-                                        }))
-                                        .fill(if active { p.selected } else { p.panel })
-                                        .stroke(egui::Stroke::new(
-                                            if active { 1.0_f32 } else { 0.0_f32 },
-                                            p.accent,
-                                        ))
-                                        .min_size(Vec2::new(ui.available_width(), 34.0))
-                                        .truncate()
-                                        .corner_radius(8),
-                                    )
-                                    .on_hover_text(name)
-                                    .clicked()
+                            for group in self.spaces.iter().filter(|s| !s.is_dm()) {
+                                if icons::nav_row(
+                                    ui,
+                                    Icon::Group,
+                                    &group.name,
+                                    current == Some(group.id),
+                                    p,
+                                )
+                                .clicked()
                                 {
-                                    Some(id)
-                                } else {
-                                    None
-                                }
-                            };
-                            if let Some(id) = row(
-                                ui,
-                                id,
-                                tr("Space chat", "Чат пространства"),
-                                self.selected == Some(id),
-                                "#",
-                            ) {
-                                selected = Some(id);
-                            }
-                            {
-                                for c in &self.channels {
-                                    if let Some(id) = row(
-                                        ui,
-                                        c.id,
-                                        &c.name,
-                                        self.selected == Some(c.id),
-                                        if c.is_voice() {
-                                            tr("VOICE", "ГОЛОС")
-                                        } else {
-                                            "#"
-                                        },
-                                    ) {
-                                        selected = Some(id);
-                                    }
-                                }
-                                if self.channels.is_empty() {
-                                    theme::muted(ui, tr("No channels yet", "Пока нет каналов"));
+                                    selected = Some(group.id);
                                 }
                             }
-                        } else {
-                            theme::caption(ui, tr("WORKSPACE", "РАБОЧАЯ ОБЛАСТЬ"));
-                            ui.label(
-                                RichText::new(tr("Your conversations", "Ваши разговоры"))
-                                    .size(19.0)
-                                    .strong(),
-                            );
-                            theme::muted(
-                                ui,
-                                tr(
-                                    "Choose a space from the left rail.",
-                                    "Выберите пространство слева.",
-                                ),
-                            );
-                        }
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            theme::caption(ui, tr("DIRECT MESSAGES", "ЛИЧНЫЕ ЧАТЫ"));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add(theme::subtle("+"))
-                                        .on_hover_text(tr(
-                                            "Friends and private messages",
-                                            "Друзья и личные сообщения",
-                                        ))
-                                        .clicked()
-                                    {
-                                        self.friends_open = true;
-                                        if !self.control.busy() {
-                                            self.start(Request::Friends);
+                            if self.spaces.iter().all(Space::is_dm) {
+                                theme::muted(
+                                    ui,
+                                    tr(
+                                        "No groups yet. Create one or join with a code.",
+                                        "Пока нет групп. Создайте группу или войдите по коду.",
+                                    ),
+                                );
+                            }
+                            if let Some(id) = self.parent_space {
+                                ui.add_space(8.0);
+                                ui.separator();
+                                ui.menu_button(
+                                    tr("Group actions", "Действия группы"),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                !self.control.busy(),
+                                                icons::button(
+                                                    ui,
+                                                    Icon::Invite,
+                                                    tr("Invite", "Пригласить"),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.start(Request::Invite(id));
+                                            ui.close_menu();
                                         }
-                                    }
-                                },
-                            );
-                        });
-                        {
-                            for dm in self.spaces.iter().filter(|s| s.is_dm()) {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(format!(
-                                                "{}  {}",
-                                                theme::initials(&dm.name),
-                                                dm.name
+                                        if ui
+                                            .add_enabled(
+                                                !self.control.busy(),
+                                                icons::button(
+                                                    ui,
+                                                    Icon::Refresh,
+                                                    tr("Refresh channels", "Обновить каналы"),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.start(Request::Channels(id));
+                                            ui.close_menu();
+                                        }
+                                        if ui
+                                            .add(icons::button(
+                                                ui,
+                                                Icon::Plus,
+                                                tr("Create channel", "Создать канал"),
                                             ))
-                                            .color(
-                                                if self.selected == Some(dm.id) {
-                                                    p.accent
-                                                } else {
-                                                    p.text
-                                                },
-                                            ),
-                                        )
-                                        .fill(if self.selected == Some(dm.id) {
-                                            p.selected
-                                        } else {
-                                            p.panel
-                                        })
-                                        .min_size(Vec2::new(ui.available_width(), 34.0))
-                                        .truncate()
-                                        .stroke(egui::Stroke::NONE),
+                                            .on_hover_text(tr("Owner only", "Только владелец"))
+                                            .clicked()
+                                        {
+                                            self.dialog = Some(SpaceDialog::Channel(id));
+                                            ui.close_menu();
+                                        }
+                                    },
+                                );
+                                ui.add_space(4.0);
+                                theme::caption(ui, tr("Text channels", "Текстовые каналы"));
+                                if icons::nav_row(
+                                    ui,
+                                    Icon::Message,
+                                    tr("Group chat", "Чат группы"),
+                                    self.selected == Some(id),
+                                    p,
+                                )
+                                .clicked()
+                                {
+                                    selected = Some(id);
+                                }
+                                for channel in self.channels.iter().filter(|c| !c.is_voice()) {
+                                    if icons::nav_row(
+                                        ui,
+                                        Icon::Message,
+                                        &channel.name,
+                                        self.selected == Some(channel.id),
+                                        p,
                                     )
                                     .clicked()
+                                    {
+                                        selected = Some(channel.id);
+                                    }
+                                }
+                                ui.add_space(4.0);
+                                theme::caption(ui, tr("Voice channels", "Голосовые каналы"));
+                                for channel in self.channels.iter().filter(|c| c.is_voice()) {
+                                    let mut label = channel.name.clone();
+                                    #[cfg(feature = "voice")]
+                                    if self.call_space == Some(channel.id)
+                                        || self.peer.room() == Some(channel.id)
+                                    {
+                                        label = format!("{}  ·  {}", label, tr("Call", "Звонок"));
+                                    }
+                                    #[cfg(not(feature = "voice"))]
+                                    {
+                                        let _ = &mut label;
+                                    }
+                                    if icons::nav_row(
+                                        ui,
+                                        Icon::Voice,
+                                        &label,
+                                        self.selected == Some(channel.id),
+                                        p,
+                                    )
+                                    .clicked()
+                                    {
+                                        selected = Some(channel.id);
+                                    }
+                                }
+                                if self.channels.iter().all(|c| !c.is_voice()) {
+                                    theme::muted(
+                                        ui,
+                                        tr("No voice channels", "Нет голосовых каналов"),
+                                    );
+                                }
+                            }
+                            ui.add_space(8.0);
+                            ui.separator();
+                            theme::caption(ui, tr("Direct messages", "Личные чаты"));
+                            for dm in self.spaces.iter().filter(|s| s.is_dm()) {
+                                if icons::nav_row(
+                                    ui,
+                                    Icon::Message,
+                                    &dm.name,
+                                    self.selected == Some(dm.id),
+                                    p,
+                                )
+                                .clicked()
                                 {
                                     selected = Some(dm.id);
                                 }
@@ -1385,31 +2095,17 @@ impl eframe::App for App {
                             if self.spaces.iter().all(|s| !s.is_dm()) {
                                 theme::muted(
                                     ui,
-                                    tr("Start a private conversation", "Начните личный разговор"),
+                                    tr("Start a DM in Contacts.", "Личные чаты — в контактах."),
                                 );
                             }
-                        }
-                    });
-                if ui
-                    .add(
-                        egui::Button::new(tr("Friends & DMs", "Друзья и сообщения"))
-                            .min_size(Vec2::new(ui.available_width(), 35.0)),
-                    )
-                    .clicked()
-                {
-                    self.friends_open = true;
-                    if !self.control.busy() {
-                        self.start(Request::Friends);
+                        });
+                    if let Some(id) = selected {
+                        self.select(id);
                     }
-                }
-                if let Some(id) = selected {
-                    self.select(id);
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.add_space(4.0);
+                    ui.separator();
                     if let Some(a) = &self.account {
                         ui.horizontal(|ui| {
-                            theme::avatar(ui, &a.name, a.user_id, 36.0);
+                            self.avatars.show(ui, &a.name, a.user_id, 36.0);
                             ui.vertical(|ui| {
                                 ui.add(
                                     egui::Label::new(RichText::new(&a.name).strong()).truncate(),
@@ -1422,65 +2118,171 @@ impl eframe::App for App {
                             });
                         });
                     }
-                    ui.separator();
                 });
-            });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(22,16))).show(ctx,|ui| {
+        }
+        let gutter = layout::content_gutter(ctx.screen_rect().width());
+        egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(gutter,12)))
+        .show(ctx,|ui| {
             let Some(id)=self.selected else {
-                ui.add_space((ui.available_height()*0.21).min(120.0));
-                ui.vertical_centered(|ui|{
-                    theme::mark(ui,76.0);ui.add_space(15.0);ui.label(RichText::new(tr("Make yourself at home","Добро пожаловать")).size(29.0).strong());
-                    theme::muted(ui,tr("Create an invite-only space, or join friends using a private code.","Создайте приватное пространство или присоединитесь к друзьям по приглашению."));ui.add_space(15.0);
-                    if ui.add(theme::primary(tr("Create a space","Создать пространство"),p).min_size(Vec2::new(184.0,40.0))).clicked(){self.dialog=Some(SpaceDialog::Create);}
-                    if ui.add(theme::subtle(tr("Join with invitation","Войти по приглашению"))).clicked(){self.dialog=Some(SpaceDialog::Join);}
-                });return;
-            };
-            let title=self.current_name(id);let invite_allowed=self.info(id).is_some_and(Space::can_invite);let messaging=self.can_message(id);
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(Vec2::new((ui.available_width()-if invite_allowed{120.0}else{0.0}).max(100.0),0.0),egui::Layout::top_down(egui::Align::Min),|ui| {
-                    theme::caption(ui,if self.info(id).is_some_and(Space::is_dm){tr("PRIVATE CONVERSATION","ЛИЧНЫЙ РАЗГОВОР")}else if messaging{tr("TEXT CHANNEL","ТЕКСТОВЫЙ КАНАЛ")}else{tr("VOICE CHANNEL","ГОЛОСОВОЙ КАНАЛ")});
-                    ui.add(egui::Label::new(RichText::new(format!("{}  {title}",if messaging{"#"}else{""})).size(25.0).strong()).truncate()).on_hover_text(&title);
+                // A quiet start workspace, not a marketing hero/card stack.
+                ui.add_space(24.0);
+                ui.horizontal_top(|ui|{
+                    theme::mark(ui,36.0);
+                    ui.vertical(|ui|{
+                        ui.label(RichText::new(tr("Make yourself at home","Добро пожаловать")).size(26.0).strong());
+                        theme::muted(ui,tr("Choose a group or a private chat from the menu, or start something new.","Выберите группу или личный чат в меню либо создайте новый."));
+                    });
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if invite_allowed&&ui.add_enabled(!self.control.busy(),egui::Button::new(tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}});
+                ui.add_space(16.0);
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add(icons::primary(ui,Icon::Contacts,tr("Open contacts","Открыть контакты"),p).min_size(Vec2::new(150.0,36.0))).clicked(){self.open_contacts();}
+                    if ui.add(icons::button(ui,Icon::Plus,tr("Create a group","Создать группу"))).clicked(){self.dialog=Some(SpaceDialog::Create);}
+                    if ui.add(icons::subtle(ui,Icon::Join,tr("Join with invitation","Войти по приглашению"))).clicked(){self.dialog=Some(SpaceDialog::Join);}
+                });
+                return;
+            };
+            let title=self.current_name(id);
+            let invite_allowed=self.info(id).is_some_and(Space::can_invite);
+            let messaging=self.can_message(id);
+            let kind=if self.info(id).is_some_and(Space::is_dm){
+                tr("Private conversation","Личный разговор")
+            }else if messaging{tr("Text channel","Текстовый канал")}
+            else{tr("Voice channel","Голосовой канал")};
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new((ui.available_width()-if invite_allowed{152.0}else{0.0}).max(100.0),0.0),
+                    egui::Layout::top_down(egui::Align::Min),|ui|{
+                        ui.horizontal_wrapped(|ui|{
+                            if let Some(parent)=self.parent_space.filter(|parent|*parent!=id){
+                                let group=self.current_name(parent);
+                                ui.add(egui::Label::new(RichText::new(group).size(13.0).color(p.muted)).truncate());
+                                theme::muted(ui,"/");
+                            }
+                            ui.add(egui::Label::new(RichText::new(&title).size(21.0).strong()).truncate()).on_hover_text(&title);
+                            theme::muted(ui,kind);
+                        });
+                    });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    if invite_allowed&&ui.add_enabled(!self.control.busy(),icons::button(ui,Icon::Invite,tr("Invite","Пригласить"))).clicked(){self.start(Request::Invite(id));}
+                });
             });
-            if let Some((code,destination))=&self.invite {egui::Frame::new().fill(p.selected).corner_radius(8).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.button(tr("Copy code","Копировать код")).clicked(){ui.ctx().copy_text(code.clone());}});});}
+            if let Some(invite)=self.current_invitation() {let destination=&invite.label;let link=&invite.link;egui::Frame::new().fill(p.selected).corner_radius(4).inner_margin(8).show(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(format!("{}: {destination}",tr("Private invitation ready for","Приватное приглашение готово для")));if ui.add(icons::button(ui,Icon::Copy,tr("Copy invitation link","Скопировать приглашение"))).on_hover_text(tr("One use; valid for 24 hours. Send privately.","Действует 24 часа, на один вход. Отправьте лично.")).clicked(){ui.ctx().copy_text(link.to_link());}
+              if ui.small_button(tr("Code only","Только код")).clicked() && let Ok(code)=link.code_on(link.endpoint()){ui.ctx().copy_text(code);}});});}
             ui.separator();
             if !messaging {
-                ui.add_space((ui.available_height()*0.18).min(90.0));ui.vertical_centered(|ui|{theme::mark(ui,70.0);ui.add_space(10.0);ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(26.0).strong());theme::muted(ui,tr("Join with the voice controls below. Text belongs in a text channel.","Подключитесь через голосовые кнопки внизу. Для переписки выберите текстовый канал."));});return;
+                ui.add_space(18.0);
+                ui.vertical(|ui|{
+                    ui.label(RichText::new(tr("Voice room","Голосовая комната")).size(20.0).strong());
+                    #[cfg(feature="voice")] {
+                        if self.call_space == Some(id) {
+                            theme::muted(ui,if self.voice.state().0 {
+                                tr("You joined this room. Microphone and screen sharing controls are in the call bar.", "Вы в этой комнате. Микрофон и показ экрана находятся на панели звонка.")
+                            } else { tr("Connecting to this room…", "Подключение к комнате…") });
+                        } else if self.call_space.is_none() && !self.peer.active() {
+                            theme::muted(ui,tr("Join with your microphone muted. You can turn it on when you're ready.", "Вы войдёте с выключенным микрофоном и сможете включить его, когда будете готовы."));
+                            ui.add_space(8.0);
+                            self.group_call_button(ui,id);
+                        } else {
+                            theme::muted(ui,tr("Another call is active. Leave it before joining this room.", "У вас уже идёт звонок. Завершите его, чтобы войти в эту комнату."));
+                        }
+                    }
+                    #[cfg(not(feature="voice"))]
+                    theme::muted(ui,tr("Voice calls are unavailable in this text-only build.","Голосовые звонки недоступны в текстовой сборке."));
+                });
+                return;
             }
-            let remaining=(ui.available_height()-120.0).max(40.0);
-            egui::ScrollArea::vertical().id_salt(("messages",id)).stick_to_bottom(true).auto_shrink([false,false]).max_height(remaining).show(ui,|ui|{
-                ui.set_width(ui.available_width());ui.add_space(8.0);
-                if self.messages.is_empty(){ui.add_space((remaining*0.15).min(70.0));ui.vertical_centered(|ui|{if self.control.busy(){ui.spinner();theme::muted(ui,tr("Loading conversation…","Загрузка переписки…"));}else{ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());theme::muted(ui,tr("Write the first message below.","Напишите первое сообщение внизу."));}});}
-                for m in &self.messages {
-                    ui.horizontal_top(|ui| {
-                        theme::avatar(ui,&m.name,m.user_id,38.0);ui.vertical(|ui| {
-                            ui.horizontal_wrapped(|ui|{ui.label(RichText::new(&m.name).strong().color(p.text));let minute=m.created_at.div_euclid(60).rem_euclid(1440);ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(11.0).color(p.muted));});
-                            ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
+            let inline=layout::inline_composer(ui.available_width());
+            let row_height=ui.text_style_height(&egui::TextStyle::Body);
+            let editor_height=layout::composer_editor_height(row_height);
+            let compose_height=layout::composer_reserve(inline,row_height,ui.spacing().item_spacing.y);
+            let remaining=(ui.available_height()-compose_height).max(16.0);
+            egui::ScrollArea::vertical().id_salt(("messages",id))
+                .stick_to_bottom(true).auto_shrink([false,false]).max_height(remaining)
+                .show(ui,|ui|{
+                    ui.set_width(ui.available_width());
+                    ui.add_space(8.0);
+                    if self.messages.is_empty(){
+                        ui.add_space(16.0);
+                        ui.vertical(|ui|{
+                            let pending=self.control.busy()&&matches!(self.pending_request,Some(Request::Messages(target)) if target==id);
+                            if motion::loading_visual(pending,true,false)==motion::LoadingVisual::Skeleton {
+                                motion::skeleton(ui,tr("Loading conversation…","Загрузка переписки…"),3);
+                            }else{
+                                ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());
+                                theme::muted(ui,tr("Write the first message below.","Напишите первое сообщение внизу."));
+                            }
                         });
-                    });ui.add_space(9.0);
-                }
-            });
-            ui.add_space(4.0);
+                    }
+                    for m in &self.messages {
+                        ui.horizontal_top(|ui| {
+                            self.avatars.show(ui,&m.name,m.user_id,36.0);
+                            ui.vertical(|ui|{
+                                ui.set_max_width(layout::message_measure(ui.available_width()));
+                                ui.horizontal_wrapped(|ui|{
+                                    ui.label(RichText::new(&m.name).strong().color(p.text));
+                                    let minute=m.created_at.div_euclid(60).rem_euclid(1440);
+                                    ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(12.0).color(p.muted));
+                                });
+                                ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
+                            });
+                        });
+                        ui.add_space(8.0);
+                    }
+                });
+            ui.separator();
             let editor_id=egui::Id::new(("composer-field",id));
             let focused=ui.memory(|m|m.has_focus(editor_id));
-            egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(if focused{1.5_f32}else{1.0_f32},if focused{p.accent}else{p.border})).corner_radius(10).inner_margin(egui::Margin::symmetric(12,9)).show(ui,|ui|{
-                let mut send_key=false;
-                if focused {ui.input_mut(|input|input.events.retain(|event|{
-                    if let egui::Event::Key{key:egui::Key::Enter,pressed:true,modifiers,..}=event
-                        && theme::composer_action(true,modifiers.shift,modifiers.ctrl||modifiers.command,modifiers.alt)==theme::ComposerAction::Send {send_key=true;return false;}
-                    true
-                }));}
-                let sending=matches!(self.pending_request,Some(Request::Send(..)))&&self.control.busy();
-                ui.add_enabled(!sending,egui::TextEdit::multiline(&mut self.draft).id(editor_id).hint_text(tr("Write a message…","Напишите сообщение…")).desired_rows(2).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8,6)).frame(false).return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT,egui::Key::Enter)));
-                ui.horizontal(|ui|{
-                    if self.draft.len()>4000{ui.colored_label(p.danger,tr("Message exceeds 4000 bytes","Сообщение превышает 4000 байт"));}
-                    else if ui.available_width()>250.0{theme::muted(ui,tr("Enter to send · Shift + Enter for a new line","Enter — отправить · Shift + Enter — новая строка"));}
-                    let enabled=theme::sendable(&self.draft,self.control.busy());
-                    if send_key&&theme::blocked_by_request(&self.draft,self.control.busy()){self.notice="Wait for active network request".into();}
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.add_enabled(enabled,theme::primary(tr("Send","Отправить"),p).min_size(Vec2::new(90.0,34.0))).clicked()||(enabled&&send_key){self.start(Request::Send(id,self.draft.clone()));}});
+            egui::Frame::new().fill(p.panel)
+                .stroke(egui::Stroke::new(if focused{1.8_f32}else{1.0_f32},if focused{p.accent}else{p.border}))
+                .corner_radius(4).inner_margin(egui::Margin::symmetric(8,6)).show(ui,|ui|{
+                    let mut send_key=false;
+                    if focused {ui.input_mut(|input|input.events.retain(|event|{
+                        if let egui::Event::Key{key:egui::Key::Enter,pressed:true,modifiers,..}=event
+                            && theme::composer_action(true,modifiers.shift,modifiers.ctrl||modifiers.command,modifiers.alt)==theme::ComposerAction::Send {send_key=true;return false;}
+                        true
+                    }));}
+                    let sending=matches!(self.pending_request,Some(Request::Send(..)))&&self.control.busy();
+                    let editor=|ui:&mut egui::Ui,draft:&mut String,width:f32|{
+                        ui.add_enabled(!sending,egui::TextEdit::multiline(draft).id(editor_id)
+                            .hint_text(tr("Write a message…","Напишите сообщение…"))
+                            .desired_rows(2).desired_width(width).margin(egui::Margin::symmetric(6,4))
+                            .frame(false).return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT,egui::Key::Enter)));
+                    };
+                    let clicked=if inline {
+                        ui.horizontal_top(|ui|{
+                            let width=(ui.available_width()-142.0).max(100.0);
+                            ui.allocate_ui_with_layout(Vec2::new(width,editor_height),egui::Layout::top_down(egui::Align::Min),|ui|{
+                                egui::ScrollArea::vertical().id_salt(("composer-scroll",id)).max_height(editor_height).auto_shrink([false,true]).show(ui,|ui| {
+                                    editor(ui,&mut self.draft,(width-12.0).max(80.0));
+                                });
+                            });
+                            ui.add_enabled(theme::sendable(&self.draft,self.control.busy()),
+                                icons::primary(ui,Icon::Send,tr("Send","Отправить"),p)
+                                .min_size(Vec2::new(124.0,36.0))).clicked()
+                        }).inner
+                    }else{
+                        egui::ScrollArea::vertical().id_salt(("composer-scroll",id)).max_height(editor_height).auto_shrink([false,true]).show(ui,|ui|{
+                            editor(ui,&mut self.draft,f32::INFINITY);
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                            ui.add_enabled(theme::sendable(&self.draft,self.control.busy()),
+                                icons::primary(ui,Icon::Send,tr("Send","Отправить"),p)
+                                .min_size(Vec2::new(100.0,34.0))).clicked()
+                        }).inner
+                    };
+                    if self.draft.len()>4000{
+                        ui.colored_label(p.danger,tr("Message exceeds 4000 bytes","Сообщение превышает 4000 байт"));
+                    }else if ui.available_width()>250.0{
+                        theme::muted(ui,tr("Enter to send · Shift + Enter for a new line","Enter — отправить · Shift + Enter — новая строка"));
+                    }
+                    if send_key&&theme::blocked_by_request(&self.draft,self.control.busy()){
+                        self.notice="Wait for active network request".into();
+                    }
+                    if clicked||(theme::sendable(&self.draft,self.control.busy())&&send_key){
+                        self.start(Request::Send(id,self.draft.clone()));
+                    }
                 });
-            });
         });
         if self.dialog.is_some() {
             self.dialog_ui(ctx);
@@ -1488,12 +2290,32 @@ impl eframe::App for App {
         if self.settings {
             self.settings_ui(ctx);
         }
+        if !self.settings || self.settings_page != SettingsPage::Voice {
+            key_settings::cancel_capture(ctx, &self.prefs);
+        }
         if self.friends_open {
             self.friends_ui(ctx);
         }
     }
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(feature = "isolated-media-evidence")]
+    {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        if args
+            .first()
+            .is_some_and(|arg| arg == "--isolated-media-evidence")
+        {
+            match isolated_media_evidence::run(&args[1..]) {
+                Ok(()) => return Ok(()),
+                Err(stage) => {
+                    eprintln!("EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED {stage}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
     if std::env::args()
         .skip(1)
         .any(|arg| arg == "--self-check" || arg == "--version")
@@ -1504,27 +2326,234 @@ fn main() -> eframe::Result<()> {
             cfg!(feature = "voice"),
             std::env::consts::OS
         );
+        println!("GPUI workbench compiled: {}", cfg!(feature = "gpui-shell"));
+        println!(
+            "Windows GPUI D3D11 renderer selected: {}",
+            cfg!(all(windows, feature = "gpui-shell"))
+        );
+        #[cfg(feature = "voice")]
+        let track_gain = relayhush_media::participant_gain_supported();
+        #[cfg(not(feature = "voice"))]
+        let track_gain = false;
+        println!("Subscriber-local voice/stream gain compiled: {track_gain}");
+        println!("Headset-only native policy compiled: {track_gain}");
+        println!("Headset fixed input gain policy compiled: {track_gain}");
+        println!(
+            "Windows native DX12 renderer compiled: {}",
+            cfg!(all(
+                target_os = "windows",
+                feature = "windows-native-renderer",
+                not(feature = "gpui-shell")
+            ))
+        );
+        #[cfg(feature = "isolated-media-evidence")]
+        println!("isolated media evidence compiled: true");
+        #[cfg(all(
+            feature = "portable-provenance",
+            not(feature = "voice"),
+            target_os = "windows",
+            target_arch = "x86_64"
+        ))]
+        println!("Portable publisher verification compiled: true (explicit opt-in only)");
+        #[cfg(feature = "voice")]
+        if relayhush_media::VP8_ONLY_SCREEN {
+            println!(
+                "Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK."
+            );
+        }
         return Ok(());
     }
+    #[cfg(feature = "gpui-shell")]
+    {
+        gpui_shell::run();
+        Ok(())
+    }
+    #[cfg(not(feature = "gpui-shell"))]
+    {
+        run_legacy()
+    }
+}
+
+#[cfg(not(feature = "gpui-shell"))]
+fn run_legacy() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180., 760.])
             .with_min_inner_size([760., 520.])
             .with_title("Relayhush"),
         vsync: true,
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
+    };
+    #[cfg(all(windows, feature = "windows-native-renderer"))]
+    let options = {
+        let mut options = options;
+        windows_renderer::configure(&mut options);
+        options
     };
     eframe::run_native(
         "Relayhush",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            #[cfg(all(windows, feature = "windows-native-renderer"))]
+            if let Some(state) = &cc.wgpu_render_state {
+                eprintln!(
+                    "RELAYHUSH_RENDERER_DX12 {:?}",
+                    state.adapter.get_info().device_type
+                );
+            }
+            Ok(Box::new(App::new(cc)))
+        }),
     )
 }
 
 #[cfg(test)]
 mod main_ui_tests {
+
+    #[test]
+    fn outbound_invite_belongs_to_this_owner_group_and_actual_server() {
+        let ep = crate::Endpoint::parse("https://one.invalid").unwrap();
+        let other = crate::Endpoint::parse("https://two.invalid").unwrap();
+        let item = crate::PreparedGroupInvite {
+            group_id: 7,
+            label: "Rook team".into(),
+            link: crate::Invitation::from_code(&ep, &"a".repeat(43)).unwrap(),
+            #[cfg(feature = "gpui-shell")]
+            clipboard_submitted: false,
+        };
+        let mut group = crate::Space {
+            id: 7,
+            name: "Rook team".into(),
+            kind: "space".into(),
+            can_manage: true,
+            peer_user_id: None,
+        };
+        assert!(item.matches(Some(&group), Some(&ep)));
+        assert!(!item.matches(Some(&group), Some(&other)));
+        assert!(!item.matches(None, Some(&ep)));
+        assert!(!item.matches(Some(&group), None));
+        group.id = 8;
+        assert!(!item.matches(Some(&group), Some(&ep)));
+        group.id = 7;
+        group.can_manage = false;
+        assert!(!item.matches(Some(&group), Some(&ep)));
+        group.can_manage = true;
+        group.kind = "dm".into();
+        assert!(!item.matches(Some(&group), Some(&ep)));
+    }
     use super::*;
 
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn real_control_response_resets_only_the_current_session_not_an_unrelated_rooms_denial() {
+        // Use the ordinary app, Worker/HTTP results and actual first-party server.
+        // On this platform there is no OS credential store. No audio devices,
+        // GUI host resources, or external updater endpoints are opened in this test.
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                });
+        });
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        app.endpoint = Some(
+            Endpoint::parse(&format!(
+                "http://{}",
+                listener.recv_timeout(Duration::from_secs(3)).unwrap()
+            ))
+            .unwrap(),
+        );
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Register("Fixture".into()));
+        complete(&mut app);
+        assert!(app.account.is_some() && app.token.is_some());
+        #[cfg(feature = "voice")]
+        {
+            app.call_space = Some(4);
+            app.call_lease = Some("own-fixture-lease".into());
+        }
+        app.start(Request::CallMembers(741));
+        complete(&mut app);
+        assert!(app.account.is_some() && app.token.is_some());
+        #[cfg(feature = "voice")]
+        assert_eq!(app.call_space, Some(4));
+        // An expired/rotated token must not restore an apparently live call or
+        // leave messages/drafts on-screen while waiting for the heartbeat.
+        app.token = Some("A".repeat(43));
+        app.draft = "private fixture draft".into();
+        app.friends.friends.push(relayhush_desktop::Friend {
+            user_id: 71,
+            name: "Fixture contact".into(),
+        });
+        app.selected = Some(4);
+        app.start(Request::CallMembers(4));
+        complete(&mut app);
+        assert!(app.account.is_none() && app.token.is_none());
+        assert!(app.draft.is_empty() && app.friends.friends.is_empty() && app.selected.is_none());
+        assert!(app.pending_request.is_none());
+        #[cfg(feature = "voice")]
+        assert!(
+            app.call_space.is_none() && app.call_lease.is_none() && app.call_members.is_empty()
+        );
+        assert_eq!(app.notice, "Your sign-in expired. Sign in again.");
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
+    #[test]
+    fn only_a_currently_displayed_unavailable_message_room_discards_its_private_contents() {
+        let sel = Some(4);
+        for code in [403, 404] {
+            assert!(denied_current_messages(
+                Some(&Request::Messages(4)),
+                Some(code),
+                sel
+            ));
+            assert!(!denied_current_messages(
+                Some(&Request::Messages(9)),
+                Some(code),
+                sel
+            ));
+            assert!(!denied_current_messages(
+                Some(&Request::CallMembers(4)),
+                Some(code),
+                sel
+            ));
+        }
+        assert!(!denied_current_messages(
+            Some(&Request::Messages(4)),
+            Some(503),
+            sel
+        ));
+        assert!(!denied_current_messages(
+            Some(&Request::Messages(4)),
+            Some(403),
+            None
+        ));
+    }
     #[test]
     fn channel_reply_and_dialog_do_not_cross_parent_switch() {
         assert!(channel_parent_active(Some(4), 4));

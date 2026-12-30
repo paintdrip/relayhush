@@ -112,13 +112,18 @@ impl PcmSource {
         true
     }
     pub fn next(&self) -> Option<PcmFrame> {
+        self.next_with_deadline().map(|(frame, _)| frame)
+    }
+    /// Keep the enqueue time's limit across any later worker scheduling.
+    pub fn next_with_deadline(&self) -> Option<(PcmFrame, Instant)> {
         let mut q = self.0.lock().ok()?;
         if q.status != AppAudioStatus::Running {
             return None;
         }
         while let Some((at, frame)) = q.frames.pop_front() {
-            if at.elapsed() <= MAX_FRAME_AGE {
-                return Some(frame);
+            let latest_start = at + MAX_FRAME_AGE;
+            if Instant::now() <= latest_start {
+                return Some((frame, latest_start));
             }
         }
         None
@@ -226,6 +231,25 @@ mod tests {
             assert_eq!(source.next().unwrap().samples()[0], n);
         }
         assert!(source.next().is_none());
+    }
+    #[test]
+    fn native_submission_keeps_the_original_expiry_and_owned_samples() {
+        let source = PcmSource::new();
+        source.mark_running();
+        let data = vec![37_i16; SAMPLES_PER_FRAME];
+        let address = data.as_ptr();
+        let inserted = Instant::now();
+        source
+            .0
+            .lock()
+            .unwrap()
+            .frames
+            .push_back((inserted, PcmFrame::new(data).unwrap()));
+        let (frame, latest_start) = source.next_with_deadline().expect("fresh frame");
+        assert_eq!(latest_start, inserted + MAX_FRAME_AGE);
+        let owned = frame.into_samples();
+        assert_eq!(owned.as_ptr(), address);
+        assert_eq!(owned[0], 37);
     }
     #[test]
     fn old_pcm_is_not_delivered() {

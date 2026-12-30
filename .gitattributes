@@ -3,3 +3,37 @@
 scripts/notice-sources/** -text
 # Preserve actual captured screenshot bytes.
 docs/screenshots/*.png -text
+# Stock Windows CMD and first-party locally compiled setup source.
+SETUP-VOICE-WINDOWS.cmd text eol=crlf
+
+# Optional publisher scope derives from exact audited portable JSON bytes; preserve LF on Windows.
+scripts/notice-scope-lock.json -text
+
+# Preserve independent native source notices and evidence used in exact candidate review.
+tools/native-notices/notice-sources/** -text
+tools/native-notices/evidence/*.json -text
+tools/native-notices/expected-native-graph-reference.json -text
+tools/native-notices/native-source-notice-reference.json -text
+
+# The exact original patch/installer-tool identities are independently hashed before use on Windows.
+tools/native-sdk/patches/no-g722-builtins.patch -text
+tools/windows-installer/wix-toolchain-lock.json -text
+
+# The upstream gain edits and prospective legal model are independent byte identities.
+tools/participant-gain/patch-manifest.json -text
+tools/native-notices/staged-prospective-graph-delta.json -text
+
+# These are original notice bytes (not text for checkout conversion) and their evidence.
+tools/native-notices/gpui-referenced-notices/** -text
+tools/native-notices/gpui-source-delta.json -text
+docs/gpui-screens/*.png -text
+
+# Source review compares Cargo.lock bytes across Windows/Linux.
+Cargo.lock text eol=lf
+tools/native-notices/gpui-windows-host-difference.json -text
+
+# Source ZIP admits only this exact test-window implementation.
+scripts/windows_gpui_owned_pattern.cs -text
+
+# Reconstruct the independent prepared-GPUI registry model from exact source metadata.
+tools/native-notices/gpui-prepared-source-model.json -text

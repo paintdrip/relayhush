@@ -17,7 +17,7 @@ fn request(
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
     assert!(controller.accept(result_t));
-    reply
+    reply.map_err(|e| e.to_string())
 }
 #[test]
 fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
@@ -101,17 +101,35 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
     .unwrap() else {
         panic!("invite")
     };
+    let owner_link = relayhush_desktop::invite_link::Invitation::from_code(&endpoint, &invite.code)
+        .unwrap()
+        .to_link();
+    let (reviewed, invitation) =
+        relayhush_desktop::invite_link::SignInDestination::parse(&owner_link)
+            .unwrap()
+            .for_new_account();
+    assert_eq!(reviewed, endpoint);
+    let code = invitation.unwrap().code_on(&reviewed).unwrap();
     let Reply::Space(joined) = request(
         &bob,
         &mut b,
-        &endpoint,
-        Request::Join(invite.code),
+        &reviewed,
+        Request::Join(code.clone()),
         Some(&bob_token),
     )
     .unwrap() else {
         panic!("join")
     };
     assert_eq!(joined.id, space.id);
+    // A replay of this same link never grants a second invitation or lease.
+    let expired = request(
+        &bob,
+        &mut b,
+        &reviewed,
+        Request::Join(code),
+        Some(&bob_token),
+    );
+    assert!(matches!(expired,Err(e) if e.contains("HTTP 409")));
     let Reply::Sent(message) = request(
         &alice,
         &mut a,
@@ -135,6 +153,17 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].id, message.id);
     assert_eq!(messages[0].text, "Ready to play?");
+    assert!(
+        request(
+            &bob,
+            &mut b,
+            &endpoint,
+            Request::CallMembers(space.id),
+            Some(&bob_token)
+        )
+        .is_err(),
+        "space membership alone is not a call roster grant"
+    );
     let Reply::CallJoined(old) = request(
         &alice,
         &mut a,
@@ -156,6 +185,21 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         panic!("replacement lease")
     };
     assert_ne!(old.lease, new.lease);
+    let Reply::CallMembers(room, members) = request(
+        &alice,
+        &mut a,
+        &endpoint,
+        Request::CallMembers(space.id),
+        Some(&alice_token),
+    )
+    .unwrap() else {
+        panic!("authorized roster")
+    };
+    assert_eq!(room, space.id);
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].user_id, alice_account.user_id);
+    assert_eq!(members[0].name, "Alice");
+
     assert!(
         request(
             &alice,
@@ -188,6 +232,17 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         .unwrap(),
         Reply::CallLeft
     ));
+    assert!(
+        request(
+            &alice,
+            &mut a,
+            &endpoint,
+            Request::CallMembers(space.id),
+            Some(&alice_token)
+        )
+        .is_err(),
+        "leaving revokes call roster visibility"
+    );
     let Reply::Channel(text) = request(
         &alice,
         &mut a,
@@ -338,4 +393,34 @@ fn friend_channel_wire_contract_dtos() {
     assert!(dm.can_message() && dm.can_call());
     let voice: Space = serde_json::from_str(r#"{"id":10,"name":"Lobby","kind":"voice"}"#).unwrap();
     assert!(voice.can_call() && !voice.can_message() && !voice.can_invite());
+}
+
+#[test]
+fn private_group_navigation_does_not_depend_on_management_controls() {
+    for (input, group, manager) in [
+        (
+            r#"{"id":2,"name":"Crew","kind":"space","can_manage":true}"#,
+            true,
+            true,
+        ),
+        (
+            r#"{"id":2,"name":"Crew","kind":"space","can_manage":false}"#,
+            true,
+            false,
+        ),
+        (r#"{"id":2,"name":"Crew"}"#, true, false),
+        (
+            r#"{"id":3,"name":"DM","kind":"dm","can_manage":true}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"id":4,"name":"Channel","kind":"voice","can_manage":true}"#,
+            false,
+            false,
+        ),
+    ] {
+        let s: relayhush_desktop::Space = serde_json::from_str(input).unwrap();
+        assert_eq!((s.is_group(), s.can_invite()), (group, manager));
+    }
 }

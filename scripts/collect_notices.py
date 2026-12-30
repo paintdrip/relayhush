@@ -63,6 +63,7 @@ def read_registry_snapshot_lock(script_dir):
         if key in entries or not re.fullmatch(r'[0-9a-f]{64}',row['checksum']) or not re.fullmatch(r'[0-9a-f]{40}',row['crate_revision']):
             raise ValueError(f'invalid registry snapshot identity: {key}')
         identifier='-'.join(key)
+        if 'crate_vcs_dirty' in row and not isinstance(row['crate_vcs_dirty'],bool):raise ValueError(f'invalid original registry dirty-marker declaration: {key}')
         if row['crate_download_url']!=f'https://static.crates.io/crates/{key[0]}/{identifier}.crate':
             raise ValueError(f'unpinned registry snapshot URL: {key}')
         seen=set()
@@ -89,7 +90,7 @@ def verify_registry_snapshot(package,checksum,entry,script_dir):
         raise ValueError(f'registry snapshot metadata mismatch: {identifier}')
     directory=Path(package['manifest_path']).parent
     vcs=json.loads(checked_file(directory,'.cargo_vcs_info.json').read_text(encoding='utf-8'))
-    if vcs['git']['sha1']!=entry['crate_revision'] or vcs.get('path_in_vcs','')!=entry['path_in_vcs']:
+    if vcs['git']['sha1']!=entry['crate_revision'] or vcs.get('path_in_vcs','')!=entry['path_in_vcs'] or ('crate_vcs_dirty' in entry and vcs['git'].get('dirty',False)!=entry['crate_vcs_dirty']):
         raise ValueError(f'registry snapshot crate revision mismatch: {identifier}')
     # Cargo's exact registry cache archive, not a mutable Git branch or an unverified extracted file.
     archive=directory.parents[2]/'cache'/directory.parent.name/f'{identifier}.crate'
@@ -104,6 +105,10 @@ def verify_registry_snapshot(package,checksum,entry,script_dir):
     # snapshots alone must not be able to agree on a tampered notice.
     with tarfile.open(archive,mode='r:gz') as tar:
         members=tar.getmembers()
+        if 'crate_vcs_dirty' in entry:
+            original_vcs=[m for m in members if m.name==f'{identifier}/.cargo_vcs_info.json']
+            if len(original_vcs)!=1 or not original_vcs[0].isfile() or tar.extractfile(original_vcs[0]).read()!=checked_file(directory,'.cargo_vcs_info.json').read_bytes():
+                raise ValueError(f'original registry archive VCS evidence mismatch: {identifier}')
         for name,file in expected.items():
             original=checked_file(script_dir,file['local_path']).read_bytes()
             extracted=checked_file(directory,name).read_bytes()
@@ -112,7 +117,9 @@ def verify_registry_snapshot(package,checksum,entry,script_dir):
             member=tar.extractfile(matches[0])
             if member is None or member.read()!=original or extracted!=original or hashlib.sha256(original).hexdigest()!=file['sha256']:
                 raise ValueError(f'registry snapshot notice mismatch: {identifier}/{name}')
-    return {'crate_download_url':entry['crate_download_url'],'crate_revision':entry['crate_revision'],'path_in_vcs':entry['path_in_vcs'],'original_archive_sha256':checksum,'snapshot_files':[{'path':f['crate_path'],'sha256':f['sha256']} for f in entry['files']]}
+    result={'crate_download_url':entry['crate_download_url'],'crate_revision':entry['crate_revision'],'path_in_vcs':entry['path_in_vcs'],'original_archive_sha256':checksum,'snapshot_files':[{'path':f['crate_path'],'sha256':f['sha256']} for f in entry['files']]}
+    if 'crate_vcs_dirty' in entry:result['crate_vcs_dirty']=entry['crate_vcs_dirty']
+    return result
 
 
 def read_overrides(package, entries, sources_root, verify_network=False):

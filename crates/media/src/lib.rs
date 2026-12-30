@@ -1,4 +1,18 @@
 //! Fail-closed voice intent policy and optional native LiveKit transport.
+#[cfg(feature = "isolated-media-evidence")]
+pub mod diagnostic;
+#[cfg(feature = "sfu")]
+mod fixed_pcm;
+#[cfg(feature = "sfu")]
+mod headset_processing;
+mod participant_mix;
+#[cfg(feature = "sfu")]
+mod pcm_delivery;
+#[cfg(any(feature = "sfu", test))]
+mod pending_health;
+mod screen_delivery;
+pub use participant_mix::{ParticipantMix, participant_gain_supported};
+pub use screen_delivery::LatestScreenFrame;
 use std::{
     fmt,
     sync::atomic::{AtomicU64, Ordering},
@@ -21,6 +35,138 @@ impl IntentSignal {
     fn accepts(&self, epoch: u64) -> bool {
         self.0.load(Ordering::SeqCst) == epoch
     }
+    fn cancel_if_current(&self, epoch: u64) {
+        let next = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let _ = self
+            .0
+            .compare_exchange(epoch, next, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// A queued output action belongs to one explicit, already-observed receive epoch.
+/// Stopping is visible immediately. Resuming is applied only by the original
+/// connected session's worker after checking that no newer stop superseded it.
+#[cfg(any(feature = "sfu", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputIntent {
+    stamp: u64,
+    deafened: bool,
+    sequence: u64,
+}
+#[cfg(any(feature = "sfu", test))]
+impl OutputIntent {
+    pub fn sequence(self) -> u64 {
+        self.sequence
+    }
+}
+#[cfg(any(feature = "sfu", test))]
+#[derive(Default)]
+struct OutputSignal(AtomicU64);
+#[cfg(any(feature = "sfu", test))]
+impl OutputSignal {
+    fn blocked(&self) -> bool {
+        self.0.load(Ordering::SeqCst) & 1 != 0
+    }
+    fn intent(&self, deafened: bool) -> OutputIntent {
+        // Observe first: a resume queued before a concurrent stop may never
+        // borrow the new stop's right to resume, even if enqueued later.
+        let observed = self.0.load(Ordering::SeqCst);
+        let sequence = INTENT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        let stamp = if deafened {
+            let stop = (sequence << 1) | 1;
+            self.0.fetch_max(stop, Ordering::SeqCst);
+            stop
+        } else {
+            observed
+        };
+        OutputIntent {
+            stamp,
+            deafened,
+            sequence,
+        }
+    }
+    fn is_current_resume(&self, edge: OutputIntent) -> bool {
+        !edge.deafened
+            && edge.stamp & 1 == 1
+            && edge.stamp.checked_add(1) == Some(self.0.load(Ordering::SeqCst))
+    }
+    /// Re-arm only forwarding for a missing, ordinary, full-volume microphone on the
+    /// exact already-applied stopped→listening edge. No permission, source or gain is changed.
+    fn prime_detached_mic(
+        &self,
+        resume: Option<OutputIntent>,
+        gain: u8,
+        microphone: bool,
+        eligible: bool,
+    ) -> bool {
+        gain == 100
+            && microphone
+            && eligible
+            && resume.is_some_and(|edge| self.is_current_resume(edge))
+    }
+    fn apply(&self, action: OutputIntent) -> bool {
+        if action.deafened {
+            return self.0.load(Ordering::SeqCst) == action.stamp;
+        }
+        let resumed = action.stamp + (action.stamp & 1);
+        self.0
+            .compare_exchange(action.stamp, resumed, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+#[cfg(any(feature = "sfu", test))]
+fn waiting_for_mic(gain: u8, wanted: bool, allowed: bool, muted: bool, attached: bool) -> bool {
+    gain > 0 && wanted && allowed && !muted && !attached
+}
+
+#[cfg(test)]
+mod hearing_resume_edge_tests {
+    use super::*;
+    #[test]
+    fn waiting_needs_an_actual_wanted_permitted_unmuted_detached_voice() {
+        for gain in [0, 1, 40, 100] {
+            for bits in 0u8..16 {
+                let (wanted, allowed, muted, attached) =
+                    (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+                assert_eq!(
+                    waiting_for_mic(gain, wanted, allowed, muted, attached),
+                    gain > 0 && wanted && allowed && !muted && !attached
+                );
+            }
+        }
+    }
+    #[test]
+    fn only_a_current_explicit_hearing_resume_may_prime_one_full_plain_voice() {
+        let signal = OutputSignal::default();
+        let initial_resume = signal.intent(false);
+        assert!(signal.apply(initial_resume));
+        assert!(!signal.prime_detached_mic(Some(initial_resume), 100, true, true));
+        let stop = signal.intent(true);
+        assert!(signal.apply(stop));
+        let resume = signal.intent(false);
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.apply(resume));
+        assert!(signal.prime_detached_mic(Some(resume), 100, true, true));
+        for gain in 0..100 {
+            assert!(!signal.prime_detached_mic(Some(resume), gain, true, true));
+        }
+        for (intent, voice, allowed) in [
+            (None, true, true),
+            (Some(stop), true, true),
+            (Some(resume), false, true),
+            (Some(resume), true, false),
+        ] {
+            assert!(!signal.prime_detached_mic(intent, 100, voice, allowed));
+        }
+        let later_stop = signal.intent(true);
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.apply(later_stop));
+        let later = signal.intent(false);
+        assert!(signal.apply(later));
+        assert!(!signal.prime_detached_mic(Some(resume), 100, true, true));
+        assert!(signal.prime_detached_mic(Some(later), 100, true, true));
+    }
 }
 
 /// Opaque user-intent ticket, revoked whenever a newer operation or disconnect occurs.
@@ -36,6 +182,7 @@ pub enum MediaError {
     ConnectionFailed,
     NotConnected,
     MicrophoneBlocked,
+    PlaybackIntentSuperseded,
     PublishFailed,
     DisconnectFailed,
     InvalidScreenFrame,
@@ -54,6 +201,7 @@ impl fmt::Display for MediaError {
             Self::ConnectionFailed => "media connection failed",
             Self::NotConnected => "media session is not connected",
             Self::MicrophoneBlocked => "microphone requires connected, undeafened session",
+            Self::PlaybackIntentSuperseded => "playback request superseded by a newer action",
             Self::PublishFailed => "could not publish microphone",
             Self::DisconnectFailed => "could not close media session",
             Self::InvalidScreenFrame => "screen frame geometry or stride is invalid",
@@ -190,8 +338,41 @@ impl AppAudioIntent {
     pub fn stop(&mut self) {
         self.current = None;
     }
+    /// A delayed end-of-source is not a request to stop a newer selection.
+    pub fn stop_if_current(&mut self, permit: AppAudioPermit) -> bool {
+        if self.accepts(permit) {
+            self.stop();
+            true
+        } else {
+            false
+        }
+    }
     pub fn accepts(&self, permit: AppAudioPermit) -> bool {
         self.current == Some(permit)
+    }
+}
+/// Unique receive-only application-audio activation. Never authorizes capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAudioListenPermit(u64);
+#[cfg(any(feature = "sfu", test))]
+impl AppAudioListenPermit {
+    fn fresh() -> Self {
+        Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+}
+/// Receipt for a receive-only stop. Native cleanup may affect only an older selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppAudioListenStop(u64);
+#[cfg(any(feature = "sfu", test))]
+impl AppAudioListenStop {
+    pub fn sequence(self) -> u64 {
+        self.0
+    }
+    fn fresh() -> Self {
+        Self(INTENT_EPOCH.fetch_add(1, Ordering::Relaxed))
+    }
+    fn cancels(self, permit: AppAudioListenPermit) -> bool {
+        permit.0 < self.0
     }
 }
 /// Exactly 10 ms of 48kHz interleaved stereo signed PCM, separate from microphone.
@@ -248,13 +429,74 @@ impl ScreenGeometry {
 mod sfu;
 #[cfg(feature = "sfu")]
 pub use sfu::{
-    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, MuteHandle, RemoteAppAudio,
-    RemoteScreen, ScreenReceiver, VoiceSession,
+    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, LocalVoiceState, MuteHandle,
+    RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
 };
+#[cfg(feature = "isolated-media-evidence")]
+pub use sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
 
 #[cfg(test)]
 mod intent_tests {
     use super::*;
+    #[test]
+    fn incoming_deafen_preempts_stale_resumes_without_reopening_a_microphone() {
+        let output = OutputSignal::default();
+        let mut mic = VoiceGate::default();
+        mic.connected();
+        assert!(mic.request_unmute());
+        let stale_resume = output.intent(false);
+        let first = output.intent(true);
+        assert!(output.blocked());
+        assert!(!output.apply(stale_resume));
+        assert!(output.apply(first));
+        mic.set_deafened(true);
+        let before_newer_stop = output.intent(false);
+        let second = output.intent(true);
+        assert!(!output.apply(before_newer_stop));
+        assert!(!output.apply(first));
+        assert!(output.apply(second));
+        let current = output.intent(false);
+        assert!(
+            output.blocked(),
+            "requesting play is not an applied receiver acknowledgement"
+        );
+        assert!(output.apply(current));
+        assert!(!output.blocked());
+        assert!(
+            !output.apply(second),
+            "old stop cleanup cannot clobber resumed playback"
+        );
+        mic.set_deafened(false);
+        assert!(!mic.can_transmit());
+    }
+    #[test]
+    fn receiver_stream_stop_is_monotonic_and_independent() {
+        let receiving = IntentSignal::default();
+        let mic = IntentSignal::default();
+        let outgoing = IntentSignal::default();
+        let video = IntentSignal::default();
+        let m = ScreenPermit::fresh().0;
+        let o = ScreenPermit::fresh().0;
+        let v = ScreenPermit::fresh().0;
+        mic.publish(m);
+        outgoing.publish(o);
+        video.publish(v);
+        let pending = AppAudioListenPermit::fresh();
+        receiving.publish(pending.0);
+        let stop = AppAudioListenStop::fresh();
+        receiving.publish(stop.0);
+        receiving.publish(pending.0);
+        assert!(!receiving.accepts(pending.0));
+        assert!(stop.cancels(pending));
+        let later = AppAudioListenPermit::fresh();
+        receiving.publish(later.0);
+        receiving.publish(stop.0);
+        assert!(receiving.accepts(later.0));
+        receiving.cancel_if_current(pending.0);
+        assert!(receiving.accepts(later.0));
+        assert!(!stop.cancels(later));
+        assert!(mic.accepts(m) && outgoing.accepts(o) && video.accepts(v));
+    }
     #[test]
     fn lock_free_cancel_cannot_be_overwritten_by_stale_queued_intent() {
         let signal = IntentSignal::default();
@@ -272,7 +514,8 @@ mod intent_tests {
 
 mod quality;
 pub use quality::{
-    MediaHealth, QualityLevel, ScreenPlan, ScreenProfile, ScreenQualityController, TrackHealth,
+    MediaHealth, QualityLevel, ScreenEncoder, ScreenPlan, ScreenProfile, ScreenQualityController,
+    TrackHealth, VP8_ONLY_SCREEN,
 };
 
 #[cfg(feature = "sfu")]

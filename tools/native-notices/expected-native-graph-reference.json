@@ -1,0 +1,65 @@
+{
+  "baseline_file": "windows-host-modeled-candidate.json",
+  "baseline_sha256": "a09c04a7754eabdcdaaf6f19c62ed8ebe5407b5f5ee31e1d6542334c7f2f8180",
+  "canonical_expected_graph_sha256": "9a12d970c803e688200dbb405043dba65159a5b604c43e82880a091f969f5b92",
+  "cargo_lock_sha256": "4b726bfd7d33d22dea432503d60b91ca6fbf1122d1f1da9c02284a97cad5834d",
+  "feature_changes": {
+    "windows@0.62.2": {
+      "checksum": "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580",
+      "new": [
+        "Foundation,Foundation_Metadata,Graphics,Graphics_Capture,Graphics_DirectX,Graphics_DirectX_Direct3D11,Graphics_Imaging,Media,Media_Core,Media_MediaProperties,Media_Transcoding,Security,Security_Cryptography,Storage,Storage_Streams,System,System_Threading,Win32,Win32_Devices,Win32_Devices_Display,Win32_Foundation,Win32_Graphics,Win32_Graphics_Direct3D,Win32_Graphics_Direct3D11,Win32_Graphics_Dwm,Win32_Graphics_Dxgi,Win32_Graphics_Dxgi_Common,Win32_Graphics_Gdi,Win32_Media,Win32_Media_Audio,Win32_Media_MediaFoundation,Win32_Security,Win32_System,Win32_System_Com,Win32_System_Com_StructuredStorage,Win32_System_Diagnostics,Win32_System_Diagnostics_ToolHelp,Win32_System_LibraryLoader,Win32_System_ProcessStatus,Win32_System_Threading,Win32_System_Variant,Win32_System_WinRT,Win32_System_WinRT_Direct3D11,Win32_System_WinRT_Graphics,Win32_System_WinRT_Graphics_Capture,Win32_UI,Win32_UI_HiDpi,Win32_UI_Shell,Win32_UI_Shell_Common,Win32_UI_WindowsAndMessaging,default,std"
+      ],
+      "old": [
+        "Foundation,Foundation_Metadata,Graphics,Graphics_Capture,Graphics_DirectX,Graphics_DirectX_Direct3D11,Graphics_Imaging,Media,Media_Core,Media_MediaProperties,Media_Transcoding,Security,Security_Cryptography,Storage,Storage_Streams,System,System_Threading,Win32,Win32_Devices,Win32_Devices_Display,Win32_Foundation,Win32_Graphics,Win32_Graphics_Direct3D,Win32_Graphics_Direct3D11,Win32_Graphics_Dwm,Win32_Graphics_Dxgi,Win32_Graphics_Dxgi_Common,Win32_Graphics_Gdi,Win32_Media,Win32_Media_Audio,Win32_Media_MediaFoundation,Win32_Security,Win32_System,Win32_System_Com,Win32_System_Com_StructuredStorage,Win32_System_Diagnostics,Win32_System_Diagnostics_ToolHelp,Win32_System_LibraryLoader,Win32_System_ProcessStatus,Win32_System_Threading,Win32_System_Variant,Win32_System_WinRT,Win32_System_WinRT_Direct3D11,Win32_System_WinRT_Graphics,Win32_System_WinRT_Graphics_Capture,Win32_UI,Win32_UI_HiDpi,Win32_UI_Shell,Win32_UI_WindowsAndMessaging,default,std"
+      ]
+    }
+  },
+  "observed_integration_checkout": "c71a2e7d27fd2e8c32e60af04ca4232e58a45f05",
+  "registry_count": 313,
+  "rustflags": "-C target-feature=+crt-static",
+  "status": "exact query-only model; never actual Windows build proof",
+  "workspace": [
+    {
+      "features": [
+        ""
+      ],
+      "name": "relayhush-appaudio",
+      "version": "0.1.0-alpha.3"
+    },
+    {
+      "features": [
+        "voice,voice-vp8-only"
+      ],
+      "name": "relayhush-desktop",
+      "version": "0.1.0-alpha.3"
+    },
+    {
+      "features": [
+        "sfu,vp8-only-screen"
+      ],
+      "name": "relayhush-media",
+      "version": "0.1.0-alpha.3"
+    },
+    {
+      "features": [
+        "local-call-cues"
+      ],
+      "name": "relayhush-platform",
+      "version": "0.1.0-alpha.3"
+    },
+    {
+      "features": [
+        ""
+      ],
+      "name": "relayhush-server",
+      "version": "0.1.0-alpha.3"
+    },
+    {
+      "features": [
+        "default"
+      ],
+      "name": "relayhush-updater",
+      "version": "0.1.0-alpha.3"
+    }
+  ]
+}

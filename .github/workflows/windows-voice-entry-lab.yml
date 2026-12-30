@@ -1,0 +1,66 @@
+name: Windows native DX12 voice desktop entry lab
+on:
+  workflow_call:
+  push:
+    branches: [windows-native-dx12-20261228, media-release-integration-20261228]
+    paths:
+      - '.github/workflows/windows-voice-entry-lab.yml'
+      - 'crates/desktop/src/main.rs'
+      - 'crates/desktop/src/theme.rs'
+      - 'crates/desktop/src/layout.rs'
+      - 'crates/desktop/src/windows_renderer.rs'
+      - 'crates/platform/examples/owned_gui_wgc.rs'
+      - 'scripts/smoke_windows_voice_entry.ps1'
+permissions:
+  contents: read
+jobs:
+  native-voice-entry:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Preflight built-in own-window graphics capability (no app binary yet)
+        shell: pwsh
+        run: ./scripts/smoke_windows_voice_entry.ps1 -ProbeOnly
+      - name: Build private voice EXE through the explicitly selected historical DX12 helper
+        shell: pwsh
+        run: ./tools/voice-setup/voice-setup.ps1 -Action Build -DownloadSdk -AllowNetwork -WindowsNativeRenderer
+      - name: Build exact HWND WGC witness (no native SDK linked into witness)
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted-legacy-dx12'
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo build --locked --target x86_64-pc-windows-msvc --release -p relayhush-platform --example owned_gui_wgc
+          if ($LASTEXITCODE -ne 0) { throw 'WGC witness build failed' }
+      - name: Stage and hash exact private voice EXE, ordinary native GUI acceptance
+        shell: pwsh
+        run: |
+          $build = Join-Path $PWD 'target/voice-assisted-legacy-dx12/x86_64-pc-windows-msvc/release'
+          $stage = Join-Path $env:RUNNER_TEMP 'rh-exact-native-voice-entry'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath (Join-Path $build 'relayhush-desktop.exe'),(Join-Path $build 'relayhush-server.exe') -Destination $stage
+          $desktop = Join-Path $stage 'relayhush-desktop.exe'; $server = Join-Path $stage 'relayhush-server.exe'
+          $sha=(Get-FileHash -LiteralPath $desktop -Algorithm SHA256).Hash
+          $wgc = Join-Path $build 'examples/owned_gui_wgc.exe'
+          ./scripts/smoke_windows_voice_entry.ps1 -DesktopExe $desktop -ServerExe $server -ExpectedDesktopSha256 $sha -WgcExe $wgc
+      - name: DX12 renderer policy unit test (after immutable voice acceptance)
+        if: always()
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/voice-assisted-legacy-dx12'
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo test --no-default-features --frozen --target x86_64-pc-windows-msvc --release -p relayhush-desktop --features windows-native-renderer windows_renderer::tests::hardware_first_software_allowed_and_no_other_backend
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer policy test failed' }
+      - name: Synthetic own-client screenshots only; never upload compiled binaries or native SDK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-voice-entry-own-client
+          path: entry-captures/*.png
+          if-no-files-found: warn
+          retention-days: 7

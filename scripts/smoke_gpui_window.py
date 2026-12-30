@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Exercise the normal GPUI desktop against a temporary private loopback service, never real users."""
+import contextlib
+import json
+import os
+import re
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.request import build_opener, ProxyHandler, Request
+import pyatspi
+
+
+def until(f, label, timeout=16):
+    until_time = time.monotonic() + timeout
+    while time.monotonic() < until_time:
+        try:
+            if result := f():
+                return result
+        except (RuntimeError, ValueError, OSError, sp.CalledProcessError):
+            pass
+        time.sleep(0.15)
+    raise RuntimeError('Missing expected fixture state: ' + label)
+
+
+def main():
+    client, server, output = (Path(s).resolve() for s in sys.argv[1:])
+    output.mkdir(parents=True, exist_ok=True)
+    assert 'GPUI workbench compiled: true' in sp.check_output([client, '--self-check'], text=True)
+    op = build_opener(ProxyHandler({}))
+    origin = 'http://127.0.0.1:18745'
+    def api(path, body=None, token=None):
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        req = Request(origin + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        with op.open(req, timeout=2) as res:
+            return json.load(res)
+    with tempfile.TemporaryDirectory(prefix='relayhush-gpui-') as name, contextlib.ExitStack() as stack:
+        root = Path(name)
+        env = os.environ.copy()
+        env.pop('WAYLAND_DISPLAY', None)
+        env.update(GPUI_X11_SCALE_FACTOR='1',RELAYHUSH_BIND='127.0.0.1:18745', RELAYHUSH_DB=str(root/'fixture.sqlite'), XDG_CONFIG_HOME=str(root/'config'), NO_AT_BRIDGE='0', LIBGL_ALWAYS_SOFTWARE='1')
+        def process(args):
+            p = sp.Popen(args, cwd=root, env=env)
+            def close():
+                if p.poll() is None:
+                    p.terminate()
+                    try: p.wait(timeout=5)
+                    except sp.TimeoutExpired: p.kill(); p.wait()
+            stack.callback(close)
+            return p
+        process([server]); until(lambda: api('/health')['status']=='ok','private service')
+        owner = api('/api/register', {'name': 'Finch'})['token']
+        room = api('/api/spaces', {'name': 'Night shift'}, owner)['id']
+        path = f'/api/spaces/{room}'
+        text_room=api(path+'/channels',{'name':'Squad chat','kind':'text'},owner)['id']
+        api(path+'/channels',{'name':'Raid room','kind':'voice'},owner)
+        messages=f'/api/spaces/{text_room}/messages'
+        api(messages, {'text':'Ready when you are.'}, owner)
+        invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
+        # AccessKit subscribes to this property. A minimal Xvfb desktop has no
+        # screen reader to enable it automatically. Set only this private test bus.
+        bus = ['gdbus','call','--session','--dest','org.a11y.Bus','--object-path','/org/a11y/bus']
+        sp.run(bus+['--method','org.freedesktop.DBus.Properties.Set','org.a11y.Status','IsEnabled','<true>'],check=True,capture_output=True,env=env)
+        assert 'true' in sp.check_output(bus+['--method','org.freedesktop.DBus.Properties.Get','org.a11y.Status','IsEnabled'],text=True,env=env)
+        p = process([client])
+        def owned_window():
+            if p.poll() is not None: raise RuntimeError('desktop exited')
+            ids=sp.run(['xdotool','search','--onlyvisible','--pid',str(p.pid),'--name','^Relayhush$'],capture_output=True,text=True).stdout.split()
+            return ids[0] if ids else None
+        def walk():
+            desktop=pyatspi.Registry.getDesktop(0)
+            stack=[a for a in desktop if a is not None and a.get_process_id()==p.pid]; result=[]
+            while stack and len(result)<1000:
+                n=stack.pop();result.append(n);stack.extend(c for c in n if c is not None)
+            return result
+        def named(label,role=None):
+            for n in walk():
+                if n.name == label and (not role or n.getRoleName() == role): return n
+            return None
+        def target(label, role=None):
+            try: return until(lambda:named(label,role),label)
+            except RuntimeError:
+                # Roles and process ownership only. Never log text/field values, links, or clipboard.
+                desk=pyatspi.Registry.getDesktop(0)
+                apps=sum(1 for a in desk if a is not None and a.get_process_id()==p.pid)
+                from collections import Counter
+                print('Owned AT-SPI applications:',apps,'role counts:',dict(Counter(n.getRoleName() for n in walk())),flush=True)
+                raise
+        def click(label,role=None):
+            n=target(label,role); b=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if b.width<=0 or b.height<=0: raise RuntimeError('Control has no visible hit target: '+label)
+            sp.run(['xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
+        def paste(label, value):
+            click(label,'entry')
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
+            sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
+            # This AccessKit backend need not implement AT-SPI Text, so validate
+            # through the ordinary Copy keyboard action. A fresh sentinel prevents
+            # falsely reading back the value we originally put in the clipboard.
+            sentinel=b'relayhush-independent-copy-check'
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.communicate(sentinel,timeout=4)
+            sp.run(['xdotool','key','ctrl+a','ctrl+c'],check=True)
+            until(lambda:sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3).stdout==value.encode(),
+                  'actual input copied back from named field: '+label,5)
+            sp.run(['xdotool','key','End'],check=True)
+            print('GPUI_NATIVE_FIELD_ACCEPTED '+label,flush=True)
+        def snap(filename):
+            wid=until(owned_window,'owned window')
+            dest=output/filename
+            def many_colors():
+                count=sp.check_output(['identify','-format','%k',str(dest)],text=True).strip()
+                return count.isdigit() and int(count)>=24
+            def capture():
+                sp.run(['import','-window',wid,str(dest)],check=True)
+                if many_colors():return True
+                # Direct GPU windows may not expose XGetImage's own-window backing.
+                # Root crop is only allowed on the explicitly isolated fresh Xvfb
+                # with exactly one visible top-level window belonging to our PID.
+                if env.get('RELAYHUSH_PRIVATE_XVFB_SCREENSHOT')!='1':return False
+                visible=sp.check_output(['xdotool','search','--onlyvisible','--name','.+'],text=True).split()
+                visible_non_root=[v for v in visible if sp.run(['xdotool','getwindowpid',v],capture_output=True).returncode==0]
+                if visible_non_root!=[wid]:return False
+                geometry=sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines()
+                v={k:int(n) for k,n in (ln.split('=',1) for ln in geometry if '=' in ln) if k in ('WIDTH','HEIGHT','X','Y')}
+                if min(v.values())<0 or v['WIDTH']*v['HEIGHT']>2200000:return False
+                sp.run(['import','-window','root','-crop','{WIDTH}x{HEIGHT}+{X}+{Y}'.format(**v),str(dest)],check=True)
+                return many_colors()
+            try:until(capture,'painted multiline-color owned surface',12)
+            except RuntimeError:
+                dest.unlink(missing_ok=True)
+                raise
+        def place_owned():
+            wid=until(owned_window,'owned GPUI client')
+            sp.run(['xdotool','windowmove','--sync',wid,'0','0','windowfocus','--sync',wid],check=True)
+            assert set(sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines())>={'X=0','Y=0'}
+            return wid
+        def owned_dimensions(wid):
+            g=sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines()
+            v={k:int(n) for k,n in (ln.split('=',1) for ln in g if '=' in ln) if k in ('WIDTH','HEIGHT')}
+            return v['WIDTH'],v['HEIGHT']
+        wid=place_owned();base_w,base_h=owned_dimensions(wid)
+        target('Другие способы входа');snap('join.png')  # before entering any private link or key
+        paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
+        until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
+        click('Войти в группу','push button')
+        click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
+        until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(messages,token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
+        print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
+        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
+        click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
+        snap('conversation-narrow.png')
+        print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
+        sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
+        # The owner stays in one conversation. Every Copy must replace a fresh sentinel
+        # on this private X server; never visit a clipboard URI or print a link/code.
+        click('Создать группу','push button');paste('Название группы','Rook team');click('Создать','push button')
+        buttons='push button'
+        codes=[]
+        for i in range(2):
+            click('Пригласить',buttons);target('Скопировать ссылку',buttons)
+            sentinel=f'relayhush-unused-clipboard-{i}'.encode()
+            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+            cp.communicate(sentinel,timeout=4)
+            if cp.returncode:raise RuntimeError('private clipboard sentinel was not written')
+            click('Скопировать ссылку',buttons)
+            def copied_private_invite():
+                result=sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3)
+                # Only this loopback origin, exact fixed path and one bounded code.
+                m=re.fullmatch(re.escape(origin.encode())+b'/invite#([A-Za-z0-9_-]{43})',result.stdout) if result.returncode==0 else None
+                return m.group(1).decode('ascii') if m else None
+            codes.append(until(copied_private_invite,'locally generated invitation copied to owned clipboard',5))
+            if i==0:
+                target('Если ссылка не вставилась, нажмите «Скопировать снова».')
+                target('Скопировать снова',buttons)
+                # Take the private selection away only after the actual prior copy. The app
+                # never reads that other selection. Retry must restore exactly the same code.
+                other=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                other.communicate(b'relayhush-independent-owner',timeout=4)
+                if other.returncode or copied_private_invite() is not None:raise RuntimeError('private selection did not change')
+                click('Скопировать снова',buttons)
+                if until(copied_private_invite,'same invitation after explicit retry',5)!=codes[0]:raise RuntimeError('retry minted or chose a different invitation')
+                print('GPUI_PRIVATE_SELECTION_REPLACED_SAME_OWNER_LINK_RESTORED_ON_EXPLICIT_CLICK',flush=True)
+            print('GPUI_NATIVE_PRIVATE_INVITE_COPIED index='+str(i+1),flush=True)
+        if codes[0]==codes[1]:raise RuntimeError('a spent single-use link would be shared twice')
+        # Both outstanding codes still work after issuing the next one; verify
+        # recipients and replays against our hard-coded private service only.
+        group_ids=[]
+        for guest,code in zip(('Copy Guest One','Copy Guest Two'),codes):
+            token=api('/api/register',{'name':guest})['token']
+            joined=api('/api/join',{'code':code},token)
+            if joined['name']!='Rook team':raise RuntimeError('invited to wrong conversation')
+            group_ids.append(joined['id'])
+            try:api('/api/join',{'code':code},token)
+            except HTTPError as e:
+                if e.code!=409:raise RuntimeError('unexpected replay response') from None
+            else:raise RuntimeError('one-use invitation replay was accepted')
+        if group_ids[0]!=group_ids[1] or group_ids[0]==room:raise RuntimeError('different owner group')
+        print('GPUI_NATIVE_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',flush=True)
+        click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
+        # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
+        sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
+        p=process([client]);wid=place_owned();target('Other sign-in options');click('Settings','push button');target('Theme: Light')
+        sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
+        # The pinned X11 platform explicitly uses GPUI_X11_SCALE_FACTOR (not a zoomed bitmap).
+        # Measure actual window dimensions and use an ordinary, owned settings button at each scale.
+        for scale in (1.25,1.50):
+            env['GPUI_X11_SCALE_FACTOR']=str(scale)
+            p=process([client]);wid=place_owned();target('Other sign-in options')
+            measured=owned_dimensions(wid)
+            if any(abs(actual-base*scale)>4 for actual,base in zip(measured,(base_w,base_h))):
+                raise RuntimeError(f'Native DPI mismatch: actual {measured}, base {(base_w,base_h)}, scale {scale}')
+            click('Settings','push button');n=target('Theme: Light','push button')
+            bounds=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if bounds.width<=0 or bounds.height<32:raise RuntimeError('Native preferences hit target compressed')
+            print(f'GPUI_NATIVE_DPI_ACTUAL scale={scale} window={measured} row_height={bounds.height}',flush=True)
+            sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
+        print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
+
+if __name__ == '__main__': main()

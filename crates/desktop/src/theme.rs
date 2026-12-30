@@ -8,10 +8,14 @@ pub struct Palette {
     pub panel: Color32,
     pub raised: Color32,
     pub border: Color32,
+    pub divider: Color32,
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
     pub accent_text: Color32,
+    pub primary_fill: Color32,
+    pub brand: Color32,
+    pub olive: Color32,
     pub selected: Color32,
     pub danger: Color32,
 }
@@ -19,31 +23,39 @@ impl Palette {
     pub fn from_dark(dark: bool) -> Self {
         if dark {
             Self {
-                bg: rgb(17, 21, 24),
-                rail: rgb(12, 16, 19),
-                panel: rgb(24, 30, 34),
-                raised: rgb(33, 41, 46),
-                border: rgb(57, 68, 73),
-                text: rgb(234, 241, 240),
-                muted: rgb(156, 174, 175),
-                accent: rgb(111, 229, 191),
-                accent_text: rgb(11, 31, 25),
-                selected: rgb(32, 64, 58),
-                danger: rgb(255, 154, 149),
+                bg: rgb(40, 40, 40),        // dark0
+                rail: rgb(50, 48, 47),      // dark0_soft
+                panel: rgb(60, 56, 54),     // dark1
+                raised: rgb(80, 73, 69),    // dark2
+                border: rgb(146, 131, 116), // gray
+                divider: rgb(80, 73, 69),
+                text: rgb(235, 219, 178),  // light1
+                muted: rgb(213, 196, 161), // light2
+                accent: rgb(250, 189, 47), // bright yellow, text/focus
+                accent_text: rgb(40, 40, 40),
+                primary_fill: rgb(215, 153, 33), // neutral yellow
+                brand: rgb(214, 93, 14),         // neutral orange
+                olive: rgb(184, 187, 38),        // bright green
+                selected: rgb(69, 64, 51),
+                danger: rgb(255, 168, 154), // accessible on dark2
             }
         } else {
             Self {
-                bg: rgb(247, 249, 248),
-                rail: rgb(226, 233, 231),
-                panel: rgb(237, 242, 241),
-                raised: rgb(255, 255, 255),
-                border: rgb(190, 205, 202),
-                text: rgb(25, 41, 40),
-                muted: rgb(77, 102, 98),
-                accent: rgb(15, 115, 91),
-                accent_text: Color32::WHITE,
-                selected: rgb(201, 232, 222),
-                danger: rgb(173, 46, 46),
+                bg: rgb(251, 241, 199),   // light0
+                rail: rgb(235, 219, 178), // light1
+                panel: rgb(235, 219, 178),
+                raised: rgb(242, 229, 188),
+                border: rgb(124, 111, 100),
+                divider: rgb(213, 196, 161),
+                text: rgb(60, 56, 54),
+                muted: rgb(80, 73, 69),
+                accent: rgb(124, 54, 0), // deep amber/orange, text/focus
+                accent_text: rgb(40, 40, 40),
+                primary_fill: rgb(215, 153, 33),
+                brand: rgb(214, 93, 14),
+                olive: rgb(89, 92, 8),
+                selected: rgb(213, 196, 161),
+                danger: rgb(157, 0, 6),
             }
         }
     }
@@ -66,13 +78,18 @@ pub fn install(ctx: &egui::Context, dark: bool) {
     v.panel_fill = p.bg;
     v.window_fill = p.panel;
     v.window_stroke = Stroke::new(1.0_f32, p.border);
-    v.window_corner_radius = CornerRadius::same(14);
+    v.window_corner_radius = CornerRadius::same(4);
+    v.window_shadow = egui::epaint::Shadow::NONE;
+    v.popup_shadow = egui::epaint::Shadow::NONE;
     v.extreme_bg_color = p.rail;
     v.faint_bg_color = p.panel;
     v.override_text_color = Some(p.text);
     v.selection.bg_fill = p.selected;
     v.selection.stroke = Stroke::new(1.4_f32, p.accent);
     v.hyperlink_color = p.accent;
+    v.code_bg_color = p.rail;
+    v.warn_fg_color = p.accent;
+    v.text_cursor.stroke = Stroke::new(1.7_f32, p.accent);
     v.error_fg_color = p.danger;
     for w in [
         &mut v.widgets.noninteractive,
@@ -81,7 +98,7 @@ pub fn install(ctx: &egui::Context, dark: bool) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = CornerRadius::same(8);
+        w.corner_radius = CornerRadius::same(4);
         w.fg_stroke = Stroke::new(1.0_f32, p.text);
         w.bg_stroke = Stroke::new(1.0_f32, p.border);
         w.bg_fill = p.raised;
@@ -89,6 +106,7 @@ pub fn install(ctx: &egui::Context, dark: bool) {
         w.expansion = 0.0;
     }
     v.widgets.noninteractive.bg_fill = p.panel;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.divider);
     v.widgets.noninteractive.weak_bg_fill = p.panel;
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.muted);
     v.widgets.hovered.bg_fill = p.selected;
@@ -98,19 +116,20 @@ pub fn install(ctx: &egui::Context, dark: bool) {
     v.widgets.active.weak_bg_fill = p.selected;
     v.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     style.visuals = v;
-    style.spacing.item_spacing = Vec2::new(8.0, 9.0);
-    style.spacing.button_padding = Vec2::new(12.0, 9.0);
+    style.animation_time = crate::motion::interaction_seconds(crate::motion::reduced(ctx));
+    style.spacing.item_spacing = Vec2::new(8.0, 4.0);
+    style.spacing.button_padding = Vec2::new(8.0, 6.0);
     style.spacing.interact_size.y = 34.0;
-    style.spacing.indent = 14.0;
+    style.spacing.indent = 12.0;
     style
         .text_styles
         .insert(egui::TextStyle::Small, FontId::proportional(12.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Body, FontId::proportional(14.0));
+        .insert(egui::TextStyle::Body, FontId::proportional(15.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, FontId::proportional(14.0));
+        .insert(egui::TextStyle::Button, FontId::proportional(15.0));
     style
         .text_styles
         .insert(egui::TextStyle::Heading, FontId::proportional(22.0));
@@ -119,23 +138,20 @@ pub fn install(ctx: &egui::Context, dark: bool) {
 pub fn card(p: Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.panel)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(14)
+        .stroke(Stroke::new(1.0_f32, p.divider))
+        .corner_radius(4)
         .inner_margin(20)
 }
 pub fn primary(text: &str, p: Palette) -> egui::Button<'_> {
     egui::Button::new(RichText::new(text).color(p.accent_text).strong())
-        .fill(p.accent)
+        .fill(p.primary_fill)
         .stroke(Stroke::NONE)
-        .corner_radius(8)
-}
-pub fn subtle(text: &str) -> egui::Button<'_> {
-    egui::Button::new(text).frame(false)
+        .corner_radius(4)
 }
 pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
         RichText::new(text)
-            .size(12.0)
+            .size(13.0)
             .strong()
             .color(Palette::get(ui).muted),
     )
@@ -162,43 +178,49 @@ pub fn initials(name: &str) -> String {
     }
     result.chars().take(2).collect()
 }
+pub fn avatar_radius(size: f32) -> CornerRadius {
+    CornerRadius::same(((size * 0.14).round() as u8).clamp(4, 8))
+}
 pub fn avatar(ui: &mut egui::Ui, name: &str, id: i64, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     let p = Palette::get(ui);
+    // Warm-editor identity accents; not a state signal. Distinct from the
+    // selected/primary amber action. Initials remain readable in both themes.
     let hues = [
-        rgb(108, 223, 191),
-        rgb(133, 181, 238),
-        rgb(221, 173, 237),
-        rgb(244, 193, 137),
-        rgb(148, 205, 166),
+        rgb(131, 157, 106), // gruvbox aqua
+        rgb(131, 165, 152), // blue/aqua
+        rgb(211, 134, 155), // purple
+        rgb(250, 189, 47),  // yellow
+        rgb(152, 151, 26),  // subdued olive, decorative only
+        p.olive,            // contrast-adjusted voice state and identity accent
     ];
     let c = hues[id.rem_euclid(hues.len() as i64) as usize];
-    ui.painter().rect_filled(
-        rect,
-        egui::CornerRadius::same((size * 0.34) as u8),
-        if ui.visuals().dark_mode {
-            c.gamma_multiply(0.24)
-        } else {
-            c
-        },
+    let base = if ui.visuals().dark_mode {
+        p.raised
+    } else {
+        p.selected
+    };
+    let mix = if ui.visuals().dark_mode { 0.12 } else { 0.26 };
+    let blend = |a: u8, b: u8| (f32::from(a) * (1.0 - mix) + f32::from(b) * mix).round() as u8;
+    let bg = rgb(
+        blend(base.r(), c.r()),
+        blend(base.g(), c.g()),
+        blend(base.b(), c.b()),
     );
+    ui.painter().rect_filled(rect, avatar_radius(size), bg);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         initials(name),
-        FontId::proportional(size * 0.35),
-        if ui.visuals().dark_mode { c } else { p.text },
+        FontId::proportional(size * 0.38),
+        p.text,
     );
-}
-pub fn status_dot(ui: &mut egui::Ui, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), egui::Sense::hover());
-    ui.painter().circle_filled(r.center(), 3.5, color);
 }
 pub fn mark(ui: &mut egui::Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     let p = Palette::get(ui);
     let painter = ui.painter();
-    painter.rect_filled(r, CornerRadius::same((size * 0.3) as u8), p.selected);
+
     let a = r.left() + size * 0.22;
     let b = r.right() - size * 0.22;
     let mid = r.center().y;
@@ -209,7 +231,10 @@ pub fn mark(ui: &mut egui::Ui, size: f32) {
         egui::pos2(a + size * 0.42, mid - size * 0.10),
         egui::pos2(b, mid),
     ];
-    painter.add(egui::Shape::line(pts, Stroke::new(size * 0.065, p.accent)));
+    painter.add(egui::Shape::line(
+        pts,
+        Stroke::new((size * 0.10).max(1.7), p.brand),
+    ));
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum ComposerAction {
@@ -235,6 +260,18 @@ pub fn sendable(draft: &str, busy: bool) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn gruvbox_requested_base_and_action_tokens() {
+        let dark = super::Palette::from_dark(true);
+        let light = super::Palette::from_dark(false);
+        assert_eq!(dark.bg, super::rgb(40, 40, 40));
+        assert_eq!(dark.panel, super::rgb(60, 56, 54));
+        assert_eq!(dark.text, super::rgb(235, 219, 178));
+        assert_eq!(light.bg, super::rgb(251, 241, 199));
+        assert_eq!(light.panel, super::rgb(235, 219, 178));
+        assert_eq!(dark.primary_fill, super::rgb(215, 153, 33));
+        assert_eq!(light.primary_fill, super::rgb(215, 153, 33));
+    }
+    #[test]
     fn typography_palette_has_wcag_aa_normal_text_contrast() {
         fn luminance(c: super::egui::Color32) -> f32 {
             let linear = |x: u8| {
@@ -255,7 +292,13 @@ mod tests {
             let p = super::Palette::from_dark(dark);
             assert!(ratio(p.text, p.bg) >= 4.5);
             assert!(ratio(p.muted, p.panel) >= 4.5);
-            assert!(ratio(p.accent_text, p.accent) >= 4.5);
+            assert!(ratio(p.text, p.raised) >= 4.5);
+            assert!(ratio(p.accent, p.selected) >= 4.5);
+            assert!(ratio(p.danger, p.raised) >= 4.5);
+            assert!(ratio(p.accent_text, p.primary_fill) >= 4.5);
+            assert!(ratio(p.muted, p.raised) >= 4.5);
+            assert!(ratio(p.muted, p.selected) >= 4.5);
+            assert!(ratio(p.olive, p.bg) >= 4.5);
         }
     }
     #[test]

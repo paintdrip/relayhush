@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
+const WINDOW_SCOPE_UNAVAILABLE: &str =
+    "This version of Windows cannot isolate the selected window. Nothing was captured.";
 fn capture_quality_label(quality: CaptureQuality) -> &'static str {
     match quality {
         CaptureQuality::P480_15 => tr("480p / 15 fps", "480p / 15 кадр/с"),
@@ -75,7 +77,7 @@ pub struct PlatformUi {
     notice: String,
 }
 impl PlatformUi {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi) -> Self {
         let (sender, receiver) = mpsc::sync_channel(2);
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let shared = state.clone();
@@ -155,9 +157,9 @@ impl PlatformUi {
                                     }
                                     s.error = None;
                                 }
-                                Err(_) => {
+                                Err(error) => {
                                     s.status = CaptureStatus::Failed;
-                                    s.error=Some("Capture unavailable or selection expired; choose the source again".into());
+                                    s.error=Some(if error==relayhush_platform::PlatformError::WindowScopeUnavailable { WINDOW_SCOPE_UNAVAILABLE } else { "Capture unavailable or selection expired; choose the source again" }.into());
                                 }
                             }
                         }
@@ -269,6 +271,110 @@ impl PlatformUi {
         self.texture = None;
         self.target = None;
         self.send(Command::Stop);
+    }
+    fn preview(&mut self, t: CaptureTarget) {
+        let id = self.epoch.next();
+        if let Ok(mut s) = self.state.lock() {
+            s.pending = true;
+            s.error = None;
+        }
+        match self.sender.try_send(Command::Start(t, self.quality, id)) {
+            Ok(()) => self.visible = true,
+            Err(_) => {
+                self.epoch.cancel();
+                if let Ok(mut s) = self.state.lock() {
+                    s.pending = false;
+                }
+                self.notice = "Platform worker busy; retry".into();
+            }
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_list(&mut self) {
+        if cfg!(windows) {
+            self.target = None;
+            self.send(Command::List);
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_targets(&self) -> Vec<CaptureTargetInfo> {
+        self.state
+            .lock()
+            .map(|s| s.targets.clone())
+            .unwrap_or_default()
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_preview(&mut self, t: CaptureTarget) {
+        if cfg!(windows)
+            && self.state.lock().is_ok_and(|s| {
+                !s.pending
+                    && s.status != CaptureStatus::Running
+                    && s.targets.iter().any(|entry| entry.target == t)
+            })
+        {
+            self.target = Some(t);
+            self.preview(t);
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_frames(&mut self, visible: bool) -> (Option<u64>, Option<Frame>) {
+        let Ok(mut s) = self.state.lock() else {
+            return (None, None);
+        };
+        if !visible || s.status != CaptureStatus::Running {
+            return (None, None);
+        }
+        let Some(id) = s.active_id.filter(|id| self.epoch.current(*id)) else {
+            return (None, None);
+        };
+        self.visible = true;
+        s.preview_enabled = true;
+        (Some(id), s.frame.take())
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_capture_feedback(&self, painted: bool) -> Option<&'static str> {
+        let s = self.state.lock().ok()?;
+        if s.pending {
+            return Some(tr(
+                "Starting local preview…",
+                "Запускаем локальный предпросмотр…",
+            ));
+        }
+        if s.error.as_deref() == Some(WINDOW_SCOPE_UNAVAILABLE) {
+            return Some(tr(
+                WINDOW_SCOPE_UNAVAILABLE,
+                "Эта версия Windows не умеет изолировать выбранное окно. Захват не начался.",
+            ));
+        }
+        match s.status {
+            CaptureStatus::Failed => Some(tr(
+                "The selected source is unavailable. Select it again.",
+                "Выбранный источник недоступен. Выберите его заново.",
+            )),
+            CaptureStatus::Ended => Some(tr(
+                "The selected source closed. Capture stopped.",
+                "Выбранный источник закрылся. Захват остановлен.",
+            )),
+            CaptureStatus::Running if !painted => Some(tr(
+                "Waiting for the first frame from the selected source…",
+                "Ожидаем первый кадр от выбранного источника…",
+            )),
+            _ => None,
+        }
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_active_or_pending(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|s| s.pending || s.status == CaptureStatus::Running)
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_quality(&mut self, high: bool) {
+        self.quality = if high {
+            CaptureQuality::P720_30
+        } else {
+            CaptureQuality::P480_15
+        };
     }
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label(tr("Windows capture — preview stays local unless you explicitly share it to the active voice room.", "Захват Windows. Предпросмотр остаётся локальным, пока вы явно не начнёте демонстрацию в активной голосовой комнате."));
@@ -393,24 +499,15 @@ impl PlatformUi {
                     ))
                     .clicked()
             {
-                let id = self.epoch.next();
-                if let Ok(mut s) = self.state.lock() {
-                    s.pending = true;
-                    s.error = None;
-                }
-                match self.sender.try_send(Command::Start(t, self.quality, id)) {
-                    Ok(()) => self.visible = true,
-                    Err(_) => {
-                        self.epoch.cancel();
-                        if let Ok(mut s) = self.state.lock() {
-                            s.pending = false;
-                        }
-                        self.notice = "Platform worker busy; retry".into();
-                    }
-                }
+                self.preview(t);
             }
         }
         ui.separator();
+        #[cfg(feature = "voice")]
+        if relayhush_media::VP8_ONLY_SCREEN {
+            ui.label(tr("This build uses VP8. Screen preview is available without the H.264 hardware probe.", "Эта сборка использует VP8. Предпросмотр экрана доступен без проверки аппаратного H.264."));
+            return;
+        }
         ui.label(tr(
             "Media Foundation hardware H.264 probe (no encoding starts)",
             "Проверка аппаратных кодеков H.264 Media Foundation (кодирование не запускается)",
@@ -454,7 +551,7 @@ impl PlatformUi {
             }
         }
         if self.probing {
-            ui.spinner();
+            crate::motion::spinner(ui);
         }
         if let Some(result) = &self.probe_result {
             ui.label(tr_format!("Candidates: {}; type negotiation accepted: {}. Active hardware encoding: not proven.", "Кандидатов: {}; согласование типа успешно: {}. Активное аппаратное кодирование не подтверждено.", result.candidates.len(), if result.has_accepted_candidate() { tr("yes", "да") } else { tr("no", "нет") }));
@@ -506,9 +603,7 @@ impl PlatformUi {
     #[cfg(feature = "voice")]
     pub fn update_hud(&mut self, status: Option<OverlayStatus>, prefs: &SharedPreferences) {
         let p = *prefs.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted = status.filter(|s| {
-            p.hud_enabled && !(p.hud_hide_during_share && *s == OverlayStatus::Sharing)
-        });
+        let wanted = status.filter(|s| s.visible_with(p.hud_enabled, p.hud_hide_during_share));
         if !cfg!(target_os = "windows") || wanted.is_none() {
             self.hud = None;
             self.hud_status = None;

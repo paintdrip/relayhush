@@ -563,6 +563,7 @@ async fn relay_epoch_and_lease_reject_stale_requests_after_peer_swap() {
         409
     );
 }
+#[cfg(feature = "sfu-gateway")]
 #[tokio::test]
 async fn sfu_token_requires_explicit_route_and_limited_grants() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -570,11 +571,15 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
     use sha2::Sha256;
     let mut settings = Settings::memory();
     let secret = "local-test-key-for-signing-only-012345";
-    settings.livekit = Some(relayhush_server::LiveKit {
-        url: "ws://127.0.0.1:7880".into(),
-        key: "test-local".into(),
-        secret: secret.into(),
-    });
+    settings.livekit = Some(
+        relayhush_server::LiveKit::new(
+            "ws://127.0.0.1:8080".into(),
+            "ws://127.0.0.1:7880".into(),
+            "test-local".into(),
+            secret.into(),
+        )
+        .unwrap(),
+    );
     let a = app(settings).unwrap();
     let (_, alice) = register(&a, "Alice").await;
     let (_, v) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Games"})).await;
@@ -618,6 +623,31 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
     );
     assert_eq!(claims["video"]["canPublishData"], false);
     assert_eq!(claims["video"]["room"], format!("space-{id}"));
+    let identity = claims["sub"].as_str().unwrap();
+    let user = identity
+        .split_once('.')
+        .expect("SFU token must bind a distinct lease identity");
+    assert!(user.0.starts_with("user-"));
+    assert!(
+        user.1.len() == 32
+            && user
+                .1
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    );
+    let old = v["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        503,
+        "valid current JWT can reach only the unavailable private signaling upstream"
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", "not-a-livekit-jwt", Value::Null)
+            .await
+            .0,
+        401
+    );
+
     assert!(claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap() <= 125);
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(format!("{}.{}", parts[0], parts[1]).as_bytes());
@@ -634,6 +664,65 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
             .await
             .0,
         200
+    );
+    // No private SFU service on this deterministic fixture. Revocation is
+    // durable even when RoomService cannot acknowledge it; never mint a fresh
+    // identity in that room, never accept the still-signed old bearer.
+    assert_eq!(
+        req(&a, "POST", &format!("{base}/join"), &alice, json!({}))
+            .await
+            .0,
+        503
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        403
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/v1/validate", &old, Value::Null)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &path,
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        503
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/leave"),
+            &alice,
+            json!({"lease":lease["lease"]})
+        )
+        .await
+        .0,
+        503
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        403
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &path,
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        403
     );
 }
 #[tokio::test]
@@ -929,4 +1018,190 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
     );
     drop(a);
     std::fs::remove_file(p).unwrap();
+}
+
+#[tokio::test]
+async fn clicking_a_private_invitation_opens_instructions_without_any_script_or_external_assets() {
+    let router = app(Settings::memory()).unwrap();
+    let r = router
+        .oneshot(
+            Request::builder()
+                .uri("/invite")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert!(r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("default-src 'none'"));
+    let s = String::from_utf8(to_bytes(r.into_body(), 8192).await.unwrap().to_vec()).unwrap();
+    assert!(
+        s.contains("Relayhush")
+            && s.contains("адресн")
+            && !s.contains("<script")
+            && !s.contains("src=")
+    );
+}
+
+#[tokio::test]
+async fn relay_configuration_is_issued_only_to_an_active_accepted_dm_caller_from_its_own_server() {
+    use relayhush_server::TurnRelay;
+    let mut config = Settings::memory();
+    let secret = "private-test-material-longer-than-thirty-two-characters";
+    config.turn =
+        Some(TurnRelay::new("turn:relay.example.test:3478?transport=udp", secret).unwrap());
+    let a = app(config).unwrap();
+    let (alice, at) = register(&a, "Alice").await;
+    let (bob, bt) = register(&a, "Bob").await;
+    let (_, outsider) = register(&a, "C").await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/request",
+            &at,
+            json!({"user_id":bob})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/respond",
+            &bt,
+            json!({"user_id":alice,"accept":true})
+        )
+        .await
+        .0,
+        200
+    );
+    let (ok, dm) = req(&a, "POST", &format!("/api/dms/{bob}"), &at, json!({})).await;
+    assert_eq!(ok, 200);
+    let base = format!("/api/spaces/{}/call", dm["id"]);
+    let target = format!("{base}/relay");
+    assert_ne!(
+        req(&a, "POST", &target, &at, json!({"lease":"old"}))
+            .await
+            .0,
+        200
+    );
+    let (_, joined) = req(&a, "POST", &format!("{base}/join"), &at, json!({})).await;
+    for auth in ["", &outsider, &bt] {
+        assert_ne!(
+            req(&a, "POST", &target, auth, json!({"lease":joined["lease"]}))
+                .await
+                .0,
+            200
+        );
+    }
+    let (code, ice) = req(&a, "POST", &target, &at, json!({"lease":joined["lease"]})).await;
+    assert_eq!(code, 200);
+    assert_eq!(ice["url"], "turn:relay.example.test:3478?transport=udp");
+    assert_eq!(ice["credential"].as_str().unwrap().len(), 28);
+    assert!(ice["username"]
+        .as_str()
+        .unwrap()
+        .starts_with(&ice["expires_at"].to_string()));
+    assert!(!ice.to_string().contains(secret));
+    assert!(!ice.to_string().contains(&at));
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/leave"),
+            &at,
+            json!({"lease":joined["lease"]})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_ne!(
+        req(&a, "POST", &target, &at, json!({"lease":joined["lease"]}))
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn management_capability_follows_the_actual_owner_without_exposing_other_user_ids() {
+    let a = app(Settings::memory()).unwrap();
+    let (_, owner) = register(&a, "Fixture owner").await;
+    let (_, member) = register(&a, "Fixture member").await;
+    let (rc, group) = req(
+        &a,
+        "POST",
+        "/api/spaces",
+        &owner,
+        json!({"name":"Fixture group"}),
+    )
+    .await;
+    assert_eq!(rc, 200);
+    assert_eq!(group["can_manage"], true);
+    let id = group["id"].as_i64().unwrap();
+    let (_, iv) = req(
+        &a,
+        "POST",
+        &format!("/api/spaces/{id}/invite"),
+        &owner,
+        json!({}),
+    )
+    .await;
+    let (rc, joined) = req(&a, "POST", "/api/join", &member, json!({"code":iv["code"]})).await;
+    assert_eq!(rc, 200);
+    assert_eq!(joined["can_manage"], false);
+    for (token, expected) in [(&owner, true), (&member, false)] {
+        let (rc, list) = req(&a, "GET", "/api/spaces", token, Value::Null).await;
+        assert_eq!(rc, 200);
+        let row = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        assert_eq!(row["can_manage"], expected);
+        assert!(row.get("owner_id").is_none());
+    }
+}
+
+#[cfg(not(feature = "sfu-gateway"))]
+#[tokio::test]
+async fn text_only_cannot_configure_or_issue_native_signaling() {
+    assert!(relayhush_server::LiveKit::new(
+        "ws://127.0.0.1:8080".into(),
+        "ws://127.0.0.1:7880".into(),
+        "test".into(),
+        "0".repeat(32)
+    )
+    .is_err());
+    let a = app(Settings::memory()).unwrap();
+    let (_, alice) = register(&a, "Alice").await;
+    assert_ne!(
+        req(&a, "GET", "/rtc/validate", &alice, Value::Null).await.0,
+        200
+    );
+    let (_, v) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Games"})).await;
+    let base = format!("/api/spaces/{}/call", v["id"].as_i64().unwrap());
+    let (_, lease) = req(&a, "POST", &format!("{base}/join"), &alice, json!({})).await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/token"),
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        503
+    );
 }

@@ -1,0 +1,18 @@
+{
+  "status": "BLOCKED-template-not-reviewed",
+  "reviewer": "",
+  "review_record": "",
+  "checkout": "",
+  "inventory_sha256": "",
+  "expected_cargo_graph_sha256": "",
+  "gn_target_source_inventory_sha256": "",
+  "evidence": {},
+  "native_notices": [],
+  "reviewed_dlls": {},
+  "decisions": {},
+  "component_dispositions": {},
+  "package_files": {},
+  "notes": "Deliberately cannot pass. An independent reviewer must establish every exact technical and legal/patent/runtime point and bind private proof files; no auto-generated approval or stock fallback.",
+  "native_reference_review": null,
+  "source_stage_provenance_sha256": null
+}

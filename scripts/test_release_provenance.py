@@ -9,8 +9,8 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).with_name('verify_release_provenance.sh').resolve()
 COMMIT = 'a' * 40
-ASSETS = ['relayhush-0.1.0-alpha.2-source.zip',
-          'relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip', 'SHA256SUMS.txt']
+ASSETS = ['relayhush-0.1.0-alpha.3-source.zip',
+          'relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip', 'SHA256SUMS.txt']
 CERT = {'sourceRepositoryIdentifier': '1511597455',
         'sourceRepositoryOwnerIdentifier': '108071652', 'buildTrigger': 'push',
         'runnerEnvironment': 'github-hosted', 'sourceRepositoryVisibilityAtSigning': 'public'}

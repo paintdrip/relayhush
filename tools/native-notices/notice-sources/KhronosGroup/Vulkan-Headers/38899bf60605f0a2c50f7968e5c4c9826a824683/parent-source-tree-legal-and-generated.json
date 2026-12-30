@@ -1,0 +1,118 @@
+{
+  "actual_git_tree_entries": {
+    "ash/src/vk.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk.rs",
+      "sha": "312741709c9102a258f1e90c6d90206d6f2eeebb",
+      "size": 1688,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/312741709c9102a258f1e90c6d90206d6f2eeebb"
+    },
+    "ash/src/vk/aliases.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/aliases.rs",
+      "sha": "3a62e1ff67174f52f0b13413f3aa8bfb8e601731",
+      "size": 19616,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/3a62e1ff67174f52f0b13413f3aa8bfb8e601731"
+    },
+    "ash/src/vk/bitflags.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/bitflags.rs",
+      "sha": "bceb0d5ba421a8918573d34a618a2c5fbb3de683",
+      "size": 92158,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/bceb0d5ba421a8918573d34a618a2c5fbb3de683"
+    },
+    "ash/src/vk/const_debugs.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/const_debugs.rs",
+      "sha": "bb9481e7018ce844dfe8080c2ad47453074d8162",
+      "size": 350342,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/bb9481e7018ce844dfe8080c2ad47453074d8162"
+    },
+    "ash/src/vk/constants.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/constants.rs",
+      "sha": "7b4701560a1cec52d78606696cea1c048f46e878",
+      "size": 1341,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/7b4701560a1cec52d78606696cea1c048f46e878"
+    },
+    "ash/src/vk/definitions.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/definitions.rs",
+      "sha": "451f6b06e30f6e11baea79c0247802ff1b9495d9",
+      "size": 2158261,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/451f6b06e30f6e11baea79c0247802ff1b9495d9"
+    },
+    "ash/src/vk/enums.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/enums.rs",
+      "sha": "643ca0259a03e3c5a51cad7924cff92b6e2b7bb5",
+      "size": 111412,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/643ca0259a03e3c5a51cad7924cff92b6e2b7bb5"
+    },
+    "ash/src/vk/extensions.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/extensions.rs",
+      "sha": "075883d91126d8ba4b5325d1fb911147723bcd8b",
+      "size": 378304,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/075883d91126d8ba4b5325d1fb911147723bcd8b"
+    },
+    "ash/src/vk/feature_extensions.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/feature_extensions.rs",
+      "sha": "4b1820c9a726ec20270ae96851eae71ee96c66c3",
+      "size": 26314,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/4b1820c9a726ec20270ae96851eae71ee96c66c3"
+    },
+    "ash/src/vk/features.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/features.rs",
+      "sha": "cda77a97d9d88fe9ae4a1c5f47a671f2c09219ba",
+      "size": 31884,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/cda77a97d9d88fe9ae4a1c5f47a671f2c09219ba"
+    },
+    "ash/src/vk/macros.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/macros.rs",
+      "sha": "a9b76f8d32229f05a0bac9c87aad3028dbf73f78",
+      "size": 4855,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/a9b76f8d32229f05a0bac9c87aad3028dbf73f78"
+    },
+    "ash/src/vk/native.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/native.rs",
+      "sha": "a44e9b7c8733f5f4b41bc08518da52e7d1c63656",
+      "size": 438947,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/a44e9b7c8733f5f4b41bc08518da52e7d1c63656"
+    },
+    "ash/src/vk/platform_types.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/platform_types.rs",
+      "sha": "b6bccb2976e47ce563b9ce777bb1d3de9dbdbf22",
+      "size": 1868,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/b6bccb2976e47ce563b9ce777bb1d3de9dbdbf22"
+    },
+    "ash/src/vk/prelude.rs": {
+      "mode": "100644",
+      "path": "ash/src/vk/prelude.rs",
+      "sha": "5f77f1472d17a7fee76358c178ed0c7b44d6108c",
+      "size": 3619,
+      "type": "blob",
+      "url": "https://api.github.com/repos/ash-rs/ash/git/blobs/5f77f1472d17a7fee76358c178ed0c7b44d6108c"
+    }
+  },
+  "official_tree_response_sha256": "9ad02831afb676406bc545e4e28082a9f9e4d1e36577ed0949791722e21b3379",
+  "official_tree_url": "https://api.github.com/repos/ash-rs/ash/git/trees/b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf?recursive=1"
+}

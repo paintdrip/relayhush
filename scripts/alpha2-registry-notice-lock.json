@@ -1,5 +1,5 @@
 {
-  "scope": "exact new registry packages in alpha2 updater text target graph; authenticated via Cargo.lock archive SHA-256 and original tar members",
+  "scope": "exact additional registry packages for alpha2/alpha3 Windows text graph; authenticated via Cargo.lock archive SHA-256 and original tar members",
   "packages": [
     {
       "name": "constant_time_eq",
@@ -74,6 +74,29 @@
     },
     {
       "name": "getrandom",
+      "version": "0.2.17",
+      "checksum": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-random/getrandom",
+      "crate_download_url": "https://static.crates.io/crates/getrandom/getrandom-0.2.17.crate",
+      "crate_revision": "b625985d852600a3eeb68556811e59e7c9a6a098",
+      "path_in_vcs": "",
+      "crate_vcs_dirty": false,
+      "files": [
+        {
+          "crate_path": "LICENSE-APACHE",
+          "local_path": "notice-sources/registry-alpha2/getrandom-0.2.17/LICENSE-APACHE",
+          "sha256": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf"
+        },
+        {
+          "crate_path": "LICENSE-MIT",
+          "local_path": "notice-sources/registry-alpha2/getrandom-0.2.17/LICENSE-MIT",
+          "sha256": "42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737"
+        }
+      ]
+    },
+    {
+      "name": "getrandom",
       "version": "0.4.4",
       "checksum": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
       "license": "MIT OR Apache-2.0",
@@ -135,6 +158,49 @@
           "crate_path": "LICENSE-MIT",
           "local_path": "notice-sources/registry-alpha2/indexmap-2.15.0/LICENSE-MIT",
           "sha256": "ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
+        }
+      ]
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "checksum": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+      "license": "Apache-2.0 AND ISC",
+      "repository": "https://github.com/briansmith/ring",
+      "crate_download_url": "https://static.crates.io/crates/ring/ring-0.17.14.crate",
+      "crate_revision": "2723abbca9e83347d82b056d5b239c6604f786df",
+      "path_in_vcs": "",
+      "crate_vcs_dirty": true,
+      "files": [
+        {
+          "crate_path": "LICENSE",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/LICENSE",
+          "sha256": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a"
+        },
+        {
+          "crate_path": "LICENSE-BoringSSL",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/LICENSE-BoringSSL",
+          "sha256": "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"
+        },
+        {
+          "crate_path": "LICENSE-other-bits",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/LICENSE-other-bits",
+          "sha256": "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"
+        },
+        {
+          "crate_path": "src/polyfill/once_cell/LICENSE-APACHE",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/src/polyfill/once_cell/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "crate_path": "src/polyfill/once_cell/LICENSE-MIT",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/src/polyfill/once_cell/LICENSE-MIT",
+          "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
+        },
+        {
+          "crate_path": "third_party/fiat/LICENSE",
+          "local_path": "notice-sources/registry-alpha2/ring-0.17.14/third_party/fiat/LICENSE",
+          "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
         }
       ]
     },

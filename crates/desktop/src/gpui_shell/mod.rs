@@ -1,0 +1,1140 @@
+//! The native renderer of the new workbench. Its actions operate on the existing authenticated
+//! session. Workers deliver bounded, renderer-independent events; this window is drawn only by GPUI.
+mod assets;
+mod input;
+mod invite_copy;
+mod pane;
+use pane::Pane;
+#[cfg(any(test, feature = "voice"))]
+mod media_view;
+mod storage;
+mod style;
+mod surface;
+use crate::{App as Session, Request, Space, update_ui::DownloadChoice};
+use eframe::{App as _, Storage as _};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Entity, KeyBinding, QuitMode, Render, SharedString,
+    TaskExt, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
+};
+use input::TextInput;
+use relayhush_desktop::{
+    Language, invite_link::SignInDestination, localized_notice, set_language, tr,
+};
+use std::time::Duration;
+use storage::Store;
+use style::{Colors, Layout};
+
+actions!(
+    relay_shell,
+    [TabNext, TabPrev, Submit, Escape, CancelShortcut, Close]
+);
+
+const NAVIGATION_SCOPE: &str = "RelayNavigation";
+const RECORDING_SCOPE: &str = "RelayShortcutRecording";
+
+fn shell_bindings() -> [KeyBinding; 6] {
+    [
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-w"
+            } else {
+                "ctrl-w"
+            },
+            Close,
+            Some(NAVIGATION_SCOPE),
+        ),
+        KeyBinding::new("tab", TabNext, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("shift-tab", TabPrev, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("enter", Submit, Some("RelayNavigation > RelayText")),
+        KeyBinding::new("escape", Escape, Some(NAVIGATION_SCOPE)),
+        KeyBinding::new("escape", CancelShortcut, Some(RECORDING_SCOPE)),
+    ]
+}
+
+#[derive(Clone)]
+enum Intent {
+    Channel(i64),
+    ChannelKind,
+    ContactMenu(i64),
+    Relation(i64, Relation, bool),
+    AutoUpdates,
+    Pane(Pane),
+    Nav,
+    Room(i64),
+    OpenDm(i64),
+    NewAccount,
+    PasteInvite,
+    Recover,
+    Remember,
+    Recall,
+    Forget,
+    CopyToken,
+    SignOut,
+    Submit,
+    CreateInvite,
+    CopyInvite,
+    Language,
+    Theme,
+    Motion,
+    Feedback(bool),
+    AvatarClipboard,
+    #[cfg(windows)]
+    AvatarPicker,
+    AvatarApply(bool),
+    CaptureKey(relayhush_desktop::HotkeyAction),
+    CheckUpdates,
+    DownloadUpdate(DownloadChoice),
+    #[cfg(feature = "portable-provenance")]
+    VerifyStagedPublisher,
+    OpenUpdate,
+    CancelUpdate,
+    DiscardUpdate,
+    #[cfg(feature = "voice")]
+    Call,
+    #[cfg(feature = "voice")]
+    Leave,
+    #[cfg(feature = "voice")]
+    Mic,
+    #[cfg(feature = "voice")]
+    Deafen,
+    #[cfg(feature = "voice")]
+    ScreenList,
+    #[cfg(feature = "voice")]
+    ScreenStart(relayhush_platform::CaptureTarget),
+    #[cfg(feature = "voice")]
+    ScreenPublish,
+    #[cfg(feature = "voice")]
+    ScreenStop,
+    #[cfg(feature = "voice")]
+    ShareQuality(media_view::MemberQuality),
+    #[cfg(feature = "voice")]
+    MixOpen(i64),
+    #[cfg(feature = "voice")]
+    MixSet(MixTarget, bool, Option<u8>),
+    #[cfg(feature = "voice")]
+    Listen(String, u64, bool),
+    #[cfg(feature = "voice")]
+    Watch(String, u64),
+    #[cfg(feature = "voice")]
+    StopView,
+    #[cfg(feature = "voice")]
+    ProcessList(u64),
+    #[cfg(feature = "voice")]
+    ProcessStart(relayhush_appaudio::ProcessTarget, u64),
+    #[cfg(feature = "voice")]
+    ProcessStop,
+    #[cfg(feature = "voice")]
+    Device(
+        relayhush_desktop::device_choice::Direction,
+        String,
+        u64,
+        bool,
+    ),
+    #[cfg(feature = "voice")]
+    Noise(usize, u64),
+    #[cfg(feature = "voice")]
+    PushToTalk,
+    #[cfg(feature = "voice")]
+    Overlay(media_view::HudControl),
+    Respond(i64, bool),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    Remove,
+    Block,
+    Unblock,
+}
+#[cfg(feature = "voice")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MixTarget {
+    id: i64,
+    epoch: u64,
+    peer: bool,
+}
+
+#[derive(Default)]
+struct ButtonPulse {
+    hovered: Option<SharedString>,
+    id: SharedString,
+    sequence: u64,
+}
+impl gpui::Global for ButtonPulse {}
+struct Shell {
+    session: Session,
+    #[cfg(feature = "voice")]
+    local_preview: media_view::Preview,
+    #[cfg(feature = "voice")]
+    remote_preview: media_view::Preview,
+    #[cfg(feature = "voice")]
+    mix_open: Option<i64>,
+    #[cfg(feature = "voice")]
+    drag: Option<(MixTarget, bool, u8)>,
+    service_ui: crate::service_ui::ServiceUi,
+    store: Store,
+    pane: Pane,
+    profile_return: Pane,
+    nav: bool,
+    scroller: gpui::ScrollHandle,
+    last_message: Option<(i64, i64)>,
+    system_reduced: bool,
+    wide_collapsed: bool,
+    capturing: Option<relayhush_desktop::HotkeyAction>,
+    shortcut_rows: [gpui::FocusHandle; 4],
+    key_notice: Option<String>,
+    advanced: bool,
+    channel_parent: Option<i64>,
+    channel_voice: bool,
+    contact_menu: Option<i64>,
+    confirm_relation: Option<(i64, Relation)>,
+    origin: Entity<TextInput>,
+    name: Entity<TextInput>,
+    entry: Entity<TextInput>,
+    form: Entity<TextInput>,
+    submitted: Option<(i64, String)>,
+    last_account: Option<i64>,
+    last_room: Option<i64>,
+    dark: bool,
+}
+impl Shell {
+    fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (service_ui, rx) = crate::service_ui::ServiceUi::native();
+        let session = Session::from_services(&service_ui, Some(&store));
+        let dark = session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dark_theme;
+        let system_reduced = cx.reduce_motion();
+        let requested = session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reduce_motion;
+        cx.set_reduce_motion(system_reduced || requested);
+        cx.set_global(ButtonPulse::default());
+        let p = Colors::for_dark(dark);
+        let origin =
+            cx.new(|cx| TextInput::new(tr("Invitation link", "Ссылка-приглашение"), 2048, p, cx));
+        let name = cx.new(|cx| TextInput::new(tr("Your name", "Ваше имя"), 256, p, cx));
+        let entry =
+            cx.new(|cx| TextInput::new(tr("Write a message", "Написать сообщение"), 8192, p, cx));
+        let form = cx.new(|cx| TextInput::new("", 2048, p, cx));
+        cx.observe_window_activation(window, |s: &mut Self, w, cx| {
+            if !w.is_window_active() && s.capturing.is_some() {
+                s.cancel_capture();
+                cx.notify();
+            }
+        })
+        .detach();
+        for v in [&origin, &name, &entry, &form] {
+            cx.observe(v, |_, _, cx| cx.notify()).detach();
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while rx.recv().await.is_ok() {
+                if this
+                    .update_in(cx, |s, w, c| {
+                        s.advance(w, c);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // Refresh authorized messages, leases and slow update operations on their own clocks.
+        // Never redraw a signed-out idle window each frame.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if this
+                    .update_in(cx, |s, w, c| {
+                        if s.session.account.is_some()
+                            || s.session.control.busy()
+                            || s.pane == Pane::Updates
+                        {
+                            s.advance(w, c)
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Shell {
+            #[cfg(feature = "voice")]
+            local_preview: Default::default(),
+            #[cfg(feature = "voice")]
+            remote_preview: Default::default(),
+            #[cfg(feature = "voice")]
+            mix_open: None,
+            #[cfg(feature = "voice")]
+            drag: None,
+            session,
+            service_ui,
+            store,
+            pane: Pane::Conversation,
+            profile_return: Pane::Conversation,
+            nav: false,
+            scroller: gpui::ScrollHandle::new(),
+            last_message: None,
+            system_reduced,
+            wide_collapsed: false,
+            capturing: None,
+            shortcut_rows: std::array::from_fn(|_| cx.focus_handle()),
+            key_notice: None,
+            advanced: false,
+            channel_parent: None,
+            channel_voice: false,
+            contact_menu: None,
+            confirm_relation: None,
+            origin,
+            name,
+            entry,
+            form,
+            submitted: None,
+            last_account: None,
+            last_room: None,
+            dark,
+        }
+    }
+    fn form_label(&self, p: Pane) -> &'static str {
+        match p {
+            Pane::Create => tr("Group name", "Название группы"),
+            Pane::Channel => tr("Channel name", "Название канала"),
+            Pane::AddFriend => tr("Friend ID", "ID друга"),
+            Pane::Join => tr("Invitation link", "Ссылка-приглашение"),
+            _ => "",
+        }
+    }
+    fn cancel_capture(&mut self) {
+        self.capturing = None;
+        self.session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkey_capture = false;
+    }
+    fn capture(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        use relayhush_desktop::{HotkeyChord, HotkeyError};
+        let Some(action) = self.capturing else {
+            return;
+        };
+        w.prevent_default();
+        cx.stop_propagation();
+        if e.is_held {
+            return;
+        }
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        if key == "escape" {
+            self.cancel_capture();
+            cx.notify();
+            return;
+        }
+        if matches!(key, "control" | "ctrl" | "alt" | "shift" | "cmd" | "super") {
+            return;
+        }
+        let chord = if matches!(key, "backspace" | "delete") {
+            None
+        } else {
+            let code = key
+                .strip_prefix('f')
+                .and_then(|n| n.parse::<u16>().ok())
+                .filter(|n| (1..=12).contains(n))
+                .map(|n| 0x70 + n - 1)
+                .or_else(|| match key {
+                    "insert" => Some(0x2d),
+                    "home" => Some(0x24),
+                    "end" => Some(0x23),
+                    "pageup" => Some(0x21),
+                    "pagedown" => Some(0x22),
+                    "pause" => Some(0x13),
+                    "scrolllock" => Some(0x91),
+                    s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic() => {
+                        Some(u16::from(s.as_bytes()[0].to_ascii_uppercase()))
+                    }
+                    _ => None,
+                });
+            if m.platform || m.function || code.is_none() {
+                self.key_notice =
+                    Some(tr("Unsupported shortcut", "Эта комбинация не поддерживается").into());
+                cx.notify();
+                return;
+            }
+            code.map(|k| HotkeyChord::new(k, m.control, m.shift, m.alt))
+        };
+        let outcome = self
+            .session
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .hotkeys
+            .assign(action, chord);
+        match outcome {
+            Ok(()) => {
+                self.cancel_capture();
+                self.key_notice = None;
+                self.persist();
+            }
+            Err(HotkeyError::Conflict(a)) => {
+                self.key_notice = Some(format!(
+                    "{}: {}",
+                    tr("Already assigned", "Уже назначено"),
+                    a.localized_label()
+                ))
+            }
+            Err(HotkeyError::Invalid) => {
+                self.key_notice = Some(
+                    tr(
+                        "Use a function key or a letter with Ctrl, Alt or Shift.",
+                        "Используйте F-клавишу или букву с Ctrl, Alt или Shift.",
+                    )
+                    .into(),
+                )
+            }
+        }
+        cx.notify();
+    }
+    fn persist(&mut self) {
+        self.session.save(&mut self.store);
+        self.store.flush();
+    }
+    fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.session.pulse(&self.service_ui);
+        #[cfg(feature = "voice")]
+        self.session.voice.shell_tick(&self.service_ui);
+        self.store.flush();
+        let account = self.session.account.as_ref().map(|x| x.user_id);
+        if account != self.last_account {
+            self.last_account = account;
+            self.contact_menu = None;
+            self.confirm_relation = None;
+            self.channel_parent = None;
+            self.last_message = None;
+            self.form.update(cx, |e, c| e.reset(w, c));
+            self.cancel_capture();
+            self.entry.update(cx, |e, c| e.reset(w, c));
+            self.origin.update(cx, |e, c| e.reset(w, c));
+            self.name.update(cx, |e, c| e.reset(w, c));
+            self.pane = Pane::Conversation;
+            self.submitted = None;
+            self.nav = account.is_some();
+        }
+        if self.last_room != self.session.selected {
+            self.last_room = self.session.selected;
+            self.last_message = None;
+            self.submitted = None;
+            self.entry.update(cx, |e, c| e.reset(w, c));
+        }
+        if !self.session.control.busy()
+            && let Some((id, draft)) = self.submitted.take()
+            && self.session.selected == Some(id)
+            && self.session.draft.is_empty()
+            && self.entry.read(cx).value() == draft
+        {
+            self.entry.update(cx, |e, c| e.reset(w, c));
+        }
+        let last = self
+            .session
+            .selected
+            .zip(self.session.messages.last().map(|m| m.id));
+        if self.last_message != last {
+            let at_end = (f32::from(self.scroller.max_offset().y).abs()
+                - f32::from(self.scroller.offset().y).abs())
+                <= 32.;
+            let mine = self
+                .session
+                .messages
+                .last()
+                .is_some_and(|m| Some(m.user_id) == account);
+            if self.pane == Pane::Conversation && (self.last_message.is_none() || at_end || mine) {
+                self.scroller.scroll_to_bottom();
+            }
+            self.last_message = last;
+        }
+        if self.session.appearance_dirty {
+            self.persist();
+            self.session.appearance_dirty = false;
+        }
+        cx.notify();
+    }
+    fn switch(&mut self, p: Pane, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == Pane::Screen && p != Pane::Screen {
+            self.session.hide_media_settings();
+        }
+        if self.pane != p {
+            self.form.update(cx, |e, c| {
+                e.reset(w, c);
+                e.appearance(Colors::for_dark(self.dark), self.form_label(p));
+            });
+            self.cancel_capture();
+        }
+        #[cfg(feature = "voice")]
+        if self.pane != p {
+            self.drag = None;
+            self.mix_open = None;
+            if p != Pane::Screen {
+                self.local_preview.update(None, None);
+                self.remote_preview.update(None, None);
+            }
+        }
+        if p != Pane::Contacts {
+            self.contact_menu = None;
+            self.confirm_relation = None;
+        }
+        if p != Pane::Channel {
+            self.channel_parent = None;
+        }
+        if p == Pane::Profile && self.pane != Pane::Profile {
+            self.profile_return = if self.pane == Pane::Settings {
+                Pane::Settings
+            } else {
+                Pane::Conversation
+            };
+        }
+        self.pane = p;
+        if p == Pane::Contacts {
+            self.session.open_contacts();
+        }
+        self.nav = false;
+    }
+    fn action(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
+        let field = if self.pane == Pane::Conversation {
+            &self.entry
+        } else {
+            &self.form
+        }
+        .read(cx)
+        .value()
+        .trim()
+        .to_owned();
+        match action {
+            #[cfg(feature = "voice")]
+            Intent::MixOpen(id) => {
+                self.mix_open = if self.mix_open == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                self.drag = None;
+            }
+            #[cfg(feature = "voice")]
+            Intent::MixSet(target, stream, gain) => {
+                if self.mix_open != Some(target.id) || self.pane != Pane::Participants {
+                    return;
+                }
+                let Some(scope) = self.session.mix_scope() else {
+                    return;
+                };
+                let mut mix = self.session.participant_mixer.get(&scope, target.id);
+                if gain.is_some() && !relayhush_media::participant_gain_supported() {
+                    return;
+                }
+                if stream {
+                    if target.peer {
+                        return;
+                    }
+                    match gain {
+                        Some(g) => mix.stream_gain = g.min(100),
+                        None => mix.stream_muted = !mix.stream_muted,
+                    }
+                } else {
+                    match gain {
+                        Some(g) => mix.voice_gain = g.min(100),
+                        None => mix.voice_muted = !mix.voice_muted,
+                    }
+                }
+                if target.peer {
+                    self.session.peer.shell_mix(target.id, target.epoch, mix)
+                } else {
+                    self.session.voice.shell_mix(target.id, target.epoch, mix)
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Listen(sid, e, on) => {
+                self.session
+                    .voice
+                    .shell_listen(&self.service_ui, sid, e, on)
+            }
+            #[cfg(feature = "voice")]
+            Intent::Watch(sid, e) => self.session.voice.shell_watch(sid, e),
+            #[cfg(feature = "voice")]
+            Intent::StopView => {
+                self.session.voice.stop_view();
+                self.remote_preview.update(None, None);
+            }
+            #[cfg(feature = "voice")]
+            Intent::ProcessList(e) => self.session.voice.shell_process_list(&self.service_ui, e),
+            #[cfg(feature = "voice")]
+            Intent::ProcessStart(t, e) => self.session.voice.shell_process(t, e),
+            #[cfg(feature = "voice")]
+            Intent::ProcessStop => self.session.voice.shell_process_stop(),
+            #[cfg(feature = "voice")]
+            Intent::Device(d, id, e, peer) => {
+                if peer {
+                    self.session.peer.shell_device(d, id, e)
+                } else {
+                    self.session.voice.shell_device(d, id, e)
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Noise(n, e) => self.session.voice.shell_noise(n, e),
+            #[cfg(feature = "voice")]
+            Intent::PushToTalk | Intent::Overlay(_) => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                match action {
+                    Intent::PushToTalk => p.push_to_talk = !p.push_to_talk,
+                    Intent::Overlay(which) => which.toggle(&mut p),
+                    _ => unreachable!(),
+                };
+                drop(p);
+                self.persist();
+            }
+            Intent::Channel(parent) => {
+                if self.session.parent_space == Some(parent)
+                    && self.session.info(parent).is_some_and(Space::can_invite)
+                {
+                    self.switch(Pane::Channel, w, cx);
+                    self.channel_parent = Some(parent);
+                    self.channel_voice = false;
+                }
+            }
+            Intent::ChannelKind => {
+                if self.pane == Pane::Channel {
+                    self.channel_voice = !self.channel_voice;
+                }
+            }
+            Intent::ContactMenu(id) => {
+                self.contact_menu = if self.contact_menu == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                self.confirm_relation = None;
+            }
+            Intent::Relation(id, kind, confirmed) => {
+                if self.pane != Pane::Contacts || self.session.control.busy() {
+                    return;
+                }
+                let f = &self.session.friends;
+                let known = match kind {
+                    Relation::Remove => {
+                        f.friends.iter().chain(&f.outgoing).any(|p| p.user_id == id)
+                    }
+                    Relation::Block => f
+                        .friends
+                        .iter()
+                        .chain(&f.incoming)
+                        .chain(&f.outgoing)
+                        .any(|p| p.user_id == id),
+                    Relation::Unblock => f.blocked.iter().any(|p| p.user_id == id),
+                };
+                if !known {
+                    return;
+                }
+                if !confirmed {
+                    self.confirm_relation = Some((id, kind));
+                } else if self.confirm_relation == Some((id, kind)) {
+                    self.confirm_relation = None;
+                    self.contact_menu = None;
+                    self.session.start(match kind {
+                        Relation::Remove => Request::FriendRemove(id),
+                        Relation::Block => Request::FriendBlock(id),
+                        Relation::Unblock => Request::FriendUnblock(id),
+                    });
+                }
+            }
+            Intent::AutoUpdates => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                p.check_updates_on_startup = !p.check_updates_on_startup;
+                self.session
+                    .update
+                    .set_startup_check(p.check_updates_on_startup);
+                drop(p);
+                self.persist();
+            }
+            Intent::Pane(p) => self.switch(p, w, cx),
+            Intent::Nav => {
+                if f32::from(w.viewport_size().width) >= 760. {
+                    self.wide_collapsed = !self.wide_collapsed;
+                } else {
+                    self.nav = !self.nav;
+                }
+            }
+            Intent::Feedback(shown) => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(enabled) =
+                    feedback_target(self.pane == Pane::Settings, shown, p.call_feedback_sounds)
+                else {
+                    return;
+                };
+                crate::key_settings::set_feedback(&mut p, enabled);
+                drop(p);
+                self.persist();
+            }
+            Intent::AvatarClipboard => {
+                if let Some(path) = cx.read_from_clipboard().and_then(|c| c.text())
+                    && path.len() <= 4096
+                {
+                    self.session.avatars.shell_path(path.trim());
+                }
+            }
+            #[cfg(windows)]
+            Intent::AvatarPicker => self.session.avatars.pick(&self.service_ui),
+            Intent::AvatarApply(remove) => self.session.avatars.shell_apply(remove),
+            Intent::CaptureKey(a) => {
+                // UI Automation activation is not a mouse click and may leave a
+                // previous editor focused. Keep native input and its focus ring
+                // on the exact selected row while and after recording.
+                if let Some(i) = relayhush_desktop::HotkeyAction::ALL
+                    .iter()
+                    .position(|k| *k == a)
+                {
+                    w.focus(&self.shortcut_rows[i], cx);
+                }
+                self.capturing = Some(a);
+                self.key_notice = None;
+                self.session
+                    .prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .hotkey_capture = true;
+            }
+            Intent::Room(id) => {
+                self.switch(Pane::Conversation, w, cx);
+                self.session.select(id);
+            }
+            Intent::OpenDm(id) => {
+                self.session.start(Request::OpenDm(id));
+                self.switch(Pane::Conversation, w, cx);
+            }
+            Intent::PasteInvite => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                match text
+                    .as_deref()
+                    .and_then(|t| relayhush_desktop::invite_link::Invitation::parse(t).ok())
+                {
+                    Some(invite) => {
+                        let value = invite.to_link();
+                        self.origin
+                            .update(cx, |field, c| field.replace_all(&value, w, c));
+                        self.session.notice.clear();
+                        let name_handle = gpui::Focusable::focus_handle(self.name.read(cx), cx);
+                        w.focus(&name_handle, cx);
+                    }
+                    None => {
+                        self.session.notice = relayhush_desktop::invite_link::INVALID_LINK.into()
+                    }
+                }
+            }
+            Intent::NewAccount => {
+                self.session.endpoint_input = self.origin.read(cx).value().trim().into();
+                self.session.name = self.name.read(cx).value().trim().into();
+                let valid = SignInDestination::parse(self.session.connection_input())
+                    .is_ok_and(|d| self.advanced || matches!(d, SignInDestination::Invite(_)));
+                if valid && !self.session.name.is_empty() {
+                    self.session.login(true);
+                }
+            }
+            Intent::Recover => {
+                let raw = self.origin.read(cx).value().trim();
+                if !self.advanced {
+                    return;
+                }
+                let Ok(ep) = SignInDestination::parse(raw).and_then(|d| d.for_account_recovery())
+                else {
+                    self.session.notice = relayhush_desktop::invite_link::RECOVERY_LINK.into();
+                    cx.notify();
+                    return;
+                };
+                self.session.endpoint_input = ep.origin().into();
+                if let Some(token) = cx.read_from_clipboard().and_then(|c| c.text())
+                    && token.len() <= 1024
+                    && !token.trim().is_empty()
+                {
+                    self.session.token_input = token.trim().into();
+                    self.session.login(false);
+                }
+            }
+            Intent::Remember => {
+                if self.session.vault.available() {
+                    self.session.remember_after_login = !self.session.remember_after_login;
+                }
+            }
+            Intent::Recall => {
+                if let Some(origin) = self.session.remembered_origin.clone()
+                    && let Ok(ep) = relayhush_desktop::Endpoint::parse(&origin)
+                {
+                    self.session.endpoint_input = origin;
+                    self.session.vault.recall(ep);
+                }
+            }
+            Intent::Forget => {
+                if let Some(raw) = self.session.remembered_origin.as_ref()
+                    && let Ok(ep) = relayhush_desktop::Endpoint::parse(raw)
+                {
+                    self.session.vault.forget(ep);
+                }
+            }
+            Intent::CopyToken => {
+                if let Some(t) = &self.session.token {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                }
+            }
+            Intent::SignOut => {
+                self.session.reset();
+                self.switch(Pane::Conversation, w, cx);
+                self.persist();
+            }
+            Intent::Submit => {
+                if self.session.control.busy() {
+                    return;
+                }
+                if self.session.account.is_none() {
+                    self.action(Intent::NewAccount, w, cx);
+                    return;
+                }
+                match self.pane {
+                    Pane::Conversation => {
+                        if let Some(id) = self.session.selected
+                            && self.session.can_message(id)
+                            && !field.is_empty()
+                        {
+                            self.session.draft = field.clone();
+                            self.session.start(Request::Send(id, field.clone()));
+                            self.submitted = Some((id, field));
+                        }
+                    }
+                    Pane::Channel if !field.is_empty() => {
+                        if let Some(parent) = self.channel_parent
+                            && self.session.parent_space == Some(parent)
+                            && self.session.info(parent).is_some_and(Space::can_invite)
+                        {
+                            self.session.start(Request::CreateChannel(
+                                parent,
+                                field,
+                                if self.channel_voice { "voice" } else { "text" }.into(),
+                            ));
+                            self.switch(Pane::Conversation, w, cx);
+                        }
+                    }
+                    Pane::Create if !field.is_empty() => {
+                        self.session.start(Request::Create(field));
+                        self.switch(Pane::Conversation, w, cx);
+                    }
+                    Pane::Join => {
+                        if let Some(ep) = self.session.endpoint.as_ref() {
+                            match relayhush_desktop::invite_link::Invitation::join_code_for(
+                                ep, &field,
+                            ) {
+                                Ok(code) => {
+                                    self.session.start(Request::Join(code));
+                                    self.switch(Pane::Conversation, w, cx)
+                                }
+                                Err(e) => self.session.notice = e.into(),
+                            }
+                        }
+                    }
+                    Pane::AddFriend => {
+                        if let Ok(id) = field.parse::<i64>()
+                            && id > 0
+                        {
+                            self.session.start(Request::FriendRequest(id));
+                            self.switch(Pane::Contacts, w, cx)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Intent::CreateInvite => {
+                if let Some(id) = self.session.parent_space
+                    && self.session.info(id).is_some_and(Space::can_invite)
+                {
+                    self.session.start(Request::Invite(id));
+                }
+            }
+            Intent::CopyInvite => {
+                if self.pane == Pane::Conversation && self.session.current_invitation().is_some() {
+                    let result = invite_copy::write_ready(&mut self.session.invite, |invite| {
+                        #[cfg(windows)]
+                        {
+                            Some(relayhush_platform::copy_member_invitation(
+                                &invite.link.to_link(),
+                            ))
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(invite.link.to_link()));
+                            None // GPUI returns unit even if X11/Wayland could not write.
+                        }
+                    });
+                    if let Some(receipt) = result {
+                        self.session.notice = match receipt {
+                            invite_copy::Receipt::Confirmed => {
+                                "Invitation copied. Create a new one for the next person."
+                            }
+                            invite_copy::Receipt::Refused => {
+                                "Couldn't copy the invitation. Try Copy invitation again."
+                            }
+                            invite_copy::Receipt::Unconfirmed => {
+                                if let Some(invite) = self.session.invite.as_mut() {
+                                    invite.clipboard_submitted = true;
+                                }
+                                "If the link doesn’t paste, choose Copy again."
+                            }
+                        }
+                        .into();
+                    }
+                }
+            }
+            Intent::Respond(id, yes) => self.session.start(Request::FriendRespond(id, yes)),
+            Intent::Language | Intent::Theme | Intent::Motion => {
+                let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                match action {
+                    Intent::Language => {
+                        p.language = if p.language == Language::Russian {
+                            Language::English
+                        } else {
+                            Language::Russian
+                        }
+                    }
+                    Intent::Theme => p.dark_theme = !p.dark_theme,
+                    _ => p.reduce_motion = !p.reduce_motion,
+                }
+                self.dark = p.dark_theme;
+                cx.set_reduce_motion(self.system_reduced || p.reduce_motion);
+                set_language(p.language);
+                drop(p);
+                let c = Colors::for_dark(self.dark);
+                for (f, n) in [
+                    (&self.origin, tr("Invitation link", "Ссылка-приглашение")),
+                    (&self.name, tr("Your name", "Ваше имя")),
+                    (&self.form, self.form_label(self.pane)),
+                    (&self.entry, tr("Write a message", "Написать сообщение")),
+                ] {
+                    f.update(cx, |e, cx| {
+                        e.appearance(c, n);
+                        cx.notify()
+                    });
+                }
+                self.persist();
+            }
+            Intent::CheckUpdates => self.session.update.check(),
+            Intent::DownloadUpdate(choice) => self.session.update.download(choice),
+            #[cfg(feature = "portable-provenance")]
+            Intent::VerifyStagedPublisher => {
+                self.session.update.verify_staged_with_helper_consent()
+            }
+            Intent::OpenUpdate => self.session.update.open_folder(),
+            Intent::CancelUpdate => self.session.update.cancel(),
+            Intent::DiscardUpdate => self.session.update.discard(),
+            #[cfg(feature = "voice")]
+            Intent::Call => {
+                if let Some(id) = self.session.selected
+                    && self.session.can_call(id)
+                    && !self.session.control.busy()
+                    && self.session.call_space.is_none()
+                    && !self.session.peer.active()
+                {
+                    let is_dm = self.session.info(id).is_some_and(Space::is_dm);
+                    if is_dm {
+                        if let (Some(ep), Some(token), Some(account)) = (
+                            &self.session.endpoint,
+                            &self.session.token,
+                            &self.session.account,
+                        ) {
+                            let initial = self
+                                .session
+                                .info(id)
+                                .and_then(|s| s.peer_user_id)
+                                .and_then(|user| {
+                                    self.session.mix_scope().map(|s| {
+                                        (user, self.session.participant_mixer.get(&s, user).into())
+                                    })
+                                });
+                            self.session.peer_label = self.session.current_name(id);
+                            self.session.peer.start(
+                                ep.origin(),
+                                token.clone(),
+                                account.user_id,
+                                id,
+                                initial,
+                            );
+                        }
+                    } else {
+                        self.session.begin_call(id);
+                    }
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Leave => {
+                if self.session.peer.active() {
+                    self.session.peer.stop();
+                } else {
+                    self.session.end_call();
+                }
+                self.session.platform.stop_capture();
+            }
+            #[cfg(feature = "voice")]
+            Intent::Mic => {
+                if !self
+                    .session
+                    .prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_to_talk
+                {
+                    if self.session.peer.active() {
+                        self.session.peer.shell_mic();
+                    } else {
+                        self.session.voice.user_toggle_mic();
+                    }
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::Deafen => {
+                if self.session.peer.active() {
+                    self.session.peer.shell_deafen();
+                } else {
+                    self.session.voice.user_toggle_deafen();
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenList => {
+                if self.pane == Pane::Screen && self.session.account.is_some() {
+                    self.session.platform.shell_list()
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenStart(t) => self.session.platform.shell_preview(t),
+            #[cfg(feature = "voice")]
+            Intent::ScreenPublish => {
+                if self.pane == Pane::Screen
+                    && self.session.account.is_some()
+                    && self.session.voice.shell_session().is_some()
+                {
+                    self.session.voice.shell_publish(&self.session.platform)
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenStop => {
+                self.session.voice.stop_screen();
+                self.session.platform.stop_capture();
+            }
+            #[cfg(feature = "voice")]
+            Intent::ShareQuality(choice) => {
+                self.session.platform.shell_quality(choice.capture_720());
+                self.session.voice.shell_quality(choice.transport());
+            }
+        }
+        cx.notify();
+    }
+}
+impl Drop for Shell {
+    fn drop(&mut self) {
+        self.cancel_capture();
+        self.persist();
+        self.session.platform.stop();
+        #[cfg(feature = "voice")]
+        {
+            self.session.voice.stop();
+            self.session.peer.stop();
+        }
+    }
+}
+pub(super) fn run() {
+    let store = Store::open();
+    gpui_platform::application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            input::bind(cx);
+            cx.bind_keys(shell_bindings());
+            let bounds = Bounds::centered(None, size(px(1100.), px(730.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(420.), px(420.))),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("Relayhush".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                |w, cx| cx.new(|cx| Shell::new(store, w, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+}
+
+// A delayed accessibility press can refer to an older label after a click or pane change.
+// Apply that displayed choice once; never blindly invert a newer state.
+fn feedback_target(in_settings: bool, shown: bool, current: bool) -> Option<bool> {
+    (in_settings && shown == current).then_some(!shown)
+}
+
+#[cfg(test)]
+mod feedback_target_tests {
+    use super::feedback_target;
+    #[test]
+    fn only_a_current_visible_setting_can_change_and_each_label_is_idempotent() {
+        for shown in [false, true] {
+            assert_eq!(feedback_target(true, shown, shown), Some(!shown));
+            assert_eq!(feedback_target(true, shown, !shown), None);
+            assert_eq!(feedback_target(false, shown, shown), None);
+            assert_eq!(feedback_target(false, shown, !shown), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_scope_tests {
+    use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    #[test]
+    fn actual_keymap_routes_escape_to_the_editor_and_does_not_close_or_submit_while_rebinding() {
+        let map = Keymap::new(shell_bindings().into());
+        let keys = |stroke: &'static str, scopes: &[&str]| {
+            let contexts: Vec<_> = scopes
+                .iter()
+                .map(|s| KeyContext::parse(s).unwrap())
+                .collect();
+            let (matches, pending) =
+                map.bindings_for_input(&[Keystroke::parse(stroke).unwrap()], &contexts);
+            assert!(!pending);
+            matches
+                .iter()
+                .map(|b| b.action().name())
+                .collect::<Vec<_>>()
+        };
+        let close = if cfg!(target_os = "macos") {
+            "cmd-w"
+        } else {
+            "ctrl-w"
+        };
+        assert_eq!(
+            keys("escape", &[NAVIGATION_SCOPE]),
+            vec![gpui::Action::name(&Escape)]
+        );
+        assert_eq!(
+            keys("escape", &[RECORDING_SCOPE]),
+            vec![gpui::Action::name(&CancelShortcut)]
+        );
+        assert!(keys(close, &[RECORDING_SCOPE]).is_empty());
+        assert_eq!(
+            keys(close, &[NAVIGATION_SCOPE]),
+            vec![gpui::Action::name(&Close)]
+        );
+        assert!(keys("tab", &[RECORDING_SCOPE]).is_empty());
+        assert!(keys("enter", &[RECORDING_SCOPE, "RelayText"]).is_empty());
+        assert_eq!(
+            keys("enter", &[NAVIGATION_SCOPE, "RelayText"]),
+            vec![gpui::Action::name(&Submit)]
+        );
+    }
+}

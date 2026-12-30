@@ -1,0 +1,178 @@
+import tempfile
+from pathlib import Path, PureWindowsPath
+import unittest
+from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
+from probe_full_link_projection import private_input_facts
+from rights_review_material import (
+    ReviewMaterialError, normalize_tool_text, rsp_rows, verify_legal_text,
+    bind_runtime_members, file_record_bytes, bind_installed_inputs, PrivateTextBundle, verify_bundle, bind_toolchain_review, observed_tool_identities
+)
+
+ROOTS = {
+    'msvc': PureWindowsPath(r'C:\Program Files\Microsoft Visual Studio\VC\Tools\MSVC\14.44.35207'),
+    'desktop-target': PureWindowsPath(r'D:\work\cargo-target'),
+    'build': PureWindowsPath(r'D:\work'),
+    'scratch': PureWindowsPath(r'D:\temp'),
+}
+LIB = r'C:\Program Files\Microsoft Visual Studio\VC\Tools\MSVC\14.44.35207\lib\x64\libcmt.lib'
+OBJ = r'D:\work\cargo-target\release\deps\client.obj'
+TEMP = r'D:\temp\rustc-123\symbols.o'
+PIN = {'size': 17, 'sha256': 'a' * 64}
+
+
+class RightsProjectionTests(unittest.TestCase):
+
+    def test_only_exact_link_map_path_uses_measured_larger_text_cap(self):
+        import rights_review_material as rights
+        raw=b'0001 entry here\n'*2
+        with patch.object(rights,'MAX_TOOL_TEXT',16),patch.object(rights,'MAX_LINK_MAP_TEXT',64):
+            self.assertEqual(rights.normalize_tool_text(raw,ROOTS,linked_map=True),raw)
+            with self.assertRaises(ReviewMaterialError):
+                rights.normalize_tool_text(raw,ROOTS)
+            self.assertEqual(rights.bundle_text_limit('maps/desktop.txt','complete-normalized-link-map'),64)
+            for name,kind in [('maps/desktop.txt','wrong'),('other.txt','complete-normalized-link-map')]:
+                with self.assertRaises(ReviewMaterialError):rights.bundle_text_limit(name,kind)
+        self.assertGreater(rights.MAX_LINK_MAP_TEXT,146353693)
+        self.assertEqual(rights.MAX_TOOL_TEXT,128*1024*1024)
+
+
+    def test_actual_input_diagnostic_exposes_only_fixed_labels_and_facts(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td).resolve()/'private-should-not-be-printed.map'
+            buf=StringIO()
+            with redirect_stdout(buf), self.assertRaises(ReviewMaterialError):
+                private_input_facts(p,8,'desktop','map')
+            self.assertIn('role=desktop kind=map regular=0',buf.getvalue())
+            p.write_bytes(b'123456789')
+            with redirect_stdout(buf), self.assertRaises(ReviewMaterialError):
+                private_input_facts(p,8,'desktop','map')
+            self.assertIn('bytes=9 limit=8',buf.getvalue())
+            with redirect_stdout(buf):
+                self.assertEqual(private_input_facts(p,9,'server','rsp'),b'123456789')
+            self.assertNotIn(str(p),buf.getvalue())
+            self.assertNotIn('123456789',buf.getvalue())
+    def test_map_all_lines_retained_only_longest_root_replaced(self):
+        raw = ('  0001:0000 symbol f ' + LIB + ':runtime.obj\r\n'
+               + '\r\n  0001:0001 client f ' + OBJ + '\r\n').encode()
+        got = normalize_tool_text(raw, ROOTS)
+        self.assertEqual(got.decode().splitlines(), [
+            '  0001:0000 symbol f @msvc/lib\\x64\\libcmt.lib:runtime.obj',
+            '',
+            '  0001:0001 client f @desktop-target/release\\deps\\client.obj'])
+        self.assertEqual(len(raw.splitlines()), len(got.splitlines()))
+
+    def test_map_refuses_unknown_path_secret_and_binary(self):
+        for raw in [
+            b'700 ?token f X:\\unclassified\\unknown.obj\n',
+            rb'700 ?token f \\host\share\unknown.obj',
+        ]:
+            with self.assertRaises(ReviewMaterialError):
+                normalize_tool_text(raw, ROOTS)
+        for raw in [b'MZ\x00', b'raw github_pat_' + b'a' * 40 + b'\n',
+                    b'header\nBearer ' + b'a' * 30 + b'\n']:
+            with self.assertRaises(ReviewMaterialError):
+                normalize_tool_text(raw, ROOTS)
+
+    def test_rsp_in_order_all_inputs_hash_or_explicit_missing(self):
+        raw = ('"' + LIB + '"\r\n"' + OBJ + '"\r\n"' + TEMP + '"\r\n').encode('utf-16')
+        calls = []
+        def observe(path, root):
+            calls.append((path, root))
+            return None if root == 'scratch' else PIN
+        rows = rsp_rows(raw, ROOTS, observe)
+        self.assertEqual([x['root'] for x in rows], ['msvc','desktop-target','scratch'])
+        self.assertEqual([x['relative_path'] for x in rows], ['lib/x64/libcmt.lib','release/deps/client.obj','rustc-123/symbols.o'])
+        self.assertEqual(rows[0]['file'], PIN)
+        self.assertEqual(rows[2]['status'], 'ephemeral-input-not-retained')
+        self.assertEqual(len(calls), 3)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(('"' + LIB + '"\n').encode(), ROOTS, lambda *_:None)
+
+    def test_rsp_unc_and_unknown_root_refused(self):
+        for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
+            with self.assertRaises(ReviewMaterialError):
+                rsp_rows(('"' + path + '"\n').encode(), ROOTS, lambda *_:PIN)
+
+    def test_original_license_exact_not_executable_or_zip(self):
+        raw = b'Copyright 2026 Example\nPermission granted.\n'
+        self.assertEqual(verify_legal_text(raw, file_record_bytes(raw)), raw)
+        with self.assertRaises(ReviewMaterialError):
+            verify_legal_text(raw + b'changed', file_record_bytes(raw))
+        for bad in [b'MZfake', b'PK\x03\x04payload', b'abc\x00def']:
+            with self.assertRaises(ReviewMaterialError):
+                verify_legal_text(bad, file_record_bytes(bad))
+
+    def test_complete_bundle_exact_bytes_and_no_extra_file(self):
+        candidate={'commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1',
+                   'executables':{'relayhush-desktop.exe':PIN,'relayhush-server.exe':PIN},
+                   'sdk_archive':PIN}
+        with tempfile.TemporaryDirectory() as td:
+            out=Path(td).resolve()/'review'
+            bundle=PrivateTextBundle(out)
+            raw=b'License text only\\n'
+            bundle.add('original-notices/LICENSE',raw,file_record_bytes(raw),'exact-original-public-legal-text')
+            with self.assertRaises(ReviewMaterialError):
+                bundle.add('encoded.exe',raw,file_record_bytes(raw),'test')
+            bundle.finish(candidate,PIN)
+            verify_bundle(out,candidate,PIN)
+            (out/'unexpected.txt').write_text('extra',encoding='utf-8')
+            with self.assertRaises(ReviewMaterialError):verify_bundle(out,candidate,PIN)
+            (out/'unexpected.txt').unlink()
+            (out/'original-notices/LICENSE').write_bytes(raw+b'wrong')
+            with self.assertRaises(ReviewMaterialError):verify_bundle(out,candidate,PIN)
+
+    def test_all_selected_library_observations_must_reappear(self):
+        selected={'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}
+        observed={'selected_installed_libraries':[selected],'input_path_count':1}
+        row={'root':'msvc','relative_path':'lib/x64/libcmt.lib','status':'retained-and-hashed','file':PIN}
+        bind_installed_inputs([row],observed)
+        for actual in [[],[dict(row,file={'size':17,'sha256':'b'*64})]]:
+            with self.assertRaises(ReviewMaterialError):bind_installed_inputs(actual,observed)
+
+    def test_independent_toolchain_record_binds_candidate_material_and_observed_compiler(self):
+        c={'commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1'}
+        exes={'relayhush-desktop.exe':PIN,'relayhush-server.exe':PIN}
+        public={'candidate':c,'candidate_executables':exes,'raw_evidence_records':{'sdk/lib/webrtc.lib':PIN},'inventory_sha256':'b'*64}
+        observed={'msvc_linker':{'version':'14.44.35207','sha256':'1'*64},'msvc_dumpbin_sha256':'2'*64,
+                  'clang_sha256':'3'*64,'ninja_sha256':'4'*64,'gn_sha256':'5'*64,'rustc_commit':'6'*40,
+                  'link_inputs':{role:{'selected_installed_libraries':[],'map_runtime_alias_bindings':[]} for role in ('desktop','server')}}
+        shader={'status':'exact-16-renderer-objects-reproduced-not-rights-approval','profile':'release','compiler':{'sdk_version':'10.0.26100.0'}}
+        terms={'msvc':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',
+               'windows_sdk':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',
+               'clang_runtime':'https://llvm.org/docs/DeveloperPolicy.html',
+               'rust_runtime':'https://doc.rust-lang.org/',
+               'gpui_shader_output':'https://learn.microsoft.com/en-us/windows/win32/direct3dtools/fxc'}
+        review={'schema':1,'status':'independently-reviewed-toolchain-rights','candidate':dict(c,executables=exes,sdk_archive=PIN),
+                'initial_inventory_sha256':public['inventory_sha256'],'review_material_manifest_sha256':PIN['sha256'],
+                'reviewer':'fixture only','review_record':'fixture only',**observed_tool_identities(observed,shader),
+                'static_runtime_objects':{'desktop':[],'server':[]},
+                'terms_assessment':{key:{'official_sources':[url],'decision':'fixture only'} for key,url in terms.items()},
+                'toolchain_notices':[{'path':'llvm.txt','source':terms['clang_runtime'],'include':True,'reason':'fixture only','root':'clang',**PIN}]}
+        self.assertEqual(bind_toolchain_review(review,public,PIN,observed,shader), {'llvm.txt'})
+        for change in [
+            {'review_material_manifest_sha256':'c'*64},
+            {'candidate':dict(review['candidate'],run_id='124')},
+            {'msvc':dict(review['msvc'],sha256='f'*64)},
+            {'terms_assessment':{}},
+            {'toolchain_notices':[]}
+        ]:
+            with self.assertRaises(ReviewMaterialError):bind_toolchain_review(dict(review,**change),public,PIN,observed,shader)
+
+    def test_runtime_members_exact_not_superset_or_substitution(self):
+        selected = {'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}
+        observed = {'desktop':{'map_runtime_alias_bindings':[{'alias':'libcmt','input':selected,'members':['a.obj','b.obj']}]},
+                    'server':{'map_runtime_alias_bindings':[]}}
+        reviewed = {'desktop':[{'library_alias':'libcmt','member':x,'selected_library_identity':'msvc/lib/x64/libcmt.lib','library_sha256':PIN['sha256'],'library_size':PIN['size'],'official_terms_source':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution'} for x in ('a.obj','b.obj')],
+                    'server':[]}
+        bind_runtime_members(observed, reviewed)
+        for change in [
+            {'desktop':reviewed['desktop'][:1],'server':[]},
+            {'desktop':reviewed['desktop'] + [dict(reviewed['desktop'][0],member='c.obj')],'server':[]},
+            {'desktop':[dict(reviewed['desktop'][0],library_sha256='b'*64),reviewed['desktop'][1]],'server':[]},
+            {'desktop':[dict(reviewed['desktop'][0],selected_library_identity='other/libcmt.lib'),reviewed['desktop'][1]],'server':[]}
+        ]:
+            with self.assertRaises(ReviewMaterialError):bind_runtime_members(observed,change)
+
+if __name__ == '__main__':unittest.main()

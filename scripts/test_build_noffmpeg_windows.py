@@ -1,0 +1,186 @@
+import os
+import tempfile
+from pathlib import Path
+import unittest
+from build_noffmpeg_windows import *
+
+class BuildPreparationTests(unittest.TestCase):
+    def test_strict_host_scope(self):
+        env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
+        scope(env,'win32')
+        for k,v in [('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_REF','refs/heads/main'),('GITHUB_EVENT_NAME','pull_request')]:
+            with self.assertRaises(BuildError):scope(env|{k:v},'win32')
+        with self.assertRaises(BuildError):scope(env,'linux')
+    def test_clean_env_and_no_sdk_fallback(self):
+        env=clean_env({'PATH':'path','GITHUB_TOKEN':'secret','AWS_KEY':'secret','ACTIONS_RUNTIME_TOKEN':'secret','GITHUB_OUTPUT':'secret','GITHUB_ENV':'secret','GITHUB_PATH':'secret','GITHUB_STEP_SUMMARY':'secret','LK_CUSTOM_WEBRTC':'wrong','CXX':'wrong','DEPOT_TOOLS_UPDATE':'1','RUSTFLAGS':'wrong'})
+        self.assertNotIn('secret',str(env));self.assertNotIn('wrong',str(env));self.assertEqual(env['DEPOT_TOOLS_UPDATE'],'0');self.assertEqual(env['GIT_TERMINAL_PROMPT'],'0')
+    def test_gpui_shader_overrides_cannot_enter_reviewed_final_build(self):
+        env=clean_env({'GPUI_FXC_PATH':'arbitrary','gpui_shaders_dir':'outside','PATH':'system'})
+        self.assertNotIn('GPUI_FXC_PATH',env);self.assertNotIn('gpui_shaders_dir',env)
+    def test_bat_argv_is_fixed_and_rejects_shell_metacharacters(self):
+        command=argv_for(['C:/lab/depot/gclient.bat','sync','-D','--no-history'],'cmd.exe')
+        self.assertIsInstance(command, str)
+        self.assertEqual(command, 'cmd.exe /d /v:off /s /c ""C:/lab/depot/gclient.bat" "sync" "-D" "--no-history""')
+        self.assertIn('"path with spaces"', argv_for(['tool.cmd','path with spaces'],'cmd.exe'))
+        with self.assertRaises(BuildError):argv_for(['gn.bat','foo&whoami'],'cmd.exe')
+        self.assertEqual(argv_for(['git','fetch','x'],'cmd.exe'),['git','fetch','x'])
+    def test_error_category_does_not_leak_arbitrary_output(self):
+        with tempfile.TemporaryDirectory() as name:
+            p=Path(name)/'error';p.write_text('private-token unresolved external symbol xyz');self.assertEqual(error_category(p),'LINK_SYMBOL')
+            p.write_text('private-token');self.assertEqual(error_category(p),'UNKNOWN')
+            p.write_text('error: bearer secret\nerror: https://example.test/a?token=hidden\nerror: https://example.test/public missing\nfatal error C1083: missing file\n')
+            lines=safe_error_lines(p);self.assertEqual(len(lines),2);self.assertNotIn('secret',str(lines));self.assertNotIn('hidden',str(lines));self.assertNotIn('example.test',str(lines))
+    def test_gn_uses_real_deps_tool_not_unbootstrapped_depot_wrapper(self):
+        with tempfile.TemporaryDirectory() as name:
+            src=Path(name); win=src/'buildtools/win'; (win/'gn').mkdir(parents=True)
+            (win/'gn.bat').write_text('must not run'); (src/'gn.exe').write_bytes(b'MZspoof')
+            with self.assertRaisesRegex(BuildError,'GN_DEPS_TOOL_MISSING'):synced_gn(src)
+            legacy=win/'gn.exe'; legacy.write_bytes(b'MZlegacy')
+            self.assertEqual(synced_gn(src),legacy.resolve())
+            nested=win/'gn/gn.exe'; nested.write_bytes(b'MZpreferred')
+            self.assertEqual(synced_gn(src),nested.resolve())
+            nested.write_bytes(b'not windows')
+            with self.assertRaisesRegex(BuildError,'GN_NOT_PE'):synced_gn(src)
+    def test_gn_runtime_requires_matching_deps_revision(self):
+        self.assertEqual(gn_revision('2394 (3357c4f51b1a)'), '3357c4f51b1a')
+        for wrong in ('2394','2394 (123456789abc)','git_revision:3357c4f51b1a foo'):
+            with self.assertRaisesRegex(BuildError,'GN_VERSION_PIN_MISMATCH'):gn_revision(wrong)
+    def test_inspectors_require_reviewed_program_files_pair_not_path_or_chromium(self):
+        import struct
+        with tempfile.TemporaryDirectory() as name:
+            program=Path(name); bin=program/'LLVM/bin';bin.mkdir(parents=True)
+            data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,60,64);data[64:68]=b'PE\0\0';struct.pack_into('<H',data,68,0x8664)
+            (program/'llvm-ar.exe').write_bytes(data)
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_MISSING'):inspector_paths(program)
+            ar=bin/'llvm-ar.exe';nm=bin/'llvm-nm.exe';ar.write_bytes(data);nm.write_bytes(data)
+            self.assertEqual(inspector_paths(program),(ar.resolve(),nm.resolve()))
+            struct.pack_into('<H',data,68,0xaa64);nm.write_bytes(data)
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_NOT_X64_PE'):inspector_paths(program)
+    def test_inspector_version_matches_reviewed_image(self):
+        self.assertEqual(llvm_inspector_version('LLVM (http://llvm.org/):\n  LLVM version 20.1.8\n  Optimized build.\n'),'20.1.8')
+        for wrong in ('LLVM version 20.1.9','LLVM version 20.1.8-dev','bogus version 20.1.8','LLVM version 20.1.80'):
+            with self.assertRaisesRegex(BuildError,'INSPECTOR_VERSION_MISMATCH'):llvm_inspector_version(wrong)
+    def test_coff_probe_is_real_x64_symbol_table_not_a_string_scan(self):
+        import struct
+        payload=coff_probe_object([('opus_encode',1,2),('vpx_codec_rh',1,2),('probe_local',1,3),('probe_undefined',0,2)])
+        machine,sections,_,offset,count,_,_=struct.unpack_from('<HHIIIHH',payload)
+        self.assertEqual((machine,sections,count),(0x8664,1,4))
+        strings=payload[offset+18*count:]
+        self.assertEqual(struct.unpack_from('<I',strings)[0],len(strings))
+        observed=[]
+        for i in range(count):
+            zero,long_offset,value,section,kind,storage,aux=struct.unpack_from('<IIIhHBB',payload,offset+18*i)
+            self.assertEqual((zero,value,aux),(0,0,0))
+            symbol=strings[long_offset:].split(b'\0',1)[0].decode('ascii')
+            observed.append((symbol,section,storage))
+        self.assertEqual(observed,[('opus_encode',1,2),('vpx_codec_rh',1,2),('probe_local',1,3),('probe_undefined',0,2)])
+    def test_inspector_diagnostics_fail_closed_even_when_exit_zero(self):
+        with self.assertRaisesRegex(review.ReviewError,'inspector diagnostics'):
+            review.run_tool(Path(sys.executable),'-c','import sys; print("opus_encode"); print("unknown member",file=sys.stderr)')
+    def test_zero_commit_timestamp_reproduces_exact_lld_error_and_source_clock_is_pinned(self):
+        self.assertEqual(chromium_monthly_timestamp(0),-2142000)
+        # Chromium documented example 2016-02-08 05:00 -> Feb 7 05:00 UTC.
+        stamp=int(datetime.datetime(2016,2,8,5,tzinfo=datetime.timezone.utc).timestamp())
+        expected=int(datetime.datetime(2016,2,7,5,tzinfo=datetime.timezone.utc).timestamp())
+        self.assertEqual(chromium_monthly_timestamp(stamp),expected)
+        self.assertEqual(pinned_commit_clock(f'{WEBRTC_SHA} {stamp}\n'),stamp)
+        for wrong in (f'{WEBRTC_SHA} 0',f'{WEBRTC_SHA} -1',f'{WEBRTC_SHA} 4294967296',f'{"0"*40} {stamp}',f'{WEBRTC_SHA} {stamp} extra'):
+            with self.assertRaisesRegex(BuildError,'SOURCE_COMMIT_CLOCK_INVALID'):pinned_commit_clock(wrong)
+    def test_generated_lastchange_requires_source_revision_year_and_exact_epoch(self):
+        stamp=1778518470;valid=f'LASTCHANGE={WEBRTC_SHA}\nLASTCHANGE_YEAR=2026\n'
+        verify_lastchange_contents(valid,str(stamp),stamp)
+        for revision,clock in ((valid,'0'),(valid,str(stamp+1)),(valid.replace('2026','1970'),str(stamp)),(valid.replace(WEBRTC_SHA,'0'*40),str(stamp))):
+            with self.assertRaisesRegex(BuildError,'LASTCHANGE_'):verify_lastchange_contents(revision,clock,stamp)
+        self.assertNotIn('BASE_COMMIT_HASH',clean_env({'BASE_COMMIT_HASH':'wrong','BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+        self.assertNotIn('BASE_COMMIT_SUBMISSION_MS',clean_env({'BASE_COMMIT_SUBMISSION_MS':'wrong'}))
+    def test_generated_link_timestamp_must_match_source_quantization_before_ninja(self):
+        with tempfile.TemporaryDirectory() as name:
+            out=Path(name);ninja=out/'protoc.ninja';ninja.write_text('ldflags = /TIMESTAMP:1770000000 /OPT:REF')
+            self.assertEqual(check_generated_link_timestamps(out,1770000000),1)
+            for value in ('-2142000','4294967296','1770000001','abc'):
+                ninja.write_text('ldflags = /TIMESTAMP:'+value+' /OPT:REF')
+                with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+            ninja.write_text('ldflags = /OPT:REF')
+            with self.assertRaisesRegex(BuildError,'NINJA_LINK_TIMESTAMP'):check_generated_link_timestamps(out,1770000000)
+    def test_protoc_actual_pe_header_must_have_exact_timestamp(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)/'protoc.exe';data=bytearray(128);data[:2]=b'MZ';struct.pack_into('<I',data,60,64);data[64:68]=b'PE\0\0';struct.pack_into('<HHI',data,68,0x8664,1,1770000000);path.write_bytes(data)
+            self.assertEqual(check_protoc_pe_timestamp(path,1770000000),1770000000)
+            for bad in (0,1770000001,0xffffffff):
+                struct.pack_into('<I',data,72,bad);path.write_bytes(data)
+                with self.assertRaisesRegex(BuildError,'PROTOC_PE_TIMESTAMP'):check_protoc_pe_timestamp(path,1770000000)
+    def test_symbol_origin_candidates_are_only_real_sources_inside_pinned_tree(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);src=root/'src';out=src/'out';out.mkdir(parents=True)
+            (src/'modules').mkdir();(src/'modules/a.cc').write_text('public source A');(src/'modules/b.cc').write_text('public source B')
+            (root/'private.cc').write_text('outside tree')
+            (out/'objects.ninja').write_text('build obj/a/candidate.obj: cxx ../modules/a.cc\nbuild obj/b/candidate.obj: cxx ../modules/b.cc\nbuild obj/x/candidate.obj: cxx ../../private.cc\nbuild obj/other.obj: cxx ../modules/b.cc\n')
+            origins=source_origin_candidates(out,src,{'candidate.obj'})
+            self.assertEqual(origins,{'candidate.obj':['modules/a.cc','modules/b.cc']})
+    def test_g722_pinned_patch_rejects_modified_patch_and_source(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();patch=root/'no-g722-builtins.patch';patch.write_bytes(b'changed or unreviewed patch')
+            with self.assertRaisesRegex(BuildError,'G722_PATCH_HASH'):verified_g722_patch_bytes(patch)
+            source=root/'api/audio_codecs/BUILD.gn';source.parent.mkdir(parents=True);source.write_text('unreviewed')
+            with self.assertRaisesRegex(BuildError,'G722_SOURCE_PRE_HASH'):verify_g722_source_files(root,post=False)
+    def test_candidate_ice_address_inventory_is_private_and_never_uses_external_network(self):
+        self.assertEqual(local_candidate_ips('10.0.0.7\n172.31.0.8\n192.168.1.3\n8.8.8.8\n169.254.1.2\n10.0.0.7\n'),
+                         ['10.0.0.7','127.0.0.1','172.31.0.8','192.168.1.3'])
+        with self.assertRaisesRegex(BuildError,'CANDIDATE_IPV4_INVENTORY_INVALID'):local_candidate_ips('10.0.0.7\nunexpected output')
+    def test_exact_final_self_check_rejects_missing_false_or_duplicate_flavor_markers(self):
+        lines=['Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed','Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.','Subscriber-local voice/stream gain compiled: true','Headset-only native policy compiled: true','Headset fixed input gain policy compiled: true','GPUI workbench compiled: true','Windows GPUI D3D11 renderer selected: true','Windows native DX12 renderer compiled: false','isolated media evidence compiled: true']
+        check_final_self_check('\r\n'.join(lines))
+        for index in range(len(lines)):
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(line for i,line in enumerate(lines) if i!=index))
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines+[lines[index]]))
+        for marker in ('native voice compiled: true','Subscriber-local voice/stream gain compiled: true','Headset-only native policy compiled: true','Headset fixed input gain policy compiled: true','GPUI workbench compiled: true','Windows GPUI D3D11 renderer selected: true','isolated media evidence compiled: true'):
+            with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace(marker,marker.replace('true','false')))
+        with self.assertRaises(BuildError):check_final_self_check('\n'.join(lines).replace('0.2.0','0.1.0'))
+        with self.assertRaises(BuildError):check_final_self_check("\n".join(lines).replace("DX12 renderer compiled: false","DX12 renderer compiled: true"))
+    def test_exact_msvc_link_input_rsp_rejects_nonabsolute_unc_unquoted_and_binary(self):
+        names=[r'C:\Program Files\Microsoft VS\lib\libcmt.lib',r'D:\a\candidate\example.obj']
+        raw=('\r\n'.join('"'+v+'"' for v in names)+'\r\n').encode()
+        self.assertEqual(read_link_input_report(raw),names)
+        self.assertEqual(read_link_input_report(('\r\n'.join('"'+v+'"' for v in names)+'\r\n').encode('utf-16')),names)
+        for bad in (b'',b'local.obj',b'"local.obj"\n',b'"\\\\host\\share\\x.lib"\n',b'"C:relative.lib"\n',b'MZ\x00',b'/DEFAULTLIB:libcmt.lib'):
+            with self.assertRaises((BuildError,UnicodeError)):read_link_input_report(bad)
+    def test_actual_link_rsp_alias_must_resolve_one_exact_installed_library(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder=Path(name).resolve();msvc=folder/'msvc';sdk=folder/'sdk';msvc.mkdir();sdk.mkdir()
+            lib=msvc/'libcmt.lib';lib.write_bytes(b'actual selected SDK CRT')
+            another=sdk/'kernel32.lib';another.write_bytes(b'actual selected import lib')
+            outsider=folder/'libcmt.lib';outsider.write_bytes(b'outside selected installed roots')
+            unknown=folder/'native-wrapper.lib';unknown.write_bytes(b'not toolchain')
+            roots={'msvc':msvc,'windows-sdk':sdk}
+            text=' 0001:00000000 symbol 0000000000000000 f LIBCMT:exe_main.obj\n'
+            result=link_input_records([str(lib),str(another),str(unknown)],roots,text,desktop=True)
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['sha256'],sha(lib))
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['relative_path'],'libcmt.lib')
+            self.assertEqual(result['map_runtime_alias_bindings'][0]['members'],['exe_main.obj'])
+            self.assertEqual(result['unclassified_library_input_count'],1)
+            self.assertNotIn(str(folder),str(result))
+            with self.assertRaisesRegex(BuildError,'OUTSIDE_VERIFIED_ROOTS'):link_input_records([str(outsider)],roots,text,desktop=True)
+            with self.assertRaisesRegex(BuildError,'ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT'):link_input_records([str(another)],roots,text,desktop=True)
+            duplicate=sdk/'libcmt.lib';duplicate.write_bytes(b'other library')
+            with self.assertRaisesRegex(BuildError,'ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT'):link_input_records([str(lib),str(duplicate)],roots,text,desktop=True)
+            with self.assertRaisesRegex(BuildError,'STATIC_DESKTOP_RUNTIME_OBJECTS'):link_input_records([str(another)],roots,'no mapped static runtime',desktop=True)
+    def test_host_rtc_transport_is_never_run_without_proven_isolation(self):
+        import json
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();(root/'evidence').mkdir()
+            class ForbiddenRunner:
+                def run(self,*args,**kwargs):raise AssertionError('host RTC must not execute')
+            runner=ForbiddenRunner();runner.root=root
+            run_candidate_opus_loopback(runner,root,[],[])
+            data=json.loads((root/'evidence/native_rtp_isolation.json').read_text())
+            self.assertEqual(data['status'],'blocked-unverified-windows-network-isolation')
+            self.assertIs(data['executed'],False)
+    def test_child_git_keeps_exact_tracked_lf_bytes_and_removes_ambient_config(self):
+        env={'PATH':'path','GIT_CONFIG_COUNT':'3','GIT_CONFIG_KEY_0':'core.autocrlf','GIT_CONFIG_VALUE_0':'true','GIT_CONFIG_KEY_1':'core.longpaths','GIT_CONFIG_VALUE_1':'false','GIT_CONFIG_KEY_2':'credential.helper','GIT_CONFIG_VALUE_2':'unreviewed'}
+        result=clean_env(env)
+        self.assertEqual({k:v for k,v in result.items() if k.startswith('GIT_CONFIG_')},{'GIT_CONFIG_COUNT':'2','GIT_CONFIG_KEY_0':'core.longpaths','GIT_CONFIG_VALUE_0':'true','GIT_CONFIG_KEY_1':'core.autocrlf','GIT_CONFIG_VALUE_1':'false'})
+        self.assertNotIn('unreviewed',str(result))
+    def test_exact_pins_and_limits(self):
+        for pin in (SDK_SHA,WEBRTC_SHA,DEPOT_SHA,*PINNED_DEPS.values()):self.assertRegex(pin,r'^[0-9a-f]{40}$')
+        self.assertEqual(len(PATCHES),4)
+if __name__=='__main__':unittest.main()

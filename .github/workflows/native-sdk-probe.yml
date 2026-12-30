@@ -1,0 +1,19 @@
+# Windows batch quoting and pinned Chromium tool bootstrap only. No sync, build, uploads or credentials.
+name: Native media toolchain probe
+on:
+  push:
+    branches: [media-native-sdk-20261228]
+    paths: ['.github/workflows/native-sdk-probe.yml','tools/native-sdk/probe.py']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Reproduce old argument handling and verify fixed command on Windows
+        shell: pwsh
+        run: python tools/native-sdk/probe.py

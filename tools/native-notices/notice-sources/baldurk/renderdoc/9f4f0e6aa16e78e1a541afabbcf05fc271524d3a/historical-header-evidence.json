@@ -1,0 +1,15 @@
+{
+  "actual_binding_source_revision": "0276afc3686dd3ee9475798ed8ab89026d74143d",
+  "actual_binding_source_file_sha256": "569879885b276b2aa6b1b54ac7dfa050c76a0feb68dc916267552d60c922cb21",
+  "actual_binding_refresh_commit": "8d13f73bb3c79812b435bd1b33b100569178d245",
+  "refresh_authored_at": "2024-03-02T02:06:52Z",
+  "upstream_latest_header_before_refresh": "9f4f0e6aa16e78e1a541afabbcf05fc271524d3a",
+  "upstream_header_authored_at": "2024-01-31T14:52:41Z",
+  "upstream_header_sha256": "0ab27bfa81235ebfc8f4c48111399ea81477eb4f77665e6209c9247daee91b94",
+  "refresh_PR": "https://github.com/ebkalderon/renderdoc-rs/pull/151",
+  "PR_body": "### Added\r\n\r\n* Add `eRENDERDOC_Option_SoftMemoryLimit` symbol to `renderdoc-sys`.\r\n\r\n### Changed\r\n\r\n* Update `CHANGELOG.md`.",
+  "numeric_enumeration_matches": 30,
+  "matching_new_symbol": "eRENDERDOC_Option_SoftMemoryLimit",
+  "source_generation_script_uses_mutable_v1_x": true,
+  "limitation": "Historical source timeline and exact generated Rust bindings verified; regeneration itself not performed. No RenderDoc implementation/DLL redistributed. Independent review of source-header lineage remains required."
+}

@@ -1,0 +1,15 @@
+[package]
+# Cargo patch must use the existing import name required by the two unmodified LiveKit callers.
+name = "from_variants"
+version = "1.0.2"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Relayhush's independent narrow From-conversion derive for pinned LiveKit use sites"
+repository.workspace = true
+rust-version.workspace = true
+[lib]
+proc-macro = true
+[dependencies]
+syn = {version="=2.0.119",default-features=false,features=["derive","parsing","printing","proc-macro"]}
+quote = "=1.0.47"

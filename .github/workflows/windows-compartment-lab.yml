@@ -1,0 +1,19 @@
+name: Windows no-uplink compartment feasibility (no media)
+on:
+  push:
+    branches: [media-release-integration-20261228]
+    paths: ['scripts/probe_windows_compartment.ps1','scripts/test_windows_compartment.py','.github/workflows/windows-compartment-lab.yml']
+permissions:
+  contents: read
+jobs:
+  no-uplink:
+    if: github.repository == 'paintdrip/relayhush' && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python -B -m unittest discover -s scripts -p 'test_windows_compartment.py'
+      - shell: pwsh
+        run: ./scripts/probe_windows_compartment.ps1

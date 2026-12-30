@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Read-only inspection of actual MSI identity and every embedded Binary stream."""
+import argparse, ctypes as C, hashlib, json, sys
+from pathlib import Path
+
+def require(c,m):
+    if not c:raise ValueError(m)
+
+def check(code):require(code==0,'MSI read-only API error '+str(code))
+
+def inspect(path):
+    require(sys.platform=='win32','Windows Installer API required');api=C.WinDLL('msi.dll');U=C.c_uint;P=C.POINTER(U);W=C.c_wchar_p
+    def fn(name,args):
+        f=getattr(api,name);f.argtypes=args;f.restype=U;return f
+    op=fn('MsiOpenDatabaseW',[W,W,P]);close=fn('MsiCloseHandle',[U]);view=fn('MsiDatabaseOpenViewW',[U,W,P]);execute=fn('MsiViewExecute',[U,U]);fetch=fn('MsiViewFetch',[U,P]);string=fn('MsiRecordGetStringW',[U,U,W,P]);stream=fn('MsiRecordReadStream',[U,U,C.c_void_p,P]);summ=fn('MsiGetSummaryInformationW',[U,W,U,P]);prop=fn('MsiSummaryInfoGetPropertyW',[U,U,P,C.POINTER(C.c_int),C.c_void_p,W,P]);h=U();check(op(str(path),None,C.byref(h)))
+    def text(rec,i):
+        n=U(1);buf=C.create_unicode_buffer(1);code=string(rec,i,buf,C.byref(n));require(code in (0,234),'MSI string failed');require(n.value<=65536,'MSI string too long');n=U(n.value+1);buf=C.create_unicode_buffer(n.value);check(string(rec,i,buf,C.byref(n)));return buf.value
+    def rows(sql,n,binary=False):
+        v=U();check(view(h,sql,C.byref(v)));out=[]
+        try:
+            check(execute(v,0))
+            while True:
+                rec=U();code=fetch(v,C.byref(rec));
+                if code==259:break
+                check(code)
+                try:
+                    row=[text(rec,i) for i in range(1,n+1)]
+                    if binary:
+                        digest=hashlib.sha256();size=0
+                        while True:
+                            block=C.create_string_buffer(65536);num=U(len(block));check(stream(rec,n+1,block,C.byref(num)))
+                            if not num.value:break
+                            size+=num.value;require(size<=16*1024*1024,'MSI embedded stream oversized');digest.update(block.raw[:num.value])
+                        row.append({'size':size,'sha256':digest.hexdigest()})
+                    out.append(row);require(len(out)<=15000,'MSI row limit')
+                finally:close(rec)
+        finally:close(v)
+        return out
+    try:
+        names={r[0] for r in rows('SELECT `Name` FROM `_Tables`',1)}
+        props=dict(rows('SELECT `Property`,`Value` FROM `Property`',2));dirs=rows('SELECT `Directory`,`Directory_Parent`,`DefaultDir` FROM `Directory`',3)
+        actions=rows('SELECT `Action`,`Type`,`Source`,`Target` FROM `CustomAction`',4);files=rows('SELECT `File`,`FileName` FROM `File`',2)
+        embedded=dict(rows('SELECT `Name`,`Data` FROM `Binary`',1,True)) if 'Binary' in names else {}
+        custom_names={row[0] for row in actions}
+        launch_controls=[row for row in rows('SELECT `Dialog_`,`Control_`,`Event`,`Argument`,`Condition` FROM `ControlEvent`',5) if row[2] in {'DoAction','MsiLaunchApp'}]
+        scheduled=[[table,*row] for table in sorted(names & {'InstallExecuteSequence','InstallUISequence','AdminExecuteSequence','AdminUISequence','AdvtExecuteSequence'}) for row in rows('SELECT `Action`,`Condition` FROM `'+table+'`',2) if row[0] in custom_names]
+        media=rows('SELECT `Cabinet` FROM `Media`',1);s=U();check(summ(h,None,0,C.byref(s)))
+        try:
+            def summary(i):
+                typ=U();val=C.c_int();buf=C.create_unicode_buffer(1024);n=U(1024);check(prop(s,i,C.byref(typ),C.byref(val),None,buf,C.byref(n)));return val.value if typ.value in (2,3) else buf.value
+            summarydata={'template':summary(7),'word_count':summary(15),'page_count':summary(14)}
+        finally:close(s)
+        return {'properties':props,'directories':dirs,'actions':sorted(actions),'launch_controls':sorted(launch_controls),'scheduled_custom_actions':sorted(scheduled),'files':files,'binary_streams':embedded,'media':media,'summary':summarydata,'tables':sorted(names)}
+    finally:close(h)
+
+def verify(data,proof):
+    p=data['properties'];require(p.get('ProductName')=='Relayhush' and p.get('Manufacturer')=='Relayhush' and p.get('ProductVersion')=='0.2.0' and p.get('UpgradeCode','').lower()=='{ac98289c-74c5-430d-9423-e55d033b0913}' and p.get('ProductCode','').lower()=='{c13d2f84-951a-5473-ab63-a9ced515d518}' and not p.get('ALLUSERS'),'MSI exact per-user product identity mismatch')
+    s=data['summary'];require(s['template'].lower()=='x64;1033' and s['word_count']&10==10 and s['page_count']>=500,'MSI architecture or LUA summary mismatch')
+    require(any(r[0]=='installFolder' and r[1]=='LocalAppDataFolder' and r[2].split('|')[-1]=='Relayhush Program' for r in data['directories']),'MSI install path mismatch')
+    require(any(r[0]=='clientexe' and r[1].split('|')[-1]=='relayhush-desktop.exe' for r in data['files']) and not any(r[1].split('|')[-1].lower().endswith(('.dll','.exe')) and r[0]!='clientexe' for r in data['files']),'MSI unexpected executable')
+    require(data['binary_streams']==proof['binary_streams']=={},'first-party member MSI must have zero embedded Binary streams')
+    require(any(r[0]=='LaunchClient' and r[1]=='210' and r[2]=='clientexe' and not r[3] for r in data['actions']) and not any(r[0]=='FixtureAbort' for r in data['actions']),'MSI unexpected launch identity or fixture fault')
+    require(sorted(data['actions'])==proof['custom_actions']==[['LaunchClient','210','clientexe','']],'only first-party installed file launch is permitted')
+    require(data['scheduled_custom_actions']==[],'automatic MSI custom-action scheduling forbidden')
+    require(data['launch_controls']==[['MemberFinish','Finish','DoAction','LaunchClient','MEMBER_LAUNCH = 1 AND NOT Installed']],'client launch must require the optional interactive Finish checkbox')
+    require(all(row[0].startswith('#') for row in data['media']) and not any(x in data['tables'] for x in ('ServiceInstall','ServiceControl','RemoveRegistry','Environment','IniFile','MoveFile','Icon','MsiEmbeddedChainer')),'MSI unsupported install behavior')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--msi',type=Path,required=True);p.add_argument('--proof',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();d=inspect(a.msi);verify(d,json.loads(a.proof.read_text(encoding='utf-8-sig')))
+    with a.output.open('x',encoding='utf-8') as f:json.dump(d,f,sort_keys=True,indent=2)

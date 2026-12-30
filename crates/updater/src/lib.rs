@@ -1,7 +1,13 @@
 //! Official-release discovery and verified manual-only ZIP staging. This unsigned
 //! alpha deliberately has no installation, execution, or signature bypass API.
 mod archive;
+#[cfg(feature = "portable-provenance")]
+mod provenance;
+#[cfg(all(windows, feature = "stable-member-package"))]
+mod stable_msi;
 use archive::validate_archive;
+#[cfg(feature = "portable-provenance")]
+pub use provenance::{download_publisher_verified, verify_staged_publisher};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -26,18 +32,54 @@ const ROOT: &str = "https://github.com/paintdrip/relayhush/releases";
 pub enum BuildFlavor {
     TextPreview,
     NativeVoice,
+    StablePortable,
+    StableInstaller,
 }
 impl BuildFlavor {
+    pub fn from_installation_marker(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"relayhush-windows-x64-portable-v1\n" => Some(Self::StablePortable),
+            b"relayhush-windows-x64-msi-v1\n" => Some(Self::StableInstaller),
+            _ => None,
+        }
+    }
+    /// One policy for both consent UI and the actual Windows verifier. A historical
+    /// text-only build cannot advertise stable-package validation it did not compile.
+    #[cfg(feature = "portable-provenance")]
+    pub fn publisher_verification_supported(self) -> bool {
+        match self {
+            Self::TextPreview => true,
+            Self::StablePortable | Self::StableInstaller => cfg!(feature = "stable-member-package"),
+            Self::NativeVoice => false,
+        }
+    }
+    pub fn channel(self) -> Channel {
+        if matches!(self, Self::StablePortable | Self::StableInstaller) {
+            Channel::Stable
+        } else {
+            Channel::Alpha
+        }
+    }
+    fn asset_name(self, version: &Version) -> String {
+        if self == Self::StableInstaller {
+            format!("relayhush-{version}-windows-x64-client.msi")
+        } else {
+            format!("relayhush-{version}-windows-x64-{}.zip", self.suffix())
+        }
+    }
+
     fn suffix(self) -> &'static str {
         match self {
             Self::TextPreview => "text-preview",
             Self::NativeVoice => "native-voice",
+            Self::StablePortable | Self::StableInstaller => "client",
         }
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Alpha,
+    Stable,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateError {
@@ -48,6 +90,7 @@ pub enum UpdateError {
     Network,
     TooLarge,
     Integrity,
+    PublisherVerification,
     UnsafeArchive,
     Cancelled,
     Io,
@@ -62,6 +105,9 @@ impl fmt::Display for UpdateError {
             Self::Network => "Could not contact the official GitHub release service",
             Self::TooLarge => "Update exceeds a safe size limit",
             Self::Integrity => "Update SHA-256 or checksum file did not match",
+            Self::PublisherVerification => {
+                "Update GitHub publisher provenance could not be verified"
+            }
             Self::UnsafeArchive => "Update archive failed safety or Windows x64 executable checks",
             Self::Cancelled => "Update cancelled",
             Self::Io => "Could not stage or remove the update file",
@@ -92,6 +138,10 @@ impl Offer {
     pub fn notes(&self) -> &str {
         &self.notes
     }
+    #[cfg(feature = "portable-provenance")]
+    pub fn sha256(&self) -> &str {
+        &self.asset.digest
+    }
     pub fn asset_name(&self) -> &str {
         &self.asset.name
     }
@@ -108,8 +158,18 @@ impl Offer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
     CheckingChecksums,
-    Downloading { received: u64, total: u64 },
+    Downloading {
+        received: u64,
+        total: u64,
+    },
     ValidatingArchive,
+    #[cfg(feature = "portable-provenance")]
+    DownloadingPublisherHelper {
+        received: u64,
+        total: u64,
+    },
+    #[cfg(feature = "portable-provenance")]
+    CheckingPublisher,
     Complete,
 }
 #[derive(Debug)]
@@ -117,6 +177,14 @@ pub struct VerifiedDownload {
     archive: PathBuf,
     directory: PathBuf,
     version: String,
+    flavor: BuildFlavor,
+    package_name: String,
+    #[cfg(feature = "portable-provenance")]
+    staged_digest: String,
+    #[cfg(feature = "portable-provenance")]
+    staged_size: u64,
+    #[cfg(feature = "portable-provenance")]
+    publisher: Option<provenance::PublisherVerified>,
 }
 impl VerifiedDownload {
     pub fn archive_path(&self) -> &Path {
@@ -128,13 +196,59 @@ impl VerifiedDownload {
     pub fn version(&self) -> &str {
         &self.version
     }
-    /// This library has no authorized signature/provenance verifier; CI attestation is not a client-side verification.
+    /// Family of the exact offer that completed both hash passes and structural validation.
+    pub fn flavor(&self) -> BuildFlavor {
+        self.flavor
+    }
+    /// Only the generated basename of the verified official asset, never a URL or local path.
+    pub fn package_name(&self) -> &str {
+        &self.package_name
+    }
+    #[cfg(feature = "portable-provenance")]
+    pub fn can_verify_publisher_for(&self, offer: &Offer) -> bool {
+        !self.signature_verified() && provenance::staged_offer_agrees(offer, self)
+    }
+    /// True only when this explicitly verified staged file retains its
+    /// independently authenticated GitHub provenance token and held file.
+    /// This is not Authenticode or approval to execute/install the program.
     pub fn signature_verified(&self) -> bool {
-        false
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher
+                .as_ref()
+                .is_some_and(|p| p.version == self.version && p.digest == self.staged_digest)
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            false
+        }
+    }
+    pub fn publisher_commit(&self) -> Option<&str> {
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher.as_ref().map(|p| p.commit.as_str())
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            None
+        }
+    }
+    pub fn publisher_digest(&self) -> Option<&str> {
+        #[cfg(feature = "portable-provenance")]
+        {
+            self.publisher.as_ref().map(|p| p.digest.as_str())
+        }
+        #[cfg(not(feature = "portable-provenance"))]
+        {
+            None
+        }
     }
     /// Remove only this downloaded archive and its owned directory if empty; never recurse
     /// into a user's directory or installation. Manual download otherwise remains available.
     pub fn discard(self) -> Result<(), UpdateError> {
+        #[cfg(feature = "portable-provenance")]
+        drop(self.publisher); // release held no-delete handle before cleanup
+
         if self.archive.parent() != Some(self.directory.as_path()) {
             return Err(UpdateError::Io);
         }
@@ -270,25 +384,35 @@ fn select_offer(
         return Err(UpdateError::TooLarge);
     }
     let current = Version::parse(current).map_err(|_| UpdateError::InvalidVersion)?;
+    if channel != flavor.channel() {
+        return Ok(None);
+    }
+    if channel == Channel::Stable && (!current.pre.is_empty() || !current.build.is_empty()) {
+        return Err(UpdateError::InvalidVersion);
+    }
     let releases: Vec<Release> =
         serde_json::from_slice(bytes).map_err(|_| UpdateError::InvalidMetadata)?;
     let mut candidates = Vec::new();
     let mut tags = HashSet::new();
     for r in releases {
-        if r.draft || !r.prerelease {
+        if r.draft || r.prerelease != (channel == Channel::Alpha) {
             continue;
         }
         let Some(raw) = r.tag_name.strip_prefix('v') else {
             continue;
         };
         let Ok(v) = Version::parse(raw) else { continue };
-        if channel != Channel::Alpha || !alpha(&v) || v <= current || v.to_string() != raw {
+        let eligible = match channel {
+            Channel::Alpha => alpha(&v),
+            Channel::Stable => v.pre.is_empty() && v.build.is_empty(),
+        };
+        if !eligible || v <= current || v.to_string() != raw {
             continue;
         }
         if !tags.insert(r.tag_name.clone()) {
             return Err(UpdateError::InvalidMetadata);
         }
-        let name = format!("relayhush-{v}-windows-x64-{}.zip", flavor.suffix());
+        let name = flavor.asset_name(&v);
         if r.assets.iter().any(|a| a.name.eq_ignore_ascii_case(&name)) {
             candidates.push((v, r, name));
         }
@@ -624,7 +748,37 @@ fn stage_verified(
     file.sync_all().map_err(|_| UpdateError::Io)?;
     file.seek(SeekFrom::Start(0)).map_err(|_| UpdateError::Io)?;
     progress(Progress::ValidatingArchive);
-    validate_archive(file, offer.flavor, cancel)?;
+    // A real MSI is inspected read-only via the native OS API, never installed here.
+    // Reopen the private staged file read-only before the OS reader accesses its path.
+    drop(file);
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(1).custom_flags(0x0020_0000);
+    }
+    let mut pinned = opts.open(&path).map_err(|_| UpdateError::Io)?;
+    let meta = pinned.metadata().map_err(|_| UpdateError::Io)?;
+    if !meta.is_file() || redirected_file(&meta) || meta.len() != offer.size_bytes() {
+        return Err(UpdateError::Integrity);
+    }
+    let mut rehash = Sha256::new();
+    loop {
+        check_cancel(cancel)?;
+        let count = pinned.read(&mut buf).map_err(|_| UpdateError::Io)?;
+        if count == 0 {
+            break;
+        }
+        rehash.update(&buf[..count]);
+    }
+    if format!("{:x}", rehash.finalize()) != offer.asset.digest {
+        return Err(UpdateError::Integrity);
+    }
+    pinned
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| UpdateError::Io)?;
+    validate_download(&mut pinned, &path, offer, cancel)?;
     check_cancel(cancel)?;
     let directory = temp.keep();
     progress(Progress::Complete);
@@ -632,7 +786,36 @@ fn stage_verified(
         archive: path,
         directory,
         version: offer.version.clone(),
+        flavor: offer.flavor(),
+        package_name: offer.asset.name.clone(),
+        #[cfg(feature = "portable-provenance")]
+        staged_digest: offer.asset.digest.clone(),
+        #[cfg(feature = "portable-provenance")]
+        staged_size: total,
+        #[cfg(feature = "portable-provenance")]
+        publisher: None,
     })
 }
+fn validate_download(
+    file: &mut std::fs::File,
+    path: &Path,
+    offer: &Offer,
+    cancel: &AtomicBool,
+) -> Result<(), UpdateError> {
+    check_cancel(cancel)?;
+    if offer.flavor == BuildFlavor::StableInstaller {
+        #[cfg(all(windows, feature = "stable-member-package"))]
+        {
+            return stable_msi::verify(path, offer.version());
+        }
+        #[cfg(not(all(windows, feature = "stable-member-package")))]
+        {
+            let _ = path;
+            return Err(UpdateError::Unsupported);
+        }
+    }
+    validate_archive(file, offer.flavor, cancel)
+}
+
 #[cfg(test)]
 mod tests;

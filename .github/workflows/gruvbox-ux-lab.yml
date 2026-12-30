@@ -1,0 +1,40 @@
+name: Native Gruvbox workbench
+on:
+  push:
+    branches: [desktop-gruvbox-redesign-20261228]
+permissions:
+  contents: read
+jobs:
+  gruvbox-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-rus libxkbcommon-x11-0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0
+      - run: cargo fmt --all -- --check
+      - run: cargo test --no-default-features --workspace --locked
+      - run: cargo clippy --no-default-features --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --no-default-features --workspace --locked
+      - run: >-
+          xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp +extension GLX +render'
+          python scripts/smoke_gruvbox_ux.py --desktop target/debug/relayhush-desktop --server target/debug/relayhush-server --output gruvbox-captures
+      - if: always()
+        run: |
+          if [ -d gruvbox-captures ]; then
+            find gruvbox-captures -name '*.png' -print0 | sort -z | xargs -0 -r sha256sum
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gruvbox-native-synthetic-screenshots
+          path: gruvbox-captures/*.png
+          retention-days: 7
+          if-no-files-found: warn

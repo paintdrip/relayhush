@@ -1,171 +1,128 @@
-<p align="center"><img src="docs/assets/relayhush-mark.svg" alt="Relayhush — A quieter place to play together" width="600"></p>
-
-<p align="center"><strong>Private gaming communication, built in native Rust.</strong></p>
-
 <p align="center">
-  <a href="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/paintdrip/relayhush/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT source license" src="https://img.shields.io/badge/source-MIT-65ead5"></a>
-  <a href="https://github.com/paintdrip/relayhush/releases"><img alt="Development alpha" src="https://img.shields.io/badge/status-development%20alpha-eea867"></a>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
+    <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="300">
+  </picture>
 </p>
 
-Relayhush is a self-hostable desktop client and server for small private groups. It uses a native egui interface and Rust services, without a Chromium web shell. WebRTC voice, privacy-aware peer routes, SFU calls, selected-source sharing and a non-injecting Windows HUD are under active development. Independent original project, not affiliated with Discord.
+<h3 align="center">Stay in the game. Keep in touch.</h3>
 
-> **Development alpha, not production-ready.** Do not deploy publicly or use it for sensitive calls yet. Native device and WAN tests are outstanding. Voice source is included, but a public native voice binary is blocked by the SDK redistribution review. A passing build is not a hardware or security certification.
+<p align="center">
+  Private voice and chat for small gaming groups, built in native Rust and GPUI.<br>
+  No Chromium shell. Your group, your server.
+</p>
 
-## A look inside
+<p align="center">
+  <a href="https://github.com/paintdrip/relayhush/releases">Releases</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#self-hosting">Self-hosting</a> ·
+  <a href="docs/V020-USER-REPORT-RU.md">По-русски</a>
+</p>
 
-![Relayhush alpha.2 native text workspace in English](docs/screenshots/alpha2-chat-en.png)
+> **Release status:** the downloadable **[Windows x64 text-only ZIP (7.80 MiB)](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip)** is the older v0.1.0-alpha.2 preview. The new GPUI voice client is being prepared for v0.2.0; its installer is **not published yet**. The images below are actual development windows, not the downloadable alpha.
 
-*Actual alpha.2 Linux text-preview desktop, running against an isolated local server with fictional names and messages. A native interface, not a mockup. Windows visual/DPI and voice device acceptance are separate gates. [Exact screenshot provenance](docs/screenshots/README.md).*
+[![Relayhush's native GPUI conversation in dark Gruvbox, Russian interface](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
 
-<details>
-<summary>Russian interface · Русский интерфейс</summary>
+<sub>Real private-fixture chat and server-verified message receipt. This screenshot is from a text-mode development build, so the bottom bar correctly shows that voice is unavailable.</sub>
 
-![Relayhush alpha.2 chat in Russian](docs/screenshots/alpha2-chat-ru.png)
+## Features
 
-![Relayhush alpha.2 sign-in in Russian](docs/screenshots/alpha2-login-ru.png)
+- **Private groups and direct messages.** Join by invitation, organize text and voice channels, add friends and share profile photos with authorized contacts.
+- **Voice calls.** WebRTC/Opus group voice, relay-based personal calls and separate global mic mute, deafen and push-to-talk shortcuts; four original optional local cues.
+- **Screen sharing.** Select an individual window, choose a quality profile and explicitly enable selected-app sound. The current native screen policy uses software VP8, up to 720p30.
+- **Your local mix.** Adjust a person's voice or shared-app audio independently, without changing another listener's mix. Deafen takes priority and restoring listening never reopens your microphone.
+- **A native workbench.** Dark and light Gruvbox themes, Russian by default, saved English, keyboard controls, reduced motion and a version-aware update action. An optional Windows game HUD does not inject into the game.
+- **Self-hosted.** A private Relayhush control server, LiveKit SFU and authenticated TURN relay. No public hosted account service is required.
 
-</details>
+These are capabilities of the development GPUI client; see [verification and limitations](#verification-and-release-readiness) for what has actually passed.
 
-<details>
-<summary>Sign-in, compact layout and keyboard focus</summary>
+[![Actual GPUI connected voice participant view, dark Gruvbox, RU](docs/gpui-screens/voice-connected-ru.png)](docs/gpui-screens/README.md)
 
-![Relayhush alpha.2 sign-in](docs/screenshots/alpha2-login-en.png)
+<sub>Real connected Lobby fixture: Morgan sees Jules after both native clients have received each other's audio. Virtual devices in an isolated Linux test, not physical Windows evidence.</sub>
 
-![Signed-out update panel on Linux](docs/screenshots/alpha2-updates-signed-out.png)
 
-![Actual compact native window in English](docs/screenshots/alpha2-compact-en.png)
+<table>
+  <tr>
+    <td width="60%"><a href="docs/gpui-screens/settings-light-en.png"><img alt="Real light-mode GPUI settings with English interface and microphone shortcuts" src="docs/gpui-screens/settings-light-en.png"></a></td>
+    <td width="40%"><a href="docs/gpui-screens/conversation-narrow-ru.png"><img alt="Real compact GPUI conversation in Russian" src="docs/gpui-screens/conversation-narrow-ru.png"></a></td>
+  </tr>
+  <tr>
+    <td>Gruvbox light · Settings</td>
+    <td>Compact conversation</td>
+  </tr>
+</table>
 
-![Visible focus on native composer](docs/screenshots/alpha2-composer-focus.png)
+[All actual GPUI screenshots and exact provenance](docs/gpui-screens/README.md).
 
-</details>
+## Windows: what can I use today?
 
-<details>
-<summary>Before: previous alpha.1 actual screenshots</summary>
+### Available now: Windows text preview
 
-![Previous alpha.1 private chat](docs/screenshots/private-chat.png)
+[Download ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) · [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [Text preview guide (RU)](docs/WINDOWS-TEXT-PREVIEW.md).
 
-![Previous alpha.1 sign-in](docs/screenshots/sign-in.png)
+1. Unpack the whole archive into a separate folder. No Rust compiler is needed.
+2. For a local text session, the host runs `relayhush-server.exe`; the member opens `relayhush-desktop.exe`.
+3. Use your private invitation. This older package **cannot make calls or share a screen**.
 
-</details>
+### Next release: v0.2.0
 
-## Download the development alpha
+The planned member download is a single per-user Windows MSI with a matching standalone portable ZIP. Install or unpack, open Relayhush, paste your group's invite, choose a name. The member should not need Rust, an SDK, server passwords or manual TURN configuration. [Installation design](docs/WINDOWS-USER-INSTALLER.md).
 
-**[v0.1.0-alpha.2 development prerelease](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.2)** — redesigned UI, English/Russian, verified-download notifications. Published after green Windows/Linux CI and official keyless build provenance verification.
+**No approved v0.2.0 installer exists yet.** Don't download experimental media executables from CI or use the source-build wizard as an ordinary member installer. [Release status (RU)](docs/V020-USER-REPORT-RU.md).
 
-- [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) — 7.80 MiB (8,181,221 bytes), optimized desktop + local server, **no voice or remote streaming in this binary**. [Installation](docs/WINDOWS-TEXT-PREVIEW.md).
-- [Full source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-source.zip), 1.12 MiB, includes optional native media code.
-- [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [verified release record](docs/RELEASE-RECORD.md) · [one-click update implementation boundary](docs/ONE-CLICK-APPLY-REPORT.md).
+### System requirements
 
-Both public ZIPs and the checksum list independently matched official public digest labels. Windows executables are not Authenticode-signed; release provenance is verified in CI, not by the desktop runtime. Manual upgrade from alpha.1 is required once. Automatic installation is not supported. [Actual hosted Windows updater runtime lab](docs/UPDATER-LIVE-LAB.md): official check, verified download, mid-transfer cancel and clean staged discard passed without touching the old installation.
+| Component | Current target |
+| --- | --- |
+| Desktop | Windows 11 x64, D3D11-compatible graphics (consumer hardware acceptance pending) |
+| Selected-window capture | Windows 11 **24H2 / build 26100+** for the verified window isolation mode |
+| Audio | Gaming headset and system microphone level; echo cancellation and auto gain off, noise suppression on |
+| Network | Access to your group's private control/SFU/TURN endpoints |
+| Linux | Native X11/Wayland developer builds; no published member installer |
 
-### Previously verified v0.1.0-alpha.1
+Physical minimum CPU/RAM, final package size and game overhead are not yet certified. Older systems must refuse unsupported selected-window sharing rather than capture the whole display.
 
-- [Windows x64 text-only portable ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-windows-x64-text-preview.zip) — 7.48 MiB, actual optimized desktop and server executables, private chat only; **no voice or remote streaming in this binary**. [Installation and scope](docs/WINDOWS-TEXT-PREVIEW.md).
-- [Complete source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/relayhush-0.1.0-alpha.1-source.zip), including optional native media implementation.
-- [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) and [full published release record](docs/RELEASE-RECORD.md).
+## Self-hosting
 
-The [v0.1.0-alpha.1 prerelease](https://github.com/paintdrip/relayhush/releases/tag/v0.1.0-alpha.1) was published after all hosted CI checks; both direct public downloads and all packaged notice hashes were independently verified. These unsigned artifacts are development previews, not stable software.
+A small private group can run the Relayhush control service, LiveKit and coturn on its own infrastructure. A reasonable initial VPS is **2 vCPU / 4 GB RAM / 30 GB disk / 1 Gbps network**; actual capacity depends on participant count and simultaneous media, and production scale has not yet been measured.
 
-## Quick start
+Administrators configure TLS, restricted LiveKit signaling, authorized ICE/media ports, TURN, credentials and backups. Members use only an invite. LiveKit's direct signaling/admin endpoint must stay private; the Relayhush gateway authenticates the active member lease and confirms participant-specific removal. [Administrator deployment guide](deploy/README.md).
 
-1. Clone the repository: `git clone https://github.com/paintdrip/relayhush.git` then `cd relayhush`.
-2. Install Rust stable with the appropriate platform build tools. Use the commands below to run the local server and desktop.
-3. Create an identity, create a private space, and open a second client. Invite the second identity and send a message.
-4. Review [self-host configuration](deploy/README.md) before trying native voice, TURN or SFU. No commercial hosting or API keys are required for local text.
+No public server has been provisioned, and the project does not claim audited end-to-end encryption or a turnkey public host.
 
-The [Releases page](https://github.com/paintdrip/relayhush/releases) is the authoritative location for available alpha assets. Check each release's scope, checksums and test matrix before downloading; a text-only package cannot make calls. [Windows text-only preview instructions](docs/WINDOWS-TEXT-PREVIEW.md). Build the optional `voice` feature locally for experimental media, as documented below.
+## Verification and release readiness
 
-| Capability | Alpha status |
-|---|---|
-| Private chat, invites, profiles, friends, DMs and channels | Implemented; automated native TCP API tests |
-| Peer voice, relay/direct consent and SFU | Implemented code; native local source/sink tests; same-host compressed SFU lab passed; WAN/relay/direct and physical tests outstanding |
-| Selected screen/window, quality profiles and independent app audio | Implemented Windows adapters and policies; physical Windows and WAN acceptance pending |
-| HUD and shortcuts | Non-injecting own window; Windows adapter compiled across target; physical games pending |
-| Hardware encoder | Media Foundation negotiation probe only; strict hardware-only sharing blocked |
-| Low-memory and low-latency goals | Preliminary Linux idle/text measurements below; physical Windows/call targets not measured |
-| RU/EN native interface | Persistent language choice; updated sign-in, channels, chat and settings |
-| Windows x64 update discovery / verified download | Alpha channel, exact compatible ZIP, explicit confirmation, cancellation and staging; unsigned artifacts require manual installation |
-| End-to-end encryption, signed automatic installation and production hardening | Not implemented / verified |
+| Development evidence | Result |
+| --- | --- |
+| Native GPUI on Windows Server 2022 and 2025 | [Actual ordinary windows, settings, chat and native control checks](https://github.com/paintdrip/relayhush/actions/runs/52711711352) |
+| Two-member voice, named/default devices, loss, rejoin | [Actual isolated GPUI pair](https://github.com/paintdrip/relayhush/actions/runs/52711711244) |
+| Independent local voice/stream mix, screen consent, group speech | [Original unchanged numeric checks, six consent cycles, three speech rooms and quiet speech passed on e0ffbfa](https://github.com/paintdrip/relayhush/actions/runs/52709754177/job/163128803172), [repeated on 0c27637](https://github.com/paintdrip/relayhush/actions/runs/52711711235/job/163135327299) |
+| SFU eviction without room teardown and old/refreshed token rejection | [Three real isolated native peers, same remaining session IDs](https://github.com/paintdrip/relayhush/actions/runs/52709747457/job/163128780625) |
+| Exact Windows contained device-free transport | [Actual Windows client pair and VP8 frames](https://github.com/paintdrip/relayhush/actions/runs/52709747440) |
+| Historical text-only packaging and strict notices | [CI passed](https://github.com/paintdrip/relayhush/actions/runs/52709754112) |
 
-## Preliminary footprint
+Previously failed sustained-carrier tests remain in the [full audio evidence ledger](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md). Positive synthetic rooms do not erase those results or establish behavior on physical hardware. The current headset profile deliberately uses fixed system microphone gain and noise suppression, without speaker echo cancellation. [Voice profile](docs/superpowers/plans/2026-12-30-headset-voice.md).
 
-**Alpha.2:** real native voice-feature Linux GUI, isolated local text-only scenarios, actual 1080×700 viewport, 60s warmup and 60 one-second samples. No microphone, stream, call, game or external updater check was active.
+**Measured footprint.** In an internal Windows Server 2022 diagnostic, the EXE was about 74.9 MiB and signed-in settings used about 64.7 MiB p95 working set. Two Linux GPUI clients with virtual audio/software graphics in duplex used about 252–255 MiB p95 RSS and 5.8–6.15% of one CPU core. These are different hosted workloads, not a physical gaming benchmark or a measured Discord comparison. [Windows sample](https://github.com/paintdrip/relayhush/actions/runs/52709754310/job/163128803504) · [Linux sample](https://github.com/paintdrip/relayhush/actions/runs/52709754071/job/163128803294).
 
-| Scenario | GUI RSS p95 | GUI private memory p95 | GUI CPU mean (9 visible logical CPUs) |
-|---|---:|---:|---:|
-| Idle sign-in | 93.39 MiB | 73.32 MiB | 0.020% |
-| Local synthetic text chat | 99.04 MiB | 78.88 MiB | 0.540% |
+**Still required before a stable public native download:** exact no-FFmpeg SDK and executable/package licensing and notice audit, independent review of the actual linked objects, installer/portable verification, two physical Windows headset/capture clients across separate networks and the agreed release checks. [Native rights evidence](docs/superpowers/specs/2026-12-30-native-rights-review-design.md) · [Acceptance](docs/ACCEPTANCE.md) · [Physical checklist (RU)](docs/WINDOWS-WAN-ACCEPTANCE-RU.md).
 
-Separate server p95 RSS 5.56–5.96 MiB. [Alpha.2 report, raw CSV and exact binary hashes](docs/benchmarks/2026-12-25-alpha2-linux/REPORT.md). These are isolated virtualized Linux observations, not Windows, call or game results and not a controlled A/B comparison.
+## Development
 
-**Historical alpha.1:** actual Linux native voice-feature GUI in an isolated virtual machine (software OpenGL; two sequential phases, each 60s warmup and 60 one-second samples). No call, device, game or network media was active.
+GPUI is the default member entry point. For a local text development session, install the pinned Rust 1.101.0 toolchain and platform prerequisites, then run in two terminals:
 
-| Scenario | GUI RSS p95 | GUI private memory p95 | GUI CPU mean (9 visible logical CPUs) |
-|---|---:|---:|---:|
-| Idle sign-in | 92.5 MiB | 72.4 MiB | 0.011% |
-| Local synthetic text chat | 93.8 MiB | 73.6 MiB | 0.447% |
+    cargo run --locked -p relayhush-server
+    cargo run --locked -p relayhush-desktop
 
-The local server separately used 5.6–6.0 MiB RSS p95. These are preliminary unoptimized Linux development-build observations, not Windows, end-to-end voice, installation-size or in-game results. [Method, raw observations and exact binary hashes](docs/benchmarks/2026-12-25-linux/REPORT.md).
+The default test server binds loopback. Native voice source builds are developer-only and must not be redistributed.
 
-## What exists today
+| Reference | Contents |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Architecture, crates, builds, tests |
+| [GPUI workbench](docs/GPUI-WORKBENCH.md) | Native UI and platform requirements |
+| [Design system](DESIGN.md) | Gruvbox, spacing, accessibility and native controls |
+| [Private Windows source-build helper](tools/voice-setup/README.md) | Developer build, **not** an installer |
+| [Windows package design](docs/WINDOWS-USER-INSTALLER.md) · [GPUI source and PE audit](docs/GPUI-WINDOWS-SOURCE-AUDIT.md) · [Third-party notices](docs/THIRD_PARTY.md) | Exact installer/provenance and distribution gates |
+| [Changelog](CHANGELOG.md) · [Release history](docs/RELEASE-RECORD.md) | Changes and verified releases |
 
-- Native egui UI with separate spaces, channels and chat, readable message composer and sign-in inputs; switch between English and Russian in sign-in/settings. Non-secret preferences persist locally.
-- Update check (Windows x64 only): optional startup discovery and manual check of public GitHub alpha releases, applicable build flavor, strict semver, verified ZIP staging by explicit button. The app never applies or launches an unsigned ZIP; see [safe manual update and rollback](crates/updater/README.md). Linux shows unsupported, and alpha.1 must be manually upgraded once to alpha.2 before update discovery becomes available. Release CI verifies [official keyless provenance](docs/UPDATE-PROVENANCE.md) for the exact published bytes; one-click installation remains blocked until a trusted client-side verifier and safe Windows transaction/rollback exist. [Next-stage implementation/report](docs/ONE-CLICK-APPLY-REPORT.md).
-- Native egui UI, asynchronous HTTP, bearer identities, invite-only spaces, separate text/voice channels, persisted chat, exact-ID friend requests, accept/reject/remove/block/unblock and private DMs. Existing database schema migration and actual two-client TCP API tests verified. No public personal directory or implicit friendship. DMs are peer-call only until production SFU eviction is implemented; text is server-readable.
-- Optional `voice` build: native LiveKit WebRTC SFU and separate peer-call mode with TURN-only default. Mutual direct opt-in is tied to current membership/route epoch and the displayed peer generation. Choose the same call mode as the other caller. Group promotion ends peer mode, then explicitly join SFU. Direct-permitted means ICE policy, not measured candidate pair.
-- Native device list and recording selection in both modes, mute/deafen and individual remote mute (including shared app audio), configurable Windows F-key/navigation/mouse hotkeys on an independent polling worker, explicit hold-to-talk; SDK platform AEC/NS/AGC defaults and runtime-reported **hardware preferences only**. No fabricated software-off control or gain slider where the pinned public API has no implementation. Settings persist only non-secret language/update/keyboard/theme/HUD preferences, not sessions, TURN, or captured content.
-- Windows WGC selected-source preview and own-window non-injecting status HUD during calls (position and hide while sharing settings). Explicit selected window/monitor can be shared via SFU. Encoder profiles Auto/480p15/720p30/1080p30 use 650/1600/3200 kbps ceilings; software fallback capped at 720p30. Real SDK RTCP/rate/RTT/loss and encoder stats drive bounded same-source resolution/FPS/bitrate republish recommendations; voice severe-loss gate can pause video. The viewport can close while explicitly authorized share remains, with local preview hidden and a Stop control/hotkey; when stopped hidden capture is revoked. No source widening.
-- Windows Media Foundation hardware-only NV12/H264 discovery and exact media-type negotiation probe. Pinned LiveKit video encoder backend enum specifies **preference**, not strict guarantee; hardware-only share is disabled until a packet-producing hardware path is verified. Windows native SDK hardware/MFT end-to-end output is not delivered/verified, CPU conversion into software encoder is functional code. Actual hardware encoder implementation is separately reported if SDK provides stats, not inferred from GPU name.
-- Explicit Windows WASAPI selected process **and its child tree** as separate 48k stereo 10ms PCM track, only when operator consents to this exact process separately from screen. Other windows/tabs of that process can be heard; no desktop loopback fallback. Separate bounded source queue and RTC AppAudioPermit, immediate source cancellation on stop/closure. Receiving shared app sound requires an explicit selection. Application sound and screen/audio network and physical Windows acceptance still require device tests.
-- Session and TURN credentials held in memory only. Explicit session token copy/reconnect; password recovery, production moderation/abuse controls, signed automatic update installation, E2EE and SFU server-side participant revocation remain missing. Blocking revokes DM API access and closes affected local calls; it cannot yet eject already-active SFU participants, so SFU-issued DM tokens are refused. No production service readiness.
-
-## Build and local text test
-
-Tested compiler: Rust 1.101.0. Use the same or a compatible newer stable Rust. On Linux, install system graphics development dependencies as listed in CI. On Windows, use the MSVC Rust toolchain + Visual Studio C++ Build Tools, Windows 11 x64 target.
-
-```sh
-cargo run -p relayhush-server --locked
-# another terminal
-cargo run -p relayhush-desktop --locked
-```
-
-Server defaults to `http://127.0.0.1:8080`. Open the desktop client twice; create two identities, create a private space, click Invite, enter code in the other account, and send a message. Keep the token private (expires after 30 days); there is no recovery. Database: `RELAYHUSH_DB` or `relayhush.sqlite`. Run `relayhush-desktop --self-check` to inspect compiled feature flags without starting devices or GUI.
-
-## Voice and screen development build
-
-Windows PowerShell (MSVC static CRT as required by the upstream binary):
-
-```powershell
-$env:RUSTFLAGS = '-C target-feature=+crt-static'
-cargo build -p relayhush-desktop --features voice --release --locked
-```
-
-Linux: see [media build requirements](crates/media/README.md) for Chromium clang >=21, libwebrtc and GLib. The native SDK was compiled through clang 23 in an isolated lab. Linux desktop screen/overlay capture is unsupported. Voice build is **experimental**, even when compilation succeeds.
-
-To test SFU on an isolated local host, provide `RELAYHUSH_LIVEKIT_URL`, `RELAYHUSH_LIVEKIT_KEY`, `RELAYHUSH_LIVEKIT_SECRET` (>=32 bytes) to the server, matching the operator's LiveKit configuration. See [self-host configuration](deploy/README.md). Never commit secrets or expose a plaintext SFU/HTTP server to the internet. To test peer mode, enter your own TURN URL and temporary credentials under Settings, both clients choose Join private peer; direct is allowed only after both explicitly enable it. Join voice • SFU uses a configured room, not direct peer. Leave a peer call before choosing SFU; token scope and active-room enforcement remain alpha limitations.
-
-Inside SFU voice, use Settings → list windows/monitors → select one → start local preview; only the separate Share button sends it. The visible voice-room label names the actual destination. Closing Settings hides local preview while an explicit share continues; Stop sharing (button or configured stop-share hotkey) revokes it, and source closure never selects another target. To send application sound, separately list process identities, choose one executable PID/tree and click Authorize. Remote video and application sound both require explicit subscription. Quality displays requested ceiling, effective plan, actual reported RTC metrics or unknown. Hardware-only sharing is unavailable until verified strict encoding; use the software <=720p30 fallback if desired.
-
-## Checks and release gates
-
-```sh
-cargo fmt --all -- --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-# Requires native media toolchain:
-cargo test --workspace --all-features --locked
-cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
-```
-
-Default tests do **not** link the native SDK. All-feature test includes native mono/stereo PCM, raw-video source/sink and SDK runtime encoder-capability tests, not compressed network streams or physical devices. SFU actual network lab is ignored by default and must be run separately as described in [media verification](crates/media/README.md). Physical Windows, real-device, NAT/TURN/SFU, GPU codec, latency, memory/disk and game test gates are tracked in [ACCEPTANCE.md](docs/ACCEPTANCE.md). No physical Windows memory, call latency or game targets measured yet; preliminary Linux text/idle evidence is linked above.
-
-Read [AGENTS.md](AGENTS.md), [design/ADR](docs/ADR.md), [third-party review](docs/THIRD_PARTY.md) and [progress](docs/PROGRESS.md). [Windows platform adapter and local smoke](crates/platform/README.md), [server API](crates/server/README.md). CI is configured to verify Linux and Windows builds; native voice binary distribution is blocked until the pinned SDK obligations are resolved. Stable release cannot be approved by passing unit tests alone. No unsigned automatic updates.
-
-## Actual compressed SFU transport test
-
-[GitHub-hosted private TEST-NET lab run 51823143265](https://github.com/paintdrip/relayhush/actions/runs/51823143265) passed on December 25, 2026. Two native SDK clients joined a real LiveKit 1.14.1 instance in an isolated Linux namespace, authenticated with distinct generated identities, exchanged synthetic 400/700Hz audio and verified decoded remote audio plus correlated **Opus RTP counters in both directions**. See [reproducible lab and evidence](docs/SFU-LOOPBACK-LAB.md). This is same-host synthetic media, not a physical Windows call or WAN/NAT/TURN/P2P/GPU, performance, or E2EE proof; native binary redistribution is still blocked.
-
-### Isolated alpha.2 updater runtime lab
-
-A separate, branch-only Windows runtime verification proposal is documented in [UPDATER-LIVE-LAB.md](docs/UPDATER-LIVE-LAB.md). It is prepared but not run until the exact public alpha.2 release exists and the maintainer explicitly authorizes the isolated `alpha2-updater-live-lab` branch job. No downloaded executable is run, installed or uploaded; no signed updater or stable-release claim follows from this lab.
+First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. Relayhush is an independent project, unaffiliated with Discord.

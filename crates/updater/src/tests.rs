@@ -569,3 +569,174 @@ fn discard_rejects_replaced_ancestor_link_even_if_leaf_is_normal_directory() {
     assert!(matches!(verified.discard(), Err(UpdateError::Io)));
     assert_eq!(fs::read(archive).unwrap(), b"keep other backup");
 }
+
+#[cfg(feature = "portable-provenance")]
+#[test]
+fn publisher_download_rejects_nonportable_and_cancellation_before_network() {
+    let z = valid_zip();
+    let (mut offer, _) = fixture_offer(&z);
+    // Deliberately invalid URL would be a networking/URL error if any call escaped
+    // the explicit flavor/host/cancellation preflight.
+    let bad = Url::parse("https://invalid.invalid/never-fetch").unwrap();
+    offer.asset.url = bad.clone();
+    offer.checksums.url = bad;
+    offer.flavor = BuildFlavor::NativeVoice;
+    assert!(matches!(
+        download_publisher_verified(&offer, &AtomicBool::new(false), &mut |_| panic!(
+            "unexpected progress"
+        )),
+        Err(UpdateError::Unsupported)
+    ));
+    offer.flavor = BuildFlavor::TextPreview;
+    let result = download_publisher_verified(&offer, &AtomicBool::new(true), &mut |_| {
+        panic!("unexpected progress")
+    });
+    assert!(matches!(
+        result,
+        Err(UpdateError::Cancelled) | Err(UpdateError::Unsupported)
+    ));
+}
+
+#[cfg(feature = "portable-provenance")]
+#[test]
+fn explicit_publisher_failure_discards_integrity_stage_not_install_and_no_success() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("old.sqlite");
+    fs::write(&old, b"original database").unwrap();
+    let z = valid_zip();
+    let (offer, sum) = fixture_offer(&z);
+    for failure in [
+        UpdateError::PublisherVerification,
+        UpdateError::Cancelled,
+        UpdateError::Network,
+    ] {
+        let cancel = AtomicBool::new(false);
+        let stage = stage_verified(
+            &offer,
+            &sum,
+            Cursor::new(&z),
+            &cancel,
+            &mut |_| {},
+            Some(root.path()),
+        )
+        .unwrap();
+        let directory = stage.directory().to_path_buf();
+        assert!(!stage.signature_verified());
+        let result = provenance::finish_publisher(stage, Err(failure), &cancel, &mut |_| {
+            panic!("publisher failure cannot publish success")
+        });
+        assert!(matches!(result,Err(error) if error==failure));
+        assert!(!directory.exists());
+    }
+    assert_eq!(fs::read(old).unwrap(), b"original database");
+}
+
+#[test]
+fn stable_client_offers_require_the_packaged_flavor_and_a_new_numeric_release() {
+    fn stable(version: &str, file: &str, pre: bool) -> serde_json::Value {
+        let tag = format!("v{version}");
+        let bytes = b"fixture";
+        let sum = format!("{}  {file}\n", digest_hex(bytes));
+        json!({"tag_name":tag,"draft":false,"prerelease":pre,"html_url":format!("{ROOT}/tag/{tag}"),"assets":[asset(&tag,file,bytes),asset(&tag,"SHA256SUMS.txt",sum.as_bytes())]})
+    }
+    let msi = BuildFlavor::StableInstaller;
+    let zip = BuildFlavor::StablePortable;
+    for (flavor, other, ext) in [(msi, zip, "msi"), (zip, msi, "zip")] {
+        let name = format!("relayhush-0.2.11-windows-x64-client.{ext}");
+        let r = stable("0.2.11", &name, false);
+        let select = |data: &serde_json::Value, f, chan| {
+            select_offer(&serde_json::to_vec(data).unwrap(), "0.2.9", f, chan).unwrap()
+        };
+        assert_eq!(
+            select(&json!([r]), flavor, Channel::Stable)
+                .unwrap()
+                .asset_name(),
+            name
+        );
+        assert!(select(&json!([r]), other, Channel::Stable).is_none());
+        assert!(select(&json!([r]), flavor, Channel::Alpha).is_none());
+        let mut draft = r.clone();
+        draft["draft"] = json!(true);
+        assert!(
+            select(
+                &json!([
+                    draft,
+                    stable("0.2.11", &name, true),
+                    stable("0.2.9", &name, false),
+                    stable("0.2.12-alpha.1", &name, false),
+                    stable("0.2.12+meta", &name, false)
+                ]),
+                flavor,
+                Channel::Stable
+            )
+            .is_none()
+        );
+        let mixed = stable(
+            "0.2.13",
+            "relayhush-0.2.13-windows-x64-text-preview.zip",
+            false,
+        );
+        assert!(select(&json!([mixed]), flavor, Channel::Stable).is_none());
+    }
+    assert_eq!(
+        BuildFlavor::from_installation_marker(b"relayhush-windows-x64-portable-v1\n"),
+        Some(zip)
+    );
+    assert_eq!(
+        BuildFlavor::from_installation_marker(b"relayhush-windows-x64-msi-v1\n"),
+        Some(msi)
+    );
+    for wrong in [
+        &b""[..],
+        b"relayhush-windows-x64-msi-v1\n extra",
+        b"msi",
+        b"RELATIVE/FILE",
+    ] {
+        assert_eq!(BuildFlavor::from_installation_marker(wrong), None);
+    }
+    assert!(matches!(
+        select_offer(b"[]", "0.1.0-alpha.3", msi, Channel::Stable),
+        Err(UpdateError::InvalidVersion)
+    ));
+}
+
+#[test]
+fn stable_portable_rejects_an_admin_server_a_wrong_install_marker_or_missing_notices() {
+    let mut entries = vec![
+        ("relayhush-desktop.exe", pe(0x8664)),
+        ("LICENSE", b"MIT".to_vec()),
+        ("WINDOWS-NATIVE-PREVIEW.md", b"fixture".to_vec()),
+        ("BUILD-INFO.json", b"{}".to_vec()),
+        ("sbom-desktop.cdx.json", b"{}".to_vec()),
+        ("native-components.json", b"{}".to_vec()),
+        ("PACKAGE-MANIFEST.json", b"{}".to_vec()),
+        ("CANDIDATE-PACKAGE-MANIFEST.json", b"{}".to_vec()),
+        (
+            "relayhush-installation.txt",
+            b"relayhush-windows-x64-portable-v1\n".to_vec(),
+        ),
+        ("third-party/native/NOTICE", b"notice".to_vec()),
+        ("third-party/rust/fixture/LICENSE", b"notice".to_vec()),
+        ("third-party/rust-toolchain/LICENSE", b"notice".to_vec()),
+    ];
+    let check = |files: &[(&str, Vec<u8>)]| {
+        validate_archive(
+            Cursor::new(zip_with(files)),
+            BuildFlavor::StablePortable,
+            &AtomicBool::new(false),
+        )
+    };
+    assert!(check(&entries).is_ok());
+    entries.push(("relayhush-server.exe", pe(0x8664)));
+    assert!(check(&entries).is_err());
+    entries.pop();
+    entries[8].1 = b"relayhush-windows-x64-msi-v1\n".to_vec();
+    assert!(check(&entries).is_err());
+    entries[8].1 = b"relayhush-windows-x64-portable-v1\n".to_vec();
+    entries.pop();
+    assert!(check(&entries).is_err());
+}
+
+#[cfg(feature = "portable-provenance")]
+#[path = "publisher_scope_tests.rs"]
+mod publisher_scope;

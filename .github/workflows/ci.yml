@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, portable-publisher-adoption-20261228]
   pull_request:
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           toolchain: 1.101.0
           components: rustfmt, clippy
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
       - if: runner.os == 'Linux'
         run: python -m unittest discover -s scripts -p 'test_*.py'
       - run: cargo fmt --all -- --check
@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libglib2.0-dev
+          sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libglib2.0-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
           curl --fail --location --retry 3 'https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-10931-g20b6ec66-11.tar.xz' -o "$RUNNER_TEMP/relayhush-clang.tar.xz"
           echo 'de584381536aa5ba2403033c4f8b70f3c39c2e5d7fa87c953b7fd8bfbba0ee2a  '"$RUNNER_TEMP/relayhush-clang.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/relayhush-clang"
@@ -89,6 +89,18 @@ jobs:
           if (!(Test-Path "$sdk/LICENSE.md")) { throw 'SDK layout mismatch' }
           "LK_CUSTOM_WEBRTC=$sdk" | Add-Content $env:GITHUB_ENV
       - run: cargo test --workspace --all-features --locked
+      - name: Confirm the ordinary private Windows HUD captions and nonactivating window
+        if: runner.os == 'Windows'
+        env:
+          RELAYHUSH_HOSTED_HUD_CHECK: '1'
+        shell: pwsh
+        run: |
+          $log=@(& cargo test --locked -p relayhush-platform --lib native::owned_hud_tests::owned_hwnd_confirms_local_mute_and_deafen_without_activation -- --ignored --exact --nocapture 2>&1)
+          $result=$LASTEXITCODE
+          $log | ForEach-Object { Write-Output $_ }
+          if($result -ne 0){exit $result}
+          $receipt='WINDOWS_OWNED_HUD_MIC_ONLY_DEAFEN_AND_SHARING_DISTINCT_NO_ACTIVATION no_game_or_device_claim'
+          if(@($log | Where-Object { $_.ToString().EndsWith($receipt) }).Count -ne 1 -or @($log | Where-Object { $_.ToString() -match '^test result: ok\. 1 passed; 0 failed;' }).Count -ne 1){throw 'One actual private HUD test and its receipt are mandatory'}
       - run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
       - run: cargo build -p relayhush-desktop --features voice --locked
       - run: cargo run -p relayhush-desktop --features voice --locked -- --self-check
@@ -129,29 +141,104 @@ jobs:
       - name: Collect reviewed notices and package text-only executables
         shell: pwsh
         run: |
-          $namespace = 'relayhush-0.1.0-alpha.2-windows-x64-text-preview'
+          $namespace = 'relayhush-0.2.0-ci-text-fixture'
           $package = "dist/$namespace"
-          New-Item -ItemType Directory -Force $package | Out-Null
+          if ((Test-Path $package) -or (Test-Path "dist/$namespace.zip") -or (Test-Path 'dist/BUILD-PE-EVIDENCE.json')) { throw 'Package staging is not fresh' }
+          New-Item -ItemType Directory $package | Out-Null
           $target = 'target/text-preview/x86_64-pc-windows-msvc/release'
           Copy-Item "$target/relayhush-desktop.exe","$target/relayhush-server.exe",LICENSE,docs/WINDOWS-TEXT-PREVIEW.md $package
           Copy-Item dist/text-preview-audit/*.reviewed-dlls.txt $package
-          python scripts/collect_notices.py "$package/third-party" --scope text --platform x86_64-pc-windows-msvc
+          python scripts/collect_portable_provenance_notices.py "$package/third-party" --audit-output dist/text-preview-audit/optional-scope-lock.json
           if ($LASTEXITCODE -ne 0) { throw 'Notice audit blocked: do not upload binary' }
           if ((Get-ChildItem $package -Recurse -File | Where-Object Extension -in '.dll','.lib','.a','.so').Count -ne 0) { throw 'Unexpected bundled native or runtime library' }
-          Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip" -Force
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/$namespace.zip"
+          # Bind the ZIP to the earlier independently inspected build and exact notice manifest.
+          Copy-Item dist/text-preview-audit/build-sha256.json dist/BUILD-PE-EVIDENCE.json
+          python scripts/release_archive_guard.py text "dist/$namespace.zip" --evidence dist/BUILD-PE-EVIDENCE.json --portable-provenance
+          if ($LASTEXITCODE -ne 0) { throw 'Final text archive guard failed; do not upload' }
           $hash = (Get-FileHash "dist/$namespace.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $namespace.zip" | Set-Content -Encoding ascii dist/SHA256-TEXT.txt
+      # Main is a source-only merge before exact native package admission.
+      # Keep the complete text build/PE/notice/archive smoke, but do not
+      # publish a new misleading v0.2.0 text fixture binary to public readers.
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'paintdrip/relayhush' && github.ref == 'refs/heads/portable-publisher-adoption-20261228'
         with:
           name: relayhush-windows-text-preview
           path: |
-            dist/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip
+            dist/relayhush-0.2.0-ci-text-fixture.zip
             dist/SHA256-TEXT.txt
+            dist/BUILD-PE-EVIDENCE.json
           if-no-files-found: error
+  verify-real-media:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/two-peer-media-lab.yml
+  verify-local-media-package:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/media-assisted-build.yml
+  verify-real-group:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/three-peer-media-lab.yml
+  verify-windows-capture:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/windows-own-window-wgc.yml
+  verify-authorized-group:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/authorized-two-peer-media-lab.yml
+  verify-personal-relay:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/dm-peer-media-lab.yml
+  verify-global-hotkeys:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/native-hotkeys-lab.yml
+  verify-native-appearance:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/desktop-ux-lab.yml
+  verify-local-control-audio:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/local-cues-pulse.yml
+  verify-native-call-ui:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/gpui-voice-lab.yml
+  verify-opt-in-credential:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/remembered-credential-lab.yml
+  verify-avatar-picker:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/avatar-picker-select-lab.yml
+  verify-private-avatars:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/private-avatars-lab.yml
+  verify-portable-publisher:
+    if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/portable-publisher-adoption-20261228')
+    uses: ./.github/workflows/portable-publisher-verifier-lab.yml
+  # Frozen historical alpha publisher adoption only, not part of v0.2.0.
+  verify-adoption-exact-zip:
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/portable-publisher-adoption-20261228' && github.repository == 'paintdrip/relayhush'
+    needs: [core-and-desktop, windows-text-preview, verify-portable-publisher]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare identical source export for final release guard
+        run: |
+          set -euo pipefail
+          grep -Fx 'version = "0.1.0-alpha.3"' Cargo.toml
+          mkdir publish
+          git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/ "$GITHUB_SHA" > publish/relayhush-0.1.0-alpha.3-source.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: relayhush-windows-text-preview
+          path: publish
+      - run: bash scripts/verify_final_text_release.sh publish
+      # No release, tag, attestation, or publisher permissions on this branch.
+  # Retired. A merge must not publish alpha.3 or relabel its source/text package as stable.
+  # The regular v0.2.0 native package needs independent product, device/renderer and rights gates.
   publish-alpha:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
-    needs: [core-and-desktop, native-voice-check, windows-text-preview]
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'paintdrip/relayhush'
+    needs: [core-and-desktop, native-voice-check, windows-text-preview, verify-real-media, verify-local-media-package, verify-real-group, verify-windows-capture, verify-authorized-group, verify-personal-relay, verify-global-hotkeys, verify-native-appearance, verify-local-control-audio, verify-private-avatars, verify-native-call-ui, verify-opt-in-credential, verify-avatar-picker, verify-portable-publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -180,7 +267,7 @@ jobs:
           test "$GITHUB_REPOSITORY_OWNER_ID" = '108071652'
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$GITHUB_EVENT_NAME" = 'push'
-          if existing=$(gh release view v0.1.0-alpha.2 --json isPrerelease,isDraft 2>/dev/null); then
+          if existing=$(gh release view v0.1.0-alpha.3 --json isPrerelease,isDraft 2>/dev/null); then
             if ! jq -e '.isPrerelease and (.isDraft|not)' <<< "$existing" >/dev/null; then
               echo 'Existing draft/non-prerelease kept unchanged; manual review required.' >&2
               exit 1
@@ -190,11 +277,11 @@ jobs:
           else
             # A tag may exist without a release; --target is ignored in that case.
             set +e
-            existing_tag=$(git ls-remote --exit-code origin refs/tags/v0.1.0-alpha.2)
+            existing_tag=$(git ls-remote --exit-code origin refs/tags/v0.1.0-alpha.3)
             result=$?
             set -e
             case "$result" in
-              0) test "$existing_tag" = "$(printf '%s\trefs/tags/v0.1.0-alpha.2' "$GITHUB_SHA")" ;;
+              0) test "$existing_tag" = "$(printf '%s\trefs/tags/v0.1.0-alpha.3' "$GITHUB_SHA")" ;;
               2) : ;; # no tag; create only after provenance verification
               *) echo 'Could not verify existing tag; refusing to publish' >&2; exit 1 ;;
             esac
@@ -205,9 +292,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fx 'version = "0.1.0-alpha.2"' Cargo.toml
+          grep -Fx 'version = "0.1.0-alpha.3"' Cargo.toml
           mkdir publish
-          git archive --format=zip --prefix=relayhush-0.1.0-alpha.2/ "$GITHUB_SHA" > publish/relayhush-0.1.0-alpha.2-source.zip
+          git archive --format=zip --prefix=relayhush-0.1.0-alpha.3/ "$GITHUB_SHA" > publish/relayhush-0.1.0-alpha.3-source.zip
       - uses: actions/download-artifact@v4
         if: steps.release-guard.outputs.exists == 'false'
         with:
@@ -217,22 +304,14 @@ jobs:
         if: steps.release-guard.outputs.exists == 'false'
         shell: bash
         run: |
-          set -euo pipefail
-          cd publish
-          sha256sum -c SHA256-TEXT.txt
-          rm SHA256-TEXT.txt
-          unzip -t relayhush-0.1.0-alpha.2-source.zip
-          unzip -t relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip >/dev/null
-          unzip -Z1 relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip | grep -Fx 'relayhush-desktop.exe'
-          unzip -Z1 relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip | grep -Fx 'relayhush-server.exe'
-          sha256sum relayhush-*.zip > SHA256SUMS.txt
+          bash scripts/verify_final_text_release.sh publish
       - name: Create official GitHub keyless artifact attestations
         if: steps.release-guard.outputs.exists == 'false'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            publish/relayhush-0.1.0-alpha.2-source.zip
-            publish/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip
+            publish/relayhush-0.1.0-alpha.3-source.zip
+            publish/relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip
             publish/SHA256SUMS.txt
       - name: Verify artifact provenance before public release
         if: steps.release-guard.outputs.exists == 'false'
@@ -243,7 +322,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.1.0-alpha.2
+          tag=v0.1.0-alpha.3
           # Create an exact lightweight tag only now. Never retarget an existing tag.
           set +e
           existing_tag=$(git ls-remote --exit-code origin "refs/tags/$tag")
@@ -256,8 +335,8 @@ jobs:
           esac
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           cd publish
-          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.2 • development preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-*.zip SHA256SUMS.txt
-          gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and .isDraft and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.2-source.zip","relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip"]|sort)'
+          gh release create "$tag" --verify-tag --draft --prerelease --latest=false --title 'Relayhush 0.1.0-alpha.3: voice source + Windows text preview' --notes-file ../docs/ALPHA-RELEASE-NOTES.md relayhush-0.1.0-alpha.3-source.zip relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip SHA256SUMS.txt
+          gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and .isDraft and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip"]|sort)'
           gh api "repos/$GH_REPO/git/ref/tags/$tag" | jq -e --arg sha "$GITHUB_SHA" '.object.type=="commit" and .object.sha==$sha' >/dev/null
           mkdir verified-download
           gh release download "$tag" --dir verified-download
@@ -265,7 +344,7 @@ jobs:
           (cd verified-download && sha256sum -c SHA256SUMS.txt)
           bash ../scripts/verify_release_provenance.sh verified-download "$GITHUB_SHA"
           gh release edit "$tag" --draft=false --prerelease --latest=false
-          gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft|not) and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.2-source.zip","relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip"]|sort)'
+          gh release view "$tag" --json isPrerelease,isDraft,tagName,url,assets | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft|not) and .tagName==$tag and ([.assets[].name]|sort)==(["SHA256SUMS.txt","relayhush-0.1.0-alpha.3-source.zip","relayhush-0.1.0-alpha.3-windows-x64-text-preview.zip"]|sort)'
           mkdir public-download
           gh release download "$tag" --dir public-download
           cmp SHA256SUMS.txt public-download/SHA256SUMS.txt

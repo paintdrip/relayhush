@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "upstream_webrtc_commit": "a6e44487fb2a1bf9d6e741fe25cb21d21d478215",
+  "archives": [
+    {
+      "name": "webrtc-sys",
+      "version": "0.4.2",
+      "archive_sha256": "1b84005da1a0089470a5f3ff18b99ac1166f8feee5bd5d6e802059697befba09",
+      "url": "https://static.crates.io/crates/webrtc-sys/webrtc-sys-0.4.2.crate",
+      "license": "Apache-2.0",
+      "patches": [
+        {
+          "path": "include/livekit/audio_track.h",
+          "before_sha256": "055b5935f76f8fe6855483e7dbcaac01744128d114307b9ab61cde32f5f77e39",
+          "after_sha256": "4b37d5865ebb8221efc67ac1abb171ca44f9d5c27de76ebd9c105c6c6759b7bd",
+          "replacements": [
+            {
+              "from": "  void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;",
+              "to": "  // Relayhush: receiver-only playout gain, bounded percent; source remains SDK-owned.\n  bool set_remote_playout_gain(uint8_t percent) const;\n  void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.cpp",
+          "before_sha256": "4f3a295ba5c44132cbf3ca2e9ef730a8e86cc9d049a207547fd75df62802fed1",
+          "after_sha256": "5125ee9372b6785ea427536859f8a7d906f5908561579196743d0feb7c87dd82",
+          "replacements": [
+            {
+              "from": "#include <algorithm>",
+              "to": "#include <algorithm>\n#include <cmath>"
+            },
+            {
+              "from": "void AudioTrack::add_sink(const std::shared_ptr<NativeAudioSink>& sink) const {",
+              "to": "// Relayhush: invoke the pinned remote source API on its required signaling thread.\n// This changes only the receiver's SSRC output gain, never ADM settings/capture.\nbool AudioTrack::set_remote_playout_gain(uint8_t percent) const {\n  if (percent > 100) return false;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this, percent] {\n    auto* source = track()->GetSource();\n    if (!source || !source->remote() ||\n        track()->state() != webrtc::MediaStreamTrackInterface::kLive) return false;\n    const double gain = static_cast<double>(percent) / 100.0;\n    source->SetVolume(gain);\n    return std::abs(source->GetVolume() - gain) < 0.000001;\n  });\n}\n\nvoid AudioTrack::add_sink(const std::shared_ptr<NativeAudioSink>& sink) const {"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.rs",
+          "before_sha256": "6488af5aa1a87b31d6bcb28b6369cf407148fcb1a5d7f96527e860e42269e13f",
+          "after_sha256": "49b61fa597666d94d1d90b57752fa06485dd28ac98600a27ce1d1edc6f344612",
+          "replacements": [
+            {
+              "from": "        fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);",
+              "to": "        // Relayhush: only the native remote source accepts this bounded gain.\n        fn set_remote_playout_gain(self: &AudioTrack, percent: u8) -> bool;\n        fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);"
+            }
+          ]
+        },
+        {
+          "path": "include/livekit/peer_connection_factory.h",
+          "before_sha256": "6e9187ac239132dea9c479df6233fe0b0d966ae93cdd39c3a214c91dd3e389eb",
+          "after_sha256": "54e9ae953c1469a90684ee12627a69564851e70e3e0c82db1a4b1d8f9507a36a",
+          "replacements": [
+            {
+              "from": "std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();",
+              "to": "// Relayhush: explicit isolated evidence process only, before any factory creation.\nvoid enable_diagnostic_loopback_candidates();\nstd::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();"
+            },
+            {
+              "from": "  bool zero_playout_delay_enabled() const;",
+              "to": "  bool zero_playout_delay_enabled() const;\n  // Relayhush: read actual shared device processing, not requested options.\n  uint8_t headset_processing_flags() const;"
+            },
+            {
+              "from": "  uint8_t headset_processing_flags() const;",
+              "to": "  uint8_t headset_processing_flags() const;\n  // Relayhush: apply only headset echo and automatic gain settings of this APM.\n  bool apply_headset_fixed_input() const;"
+            },
+            {
+              "from": "  webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;",
+              "to": "  // Relayhush: keep a reference to the existing shared factory APM; never create a second processor.\n  std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>> headset_apm_;\n  webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.rs",
+          "before_sha256": "70d3a9cec1a11b9b41ef8da73415d0656fa0201940069ba113a7962c7db45a23",
+          "after_sha256": "76e82e89926051ef007b720afc32f1bad9efd5627fca03ea9e9391e293757175",
+          "replacements": [
+            {
+              "from": "        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;",
+              "to": "        // Relayhush: called only after independent local no-uplink proof.\n        fn enable_diagnostic_loopback_candidates();\n        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;"
+            },
+            {
+              "from": "        fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;",
+              "to": "        fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;\n        // Relayhush: live processing flags from the same native factory.\n        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;"
+            },
+            {
+              "from": "        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;",
+              "to": "        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;\n        // Relayhush: explicit fixed-input headset settings on the same live APM.\n        fn apply_headset_fixed_input(self: &PeerConnectionFactory) -> bool;"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.cpp",
+          "before_sha256": "b85af7cbf7c0baf4e463e661a4dc455d8f5435d2d7f76d53d1dbb432a100a110",
+          "after_sha256": "845caafd8dfd31571c224289be8ac9c6ba598a30b0b7bdcc5297a39cae220665",
+          "replacements": [
+            {
+              "from": "#include <memory>",
+              "to": "#include <memory>\n#include <atomic>"
+            },
+            {
+              "from": "namespace livekit_ffi {",
+              "to": "namespace livekit_ffi {\n\n// Relayhush: off for all ordinary factory construction. The standalone, verified\n// no-uplink evidence process can opt in before LiveKit creates its own factory.\nstatic std::atomic<bool> diagnostic_loopback_candidates{false};\nvoid enable_diagnostic_loopback_candidates() {\n  diagnostic_loopback_candidates.store(true, std::memory_order_release);\n}"
+            },
+            {
+              "from": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n}",
+              "to": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n  if (diagnostic_loopback_candidates.load(std::memory_order_acquire)) {\n    // Keep default DTLS/SRTP security; include loopback candidates only in an\n    // externally and internally verified loopback-only process compartment.\n    webrtc::PeerConnectionFactoryInterface::Options options;\n    options.network_ignore_mask = 0;\n    rtc_runtime_->signaling_thread()->BlockingCall([&] {\n      peer_factory_->SetOptions(options);\n    });\n  }\n}"
+            },
+            {
+              "from": "  audio_options.echo_cancellation = true;\n  audio_options.auto_gain_control = true;\n  audio_options.noise_suppression = true;",
+              "to": "  // Relayhush: headset-only member voice; retain NS, use fixed system input gain.\n  audio_options.echo_cancellation = false;\n  audio_options.auto_gain_control = false;\n  audio_options.noise_suppression = true;"
+            },
+            {
+              "from": "RtpCapabilities PeerConnectionFactory::rtp_sender_capabilities(",
+              "to": "// Relayhush: query the existing factory's active processing state, without\n// touching audio devices, frames, or the user's microphone consent.\nuint8_t PeerConnectionFactory::headset_processing_flags() const {\n  if (!peer_factory_) return 0;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> uint8_t {\n    const auto s = peer_factory_->GetAudioProcessingState();\n    uint8_t flags = s.has_audio_processing_module ? 1 : 0;\n    if (s.echo_cancellation.software_active == false) flags |= 2;\n    if (!s.echo_cancellation.platform_available ||\n        s.echo_cancellation.platform_active == false) flags |= 4;\n    if (s.noise_suppression.software_active == true ||\n        s.noise_suppression.platform_active == true) flags |= 8;\n    if (s.auto_gain_control.software_active == false &&\n        (!s.auto_gain_control.platform_available ||\n         s.auto_gain_control.platform_active == false)) flags |= 16;\n    return flags;\n  });\n}\n\nRtpCapabilities PeerConnectionFactory::rtp_sender_capabilities("
+            },
+            {
+              "from": "class PeerConnectionObserver;",
+              "to": "// Relayhush: retain the one APM that the original builder returns to the\n// native voice engine. This does not wrap frames, change initialization or\n// allocate a second audio processor. Build ownership remains with WebRTC.\nclass RelayhushHeadsetBuilder final : public webrtc::BuiltinAudioProcessingBuilder {\n public:\n  explicit RelayhushHeadsetBuilder(\n      std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>> slot)\n      : slot_(std::move(slot)) {}\n  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(\n      const webrtc::Environment& env) override {\n    auto apm = webrtc::BuiltinAudioProcessingBuilder::Build(env);\n    *slot_ = apm;\n    return apm;\n  }\n private:\n  std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>> slot_;\n};\n\nclass PeerConnectionObserver;"
+            },
+            {
+              "from": "  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();",
+              "to": "  // Relayhush: observe the exact original processor; defaults are untouched.\n  headset_apm_ = std::make_shared<webrtc::scoped_refptr<webrtc::AudioProcessing>>();\n  dependencies.audio_processing_builder = std::make_unique<RelayhushHeadsetBuilder>(headset_apm_);"
+            },
+            {
+              "from": "uint8_t PeerConnectionFactory::headset_processing_flags() const {",
+              "to": "bool PeerConnectionFactory::apply_headset_fixed_input() const {\n  if (!peer_factory_ || !headset_apm_ || !*headset_apm_) return false;\n  return rtc_runtime_->worker_thread()->BlockingCall([this] {\n    auto apm = *headset_apm_;\n    auto config = apm->GetConfig();\n    if (config.echo_canceller.enabled || config.gain_controller1.enabled ||\n        config.gain_controller2.enabled) {\n      // Relayhush: headset-only, fixed system input gain. Preserve NS,\n      // filters, device selection, all other settings and existing consent.\n      config.echo_canceller.enabled = false;\n      config.gain_controller1.enabled = false;\n      config.gain_controller2.enabled = false;\n      apm->ApplyConfig(config);\n    }\n    const auto actual = apm->GetConfig();\n    return !actual.echo_canceller.enabled && !actual.gain_controller1.enabled &&\n           !actual.gain_controller2.enabled;\n  });\n}\n\nuint8_t PeerConnectionFactory::headset_processing_flags() const {"
+            },
+            {
+              "from": "[this] { adm_proxy_ = nullptr; });",
+              "to": "[this] {\n        // Relayhush: release the retained APM reference on its owning worker.\n        headset_apm_.reset();\n        adm_proxy_ = nullptr;\n      });"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "libwebrtc",
+      "version": "0.5.2",
+      "archive_sha256": "d5b5ed20500bf16a6b0574153de34bc487f5c50a54a0d8ac84d44c7e8a8f4cea",
+      "url": "https://static.crates.io/crates/libwebrtc/libwebrtc-0.5.2.crate",
+      "license": "Apache-2.0",
+      "patches": [
+        {
+          "path": "src/native/audio_track.rs",
+          "before_sha256": "eafb154dec9006e05e384900046245b1d282ae75f2eadcdcbf5d8d6d010789c5",
+          "after_sha256": "6b3f52101389c7d02e2995822b5f2eb01f5932f0b7b237b81811b783b43fa538",
+          "replacements": [
+            {
+              "from": "    pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {",
+              "to": "    // Relayhush: public safe wrapper delegates remote-only validation to C++.\n    pub fn set_remote_playout_gain(&self, percent: u8) -> bool {\n        self.sys_handle.set_remote_playout_gain(percent)\n    }\n\n    pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {"
+            }
+          ]
+        },
+        {
+          "path": "src/audio_track.rs",
+          "before_sha256": "8634a3def97f82ce902b7720cd81006f75769b5ffb2a6a34e5830b2d219efa2e",
+          "after_sha256": "aeac20690f3e4dedd187853e422fd253496618e022c957e1b7256417885242eb",
+          "replacements": [
+            {
+              "from": "    media_stream_track!();",
+              "to": "    media_stream_track!();\n\n    /// Relayhush: set only receiver-local native playout gain (0..=100%).\n    /// A local/ended track or invalid percent is rejected by the native bridge.\n    #[cfg(not(target_arch = \"wasm32\"))]\n    pub fn set_remote_playout_gain(&self, percent: u8) -> bool {\n        percent <= 100 && self.handle.set_remote_playout_gain(percent)\n    }"
+            }
+          ]
+        },
+        {
+          "path": "src/peer_connection_factory.rs",
+          "before_sha256": "ca35361670635ac49e6d5a6ebb045d6db13f21f0f57a6434825adea7ee750e1f",
+          "after_sha256": "99f53dcbb894e2f07346aa1e90dfd5a7ae9fa13aecad5090de9edff39f3138b6",
+          "replacements": [
+            {
+              "from": "pub mod native {",
+              "to": "pub mod native {\n    /// Relayhush: opt in before any factory creation only in a verified isolated\n    /// loopback-only evidence process; ordinary calls never invoke this function.\n    pub fn enable_diagnostic_loopback_candidates() {\n        webrtc_sys::peer_connection_factory::ffi::enable_diagnostic_loopback_candidates();\n    }\n"
+            },
+            {
+              "from": "        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;",
+              "to": "        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;\n        /// Relayhush: native APM active-state receipt for the headset profile.\n        fn headset_processing_flags(&self) -> u8;"
+            },
+            {
+              "from": "            self.handle.create_device_audio_track(label)\n        }",
+              "to": "            self.handle.create_device_audio_track(label)\n        }\n\n        // Relayhush: use this very factory, never an unrelated factory.\n        fn headset_processing_flags(&self) -> u8 {\n            self.handle.sys_handle.headset_processing_flags()\n        }"
+            },
+            {
+              "from": "        fn headset_processing_flags(&self) -> u8;",
+              "to": "        fn headset_processing_flags(&self) -> u8;\n        /// Relayhush: apply the fixed-input headset policy to the existing factory processor.\n        fn apply_headset_fixed_input(&self) -> bool;"
+            },
+            {
+              "from": "            self.handle.sys_handle.headset_processing_flags()\n        }",
+              "to": "            self.handle.sys_handle.headset_processing_flags()\n        }\n\n        // Relayhush: unchanged APM instance and remaining settings.\n        fn apply_headset_fixed_input(&self) -> bool {\n            self.handle.sys_handle.apply_headset_fixed_input()\n        }"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+name: Private exact native media final candidate
+on:
+  push:
+    branches: [media-native-rights-final-20261230]
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+concurrency:
+  group: bounded-exact-final-native-media
+  cancel-in-progress: false
+jobs:
+  exact-final-private:
+    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+      EXPECTED_PROJECT_SHA: ${{ github.event.after }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Validate source and exact private build contract
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_*noffmpeg*.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_prepare_checkout.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_gpui_contract.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_native_candidate.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_rights_review_material.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_shader_compiler_binding.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_restricted_member_transfer.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
+      - name: Build exact frozen native application and private independent diagnostic
+        id: build
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate the single factual metadata file before export
+        if: steps.build.outputs.public_evidence_ready == 'true'
+        shell: pwsh
+        run: |
+          $reviewPath = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID/public-review/review-evidence.json"
+          python -B scripts/final_native_review_rendezvous.py validate-public --path "$reviewPath"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Export only one immutable short-retention public factual JSON
+        if: steps.build.outputs.public_evidence_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-final-review-evidence-json
+          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/public-review/review-evidence.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Recompute and validate complete source/text evidence from exact held inputs
+        if: steps.build.outputs.material_ready == 'true'
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --validate-material
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Export only separately authorized complete public source and text evidence
+        if: steps.build.outputs.material_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-rights-complete-source-text
+          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/rights-review-material/**
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Deny final review without complete source/text material
+        if: steps.build.outputs.public_evidence_ready == 'true' && steps.build.outputs.material_ready != 'true'
+        shell: pwsh
+        run: throw 'Complete exact source/text rights evidence unavailable; bounded facts only'
+      - name: Bounded keyless source-only review rendezvous
+        id: review
+        if: steps.build.outputs.material_ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --await-review
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify and build exact held member MSI and portable package on same Windows host
+        id: package
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCAL_REVIEWED_PACKAGE_READY: ${{ steps.review.outputs.local_reviewed_package_ready }}
+        shell: pwsh
+        run: |
+          if ($env:LOCAL_REVIEWED_PACKAGE_READY -ne 'true') { throw 'Independent same-host package admission absent' }
+          $root = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID"
+          $memberResult = & python -B scripts/build_verified_member_packages.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --build-root "$root"
+          $memberExit = $LASTEXITCODE
+          $memberResult | Write-Output
+          if ($memberExit -ne 0) { exit $memberExit }
+          if (!($memberResult -match '^MEMBER_WINDOWS_MSI_AND_PORTABLE_EXACT_LOCAL_PASS(?:\s|$)')) { throw 'Exact member package success evidence missing' }
+          if (!(Test-Path -LiteralPath (Join-Path $root 'evidence/member-release-receipt.json') -PathType Leaf)) { throw 'Exact member package proof missing' }
+      - name: Refuse delivery without the separate exact owner-approved recipient
+        if: success() && steps.package.outputs.encrypted_assets_ready != 'true'
+        shell: pwsh
+        run: throw 'No exact conditional encrypted member transfer authorization or verified ciphertext'
+      - name: Retain ONLY authorized post-quantum ciphertext and exact hash manifest
+        if: success() && steps.package.outputs.encrypted_assets_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-member-restricted-age-ciphertext
+          path: |
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.msi.age
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.zip.age
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/transfer-manifest.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      # Read-only same hosted candidate. Before independent rights and runtime
+      # approval: only the two specifically authorized factual source/text
+      # artifacts. After exact reviewed MSI/portable smoke and owner-recipient
+      # proof: exactly two encrypted member assets and the hash/size manifest.
+      # Never upload plaintext SDK, DLL, EXE, MSI, ZIP, caches, audio, private
+      # identity, or other payload. No release write or physical claim.

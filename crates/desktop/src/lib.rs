@@ -1,5 +1,7 @@
 //! Native client state and bounded asynchronous HTTP transport.
+pub mod device_choice;
 pub mod i18n;
+pub mod invite_link;
 pub use i18n::{
     Language, hotkey_label, language, localized_error, localized_notice, set_language, tr,
 };
@@ -36,10 +38,16 @@ impl Endpoint {
         }
         Ok(Self(url))
     }
+    /// Canonical origin suitable for display before a user confirms a private connection.
+    pub fn origin(&self) -> &str {
+        self.0.as_str().trim_end_matches('/')
+    }
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.0.as_str().trim_end_matches('/'), path)
     }
 }
+mod control_error;
+pub use control_error::{AuthDisposition, ControlError};
 #[derive(Clone, PartialEq, Eq)]
 pub enum Request {
     Register(String),
@@ -54,6 +62,7 @@ pub enum Request {
     CallHeartbeat(i64, String),
     CallLeave(i64, String),
     CallToken(i64, String),
+    CallMembers(i64),
     Friends,
     FriendRequest(i64),
     FriendRespond(i64, bool),
@@ -117,6 +126,8 @@ pub struct Space {
     pub kind: String,
     #[serde(default)]
     pub peer_user_id: Option<i64>,
+    #[serde(default)]
+    pub can_manage: bool,
 }
 impl Space {
     pub fn is_dm(&self) -> bool {
@@ -128,8 +139,11 @@ impl Space {
     pub fn is_text(&self) -> bool {
         self.kind == "text"
     }
+    pub fn is_group(&self) -> bool {
+        self.kind.is_empty() || self.kind == "space"
+    }
     pub fn can_invite(&self) -> bool {
-        !self.is_dm() && !self.is_text() && !self.is_voice()
+        self.is_group() && self.can_manage
     }
     pub fn can_message(&self) -> bool {
         !self.is_voice()
@@ -185,6 +199,7 @@ pub enum Reply {
     CallHeartbeat,
     CallLeft,
     CallToken(CallToken),
+    CallMembers(i64, Vec<Friend>),
     Friends(FriendList),
     FriendChanged,
     Channels(Vec<Space>),
@@ -199,7 +214,7 @@ struct Job {
 }
 pub struct Worker {
     send: SyncSender<Job>,
-    pub results: Receiver<(Ticket, Result<Reply, String>)>,
+    pub results: Receiver<(Ticket, Result<Reply, ControlError>)>,
 }
 impl Worker {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
@@ -241,7 +256,7 @@ impl Worker {
             .map_err(|_| "Request queue is busy; try again")
     }
 }
-fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
+fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
         Request::Me => ("/api/me".into(), None),
@@ -276,6 +291,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
             Some(json!({"name":name,"kind":kind})),
         ),
         Request::CallJoin(id) => (format!("/api/spaces/{id}/call/join"), Some(json!({}))),
+        Request::CallMembers(id) => (format!("/api/spaces/{id}/call/members"), None),
         Request::CallHeartbeat(id, lease) => (
             format!("/api/spaces/{id}/call/heartbeat"),
             Some(json!({"lease":lease})),
@@ -304,10 +320,10 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         }
         req.call()
     }
-    .map_err(|_| "Connection failed (check URL, server and TLS)".to_string())?;
+    .map_err(|_| ControlError::Connection)?;
     let status = res.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(format!("Server rejected request (HTTP {status})"));
+        return Err(ControlError::Http(status));
     }
     if matches!(
         job.request,
@@ -330,11 +346,10 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         .with_config()
         .limit(1024 * 1024)
         .read_to_string()
-        .map_err(|_| "Invalid or oversized response".to_string())?;
-    let v: Value = serde_json::from_str(&raw).map_err(|_| "Invalid JSON response".to_string())?;
-    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
-        serde_json::from_value(v)
-            .map_err(|_| "Unexpected response; check server version".to_string())
+        .map_err(|_| ControlError::InvalidBody)?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| ControlError::InvalidJson)?;
+    fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, ControlError> {
+        serde_json::from_value(v).map_err(|_| ControlError::Incompatible)
     }
     match job.request {
         Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
@@ -349,6 +364,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, String> {
         Request::CreateChannel(..) => parse(v).map(Reply::Channel),
         Request::CallToken(..) => parse(v).map(Reply::CallToken),
         Request::CallJoin(_) => parse(v).map(Reply::CallJoined),
+        Request::CallMembers(id) => parse(v).map(|members| Reply::CallMembers(id, members)),
         Request::CallLeave(..)
         | Request::CallHeartbeat(..)
         | Request::FriendRequest(_)
@@ -431,14 +447,71 @@ pub const HOTKEY_CHOICES: &[(u16, &str)] = &[
     (0x05, "Mouse X1"),
     (0x06, "Mouse X2"),
 ];
+/// A virtual key and only its explicitly assigned modifier keys. A letter
+/// without a modifier is rejected, to avoid normal typing acting as a hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyChord {
+    pub key: u16,
+    modifiers: u8,
+}
+impl HotkeyChord {
+    const CTRL: u8 = 1;
+    const SHIFT: u8 = 2;
+    const ALT: u8 = 4;
+    pub const fn new(key: u16, ctrl: bool, shift: bool, alt: bool) -> Self {
+        Self {
+            key,
+            modifiers: ((ctrl as u8) * Self::CTRL)
+                | ((shift as u8) * Self::SHIFT)
+                | ((alt as u8) * Self::ALT),
+        }
+    }
+    fn valid(self) -> bool {
+        self.modifiers & !7 == 0
+            && (HOTKEY_CHOICES.iter().any(|(key, _)| *key == self.key)
+                || (self.modifiers != 0 && (b'A' as u16..=b'Z' as u16).contains(&self.key)))
+    }
+    fn modifier_keys(self) -> impl Iterator<Item = u16> {
+        [(Self::CTRL, 0x11), (Self::SHIFT, 0x10), (Self::ALT, 0x12)]
+            .into_iter()
+            .filter_map(move |(bit, key)| (self.modifiers & bit != 0).then_some(key))
+    }
+    pub fn display(self) -> String {
+        let mut result = String::new();
+        for (bit, label) in [
+            (Self::CTRL, "Ctrl+"),
+            (Self::SHIFT, "Shift+"),
+            (Self::ALT, "Alt+"),
+        ] {
+            if self.modifiers & bit != 0 {
+                result.push_str(label);
+            }
+        }
+        if let Some((_, name)) = HOTKEY_CHOICES.iter().find(|(k, _)| *k == self.key) {
+            result.push_str(hotkey_label(name));
+        } else if (b'A' as u16..=b'Z' as u16).contains(&self.key) {
+            result.push(char::from(self.key as u8));
+        }
+        result
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyError {
+    Invalid,
+    Conflict(HotkeyAction),
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HotkeyBindings {
+    // Preserve the exact old v1 fields; old preferences have no modifier masks.
     keys: [u16; 4],
+    #[serde(default)]
+    modifiers: [u8; 4],
 }
 impl Default for HotkeyBindings {
     fn default() -> Self {
         Self {
             keys: [0x77, 0x78, 0x79, 0x7a],
+            modifiers: [0; 4],
         }
     }
 }
@@ -446,29 +519,56 @@ impl HotkeyBindings {
     pub fn key(self, action: HotkeyAction) -> u16 {
         self.keys[action.idx()]
     }
-    pub fn set(&mut self, action: HotkeyAction, key: u16) -> bool {
-        if !HOTKEY_CHOICES.iter().any(|(k, _)| *k == key)
-            || self
-                .keys
-                .iter()
-                .enumerate()
-                .any(|(i, k)| i != action.idx() && *k == key)
-        {
-            return false;
-        }
-        self.keys[action.idx()] = key;
-        true
-    }
-    pub fn valid(self) -> bool {
-        self.keys.iter().enumerate().all(|(i, k)| {
-            HOTKEY_CHOICES.iter().any(|(allowed, _)| allowed == k) && !self.keys[..i].contains(k)
+    pub fn chord(self, action: HotkeyAction) -> Option<HotkeyChord> {
+        let index = action.idx();
+        (self.keys[index] != 0).then_some(HotkeyChord {
+            key: self.keys[index],
+            modifiers: self.modifiers[index],
         })
     }
-    pub fn name(self, action: HotkeyAction) -> &'static str {
-        HOTKEY_CHOICES
-            .iter()
-            .find(|(k, _)| *k == self.key(action))
-            .map_or("Unknown", |(_, name)| name)
+    pub fn assign(
+        &mut self,
+        action: HotkeyAction,
+        chord: Option<HotkeyChord>,
+    ) -> Result<(), HotkeyError> {
+        if let Some(chord) = chord {
+            if !chord.valid() {
+                return Err(HotkeyError::Invalid);
+            }
+            // Never poll unassigned modifier keys to distinguish overlapping
+            // chords. A primary key may belong to exactly one action.
+            if let Some(conflict) = HotkeyAction::ALL
+                .into_iter()
+                .find(|other| *other != action && self.key(*other) == chord.key)
+            {
+                return Err(HotkeyError::Conflict(conflict));
+            }
+            self.keys[action.idx()] = chord.key;
+            self.modifiers[action.idx()] = chord.modifiers;
+        } else {
+            self.keys[action.idx()] = 0;
+            self.modifiers[action.idx()] = 0;
+        }
+        Ok(())
+    }
+    pub fn set(&mut self, action: HotkeyAction, key: u16) -> bool {
+        self.assign(action, Some(HotkeyChord::new(key, false, false, false)))
+            .is_ok()
+    }
+    pub fn valid(self) -> bool {
+        HotkeyAction::ALL.into_iter().all(|action| {
+            let i = action.idx();
+            match self.chord(action) {
+                None => self.modifiers[i] == 0,
+                Some(chord) => chord.valid() && !self.keys[..i].contains(&chord.key),
+            }
+        })
+    }
+    pub fn display(self, action: HotkeyAction) -> String {
+        self.chord(action).map_or_else(
+            || tr("Unassigned", "Не назначено").to_owned(),
+            HotkeyChord::display,
+        )
     }
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -484,15 +584,24 @@ pub struct KeyEdge {
 }
 impl KeyEdge {
     pub fn update(&mut self, down: bool, available: bool) -> KeySample {
+        self.update_chord(down, down, available)
+    }
+    fn update_chord(&mut self, primary_down: bool, chord_down: bool, available: bool) -> KeySample {
         let was = self.held;
         if !available {
             self.armed = false;
             self.held = false;
-        } else if !down {
+        } else if !primary_down {
             self.armed = true;
             self.held = false;
-        } else if self.armed {
+        } else if self.held {
+            if !chord_down {
+                self.held = false;
+                self.armed = false;
+            }
+        } else if self.armed && chord_down {
             self.held = true;
+            self.armed = false;
         }
         KeySample {
             pressed: self.held && !was,
@@ -508,8 +617,13 @@ pub struct Preferences {
     pub language: Language,
     pub check_updates_on_startup: bool,
     pub hotkeys: HotkeyBindings,
+    /// Transient capture mode; never persisted and never enables a shortcut.
+    #[serde(skip)]
+    pub hotkey_capture: bool,
+    pub call_feedback_sounds: bool,
     pub push_to_talk: bool,
     pub dark_theme: bool,
+    pub reduce_motion: bool,
     pub hud_enabled: bool,
     pub hud_hide_during_share: bool,
     pub hud_x: i32,
@@ -521,8 +635,11 @@ impl Default for Preferences {
             language: Language::default(),
             check_updates_on_startup: true,
             hotkeys: HotkeyBindings::default(),
+            hotkey_capture: false,
+            call_feedback_sounds: true,
             push_to_talk: false,
             dark_theme: true,
+            reduce_motion: false,
             hud_enabled: false,
             hud_hide_during_share: true,
             hud_x: 36,
@@ -556,15 +673,67 @@ impl HotkeyPoller {
         let changed = self.previous.is_some_and(|previous| previous != bindings);
         self.previous = Some(bindings);
         std::array::from_fn(|i| {
-            let key = bindings.key(HotkeyAction::ALL[i]);
-            let down = if available && !changed {
-                get(key)
-            } else {
-                None
+            let chord = bindings.chord(HotkeyAction::ALL[i]);
+            let (primary, down) = match chord.filter(|_| available && !changed && bindings.valid())
+            {
+                Some(chord) => match get(chord.key) {
+                    Some(true) => {
+                        // Only query configured modifier keys, only while the
+                        // assigned primary is down. No arbitrary key scans.
+                        let mut all = Some(true);
+                        for modifier in chord.modifier_keys() {
+                            all = match (all, get(modifier)) {
+                                (Some(a), Some(b)) => Some(a && b),
+                                _ => None,
+                            };
+                        }
+                        (Some(true), all)
+                    }
+                    Some(false) => (Some(false), Some(false)),
+                    None => (None, None),
+                },
+                None => (None, None),
             };
-            self.edges[i].update(down.unwrap_or(false), down.is_some())
+            self.edges[i].update_chord(
+                primary.unwrap_or(false),
+                down.unwrap_or(false),
+                primary.is_some() && down.is_some(),
+            )
         })
     }
+}
+
+/// Shared command semantics for both SFU and direct peer UI workers.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyCommands {
+    pub microphone: Option<bool>, // true = mute
+    pub user_microphone: bool,    // processed explicit mute toggle, not PTT/safety
+    pub deafen: Option<bool>,
+    pub stop_share: bool,
+}
+pub fn hotkey_commands(
+    events: [KeySample; 4],
+    ptt: bool,
+    muted: bool,
+    deafened: bool,
+) -> HotkeyCommands {
+    let mut result = HotkeyCommands {
+        stop_share: events[3].pressed,
+        ..Default::default()
+    };
+    // Deafen takes precedence over any coincident microphone action. Exiting
+    // deafen does not unmute; the next deliberate mic action is independent.
+    if events[2].pressed {
+        result.deafen = Some(!deafened);
+    } else if ptt && events[0].released {
+        result.microphone = Some(true);
+    } else if events[1].pressed {
+        result.microphone = Some(ptt || deafened || !muted);
+        result.user_microphone = true;
+    } else if ptt && events[0].pressed && !deafened {
+        result.microphone = Some(false);
+    }
+    result
 }
 
 /// Fit only the already-authorized BGRA frame into a bounded encoder canvas.
@@ -716,14 +885,42 @@ mod localization_preference_tests {
     }
 
     #[test]
-    fn legacy_preferences_gain_english_and_enabled_update_check() {
+    fn new_profiles_use_russian_and_saved_english_light_is_unchanged() {
+        assert_eq!(Preferences::default().language, Language::Russian);
+        for (language, dark) in [(Language::English, false), (Language::Russian, true)] {
+            let from_disk = serde_json::json!({"language":language,"dark_theme":dark});
+            let pref: Preferences = serde_json::from_value(from_disk).unwrap();
+            assert_eq!(pref.language, language);
+            assert_eq!(pref.dark_theme, dark);
+            let restored: Preferences =
+                serde_json::from_slice(&serde_json::to_vec(&pref).unwrap()).unwrap();
+            assert_eq!((restored.language, restored.dark_theme), (language, dark));
+        }
+    }
+
+    #[test]
+    fn missing_language_defaults_to_russian_without_overwriting_other_choices() {
         let old = serde_json::json!({"dark_theme":false,"hud_x":42,"push_to_talk":true});
         let prefs: Preferences = serde_json::from_value(old).unwrap();
         let persisted = serde_json::to_value(prefs).unwrap();
-        assert_eq!(persisted["language"], "English");
+        assert_eq!(persisted["language"], "Russian");
         assert_eq!(persisted["check_updates_on_startup"], true);
         assert_eq!(persisted["dark_theme"], false);
         assert_eq!(persisted["hud_x"], 42);
         assert_eq!(persisted["push_to_talk"], true);
+    }
+    #[test]
+    fn reduced_motion_preference_is_backwards_compatible() {
+        let old: Preferences =
+            serde_json::from_value(serde_json::json!({"dark_theme":false})).unwrap();
+        assert!(!old.reduce_motion);
+        let selected = Preferences {
+            reduce_motion: true,
+            ..old
+        };
+        let restored: Preferences =
+            serde_json::from_value(serde_json::to_value(selected).unwrap()).unwrap();
+        assert!(restored.reduce_motion);
+        assert!(!restored.dark_theme);
     }
 }

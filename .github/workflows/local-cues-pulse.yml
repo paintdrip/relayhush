@@ -1,0 +1,30 @@
+name: Isolated real Linux call feedback
+on:
+  workflow_call:
+  push:
+    branches: [media-release-integration-20261228]
+    paths: [crates/platform/src/call_cues.rs, crates/platform/tests/call_cues.rs, scripts/smoke_linux_call_cues.py, .github/workflows/local-cues-pulse.yml]
+permissions:
+  contents: read
+jobs:
+  measure-four-cues:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: clippy
+      - run: sudo apt-get update && sudo apt-get install -y pulseaudio pulseaudio-utils python3-numpy
+      - name: Numeric capture of four explicit local controls in an empty private Pulse daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p relayhush-platform --features local-call-cues --test call_cues
+          cargo clippy --locked -p relayhush-platform --features local-call-cues --all-targets -- -D warnings
+          binary="$(cargo test --locked -p relayhush-platform --features local-call-cues --no-run --test call_cues --message-format json | python3 -c 'import json,sys; print(next(o["executable"] for o in map(json.loads,sys.stdin) if o.get("target",{}).get("name")=="call_cues" and o.get("executable")))')"
+          /usr/bin/python3 scripts/smoke_linux_call_cues.py --test-bin "$binary"
+      # Only self-generated virtual-device content; never upload recordings or binaries.

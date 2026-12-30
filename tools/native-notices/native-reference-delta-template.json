@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "status": "BLOCKED-template-not-reviewed",
+  "reviewer": "",
+  "review_record": "",
+  "source_commit": "",
+  "run_id": "",
+  "run_attempt": "",
+  "initial_inventory_sha256": "",
+  "base_reference_sha256": "",
+  "removed_components": ["g722"],
+  "no_g722_patch_sha256": "9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e",
+  "graphs": {},
+  "generated_notice_headings": [],
+  "generated_license_sha256": "",
+  "gn_target_source_inventory_sha256": "",
+  "native_notices_canonical_sha256": "",
+  "sdk_archive": {},
+  "executables": {}
+}
