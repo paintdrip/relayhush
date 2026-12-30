@@ -223,3 +223,25 @@ The [actual two-member runs](https://github.com/paintdrip/relayhush/actions/runs
 To reproduce, use the normal `gpui-voice-lab.yml` workflow on the ordinary branch or the existing documented no-uplink fixture. `gui_sfu_pair_gate.py` calls the original `verify_audio` for exactly the same two held seconds, A then B. On failure it labels the six fixed consent stages, prints the original two one-second numeric cells for each listener and min/median/max of the ten individual fixed-band cells of the last second. These distinguish a genuinely weak band from phase cancellation across the long estimate. The two independent receiver windows are **not a synchronized recording**. It never opens a new reader, waits for recovery, takes a retry, transfers PCM, changes the media client or changes a threshold. A short/unrecognized fixture is refused; a failed auxiliary observation rethrows the very same original failure. A synthetic sign change every 100 ms produces 0,0 in the original one-second measure and approximately 3,200 in each short cell; the original must still fail. Actual no-input, mute, rejoin, screen and consent tests remain separate.
 
 A [different real group room](https://github.com/paintdrip/relayhush/actions/runs/52639746979/job/162898302683) located a severe steady sender drop **before encoding**; it did not isolate an algorithm. The [first live component comparison](https://github.com/paintdrip/relayhush/actions/runs/52642477453/job/162907440929) did not have a qualified mirror. The [corrected stereo/callback instrument](https://github.com/paintdrip/relayhush/tree/36b7b789a57f520c8707077fb5463c9a93ed8896/tools/same-input-apm) retains the native [stock multichannel defaults](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/audio_processing/audio_processing_impl.cc#L1721-L1734). A [separate 75-case no-device control](https://github.com/paintdrip/relayhush/tree/36b7b789a57f520c8707077fb5463c9a93ed8896/tools/apm-speech-transfer) lost an invented whole phrase only under particular modeled references and showed harmful echoes without AEC. No changed automatic processing setting qualified for an actual member rollout.
+
+
+### Exact 8c01444: source merge evidence, not an all-green carrier result
+
+[Run 52721132436 / job 163166929023](https://github.com/paintdrip/relayhush/actions/runs/52721132436/job/163166929023)
+kept its original group step red: continuous synthetic B 400 Hz spectral
+min/median/max 0.86 / 1.45 / 2.20 beyond the unchanged tolerance after
+explicit mic resume. Both actual screen marker pairs, voice 0.40 and stream
+0.35 independently, unaffected other listener 1.00, separate mute and global
+deafen were already verified. A separate exact-source two-receiver diagnostic
+room repeated the full original mixer/stream stop/reselect/withdraw/no-auto-
+listen and all six alternating consent cycles at both received outputs, and
+passed. All three independently created real three-client speech rooms
+passed (simultaneous target local ratios 0.424, 0.399, 0.383), including both
+explicit speech resumes, lease revocation and all three quiet quarter-level
+utterances. The virtual acquisition calibration had 50 channel checks / 500
+tenths, zero out-of-range. Source d87e→8c changed no production crate or group
+fixture; the previous unchanged complete group run 52718229628 passed.
+
+This observed synthetic-only deviation was documented in PR #5 before the
+source-only merge into main (18d0b9f). We do not change the original test,
+reinterpret the job as green, or certify physical media/WAN/rights/release.

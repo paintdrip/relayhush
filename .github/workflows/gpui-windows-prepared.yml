@@ -65,6 +65,10 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+      # Exact final compiler and D3D11 renderer use release /O3, not debug
+      # /Od /Zi. Retain the independent 2025 debug UI witness.
+      RH_ORDINARY_PROFILE: ${{ matrix.os == 'windows-2022' && 'release' || 'debug' }}
       CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_INCREMENTAL: 0
     steps:
@@ -155,7 +159,7 @@ jobs:
           # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           if ('${{ matrix.os }}' -eq 'windows-2022') {
-            # Same actual user-entry debug build; collect private linker source
+            # Same actual user-entry release profile as the frozen candidate; collect private linker source
             # facts only. Select the same exact VS2022 linker as the protected
             # build, never weaken an archive or map guard.
             $vswhere=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -170,10 +174,10 @@ jobs:
             $desktopRsp=Join-Path $audit 'desktop_link_inputs.rsp'
             $serverMap=Join-Path $audit 'server.map'
             $serverRsp=Join-Path $audit 'server_link_inputs.rsp'
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
+            cargo rustc --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:RUSTFLAGS
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
+            cargo rustc --locked --release --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
           } else {
@@ -186,19 +190,19 @@ jobs:
       - name: Verify the two actual complete compiler artifact scopes against the observed member source
         shell: pwsh
         run: |
-          python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target"
+          python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target" --profile "$env:RH_ORDINARY_PROFILE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Match actual generated GPUI shaders to initialized data in the exact held PE
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"
-          python scripts/gpui_embedded_shaders.py --target $target --exe "$target/x86_64-pc-windows-msvc/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
+          python scripts/gpui_embedded_shaders.py --target $target --exe "$target/x86_64-pc-windows-msvc/$env:RH_ORDINARY_PROFILE/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
         id: member_ui
         shell: pwsh
         run: |
-          $bin="$env:RUNNER_TEMP/real-member-target/x86_64-pc-windows-msvc/debug"
+          $bin="$env:RUNNER_TEMP/real-member-target/x86_64-pc-windows-msvc/$env:RH_ORDINARY_PROFILE"
           $options=@{Executable="$bin/relayhush-desktop.exe"; ServerExecutable="$bin/relayhush-server.exe"; RequireVoice=$true; RequireGain=$true; CheckOwnedWgc=$true; MeasureOwnedFamily=$true; VerifyShortcutEditor=$true; VerifyUnavailableUpdates=$true; VerifyUnicodeClipboard=$true}
           $options.ExpectedDesktopSha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $options.Executable).Hash.ToLowerInvariant()
           $heldDesktopSize=(Get-Item -LiteralPath $options.Executable).Length
@@ -230,7 +234,7 @@ jobs:
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"
-          python -B scripts/shader_compiler_binding.py --target $target --exe "$target/x86_64-pc-windows-msvc/debug/relayhush-desktop.exe" --trace "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl" --held "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --output "$env:RUNNER_TEMP/gpui-shader-compiler-binding.json"
+          python -B scripts/shader_compiler_binding.py --target $target --exe "$target/x86_64-pc-windows-msvc/$env:RH_ORDINARY_PROFILE/relayhush-desktop.exe" --trace "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl" --held "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --output "$env:RUNNER_TEMP/gpui-shader-compiler-binding.json" --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

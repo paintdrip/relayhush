@@ -423,14 +423,46 @@ def canonical_local_link_input(line):
     return str(item)
 
 
+def rejected_link_input_shape(line,index,label):
+    # Fixed structural classes, no path or untrusted text. Hash only a
+    # syntactically valid bare filename (public dependency identity candidate),
+    # never log an arbitrary basename or resolve an unproven relative input.
+    original=line.strip()
+    quoted=original.startswith('"') and original.endswith('"')
+    value=original[1:-1] if quoted else original
+    info={'line':index,'chars':len(value),'quoted':quoted,'label':label}
+    if not value:
+        info['kind']='empty'
+    elif value.startswith(('\\\\','//','\\??\\')):
+        info['kind']='unc_or_device'
+    elif re.match(r'^[-/][A-Za-z][A-Za-z0-9_-]*:',value):
+        info['kind']='linker_option'
+    elif re.match(r'^[A-Za-z]:[\\/]',value):
+        info['kind']='drive_with_invalid_character' if re.search(r'[<>:"|?*\x00-\x1f]',value[2:]) else 'drive_other'
+        info['additional_colon_count']=value[2:].count(':')
+    elif re.match(r'^[A-Za-z]:',value):
+        info['kind']='drive_relative'
+    elif value.startswith(('\\','/')):
+        info['kind']='root_relative'
+    elif '\\' not in value and '/' not in value and ':' not in value:
+        info['kind']='bare_filename_or_other'
+        if re.fullmatch(r'[A-Za-z0-9_.+-]{1,120}\.(?:lib|a|obj|o|res|rlib)',value,re.IGNORECASE):
+            info['bare_filename_sha256']=hashlib.sha256(value.lower().encode('ascii')).hexdigest()
+            info['extension']=value.rsplit('.',1)[-1].lower()
+            info['runtime_alias_pattern']=bool(LINK_RSP_RUNTIME.fullmatch(value))
+    else:
+        info['kind']='relative_or_mixed_path'
+    return info
+
+
 def link_input_report_shapes(raw):
     """Count fixed structural classes only; never output any path or token."""
     try:lines=link_input_report_text(raw).splitlines()
     except BuildError as exc:return {'encoding_status':str(exc)}
     out={'line_count':len(lines),'quoted_local':0,'bare_local':0,'extended_local':0,
-         'blank':0,'invalid_format':0,'not_local_absolute':0,'ambiguous_component':0}
+         'blank':0,'invalid_format':0,'not_local_absolute':0,'ambiguous_component':0,'rejected':[]}
     if not 0<len(lines)<=20000:return out
-    for line in lines:
+    for index,line in enumerate(lines,1):
         trimmed=line.strip()
         try:
             canonical_local_link_input(line)
@@ -442,6 +474,8 @@ def link_input_report_shapes(raw):
                    'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE':'not_local_absolute',
                    'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT':'ambiguous_component'}.get(str(exc),'invalid_format')
             out[label]+=1
+            if len(out['rejected'])<32:
+                out['rejected'].append(rejected_link_input_shape(line,index,label))
     return out
 
 

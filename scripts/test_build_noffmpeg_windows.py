@@ -22,6 +22,13 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertEqual(counts['bare_local'],1)
         self.assertEqual(counts['not_local_absolute'],1)
         self.assertNotIn('do-not-print',str(counts))
+        self.assertEqual(counts['rejected'][0]['kind'],'linker_option')
+        names=b.link_input_report_shapes(b'"libcmt.lib"\n"x:/bad:stream.obj"\n"\\\\unknown\\share\\bad.lib"\n')
+        self.assertEqual(names['rejected'][0]['kind'],'bare_filename_or_other')
+        self.assertTrue(names['rejected'][0]['runtime_alias_pattern'])
+        self.assertEqual(names['rejected'][1]['kind'],'drive_with_invalid_character')
+        self.assertNotIn('libcmt.lib',str(names))
+
 
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}

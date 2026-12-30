@@ -127,3 +127,22 @@ package-root shader compiler working directory address the demonstrated
 stage; [Cargo build scripts documentation](https://doc.rust-lang.org/cargo/reference/build-scripts.html)
 defines that working directory. Reverification on an actual hosted Windows
 compiler remains mandatory, with no shader-byte comparison relaxed.
+
+
+On [be817149 / job 163177620889](https://github.com/paintdrip/relayhush/actions/runs/52724311333/job/163177620889),
+the actual held 2022 desktop map normalized; complete ordered RSP had 421
+rows, 413 quoted local drive absolute and eight rejected not-local-absolute.
+No invalid quote, blank, ambiguous component or extended-local-drive was
+observed. Keep those unknown input identities blocked; the next ordinary
+probe exposes only fixed syntax categories and SHA-256 of any syntactically
+valid bare filename, never a raw unclassified path or an inferred origin.
+
+The corrected discovery reached the actual pinned Windows SDK and compiled
+all 16 original debug-profile HLSL shader forms, but exact bytes differed.
+Do not claim debug reproducibility or weaken the exact-byte criterion.
+The actual final profile is release /O3, so the exact VS2022 ordinary
+prepared member proof now also compiles actual release-profile desktop/server
+and runs the same native user entry; the 2025 test remains debug. Only
+independent reproduction of all 16 exact release objects in the same held PE
+can pass that preflight. This remains an internal stock SDK diagnostic;
+no source or binary release clearance.
