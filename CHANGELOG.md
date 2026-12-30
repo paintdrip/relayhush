@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Two-member SFU verification identifies the original consent stage, receiver and per-second audio measures when an unchanged duplex or silence check fails. No new capture, retry, DSP change or release inference.
+
 - On platforms where GPUI cannot confirm clipboard ownership, an explicit **Copy again** restores the same one-use group invitation without reading the clipboard. The next friend can still get a distinct link. Windows continues to use its verifiable Unicode transfer and separate busy-clipboard retry.
 
 - Windows now keeps a one-use invitation on a failed clipboard write; only actual OS acceptance retires it. No-call device guidance and action notices expose the same text to screen readers. A held private clipboard is a required negative control.

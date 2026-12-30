@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two actual native egui voice clients, private X11/Pulse/TEST-NET only."""
+"""Two actual native voice clients (ordinary GPUI or explicit legacy), private fixture only."""
 from __future__ import annotations
 
 import argparse
@@ -20,6 +20,7 @@ import traceback
 from pathlib import Path
 
 import gui_lab_footprint as footprint
+import gui_sfu_pair_gate as pair_gate
 import run_sfu_loopback_lab as sfu
 import run_two_peer_media_lab as lab
 from run_sfu_loopback_lab import LabError
@@ -917,27 +918,23 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named', 
                     for gui in (a,b):gui.select_input_output()
                 a.verify_named_capture(False); b.verify_named_capture(False)
                 quiet = lab.capture(root,envs,processes)
-                lab.verify_audio(quiet['a'],700,400,True)
-                lab.verify_audio(quiet['b'],400,700,True)
+                pair_gate.verify('START_MUTED',quiet)
                 print('GUI_INITIAL_MUTE_NEGATIVE_CONTROL_VERIFIED',flush=True)
                 a.unmute(); b.unmute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
-                lab.verify_audio(pcm['a'],700,400)
-                lab.verify_audio(pcm['b'],400,700)
+                pair_gate.verify('BOTH_LIVE',pcm)
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
                 # No OCR/screenshots/clicks during this window. Independently
                 # re-check both remote frequencies after it, not just before.
                 measured=footprint.phase(clients)
                 pcm = lab.capture(root,envs,processes)
-                lab.verify_audio(pcm['a'],700,400)
-                lab.verify_audio(pcm['b'],400,700)
+                pair_gate.verify('AFTER_IDLE_DUPLEX',pcm)
                 print('GUI_FOOTPRINT_DUPLEX_CONFIRMED '+json.dumps(measured,sort_keys=True),flush=True)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
-                lab.verify_audio(pcm['a'],700,400)
-                lab.verify_audio(pcm['b'],400,700,True)
+                pair_gate.verify('A_MIC_OFF',pcm)
                 print('GUI_REAL_MUTE_REMOTE_AUDIO_STOP_VERIFIED',flush=True)
                 # Real transport loss with the original authenticated GUI PIDs alive:
                 # kill only the specific isolated vendor child we created, never an
@@ -984,13 +981,11 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named', 
                     if device_policy=='named':gui.select_input_output()
                     gui.verify_named_capture(False)
                 quiet=lab.capture(root,envs,processes)
-                lab.verify_audio(quiet['a'],700,400,True)
-                lab.verify_audio(quiet['b'],400,700,True)
+                pair_gate.verify('REJOIN_MUTED',quiet)
                 a.unmute();b.unmute()
                 time.sleep(2)
                 pcm=lab.capture(root,envs,processes)
-                lab.verify_audio(pcm['a'],700,400)
-                lab.verify_audio(pcm['b'],400,700)
+                pair_gate.verify('REJOIN_DUPLEX',pcm)
                 print('GUI_REAL_REJOIN_NEW_LEASES_NEW_CONSENT_RECIPROCAL_AUDIO_SAME_CLIENTS',flush=True)
                 a.leave();b.leave()
                 wait_revoked(call,accounts)

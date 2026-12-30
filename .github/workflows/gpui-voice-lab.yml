@@ -87,6 +87,7 @@ jobs:
       - name: Offline lab preparation unit tests
         run: |
           python3 -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_sfu_pair_gate.py'
           python3 -m unittest discover -s scripts -p 'test_gui_loss_tail.py'
           python3 -m unittest discover -s scripts -p 'test_gui_readiness.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'

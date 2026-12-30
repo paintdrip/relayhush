@@ -1,5 +1,7 @@
 # Relayhush
 
+For the ordinary two-member SFU gate keep exactly the original two-second samples, consent expectations and A/B checking order. Report fixed-band aggregates only on failure, never a new capture or substituted verdict. [Procedure and evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#the-original-two-member-sfu-window-and-three-independent-group-rooms).
+
 For the latest [ordinary group and direct call evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-ordinary-call-failure-and-native-device-evidence), preserve both original receive/audio and consent gates. A sender’s OS spectral band is not the native echo reference. Use the SHA-pinned auxiliary synthetic-only diagnostic for comparisons, never link its observers in a member package. The [Russian member report](docs/V020-USER-REPORT-RU.md) leads with what can actually be downloaded and compares memory only under the stated method.
 
 The GPUI signed-out allowlist is in `gpui_shell/pane.rs`: expose Settings, Updates and static Voice and audio preferences, never member rosters, device enumeration or capture. Audio Back/Esc returns to Settings. Both call protocols derive the opt-in game HUD from the same **confirmed** mute/deafen receipt and keep both sharing states behind hide-while-sharing. [Controls, native check and limits](docs/GLOBAL-HOTKEYS.md#game-hud-and-local-preferences).
