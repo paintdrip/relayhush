@@ -1727,12 +1727,38 @@ impl VoiceSession {
         }
         Ok(permit)
     }
-    /// A frame is exactly 480 stereo samples per channel, no queued catch-up frames.
-    /// Ok(false) means the input dropped while the previous frame is still in flight.
+    /// Externally paced producer with no deferred OS queue. Each frame has 480 stereo samples/channel.
     pub async fn push_app_audio_pcm(
         &self,
         permit: AppAudioPermit,
         samples: &[i16],
+    ) -> Result<bool, MediaError> {
+        self.submit_app_audio_pcm(permit, std::borrow::Cow::Borrowed(samples), None, || true)
+            .await
+    }
+    /// Move the selected OS input's storage, original deadline and live stop gate to the sink.
+    /// Ok(false) means the input was too old or another submission was still in flight.
+    pub async fn push_selected_app_audio_pcm(
+        &self,
+        permit: AppAudioPermit,
+        samples: Vec<i16>,
+        latest_start: Instant,
+        source_is_running: impl Fn() -> bool + Send + 'static,
+    ) -> Result<bool, MediaError> {
+        self.submit_app_audio_pcm(
+            permit,
+            std::borrow::Cow::Owned(samples),
+            Some(latest_start),
+            source_is_running,
+        )
+        .await
+    }
+    async fn submit_app_audio_pcm(
+        &self,
+        permit: AppAudioPermit,
+        samples: std::borrow::Cow<'_, [i16]>,
+        latest_start: Option<Instant>,
+        source_is_running: impl Fn() -> bool + Send + 'static,
     ) -> Result<bool, MediaError> {
         let (source, flight) = {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1747,7 +1773,7 @@ impl VoiceSession {
                 .as_ref()
                 .filter(|audio| audio.active && audio.permit == permit)
                 .ok_or(MediaError::AppAudioUnavailable)?;
-            if validate_app_audio_pcm(samples).is_err() {
+            if validate_app_audio_pcm(samples.as_ref()).is_err() {
                 drop(state);
                 self.fail_app_audio_input(permit);
                 return Err(MediaError::InvalidAppAudioFrame);
@@ -1762,10 +1788,13 @@ impl VoiceSession {
             (audio.source.clone(), PcmFlight(audio.in_flight.clone()))
         };
         let signals = self.signals.clone();
-        let data = samples.to_vec(); // Exactly 1,920 bytes, one in-flight frame per source.
+        let data = samples.into_owned(); // Move the existing 1,920-byte OS allocation.
         let result = crate::pcm_delivery::deliver(
             Duration::from_millis(200),
-            move || !signals.revoked() && signals.app_audio.accepts(permit.0),
+            latest_start,
+            move || {
+                !signals.revoked() && signals.app_audio.accepts(permit.0) && source_is_running()
+            },
             move || {
                 let _flight = flight;
                 let frame = AudioFrame {
@@ -1789,7 +1818,12 @@ impl VoiceSession {
             {
                 Ok(true)
             }
-            crate::pcm_delivery::Receipt::Unavailable => {
+            crate::pcm_delivery::Receipt::Expired
+                if !self.signals.revoked() && self.signals.app_audio.accepts(permit.0) =>
+            {
+                Ok(false)
+            }
+            crate::pcm_delivery::Receipt::Revoked | crate::pcm_delivery::Receipt::Unavailable => {
                 self.fail_app_audio_input(permit);
                 Err(MediaError::AppAudioUnavailable)
             }

@@ -2,7 +2,7 @@
 
 ## In development: GPUI member workbench (not released)
 
-- The explicitly shared application now supplies exact stereo 10 ms frames with no second SDK buffer. A delayed or failed old source cannot cancel a new selection; the real microphone's processing, local faders and release gates did not change.
+- The explicitly shared application now supplies exact stereo 10 ms frames with no second SDK buffer or duplicate buffer copy on the member path. The sender rechecks the original 100 ms frame deadline and selected process state before native submission. A delayed or failed old source cannot cancel a new selection; the real microphone's processing, local faders and release gates did not change.
 - [Paired resource measurements](docs/benchmarks/GPUI-NATIVE-WAKE-RU.md): the diagnostic Windows EXE was 2.62 MiB smaller on both hosted images. Resident and committed memory, CPU and the Linux two-member workload are listed separately.
 
 - The ordinary GPUI client no longer runs an invisible egui frame for every worker wake or keeps an extra egui texture for an authorized avatar. The legacy fallback retains its own behavior. This skips redundant work, not a voice-release fix.

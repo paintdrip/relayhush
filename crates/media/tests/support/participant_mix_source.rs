@@ -130,7 +130,12 @@ pub(super) async fn run() {
             }
             if !stopped || republished {
                 session
-                    .push_app_audio_pcm(permit, &pcm)
+                    .push_selected_app_audio_pcm(
+                        permit,
+                        pcm.clone(),
+                        std::time::Instant::now() + Duration::from_millis(100),
+                        || true,
+                    )
                     .await
                     .expect("synthetic stream frame");
             }

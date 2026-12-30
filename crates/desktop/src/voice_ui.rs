@@ -484,8 +484,18 @@ impl VoiceUi {
                                         if ended||!share.as_ref().is_some_and(|v|v.started&&v.feed.active())||!matches!(status,AppAudioStatus::Starting|AppAudioStatus::Running){stop_app=true;}
                                         else if status==AppAudioStatus::Running {
                                             if !*started{match s.start_app_audio_with_permit(*permit).await{Ok(_)=>*started=true,Err(e)=>{share_error=Some(e.to_string());stop_app=true;}}}
-                                            if *started&&!stop_app {for _ in 0..2 {if source.status()!=AppAudioStatus::Running{stop_app=true;break;}
-                                                if let Some(frame)=source.next(){if source.status()!=AppAudioStatus::Running||s.push_app_audio_pcm(*permit,frame.samples()).await.is_err(){stop_app=true;break;}}else{break;}}}
+                                            if *started && !stop_app {
+                                                for _ in 0..2 {
+                                                    if source.status() != AppAudioStatus::Running { stop_app = true; break; }
+                                                    let Some((frame, latest_start)) = source.next_with_deadline() else { break; };
+                                                    let origin = source.clone();
+                                                    if s.push_selected_app_audio_pcm(*permit, frame.into_samples(), latest_start,
+                                                        move || origin.status() == AppAudioStatus::Running).await.is_err() {
+                                                        stop_app = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     if stop_app && let Some((_, ended_permit, _)) = app_audio.take() {

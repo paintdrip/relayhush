@@ -93,6 +93,13 @@ async fn production_participant_mix_peer() {
                 [v, v]
             })
             .collect();
+        let old_limit = std::time::Instant::now() - Duration::from_secs(1);
+        assert!(
+            !session
+                .push_selected_app_audio_pcm(permit, pcm.clone(), old_limit, || true)
+                .await
+                .unwrap()
+        );
         let mut interval = tokio::time::interval(Duration::from_millis(10));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut resumed = false;
@@ -114,10 +121,23 @@ async fn production_participant_mix_peer() {
                 mark(dir, "a-stream-republished");
             }
             if !stopped || resumed {
-                session.push_app_audio_pcm(permit, &pcm).await.unwrap();
+                let latest_start = std::time::Instant::now() + Duration::from_millis(100);
+                session
+                    .push_selected_app_audio_pcm(permit, pcm.clone(), latest_start, || true)
+                    .await
+                    .unwrap();
             }
             interval.tick().await;
         }
+        // A producer that actually closed cannot be resumed by another frame on the same permit.
+        let latest_start = std::time::Instant::now() + Duration::from_secs(1);
+        assert!(
+            session
+                .push_selected_app_audio_pcm(permit, pcm.clone(), latest_start, || false)
+                .await
+                .is_err()
+        );
+        assert!(session.push_app_audio_pcm(permit, &pcm).await.is_err());
         session.stop_app_audio().await.unwrap();
     } else {
         wait(dir, "a-stream-ready").await;

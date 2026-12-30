@@ -4,6 +4,7 @@ import subprocess as sp
 import time
 from pathlib import Path
 import pyatspi
+from gui_match_receipt import match_counts
 from run_native_gui_voice_lab import Gui, LabError, api
 
 def start_private_accessibility():
@@ -54,7 +55,13 @@ class GpuiGui(Gui):
                 except (RuntimeError,ValueError): continue
             if len(found)==1:return found[0]
             if len(found)>1:
-                # Fixed semantic class only; do not print any passed label, ID, field or role text.
+                # Summarize the already matched nodes in this exact owned process, never click one.
+                def bounds(node):
+                    r = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                    return (r.x, r.y, r.width, r.height)
+                counts = match_counts(found, len(applications), bounds)
+                print("GPUI_OWNED_AMBIGUITY_COUNTS roots/matches/inspected/wrappers/known_boxes/distinct_boxes/empty_boxes="
+                      + "/".join(str(n) for n in counts), flush=True)
                 raise LabError('FAIL_GPUI_AMBIGUOUS_CONTROL_'+owned_control_class(key)+'_'+self.role.upper())
             time.sleep(.15)
         # No field contents, clipboard bytes, window text or tokens in diagnostic output.

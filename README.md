@@ -48,7 +48,7 @@ On the preceding revision, [three fresh native group rooms passed all 19 speech 
 
 **What is still blocked:** isolated clients have exchanged real Opus speech and changing VP8 frames, but group and direct call tests still record out-of-bounds levels or an unmatched start of speech after resuming. A known-file control also found a cold-start fault in the virtual audio observer; it does not clear those failures. An available update must verify the same staged file, not just its published hash ([update behavior](docs/UPDATER-UI.md)). A numbered release also needs an exact redistributable Windows package, two physical Windows clients with headsets on separate networks and independent privacy/licensing review. [GPUI test ledger](docs/GPUI-VERIFICATION.md) · [controlled audio results and fixture limits](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) · [original local call cues and preference](docs/LOCAL-CALL-CUES.md) · [release gates](docs/ACCEPTANCE.md).
 
-**Sound from a shared app:** only the explicitly selected process uses the native 10 ms stereo input; switching processes cannot let a late stop cancel the new selection. Microphone and listener faders are separate. [Behavior and native checks](crates/media/README.md#process-scoped-application-audio-transport). This does not fix or waive the microphone tests above.
+**Sound from a shared app:** only the explicitly selected process tree uses the native 10 ms stereo input. A frame that has aged out while waiting is dropped; a late stop for the previous process cannot cancel the new selection. Microphone and listener faders are separate. [Behavior and native checks](crates/media/README.md#process-scoped-application-audio-transport). This does not fix or waive the microphone tests above.
 
 ## Resource use
 

@@ -1,9 +1,10 @@
 //! Keep synchronous delivery of a complete external PCM frame off the call/control executor.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Receipt {
     Delivered,
+    Expired,
     Revoked,
     Unavailable,
 }
@@ -12,12 +13,16 @@ pub(crate) enum Receipt {
 /// guard and frame stay with the closure until that call actually returns.
 pub(crate) async fn deliver(
     deadline: Duration,
+    latest_start: Option<Instant>,
     current: impl Fn() -> bool + Send + 'static,
     submit: impl FnOnce() -> bool + Send + 'static,
 ) -> Receipt {
     let mut job = tokio::task::spawn_blocking(move || {
         if !current() {
             return Receipt::Revoked;
+        }
+        if latest_start.is_some_and(|until| Instant::now() > until) {
+            return Receipt::Expired;
         }
         let accepted = submit();
         if !current() {
@@ -50,10 +55,22 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test(flavor = "current_thread")]
+    async fn an_expired_source_frame_is_not_delivered_or_reported_as_a_native_fault() {
+        let out = deliver(
+            Duration::from_secs(2),
+            Some(std::time::Instant::now() - Duration::from_secs(1)),
+            || true,
+            || panic!("stale frame reached a sink"),
+        )
+        .await;
+        assert_eq!(out, Receipt::Expired);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_delivered_frame_is_credited_only_to_a_still_current_input() {
         let deadline = Duration::from_secs(2);
         assert_eq!(
-            deliver(deadline, || true, || true).await,
+            deliver(deadline, None, || true, || true).await,
             Receipt::Delivered
         );
         let alive = Arc::new(AtomicBool::new(true));
@@ -61,6 +78,7 @@ mod tests {
         assert_eq!(
             deliver(
                 deadline,
+                None,
                 move || current.load(Ordering::SeqCst),
                 move || {
                     alive.store(false, Ordering::SeqCst);
@@ -78,6 +96,7 @@ mod tests {
         let copy = called.clone();
         let out = deliver(
             Duration::from_secs(2),
+            None,
             || false,
             move || {
                 copy.store(true, Ordering::SeqCst);
@@ -96,6 +115,7 @@ mod tests {
         let (finished, clean) = tokio::sync::oneshot::channel();
         let result = tokio::spawn(deliver(
             Duration::from_millis(150),
+            None,
             || true,
             move || {
                 let _ = started.send(());
