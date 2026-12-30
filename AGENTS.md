@@ -1,5 +1,7 @@
 # Relayhush
 
+[Predeclared far-spectrum negative control](tools/apm-render-support/README.md): a narrow-reference/broad-near selector left the known missing phrases lost; it is not a member fix.
+
 [Capture-gap render alignment](tools/apm-render-alignment/README.md) compares true near speech and echo under delayed and changing routes; none of the five tested policies cleared all controls.
 
 [Source-pinned diagnosis of modeled late echo and guarded real-sender comparison](tools/apm-reverb-control/README.md). Never ship a zero-decay, no-tail or unqualified setting; read the independently tested true-echo and missing-capture limits.
