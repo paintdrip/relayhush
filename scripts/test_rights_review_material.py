@@ -1,6 +1,9 @@
 import tempfile
 from pathlib import Path, PureWindowsPath
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from probe_full_link_projection import private_input_facts
 from rights_review_material import (
     ReviewMaterialError, normalize_tool_text, rsp_rows, verify_legal_text,
     bind_runtime_members, file_record_bytes, bind_installed_inputs, PrivateTextBundle, verify_bundle, bind_toolchain_review, observed_tool_identities
@@ -19,6 +22,22 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+
+    def test_actual_input_diagnostic_exposes_only_fixed_labels_and_facts(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td).resolve()/'private-should-not-be-printed.map'
+            buf=StringIO()
+            with redirect_stdout(buf), self.assertRaises(ReviewMaterialError):
+                private_input_facts(p,8,'desktop','map')
+            self.assertIn('role=desktop kind=map regular=0',buf.getvalue())
+            p.write_bytes(b'123456789')
+            with redirect_stdout(buf), self.assertRaises(ReviewMaterialError):
+                private_input_facts(p,8,'desktop','map')
+            self.assertIn('bytes=9 limit=8',buf.getvalue())
+            with redirect_stdout(buf):
+                self.assertEqual(private_input_facts(p,9,'server','rsp'),b'123456789')
+            self.assertNotIn(str(p),buf.getvalue())
+            self.assertNotIn('123456789',buf.getvalue())
     def test_map_all_lines_retained_only_longest_root_replaced(self):
         raw = ('  0001:0000 symbol f ' + LIB + ':runtime.obj\r\n'
                + '\r\n  0001:0001 client f ' + OBJ + '\r\n').encode()

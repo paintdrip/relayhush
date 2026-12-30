@@ -1,0 +1,128 @@
+# Exact Windows native rights review procedure
+
+This is a checklist for an independent reviewer, not a prewritten legal decision.
+The source-only merge, ordinary stock SDK diagnostics and standalone linker
+fixture do not allow native binary distribution. Do not create reviewer refs
+from the builder, and do not rerun or mutate the failed historical frozen run
+52702081165. A new exact frozen source and scope must be separately authorized.
+
+## 1. Identify the run and source evidence
+
+The prepared (currently inactive) candidate lane is
+`media-native-rights-final-20261230`, Windows Server 2022, first push/first
+attempt only, 180-minute bound, repository contents read. The new lane exports
+only typed initial JSON and the complete source/text directory if the equivalent
+same-host projection was successfully reconstructed. It never uploads native
+executables/libraries/objects/shader binaries/MSI before rights review.
+
+Read the authenticated run and download:
+
+- Artifact `native-final-review-evidence-json`: `review-evidence.json`
+  (actual candidate commit/tree, Rust/SDK source scope, exact PE/SDK hashes,
+  measured runtime checks and raw evidence pins).
+- Artifact `native-rights-complete-source-text`: `manifest.json` and
+  the exactly indexed text files. Check its SHA-256 against the job's
+  `FINAL_COMPLETE_SOURCE_TEXT_REVIEW_MATERIAL_READY` marker. Check every
+  listed byte count and hash, the complete file set and candidate identity.
+  The manifest distinguishes original raw pins from the deterministic
+  normalized text; no raw private absolute root path is included. The original
+  full map line count, complete ordered RSP and exact retained input hashes
+  are independently rechecked on the actual builder, including after review.
+
+An unavailable/malformed/partial export is **not** rights evidence.
+
+## 2. Inspect exact factual linkage and license obligations
+
+Use `maps/desktop.txt`, `maps/server.txt`, and their complete
+`*-inputs.json` rows. Each retained RSP input contains its relative
+identity, size and SHA-256. Reconcile linked library/object members to the
+actual selected installed libraries, separately for both roles. If a necessary
+input is missing or ambiguous, do not claim it was reviewed. A missing ephemeral
+first-party rustc object is explicitly marked as such, never silently replaced.
+
+Review `gn/full-target-source-index.json`, actual argument/Ninja text,
+archive membership and symbol observations, and original source legal texts
+under `original-notices/`. Identify every active native component and
+source-adjacent notice. Distinguish linked, generated, build-only, adjacent
+unlinked, and system runtime. Inspect pinned source origins independently.
+Check exact exclusion of statically linked FFmpeg, OpenH264 and G.722
+implementation. An application requesting VP8 alone does not establish that
+the SDK lacks other built implementations. Inspect their actual licensing and
+pertinent patent claims separately. Never broaden the existing archive/symbol
+guard or assume missing notices are harmless.
+
+The GPUI renderer's original `build.rs` / HLSL and Apache source identity,
+the same held PE's 16 object hashes, and the independently reconstructed exact
+Windows SDK compiler relation are in `renderer/`. No compiled shader,
+renderer library, compiler or DLL is distributed in this artifact.
+
+Review applicable actual MSVC/Windows SDK REDIST terms, LLVM/runtime terms and
+Rust notices/exception, and source component license/patent grants. Use the
+official links in the [design](superpowers/specs/2026-12-30-native-rights-review-design.md);
+read the applicable edition/source's actual terms. Do not treat the absence of
+a separate redistributed compiler EXE as a blanket grant for its linked code.
+Public original license/notice texts permitted for redistribution must be
+retained. A legal ambiguity stays blocked; do not make a formal legality
+guarantee from hashes alone.
+
+## 3. First independent source record
+
+Only a reviewer who has enough evidence and whose source record is separately
+authorized by the repository owner can submit to the exact new
+`media-native-rights-reference-20261230` ref. No ref is auto-created.
+The signer checks one-time owner push and attests the record via GitHub OIDC.
+
+Under `tools/native-notices/native-reference-rendezvous/`:
+
+- `reference-review-record.json`: schema 2,
+  `independent-native-reference-and-toolchain-submitted`, candidate taken
+  exactly from initial JSON, initial inventory SHA, initial evidence SHA,
+  complete material manifest SHA, SDK/PE pins, and exact file SHA/size manifest.
+- `native-reference-review.json`: narrow schema-1 actual G.722-removal
+  factual delta only, matching the original reference, exact GN data, exact
+  generated notice/source-index hashes, exact SDK/PE pins and independent
+  review identity. It grants no other waiver.
+- `component-dispositions.json`: exactly the observed generated native
+  notice headings plus `livekit-build-wrapper`,
+  `msvc-llvm-static-runtime`, and each actual additional
+  `source-adjacent:<source-path>`. Each relationship, actual license
+  expression and obligations are an independent decision, not an automatic
+  interpretation of a source metadata label.
+- `native_toolchain_provenance.json`: exact schema in
+  `scripts/rights_review_material.py::bind_toolchain_review`:
+  source/tree/run/SDK/PE binding, initial inventory/material SHA, actual
+  MSVC/SDK/Clang/Ninja/GN/Rust identities, every and only observed static runtime
+  library/member binding (library root/relative path, SHA/size, official
+  terms source), separate official source/decision for MSVC, Windows SDK,
+  LLVM, Rust and shader output, and exact public toolchain notice records.
+- `toolchain-notices/<reviewed relative .txt/.md/.json>`: only necessary
+  actual exact public texts enumerated by the preceding manifest; no installer
+  material, executable, library or vendor secret.
+
+The same runner verifies the attestation, first ref creation and source record
+identity, then reprojects the complete evidence from the original held files.
+Only then does it copy the separately reviewed exact toolchain text into its
+local collector. All unrelated technical and source blockers remain hard
+failures. If the required scope is not proven, withhold the record.
+
+## 4. Final review and package
+
+The second independent record on
+`media-native-rights-review-20261230` must bind the post-reference actual
+inventory digest, exact same SDK/PE, reviewed independent Cargo model and
+component dispositions, all required policy decisions, actual original notice
+hashes, exact complete package-stage manifest and installer-toolchain proofs.
+A final review cannot waive a runtime or source blocker. Read actual
+`verify_review` and `verify_stage_binding` in
+`tools/native-notices/native_package_evidence.py` and
+`scripts/build_verified_member_packages.py`. The first candidate ZIP,
+MSI and portable outputs remain on the same runner. The MSI inspection and
+fresh launch/restart/uninstall checks must pass. Only exact reviewed package
+hashes/sizes may be reported; no draft or release asset is transmitted by
+these steps.
+
+Separate user authorization is still required for a restricted transfer of
+those exact asset bytes. Two physical Windows hosts/devices/networks and the
+agreed independent privacy acceptance must be recorded before stable public
+publication. A failed, expired or missing evidence window permits no retry
+of the reserved ref and no reclassification of the package.

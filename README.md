@@ -91,7 +91,7 @@ No public server has been provisioned, and the project does not claim audited en
 | --- | --- |
 | Native GPUI on Windows Server 2022 and 2025 | [Actual ordinary windows, settings, chat and native control checks](https://github.com/paintdrip/relayhush/actions/runs/52711711352) |
 | Two-member voice, named/default devices, loss, rejoin | [Actual isolated GPUI pair](https://github.com/paintdrip/relayhush/actions/runs/52711711244) |
-| Independent local voice/stream mix, screen consent, group speech | [Original unchanged numeric checks, six consent cycles, three speech rooms and quiet speech passed on e0ffbfa](https://github.com/paintdrip/relayhush/actions/runs/52709754177/job/163128803172) |
+| Independent local voice/stream mix, screen consent, group speech | [Original unchanged numeric checks, six consent cycles, three speech rooms and quiet speech passed on e0ffbfa](https://github.com/paintdrip/relayhush/actions/runs/52709754177/job/163128803172), [repeated on 0c27637](https://github.com/paintdrip/relayhush/actions/runs/52711711235/job/163135327299) |
 | SFU eviction without room teardown and old/refreshed token rejection | [Three real isolated native peers, same remaining session IDs](https://github.com/paintdrip/relayhush/actions/runs/52709747457/job/163128780625) |
 | Exact Windows contained device-free transport | [Actual Windows client pair and VP8 frames](https://github.com/paintdrip/relayhush/actions/runs/52709747440) |
 | Historical text-only packaging and strict notices | [CI passed](https://github.com/paintdrip/relayhush/actions/runs/52709754112) |

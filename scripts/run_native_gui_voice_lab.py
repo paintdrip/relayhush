@@ -846,7 +846,7 @@ def showcase_sensitive(text):
     return bool(re.search(r'(?i)https?://|127\.0\.0\.1|Bearer|eyJ[a-z0-9._-]{12,}|[A-Za-z0-9_-]{32,}',text))
 
 
-def capture_connected_showcase(gui, dest, desktop_json):
+def capture_connected_showcase(gui, dest, desktop_json, other_member):
     """Only real owned native fixture pixels after positive duplex evidence.
 
     The caller invokes this after the second independent receive check and
@@ -858,6 +858,10 @@ def capture_connected_showcase(gui, dest, desktop_json):
             or gui.command('xdotool','getwindowpid',gui.window)!=str(gui.proc.pid)):
         raise LabError('FAIL_GPUI_SHOWCASE_SCOPE')
     gui.node('Lobby');gui.node('Выключить микрофон');gui.node('Завершить звонок')
+    gui.node('На связи с голосовым каналом',role_type='heading')
+    gui.press('Участники и громкость')
+    gui.node('Настроить громкость: Jules (#'+str(other_member)+')')
+
     width,height=gui.dimensions()
     if (width,height)!=(1180,760) or width*height>2200000:
         raise LabError('FAIL_GPUI_SHOWCASE_GEOMETRY')
@@ -878,7 +882,7 @@ def capture_connected_showcase(gui, dest, desktop_json):
             raise LabError('FAIL_GPUI_SHOWCASE_NOT_PAINTED')
         # Inspect the exact captured pixels again; never log OCR text.
         captured=gui.command('tesseract',str(raw),'stdout','--psm','11')
-        if showcase_sensitive(captured) or not re.search(r'(?i)Lobby|NightCrew|Morgan|Jules',captured):
+        if showcase_sensitive(captured) or not re.search(r'(?i)Jules',captured):
             raise LabError('FAIL_GPUI_SHOWCASE_CAPTURE_CONTENT_NOT_CONFIRMED')
         # Strip container metadata only; PNG24 is a lossless RGB raster,
         # no resize/crop, generated visuals, editing or compositing.
@@ -994,9 +998,13 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named', 
                 pcm = lab.capture(root,envs,processes)
                 pair_gate.verify('AFTER_IDLE_DUPLEX',pcm)
                 print('GUI_FOOTPRINT_DUPLEX_CONFIRMED '+json.dumps(measured,sort_keys=True),flush=True)
+                if renderer=='gpui':
+                    for gui in (a,b):
+                        gui.node('На связи с голосовым каналом',role_type='heading')
+                    print('GPUI_VOICE_ROOM_ACTIVE_STATE_VISIBLE_BOTH',flush=True)
                 if showcase_dir is not None:
                     try:
-                        capture_connected_showcase(a,showcase_dir,desktop_json)
+                        capture_connected_showcase(a,showcase_dir,desktop_json,accounts['b']['user_id'])
                     except (LabError,ValueError,OSError,subprocess.SubprocessError) as err:
                         # Keep all original voice/rejoin checks running. A separate
                         # artifact step will fail if the requested raster is absent.
@@ -1004,6 +1012,16 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named', 
                             (showcase_dir/'voice-connected.png').unlink(missing_ok=True)
                             showcase_dir.rmdir()
                         print('GPUI_VOICE_SHOWCASE_BLOCKED '+type(err).__name__,flush=True)
+                    finally:
+                        # Return to the exact original room if the capture opened
+                        # the participants pane; never click an ambiguous view.
+                        try:
+                            a.node('Назад',timeout=1)
+                        except LabError:
+                            pass
+                        else:
+                            a.press('Назад')
+                        a.node('На связи с голосовым каналом',role_type='heading')
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)

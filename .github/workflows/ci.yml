@@ -158,8 +158,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Final text archive guard failed; do not upload' }
           $hash = (Get-FileHash "dist/$namespace.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $namespace.zip" | Set-Content -Encoding ascii dist/SHA256-TEXT.txt
+      # Main is a source-only merge before exact native package admission.
+      # Keep the complete text build/PE/notice/archive smoke, but do not
+      # publish a new misleading v0.2.0 text fixture binary to public readers.
       - uses: actions/upload-artifact@v4
-        if: github.repository == 'paintdrip/relayhush' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/portable-publisher-adoption-20261228')
+        if: github.repository == 'paintdrip/relayhush' && github.ref == 'refs/heads/portable-publisher-adoption-20261228'
         with:
           name: relayhush-windows-text-preview
           path: |

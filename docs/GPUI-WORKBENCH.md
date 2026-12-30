@@ -63,3 +63,15 @@ The sole permitted window-capture setting is “exclude secondary windows.” [M
 **Native local mixer and accessible input.** Choosing a member's sound control exposes their two local lanes; a personal call has voice only. The visual row stays short; its [native accessible name](https://gpui.rs/docs/app/accessibility/) also identifies the specific member. Each slider remains mounted while a media receipt is pending and still reports the last confirmed value. The separate stream-stop control remains reachable. Home / End, arrows, PageUp / PageDown and native increment, decrement and numeric range-value requests use the same local-only media action. Invalid, stale or concurrent range requests cannot claim a change. The [standard slider key conventions](https://www.w3.org/WAI/ARIA/apg/patterns/slider/) apply; the fixture checks the foreground private window, exact actor and exact focused lane, then reads the actual reported value without refocusing after acknowledgement. No acquisition, subscription or permission is added for accessibility.
 
 **Default renderer boundary.** Use Cargo’s [standard default feature](https://doc.rust-lang.org/cargo/reference/features.html#the-default-feature) for the existing GPUI entry, not a second binary and not a new media stack. The unadorned Cargo command and the `voice`-only command are exercised by the two actual GPUI window workflows; historical egui/Glow, optional DX12, and audited text-only ZIP builders explicitly select `--no-default-features`. GPUI being the running renderer does not mean every remaining eframe support primitive has been removed from the dependency graph.
+
+
+### Voice room versus chat
+
+The selected voice channel has its own native state, rather than inheriting the
+empty text-conversation hint. It shows the exact selected active call, other-call
+or connecting status, currently received participants, and the same local-only
+mixer entry. The member must still explicitly join from the dock and activate
+the microphone; the room view creates no consent. Ordinary two-client evidence
+requires the actual active-room heading in both native windows after verified
+duplex. The pre-fix b6c201d capture showed a contradictory central “join”
+prompt; it was rejected during visual review, not added to the gallery.

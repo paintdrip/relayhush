@@ -9,6 +9,21 @@ import build_noffmpeg_windows as builder
 import rights_review_material as rights
 
 
+def private_input_facts(path, limit, role, kind):
+    """Fixed role/kind and metadata only; never path, body or upstream data."""
+    if role not in {'desktop','server'} or kind not in {'map','rsp'}:
+        raise ValueError('FULL_LINK_PROJECTION_INPUT_LABEL')
+    try:
+        regular=path.is_file()
+        redirect=path.is_symlink() or path.resolve()!=path
+        size=path.stat().st_size if regular else 0
+    except OSError:
+        regular=False;redirect=True;size=0
+    print(f'FULL_LINK_PROJECTION_INPUT_FACTS role={role} kind={kind} regular={int(regular)} '
+          f'redirected={int(redirect)} bytes={size} limit={limit}',flush=True)
+    return rights.read_regular_text(path,limit)
+
+
 def main():
     a=argparse.ArgumentParser(description=__doc__)
     for name in ('target','audit','stage','source','sdk'):
@@ -37,8 +52,8 @@ def main():
            'scratch':Path(e.get('TEMP',str(temp))).resolve()}
     if temp!=roots['scratch']:roots['runner-temp']=temp
     for role in ('desktop','server'):
-        raw=rights.read_regular_text(audit/(role+'.map'),rights.MAX_TOOL_TEXT)
-        rsp=rights.read_regular_text(audit/(role+'_link_inputs.rsp'),16*1024*1024)
+        raw=private_input_facts(audit/(role+'.map'),rights.MAX_TOOL_TEXT,role,'map')
+        rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
         mapped=rights.normalize_tool_text(raw,roots)
         rows=rights.rsp_rows(rsp,roots,rights.observe_local)
         observed=builder.link_input_records(builder.read_link_input_report(rsp),installed,

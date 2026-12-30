@@ -14,6 +14,16 @@ class AuthenticatedCallPublication(unittest.TestCase):
         self.assertRegex(release, r"(?m)^    if: false && ")
         self.assertNotIn('releases/download/v0.1.0-alpha.3/', (ROOT/'README.md').read_text(encoding='utf-8'))
 
+    def test_main_source_merge_keeps_text_checks_without_uploading_binary(self):
+        main=(WF/'ci.yml').read_text(encoding='utf-8')
+        text_job=main.split('  windows-text-preview:',1)[1].split('  verify-real-media:',1)[0]
+        self.assertIn('collect_portable_provenance_notices.py',text_job)
+        self.assertIn('release_archive_guard.py text',text_job)
+        uploader=text_job.split('uses: actions/upload-artifact@v4',1)[1].split('with:',1)[0]
+        self.assertIn("github.ref == 'refs/heads/portable-publisher-adoption-20261228'",uploader)
+        self.assertNotIn("refs/heads/main",uploader)
+        self.assertIn("if: false &&",main.split('  publish-alpha:',1)[1].split('needs:',1)[0])
+
     def test_release_depends_on_actual_user_call_paths(self):
         main = (WF / 'ci.yml').read_text(encoding='utf-8')
         publish = main.split('  publish-alpha:', 1)[1]

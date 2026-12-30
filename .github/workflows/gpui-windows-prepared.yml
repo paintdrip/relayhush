@@ -33,6 +33,10 @@ on:
       - 'scripts/prepare_gpui_candidate_sources.py'
       - 'scripts/test_verified_gpui_source_route.py'
       - 'scripts/check_gpui_member_source_route.py'
+      - 'scripts/probe_full_link_projection.py'
+      - 'scripts/rights_review_material.py'
+      - 'scripts/shader_compiler_binding.py'
+      - 'crates/desktop/src/gpui_shell/**'
       - 'tools/native-notices/native_package_evidence.py'
       - 'scripts/final_native_review_rendezvous.py'
       - 'tools/native-notices/test_gpui_candidate_sources.py'
@@ -154,10 +158,14 @@ jobs:
             if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw 'Exact VS2022 link.exe missing' }
             $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$link
             $audit="$env:RUNNER_TEMP/gpui-closed-source-audit"
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C "link-arg=/MAP:$audit/desktop.map" -C "link-arg=/LINKREPROFULLPATHRSP:$audit/desktop_link_inputs.rsp" 1> "$audit/desktop-artifacts.jsonl"
+            $desktopMap=Join-Path $audit 'desktop.map'
+            $desktopRsp=Join-Path $audit 'desktop_link_inputs.rsp'
+            $serverMap=Join-Path $audit 'server.map'
+            $serverRsp=Join-Path $audit 'server_link_inputs.rsp'
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:RUSTFLAGS
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C "link-arg=/MAP:$audit/server.map" -C "link-arg=/LINKREPROFULLPATHRSP:$audit/server_link_inputs.rsp" 1> "$audit/server-artifacts.jsonl"
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
           } else {
@@ -179,6 +187,7 @@ jobs:
           python scripts/gpui_embedded_shaders.py --target $target --exe "$target/x86_64-pc-windows-msvc/debug/relayhush-desktop.exe" --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json"
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Exercise Windows member entry, server-side chat receipt, native close and footprint
+        id: member_ui
         shell: pwsh
         run: |
           $bin="$env:RUNNER_TEMP/real-member-target/x86_64-pc-windows-msvc/debug"
@@ -209,7 +218,7 @@ jobs:
           python -B scripts/probe_full_link_projection.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --source "$env:GITHUB_WORKSPACE" --sdk "$env:LK_CUSTOM_WEBRTC"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently reproduce exact held GPUI shaders with the pinned Windows SDK discovery (VS2022 host)
-        if: matrix.os == 'windows-2022'
+        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.member_ui.outcome == 'success'
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"

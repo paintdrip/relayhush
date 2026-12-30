@@ -87,3 +87,5 @@ The independent reviewer can inspect original public texts and exact source evid
 without making an unsupported legal assurance. The same runner needs enough protected
 time for review; do not ask for another one-shot ref until the complete export,
 review intake, and scoped post-clearance transfer have been exercised/authorized.
+
+[Exact independent-review procedure and record schema locations](../../NATIVE-RIGHTS-REVIEW-PROCEDURE.md).

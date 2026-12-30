@@ -339,6 +339,9 @@ def await_review(project,root,source):
         require(bool(value['native_reference']),'FINAL_NATIVE_REFERENCE_FACTS_INCOMPLETE')
         deadline=min(end-35*60,time.monotonic()+40*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
         reference=rendezvous.wait_for_reference_review(project,public,root/'independent-native-reference-source',deadline,material_pin['sha256'])
+        # The independent record must approve the exact full review material
+        # and all of the original live input bytes, not just unchanged PEs.
+        require(validate_material(root)==material_pin,'FINAL_COMPLETE_MATERIAL_CHANGED_DURING_REFERENCE_REVIEW')
         rights.install_authenticated_toolchain_review(root,reference['toolchain_root'],value,material_pin,inventory)
         require_same_bytes(value['candidate_executables'],desktop,server)
         inventory=independent_diagnostic(project,staged,stage_provenance,root,end-12*60,reference=reference,prior_inventory=inventory)
@@ -364,6 +367,7 @@ def await_review(project,root,source):
     require(dispositions is not None and dispositions.is_file(),'FINAL_STAGE_INDEPENDENT_DISPOSITIONS_MISSING')
     deadline=min(end-6*60,time.monotonic()+25*60);require(deadline>time.monotonic(),'FINAL_REVIEW_WINDOW_UNAVAILABLE')
     private=root/'independent-reviewed-source';reviewed=rendezvous.wait_for_review(project,public,private,deadline,updated_public=updated)
+    require(validate_material(root)==material_pin,'FINAL_COMPLETE_MATERIAL_CHANGED_DURING_PACKAGE_REVIEW')
     require(sha(regular(private/'component-dispositions.json'))==sha(regular(dispositions)),'FINAL_STAGE_DISPOSITION_CHANGED')
     write_json(evidence/'final_keyless_review.json',{'record_sha256':sha(regular(private/rendezvous.RECORD)),'inventory_sha256':reviewed['inventory_sha256'],'candidate':reviewed['candidate'],'review_sha256':sha(regular(private/'review.json'))})
     # Explicit same-host stage/lock verification creates only a local approved ZIP

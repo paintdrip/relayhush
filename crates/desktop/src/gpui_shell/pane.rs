@@ -35,9 +35,73 @@ impl Pane {
     }
 }
 
+/// A selected voice room is not a text conversation. Never present Join
+/// guidance while that exact room already owns the active call.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum VoiceRoomView {
+    TextBuild,
+    Available,
+    OtherCall,
+    Connecting,
+    Connected,
+}
+
+impl VoiceRoomView {
+    pub(super) fn from_call(
+        voice_enabled: bool,
+        selected: i64,
+        active: Option<i64>,
+        personal_active: bool,
+        connected: bool,
+    ) -> Self {
+        if !voice_enabled {
+            Self::TextBuild
+        } else if active == Some(selected) {
+            if connected {
+                Self::Connected
+            } else {
+                Self::Connecting
+            }
+        } else if active.is_some() || personal_active {
+            Self::OtherCall
+        } else {
+            Self::Available
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_selected_voice_room_reflects_its_own_call_only() {
+        use VoiceRoomView::*;
+        assert_eq!(
+            VoiceRoomView::from_call(false, 7, None, false, false),
+            TextBuild
+        );
+        assert_eq!(
+            VoiceRoomView::from_call(true, 7, None, false, false),
+            Available
+        );
+        assert_eq!(
+            VoiceRoomView::from_call(true, 7, Some(7), false, false),
+            Connecting
+        );
+        assert_eq!(
+            VoiceRoomView::from_call(true, 7, Some(7), false, true),
+            Connected
+        );
+        assert_eq!(
+            VoiceRoomView::from_call(true, 7, Some(8), false, true),
+            OtherCall
+        );
+        assert_eq!(
+            VoiceRoomView::from_call(true, 7, None, true, true),
+            OtherCall
+        );
+    }
+
     #[test]
     fn member_only_pages_never_replace_the_invitation_when_signed_out() {
         for page in [

@@ -118,6 +118,13 @@ def main():
     require(member_asset_records(export)==assets and read_json(smoke)['status']=='actual-member-launch-restart-uninstall-passed','member smoke or local assets changed')
     final.require_same_bytes(rec['candidate_executables'],desktop,server)
     final.write_json(evidence/'member-release-receipt.json',{'status':'exact-local-member-packages-only','source':exact,'review_record_sha256':sha(support/rendezvous.RECORD),'inventory_sha256':sha(candidate),'assets':assets,'executables':rec['candidate_executables'],'msi_inspection':record(proof),'smoke':record(smoke)})
+    # Hash/size identities only. This does not authorize transporting the
+    # actual bytes; separate user confirmation must bind these exact assets.
+    print('MEMBER_LOCAL_REVIEWED_PACKAGE_IDENTITIES '+json.dumps({
+        'source_commit':exact['commit'],'source_tree':exact['tree'],
+        'run_id':os.environ['GITHUB_RUN_ID'],'assets':assets,
+        'receipt_sha256':sha(evidence/'member-release-receipt.json'),
+        'status':'exact-local-member-packages-only-not-distributed'},sort_keys=True),flush=True)
     print('MEMBER_WINDOWS_MSI_AND_PORTABLE_EXACT_LOCAL_PASS (no upload, release, or physical claim)',flush=True)
 
 if __name__=='__main__':

@@ -871,6 +871,122 @@ impl Shell {
         }
         body.into_any_element()
     }
+    fn voice_room(&self, room: i64, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        use super::pane::VoiceRoomView;
+        #[cfg(feature = "voice")]
+        let state = VoiceRoomView::from_call(
+            true,
+            room,
+            self.session.call_space,
+            self.session.peer.active(),
+            self.session.voice.shell_state().2,
+        );
+        #[cfg(not(feature = "voice"))]
+        let state = VoiceRoomView::from_call(false, room, None, false, false);
+        let (title, detail) = match state {
+            VoiceRoomView::TextBuild => (
+                tr("Voice not included", "Голос недоступен"),
+                tr("This is the text-only build.", "Это текстовая сборка."),
+            ),
+            VoiceRoomView::Available => (
+                tr("Voice channel", "Голосовой канал"),
+                tr(
+                    "Join using the call dock. Your microphone starts muted.",
+                    "Войдите в звонок в нижней панели. Микрофон сначала выключен.",
+                ),
+            ),
+            VoiceRoomView::OtherCall => (
+                tr("Another call is active", "Уже открыт другой звонок"),
+                tr(
+                    "Leave that call before joining here.",
+                    "Завершите его, чтобы войти сюда.",
+                ),
+            ),
+            VoiceRoomView::Connecting => (
+                tr("Connecting to voice", "Подключаемся к голосовому каналу"),
+                tr(
+                    "Waiting for the voice connection.",
+                    "Ожидаем голосовое соединение.",
+                ),
+            ),
+            VoiceRoomView::Connected => (
+                tr("Connected to voice", "На связи с голосовым каналом"),
+                tr(
+                    "Voice and shared-app audio are controlled independently.",
+                    "Громкость голоса и звука трансляции регулируется отдельно.",
+                ),
+            ),
+        };
+        let panel = div()
+            .id("selected-voice-room")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(icon("voice", p.accent, 24.))
+                    .child(heading("voice-room-state", title, 20.).aria_label(title)),
+            )
+            .child(fine(detail, p));
+        #[cfg(feature = "voice")]
+        let mut panel = panel;
+        #[cfg(feature = "voice")]
+        if state == VoiceRoomView::Connected {
+            let names = self.session.participant_names();
+            let roster = self.session.voice.shell_roster();
+            if !roster.is_empty() {
+                let mut people = div().flex().flex_col().gap(px(8.));
+                for (id, _) in roster {
+                    let name = names
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} #{id}", tr("Participant", "Участник")));
+                    people = people.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(avatar(
+                                format!("voice-room-member-{id}"),
+                                &name,
+                                32.,
+                                p,
+                                self.session.avatars.shell_picture(id),
+                            ))
+                            .child(div().child(name)),
+                    );
+                }
+                panel = panel.child(people);
+            } else {
+                panel = panel.child(fine(
+                    tr(
+                        "No other connected participants.",
+                        "Других подключённых участников пока нет.",
+                    ),
+                    p,
+                ));
+            }
+            panel = panel.child(div().flex().child(btn(
+                "voice-room-open-mixer",
+                tr("Adjust individual levels", "Настроить громкость участников"),
+                Some("people"),
+                Intent::Pane(Pane::Participants),
+                p,
+                cx,
+                Look::Plain,
+            )));
+        }
+        #[cfg(not(feature = "voice"))]
+        let _ = cx;
+        panel.into_any_element()
+    }
     fn chat(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex_1().min_h_0().flex().flex_col();
         let Some(room) = self.session.selected else {
@@ -893,6 +1009,9 @@ impl Shell {
                 ))
                 .into_any_element();
         };
+        if self.session.info(room).is_some_and(Space::is_voice) {
+            return self.voice_room(room, p, cx);
+        }
         let mut list = div()
             .id("messages")
             .track_scroll(&self.scroller)
@@ -1564,7 +1683,11 @@ impl Render for Shell {
                 );
             }
             #[cfg(feature = "voice")]
-            if self.pane == Pane::Participants {
+            if self.pane == Pane::Participants
+                || (self.pane == Pane::Conversation
+                    && self.session.selected.is_some()
+                    && self.session.selected == self.session.call_space)
+            {
                 ids.extend(
                     self.session
                         .voice

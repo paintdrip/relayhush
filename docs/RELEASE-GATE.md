@@ -1,5 +1,54 @@
 # Release gate
 
+## Current v0.2.0 private-group scope (30 December)
+
+The ordinary source integration is not a distributable native release. This
+numbered target is a **private invite-based, headset-first** desktop client.
+The owner explicitly deferred acoustic echo cancellation and disabled automatic
+microphone gain; the system level is used and noise suppression stays on.
+A speaker/room echo-cancellation test is not a promised feature of this scope.
+No public hosted service, open public registration, account recovery guarantee,
+end-to-end encryption, hardware encoder or 1080p30 guarantee is advertised.
+The actual capture baseline is software VP8 up to 720p30 and selected window
+isolation on supported Windows. Do not call a missing unsupported feature
+implemented or waive a confirmed safety, audio or rights failure.
+
+**Actual ordinary evidence (not final held PE):**
+
+- [e0ffbfa default/named GUI call and actual explicit rejoin](https://github.com/paintdrip/relayhush/actions/runs/52709754071/job/163128803294)
+  and [the repeated 0c27637 native pair](https://github.com/paintdrip/relayhush/actions/runs/52711711244) passed.
+- [e0ffbfa full unchanged numeric/speech/voice-stream matrix](https://github.com/paintdrip/relayhush/actions/runs/52709754177/job/163128803172)
+  and [0c27637 repeated full matrix](https://github.com/paintdrip/relayhush/actions/runs/52711711235/job/163135327299)
+  passed, including six alternating deafen/Listen/explicit-microphone cycles,
+  three speech rooms and quiet quarter-level senders. Earlier red carrier
+  intervals are retained, and virtual audio is not physical proof.
+- [Three actual isolated native SFU peers](https://github.com/paintdrip/relayhush/actions/runs/52706715448/job/163118801501)
+  and [repeat](https://github.com/paintdrip/relayhush/actions/runs/52709747457)
+  proved conditional independent privacy closure: active participant eviction,
+  rejection of old/refreshed tokens, same-ID survivor duplex, expiry and restart.
+  The operator must keep LiveKit's direct signaling/admin endpoint private.
+  No absolute outage/hostile late-handshake guarantee.
+- [Actual hosted Windows contained device-free transport](https://github.com/paintdrip/relayhush/actions/runs/52709747440),
+  [ordinary Windows GPUI Server 2022 and 2025](https://github.com/paintdrip/relayhush/actions/runs/52711711352),
+  [source developer wizard](https://github.com/paintdrip/relayhush/actions/runs/52711703155)
+  and [strict separate text packaging CI](https://github.com/paintdrip/relayhush/actions/runs/52711711557)
+  passed. The stock diagnostic binaries and older text ZIP are not native releases.
+
+**Outstanding actual release gates:** exact no-FFmpeg/G.722-implementation-free
+native SDK/PE and unchanged source identity; independently reviewed complete
+actual archive/map/CRT/notice/patent matter and package/SBOM license scope;
+exact held native desktop/server/installer flow and provenance/rollback;
+two physical Windows hosts/headsets/capture on distinct networks and the game
+HUD limitations/overhead where applicable; privacy topology acceptance.
+Follow the [new exact rights review design](superpowers/specs/2026-12-30-native-rights-review-design.md)
+and [physical checklist](WINDOWS-WAN-ACCEPTANCE-RU.md). A source-only main
+merge must not publish alpha or a new binary artifact. No auto-apply updater
+or public stable binary until the appropriate separate release gates and
+owner authorizations. The previous historical checklist below records the
+older broader product targets and evidence; it does not turn a deliberately
+deferred feature into a claimed capability.
+
+
 Status: development alpha. Do not mark the project finished or stable solely on automated checks. A public source-only alpha can be published after automated checks. Native SDK binary distribution and any stable/signed release remain blocked by the applicable gates below. An independently audited text-only diagnostic archive is a different scope and must visibly state calls are unavailable.
 
 ## Automated

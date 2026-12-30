@@ -55,6 +55,15 @@ The GPUI signed-out allowlist is in `gpui_shell/pane.rs`: expose Settings, Updat
 
 Group invitations are validated by the authenticated worker and held only in memory for their exact owner group and server. In GPUI, Copy writes one explicit string. Windows uses a foreground-owner Unicode write receipt: only after Windows accepts the allocation does Invite replace Copy. A clipboard held by another process must keep that same in-memory invite and announce an accessible retry, without reading the clipboard or issuing a replacement. On unit-return clipboard backends never turn a dispatch into confirmed success. Retain the same group-scoped invite, leave the header open for the next explicit issuance and offer the separate accessible Copy again action without reading the selection. The no-call audio guidance and member feedback have an explicit, stable AccessKit name. Keep the two-friend cases in `scripts/smoke_gpui_window.py` and the PID-verified `scripts/smoke_gpui_windows.ps1`: two private clipboard receipts, two distinct group joins and two rejected replays without changing conversations. [Member flow and reproduction](docs/INVITATIONS.md).
 
+The selected GPUI voice channel has its own state (text-only, available,
+other active call, connecting, exact connected room), not the text chat
+empty-state. The live roster uses current received participant identities;
+mixer controls stay on their existing separately authorized pane. The ordinary
+two-member fixture checks both actual connected-room headings after known
+duplex and captures only the owned participant pane with the synthetic remote
+account. A contradictory old raster must not be used in README.
+[Real screenshot provenance](docs/gpui-screens/README.md).
+
 Regular member download, source build, and server administration are three different paths; the [README](README.md) leads with the only published, text-only ZIP. The Windows developer wizard must build `gpui-shell,voice-vp8-only` by default, hold the checked files through Launch, and open the ordinary invitation view. `-WindowsNativeRenderer` is an explicit legacy evidence mode in a different target directory; it cannot satisfy normal Verify. For the double-click smoke require a held child process identity, the two real invitation fields, one exact visible root-window WM_CLOSE and a signaled exit code of zero; do not infer a process exit from disappearance of its window. No Windows binaries are exported by either diagnostic. [Source helper contract and tests](tools/voice-setup/README.md).
 
 For real UI coverage, `scripts/run_isolated_native_gui_voice.sh` selects fixed SFU, DM relay or friend-avatar scenarios in newly isolated namespaces. The latter uses exact member-window ownership and synthetic image colors, not uploaded personal photos or screenshot artifacts. Never weaken a socket/OS/consent gate to make a fixture green. [Native acceptance evidence](docs/GPUI-VERIFICATION.md).
