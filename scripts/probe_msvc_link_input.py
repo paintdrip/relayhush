@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Exercise the actual final link-report preflight without a native SDK or export."""
 import os
+import json
 from pathlib import Path
 import sys
+import struct
 import tempfile
 import build_noffmpeg_windows as builder
 import rights_review_material as rights
@@ -27,6 +29,34 @@ def main():
                         len(rights.text(raw,rights.MAX_TOOL_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()),
                         'MSVC_RIGHTS_PROJECTION_FIXTURE_ROWS')
         print('MSVC_RIGHTS_TEXT_PROJECTION_ACTUAL_FIXTURE_PASS input_rows=2 map_lines='+str(len(mapped.decode().splitlines()))+' no_export',flush=True)
+        # Actual minimal Rust final-bin link, before the costly SDK/product
+        # build, to distinguish a vendor full-path-report spelling from a
+        # project-specific input. No attempt to resolve or waive unknown rows.
+        rust_fixture=root/'rust-link-input-fixture'
+        rust_fixture.mkdir()
+        source=rust_fixture/'fixture.rs';source.write_text('fn main() { std::hint::black_box(7u32); }\n',encoding='ascii')
+        rust_map=rust_fixture/'fixture.map';rust_rsp=rust_fixture/'fixture.rsp';rust_exe=rust_fixture/'fixture.exe'
+        ver=r.run('fixture_rust_toolchain',['rustc','+'+builder.RUST,'-Vv'],cwd=rust_fixture,seconds=30)
+        builder.require(builder.RUST_COMMIT in ver.read_text(encoding='utf-8-sig'),'MSVC_RUST_FIXTURE_COMPILER_PIN')
+        r.run('fixture_rust_link',['rustc','+'+builder.RUST,'--edition=2024','--target',builder.TARGET,str(source),
+              '-C','target-feature=+crt-static','-C','save-temps=yes','-C','linker='+str(linker),
+              '-C','link-arg=/MAP:'+str(rust_map),'-C','link-arg=/LINKREPROFULLPATHRSP:'+str(rust_rsp),
+              '-o',str(rust_exe)],cwd=rust_fixture,seconds=90)
+        with builder.locate(rust_exe).open('rb') as binary:
+            header=binary.read(64);builder.require(len(header)==64 and header[:2]==b'MZ','MSVC_RUST_FIXTURE_PE')
+            binary.seek(struct.unpack_from('<I',header,60)[0])
+            builder.require(binary.read(6)==b'PE\x00\x00\x64\x86','MSVC_RUST_FIXTURE_X64_PE')
+        rust_raw=builder.locate(rust_rsp).read_bytes()
+        shape=builder.link_input_report_shapes(rust_raw)
+        print('MSVC_RUST_LINK_INPUT_FORMAT_PRIVATE_FACTS '+json.dumps(shape,sort_keys=True)+' no_export',flush=True)
+        try:
+            actual_inputs=builder.read_link_input_report(rust_raw)
+            builder.require(len(actual_inputs)==shape.get('line_count'),'MSVC_RUST_FIXTURE_INPUT_COUNT')
+            print('MSVC_RUST_LINK_INPUT_FORMAT_COMPLETE_PARSE (not legal/input proof)',flush=True)
+        except builder.BuildError as exc:
+            label=str(exc)
+            builder.require(label.startswith('FINAL_LINK_INPUT_'),'MSVC_RUST_FIXTURE_UNEXPECTED_FAILURE')
+            print('MSVC_RUST_LINK_INPUT_FORMAT_STILL_BLOCKED '+label+' no_input_waiver',flush=True)
     print('MSVC_FINAL_LINK_INPUT_PREFLIGHT_PASS actual_x64_two_objects_no_sdk_no_export',flush=True)
 
 if __name__=='__main__':main()

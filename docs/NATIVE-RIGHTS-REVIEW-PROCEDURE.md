@@ -139,3 +139,17 @@ Two physical Windows hosts/devices/networks and the agreed independent privacy
 acceptance must be recorded before stable public publication. A failed,
 expired or missing evidence window permits no retry of the reserved ref and
 no reclassification of the package.
+
+
+### Same-host time budget
+
+The explicitly authorized Actions job remains bounded to 180 minutes.
+The private process has a conservative 169-minute deadline; build reserves
+70 minutes for initial evidence, both independent reviews and local package
+work. The reference response, recollection and stage preserve 50/30/26 minutes
+respectively; the final review must arrive at least 22 minutes before that
+private-process deadline, leaving separate time for exact handoff rechecks,
+MSI/portable build and smoke, pinned age verification/encryption and the
+conditional ciphertext-only upload. A reviewer who cannot fully clear the
+evidence within the actual window withholds approval; timeout remains a
+blocked outcome, never an installer or retry authorization.

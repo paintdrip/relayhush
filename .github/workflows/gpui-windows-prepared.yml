@@ -34,6 +34,7 @@ on:
       - 'scripts/test_verified_gpui_source_route.py'
       - 'scripts/check_gpui_member_source_route.py'
       - 'scripts/probe_full_link_projection.py'
+      - 'scripts/probe_msvc_link_input.py'
       - 'scripts/rights_review_material.py'
       - 'scripts/shader_compiler_binding.py'
       - 'scripts/restricted_member_transfer.py'
@@ -188,6 +189,7 @@ jobs:
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           }
       - name: Verify the two actual complete compiler artifact scopes against the observed member source
+        id: compiler_scope
         shell: pwsh
         run: |
           python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target" --profile "$env:RH_ORDINARY_PROFILE"
@@ -224,7 +226,7 @@ jobs:
           python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently project complete actual held desktop/server linker facts (no exported material)
-        if: matrix.os == 'windows-2022'
+        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.compiler_scope.outcome == 'success'
         shell: pwsh
         run: |
           python -B scripts/probe_full_link_projection.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --source "$env:GITHUB_WORKSPACE" --sdk "$env:LK_CUSTOM_WEBRTC"

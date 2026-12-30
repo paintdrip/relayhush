@@ -133,3 +133,19 @@ An authenticated HTTP 401 on a current-generation avatar request invalidates the
 
 The desktop also distinguishes an expired authorization from an inaccessible individual avatar. The real HTTP 401/403 fixture exercises both reads and owner changes; a previous login generation must never expire a later account.
  If the app loses read access to its displayed message room (403/404), it drops the cached thread, draft and selection even when the same response also terminates that room’s call. Denials for a different room do not clear the visible chat.
+
+
+### Product GPUI verification versus historical egui fixture
+
+The current native member is GPUI. Main's actual GPUI call workflow also
+runs the independent avatar scenario: two native owned windows, friendship,
+explicit profile image upload, replacement/removal and access control,
+while the separate Windows server API and notice checks remain required.
+[Actual GPUI run 52721132473](https://github.com/paintdrip/relayhush/actions/runs/52721132473)
+passed the current member path. The historical explicit egui/no-default
+fixture `smoke_avatar_ux.py` remains executable under its original
+`desktop-private-avatars-20261228` branch. Its main run 52725503989 /
+job 163181668053 failed the legacy first server avatar observation; preserve
+that failure, do not claim the old renderer as the shipped member or waive
+the real GPUI and server checks. Main's own actual GPUI appearance workflow
+does not export screenshots on push.

@@ -123,6 +123,8 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
             not any((env or os.environ).get(k) for k in ('GPUI_FXC_PATH','GPUI_SHADERS_DIR')),'SHADER_BINDING_NO_OVERRIDE')
     target=target.resolve();exe=exe.resolve()
     held=json.loads(held_path.read_text(encoding='utf-8-sig'))
+    profile='release' if release else 'debug'
+    require(held['profile']==profile and exe.parent.name==profile,'SHADER_BINDING_PROFILE_MISMATCH')
     shaders.recheck(target,exe,held,file_record(exe))
     print('SHADER_BINDING_STAGE_HELD_PE_RECHECK',flush=True)
     cargo_home=Path(e.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve()
@@ -162,6 +164,9 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
             reproduced.append({'source_object':name,**file_record(output)})
         print('SHADER_BINDING_STAGE_16_OBJECTS_COMPILED',flush=True)
         compare_output_rows(held['objects'],reproduced)
+        unique,duplicates=shaders.exact_object_groups(reproduced,profile)
+        require((unique,duplicates)==(held['unique_objects'],held['duplicate_groups']),
+                'SHADER_BINDING_RECOMPILED_EQUIVALENCE_DIFFERS')
         require(file_record(fxc)==pin and file_record(hlsl)==hlsl_pin,'SHADER_BINDING_SOURCE_OR_COMPILER_CHANGED')
         dll=fxc.with_name('d3dcompiler_47.dll')
         compiler={'sdk_version':lines[0],'relative_path':fxc.relative_to(sdk_root).as_posix(),'file':pin,
@@ -172,9 +177,9 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
             'renderer_archive_sha256':PINS[renderer],'discovery_archive_sha256':PINS[finder],
             'source_files':{'src/shaders.hlsl':hlsl_pin,'build.rs':build_pin},
             'discovery_artifact':file_record(rlib),'compiler':compiler,
-            'profile':'release' if release else 'debug','objects':reproduced}
+            'profile':profile,'objects':reproduced,'unique_objects':unique,'duplicate_groups':duplicates}
     with dest.open('x',encoding='utf-8',newline='\n') as f:json.dump(result,f,sort_keys=True,indent=2);f.write('\n')
-    print('GPUI_EXACT_SHADER_COMPILER_REPRODUCTION_PASS objects=16 profile='+result['profile']+' no_binary_export',flush=True)
+    print('GPUI_EXACT_SHADER_COMPILER_REPRODUCTION_PASS objects=16 unique_byte_streams='+str(unique)+' profile='+result['profile']+' no_binary_export',flush=True)
     return result
 
 

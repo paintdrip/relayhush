@@ -146,3 +146,28 @@ and runs the same native user entry; the 2025 test remains debug. Only
 independent reproduction of all 16 exact release objects in the same held PE
 can pass that preflight. This remains an internal stock SDK diagnostic;
 no source or binary release clearance.
+
+
+On [8a0b13e / job 163186134648](https://github.com/paintdrip/relayhush/actions/runs/52726833849/job/163186134648)
+the actual VS2022 release-profile source/feature compiler scope passed; every
+one of the 16 named valid DXBC outputs reached the full mapped-readonly PE
+lookup, but the prior **16 distinct content hashes** assertion failed.
+Optimized same-stage named entry points can produce the same exact byte
+stream; the identities are 16 distinct source entry names, not an assumption
+about optimizer deduplication. Debug still strictly requires 16 distinct
+content hashes. Release requires all 16 exact named objects, validated DXBC
+and exact mapped bytes, only same-stage equivalence groups, and the separately
+reconstructed pinned FXC /O3 output must agree in all 16 names/sizes/SHA and
+the entire equivalence partition. Any missing object, cross-stage duplication,
+nonidentical reconstructed bytes or changed group remains a blocker.
+The actual optimized relationships still require a fresh exact hosted proof;
+the original red result is not erased. The independent RSP probe runs from
+compiler-scope success even if an unrelated shader/UI diagnostic fails.
+
+
+A tiny actual pinned Rust final-bin/CRT link is also rehearsed before the
+ordinary expensive stock SDK build. It uses the same VS2022 linker, saved
+temporary objects and raw full-path RSP; only the structural census is logged.
+If an input is still unclassified, the probe reports it blocked and does not
+turn that observation into rights clearance. The complete held desktop/server
+RSP gates remain mandatory.

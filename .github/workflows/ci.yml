@@ -193,7 +193,7 @@ jobs:
     uses: ./.github/workflows/native-hotkeys-lab.yml
   verify-native-appearance:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/desktop-ux-lab.yml
+    uses: ./.github/workflows/gpui-workbench.yml
   verify-local-control-audio:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/local-cues-pulse.yml

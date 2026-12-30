@@ -1,5 +1,6 @@
 name: GPUI member workbench
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'crates/desktop/**'
@@ -45,7 +46,7 @@ jobs:
         shell: pwsh
         run: python tools/native-notices/gpui_host_evidence.py --root . --output "$env:RUNNER_TEMP/gpui-windows-source-graph.json"
       - name: Retain the single normalized nonbinary Windows source graph
-        if: runner.os == 'Windows' && success()
+        if: runner.os == 'Windows' && success() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: gpui-windows-source-graph
@@ -63,7 +64,7 @@ jobs:
         shell: pwsh
         run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
       - name: Retain empty first-run screen only, even if a later private action fails
-        if: runner.os == 'Linux' && !cancelled()
+        if: runner.os == 'Linux' && !cancelled() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: gpui-initial-empty-window
@@ -71,7 +72,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Retain only individually validated synthetic member screens
-        if: runner.os == 'Linux' && !cancelled()
+        if: runner.os == 'Linux' && !cancelled() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: gpui-fixture-windows

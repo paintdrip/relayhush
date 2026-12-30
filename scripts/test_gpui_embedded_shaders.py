@@ -28,6 +28,32 @@ class EmbeddedGpuSource(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'DXBC'):verify(image(data),other)
         with self.assertRaisesRegex(ValueError,'16 expected'):verify(image(data),dict(list(items.items())[:-1]))
 
+    def test_release_named_equivalence_keeps_every_exact_object_and_stage(self):
+        from gpui_embedded_shaders import bind_receipt
+        from shader_compiler_binding import compare_output_rows
+        items=shaders()
+        a,b=sorted(n for n in items if n.endswith('_vs.cso'))[:2]
+        same={**items,b:items[a]}
+        observed=verify(image(b''.join(same.values())),same,'release')
+        self.assertEqual(len(observed['objects']),16)
+        self.assertEqual(observed['unique_objects'],15)
+        self.assertEqual(observed['duplicate_groups'],[[a,b]])
+        held={'size':observed['executable_size'],'sha256':observed['executable_sha256']}
+        bind_receipt(observed,observed,held)
+        compare_output_rows(observed['objects'],list(reversed(observed['objects'])))
+        with self.assertRaises(ValueError):
+            compare_output_rows(observed['objects'],observed['objects'][:-1])
+        with self.assertRaises(ValueError):
+            bind_receipt(dict(observed,duplicate_groups=[]),observed,held)
+        ps=next(n for n in items if n.endswith('_ps.cso'))
+        mixed={**same,ps:items[a]}
+        with self.assertRaisesRegex(ValueError,'crosses compiler stages'):
+            verify(image(b''.join(mixed.values())),mixed,'release')
+        with self.assertRaisesRegex(ValueError,'mapped readonly'):
+            verify(image(b'x'),same,'release')
+        with self.assertRaisesRegex(ValueError,'distinct'):
+            verify(image(b''.join(same.values())),same,'debug')
+
     def test_duplicate_build_object_or_unbound_later_report_refused(self):
         import copy
         from gpui_embedded_shaders import bind_receipt

@@ -7,6 +7,10 @@ permissions:
   contents: read
 jobs:
   native-avatar-ui:
+    # Explicit historical egui text fixture only. Main's product avatar UI
+    # is the actual GPUI avatars scenario within verify-native-call-ui;
+    # Windows/server API and notice checks below remain mandatory.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desktop-private-avatars-20261228'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

@@ -75,6 +75,14 @@ The GPUI signed-out allowlist is in `gpui_shell/pane.rs`: expose Settings, Updat
 
 Group invitations are validated by the authenticated worker and held only in memory for their exact owner group and server. In GPUI, Copy writes one explicit string. Windows uses a foreground-owner Unicode write receipt: only after Windows accepts the allocation does Invite replace Copy. A clipboard held by another process must keep that same in-memory invite and announce an accessible retry, without reading the clipboard or issuing a replacement. On unit-return clipboard backends never turn a dispatch into confirmed success. Retain the same group-scoped invite, leave the header open for the next explicit issuance and offer the separate accessible Copy again action without reading the selection. The no-call audio guidance and member feedback have an explicit, stable AccessKit name. Keep the two-friend cases in `scripts/smoke_gpui_window.py` and the PID-verified `scripts/smoke_gpui_windows.ps1`: two private clipboard receipts, two distinct group joins and two rejected replays without changing conversations. [Member flow and reproduction](docs/INVITATIONS.md).
 
+Main CI member call, member appearance and avatar UI requirements are the
+actual GPUI entry, not the explicitly historical no-default egui fixture.
+Keep independent Windows/server avatar API and notice checks. The old
+native/avatar OCR and text appearance workflows remain on their historical
+explicit workflows; log their failures honestly. Main push uploads no
+new binary or GPUI raster.
+[Avatar behavior and correction](docs/PRIVATE-AVATARS.md).
+
 The selected GPUI voice channel has its own state (text-only, available,
 other active call, connecting, exact connected room), not the text chat
 empty-state. The live roster uses current received participant identities;
@@ -96,7 +104,7 @@ Selected-window capture must refuse if Windows cannot exclude secondary windows;
 
 Ordinary Windows CI rehearses only the 13-minute, clean source-input child used by the gated final candidate; never create the protected ref or run its SDK/PE builder as a substitute. Its original and prepared observation must be the same ones consumed by the ordinary compiler comparison. [Source versus binary evidence](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#actual-windows-compiler-material-and-the-bounded-source-entry).
 
-Final preflight must resolve the G.722 patch and D3D11 shader checker from the exact frozen Git checkout, never the deliberately tool-free staged Cargo tree. Re-read all 16 distinct generated shader objects against the original held PE after UI testing. The final compiled desktop must strictly require GPUI + all media safety features, and the normal UI must deliver the Unicode clipboard string to the server. [Boundaries and routes](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
+Final preflight must resolve the G.722 patch and D3D11 shader checker from the exact frozen Git checkout, never the deliberately tool-free staged Cargo tree. Re-read all 16 named generated shader objects against the original held PE after UI testing; keep debug uniqueness and require independently reconstructed exact release hashes and same-stage equivalence groups. The final compiled desktop must strictly require GPUI + all media safety features, and the normal UI must deliver the Unicode clipboard string to the server. [Boundaries and routes](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
 
 For the native desktop acceptance, require the ordinary, signed-in, digest-matched GPUI's two actual shortcut edits and persistence plus both honest marker-based update families and the unmarked RU/EN no-helper state. Do not fetch an update or call this in-game support. Ordinary adjacent debug files and the protected desktop/server's exact separate release Cargo directories are both checked; never an arbitrary third directory. [Windows acceptance limits](docs/GPUI-VERIFICATION.md#same-byte-member-controls).
 
