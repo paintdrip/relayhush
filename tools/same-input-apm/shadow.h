@@ -50,7 +50,9 @@ class Meter {
 class Compared : public A {
  Inner real_;std::array<Inner,3> mirror_;std::unique_ptr<Meter> meter_;
  std::atomic<bool> healthy_{true};std::atomic<int> flags_{0},analog_{256},delay_{501};
- std::mutex shadow_; // only the three independent native models share this; never surround a real callback
+ // Only constructed on the opt-in A fixture. All four models must observe the
+ // same order, not just the same samples. There is no wrapper on ordinary B.
+ std::mutex ordered_,shadow_;
  template<class F> void sync(F&& f){std::lock_guard<std::mutex> l(shadow_);for(auto& p:mirror_)f(p);}
  void configure(const Config& cfg){
   std::lock_guard<std::mutex> l(shadow_);
@@ -62,8 +64,11 @@ class Compared : public A {
   flags_=(cfg.echo_canceller.enabled?1:0)|(cfg.noise_suppression.enabled?2:0)|(cfg.gain_controller1.enabled?4:0);
  }
  static Inner plain(const webrtc::Environment& e,bool linear){
-  webrtc::BuiltinAudioProcessingBuilder b;if(linear){webrtc::EchoCanceller3Config ec;ec.filter.export_linear_aec_output=true;
-   if(!webrtc::EchoCanceller3Config::Validate(&ec))return nullptr;b.SetEchoCancellerConfig(ec,std::nullopt);}
+  webrtc::BuiltinAudioProcessingBuilder b;if(linear){webrtc::EchoCanceller3Config ec;
+   auto multi=webrtc::EchoCanceller3Config::CreateDefaultMultichannelConfig();
+   ec.filter.export_linear_aec_output=multi.filter.export_linear_aec_output=true;
+   if(!webrtc::EchoCanceller3Config::Validate(&ec)||!webrtc::EchoCanceller3Config::Validate(&multi))return nullptr;
+   b.SetEchoCancellerConfig(ec,multi);}
   return b.Build(e);
  }
  template<class In,class Out,class Alternate,class Primary> int forward(const Conf& i,const Conf& o,In&& input,Out&& output,Alternate&& alternate,Primary&& primary){
@@ -98,51 +103,51 @@ class Compared : public A {
   for(int j=0;j<3;j++){mirror_[j]=plain(e,j==0);if(!mirror_[j]){healthy_=false;return;}}
   configure(real_->GetConfig());
  }
- void ApplyConfig(const Config& c)override{real_->ApplyConfig(c);if(healthy_)configure(c);}
+ void ApplyConfig(const Config& c)override{std::lock_guard<std::mutex> order(ordered_);real_->ApplyConfig(c);if(healthy_)configure(c);}
  Config GetConfig()const override{return real_->GetConfig();}
- int Initialize()override{int x=real_->Initialize();if(healthy_)sync([&](Inner& p){if(p->Initialize()!=x)healthy_=false;});return x;}
- int Initialize(const webrtc::ProcessingConfig& c)override{int x=real_->Initialize(c);if(healthy_)sync([&](Inner& p){if(p->Initialize(c)!=x)healthy_=false;});return x;}
+ int Initialize()override{std::lock_guard<std::mutex> order(ordered_);int x=real_->Initialize();if(healthy_)sync([&](Inner& p){if(p->Initialize()!=x)healthy_=false;});return x;}
+ int Initialize(const webrtc::ProcessingConfig& c)override{std::lock_guard<std::mutex> order(ordered_);int x=real_->Initialize(c);if(healthy_)sync([&](Inner& p){if(p->Initialize(c)!=x)healthy_=false;});return x;}
  int proc_sample_rate_hz()const override{return real_->proc_sample_rate_hz();}
  int proc_split_sample_rate_hz()const override{return real_->proc_split_sample_rate_hz();}
  size_t num_input_channels()const override{return real_->num_input_channels();}
  size_t num_proc_channels()const override{return real_->num_proc_channels();}
  size_t num_output_channels()const override{return real_->num_output_channels();}
  size_t num_reverse_channels()const override{return real_->num_reverse_channels();}
- void set_output_will_be_muted(bool v)override{real_->set_output_will_be_muted(v);if(healthy_)sync([&](Inner& p){p->set_output_will_be_muted(v);});}
+ void set_output_will_be_muted(bool v)override{std::lock_guard<std::mutex> order(ordered_);real_->set_output_will_be_muted(v);if(healthy_)sync([&](Inner& p){p->set_output_will_be_muted(v);});}
  bool get_output_will_be_muted()override{return real_->get_output_will_be_muted();}
- void SetRuntimeSetting(RuntimeSetting s)override{real_->SetRuntimeSetting(s);if(healthy_)sync([&](Inner& p){p->SetRuntimeSetting(s);});}
- bool PostRuntimeSetting(RuntimeSetting s)override{bool x=real_->PostRuntimeSetting(s);if(healthy_)sync([&](Inner& p){if(p->PostRuntimeSetting(s)!=x)healthy_=false;});return x;}
- int ProcessStream(const int16_t* src,const Conf& i,const Conf& o,int16_t* dst)override{
+ void SetRuntimeSetting(RuntimeSetting s)override{std::lock_guard<std::mutex> order(ordered_);real_->SetRuntimeSetting(s);if(healthy_)sync([&](Inner& p){p->SetRuntimeSetting(s);});}
+ bool PostRuntimeSetting(RuntimeSetting s)override{std::lock_guard<std::mutex> order(ordered_);bool x=real_->PostRuntimeSetting(s);if(healthy_)sync([&](Inner& p){if(p->PostRuntimeSetting(s)!=x)healthy_=false;});return x;}
+ int ProcessStream(const int16_t* src,const Conf& i,const Conf& o,int16_t* dst)override{std::lock_guard<std::mutex> order(ordered_);
   auto primary=[&]{return real_->ProcessStream(src,i,o,dst);};if(!src||!dst){healthy_=false;return primary();}
   return forward(i,o,[&](size_t k){return float(src[k]);},[&](size_t k){return float(dst[k]);},
     [&](Inner& p,std::array<float,480>& v){std::array<int16_t,480> buffer{};int rc=p->ProcessStream(src,i,o,buffer.data());if(!rc)for(size_t k=0;k<o.num_frames();k++)v[k]=buffer[k];return rc;},primary);
  }
- int ProcessStream(const float* const* src,const Conf& i,const Conf& o,float* const* dst)override{
+ int ProcessStream(const float* const* src,const Conf& i,const Conf& o,float* const* dst)override{std::lock_guard<std::mutex> order(ordered_);
   auto primary=[&]{return real_->ProcessStream(src,i,o,dst);};if(!src||!dst||!src[0]||!dst[0]){healthy_=false;return primary();}
   return forward(i,o,[&](size_t k){return 32768.f*src[0][k];},[&](size_t k){return 32768.f*dst[0][k];},
     [&](Inner& p,std::array<float,480>& v){float* out[]={v.data()};int rc=p->ProcessStream(src,i,o,out);if(!rc)for(size_t k=0;k<o.num_frames();k++)v[k]*=32768.f;return rc;},primary);
  }
- int ProcessReverseStream(const int16_t* src,const Conf& i,const Conf& o,int16_t* dst)override{
+ int ProcessReverseStream(const int16_t* src,const Conf& i,const Conf& o,int16_t* dst)override{std::lock_guard<std::mutex> order(ordered_);
   if(!supported(i)||!supported(o)||!src||!dst)healthy_=false;
   if(healthy_)sync([&](Inner& p){std::array<int16_t,960> d{};if(p->ProcessReverseStream(src,i,o,d.data()))healthy_=false;});
   return real_->ProcessReverseStream(src,i,o,dst);
  }
- int ProcessReverseStream(const float* const* src,const Conf& i,const Conf& o,float* const* dst)override{
+ int ProcessReverseStream(const float* const* src,const Conf& i,const Conf& o,float* const* dst)override{std::lock_guard<std::mutex> order(ordered_);
   if(!supported(i)||!supported(o)||!src||!dst)healthy_=false;
   if(healthy_)sync([&](Inner& p){std::array<std::array<float,480>,2> d{};float* v[]={d[0].data(),d[1].data()};if(p->ProcessReverseStream(src,i,o,v))healthy_=false;});
   return real_->ProcessReverseStream(src,i,o,dst);
  }
- int AnalyzeReverseStream(const float* const* src,const Conf& c)override{
+ int AnalyzeReverseStream(const float* const* src,const Conf& c)override{std::lock_guard<std::mutex> order(ordered_);
   if(!supported(c)||!src)healthy_=false;
   if(healthy_)sync([&](Inner& p){if(p->AnalyzeReverseStream(src,c))healthy_=false;});
   return real_->AnalyzeReverseStream(src,c);
  }
  bool GetLinearAecOutput(std::span<std::array<float,160>> v)const override{return real_->GetLinearAecOutput(v);}
- void set_stream_analog_level(int v)override{analog_=(v>=0&&v<=255)?v:256;real_->set_stream_analog_level(v);if(healthy_)sync([&](Inner& p){p->set_stream_analog_level(v);});}
+ void set_stream_analog_level(int v)override{std::lock_guard<std::mutex> order(ordered_);analog_=(v>=0&&v<=255)?v:256;real_->set_stream_analog_level(v);if(healthy_)sync([&](Inner& p){p->set_stream_analog_level(v);});}
  int recommended_stream_analog_level()const override{return real_->recommended_stream_analog_level();}
- int set_stream_delay_ms(int v)override{delay_=(v>=0&&v<=500)?v:501;int x=real_->set_stream_delay_ms(v);if(healthy_)sync([&](Inner& p){if(p->set_stream_delay_ms(v)!=x)healthy_=false;});return x;}
+ int set_stream_delay_ms(int v)override{std::lock_guard<std::mutex> order(ordered_);delay_=(v>=0&&v<=500)?v:501;int x=real_->set_stream_delay_ms(v);if(healthy_)sync([&](Inner& p){if(p->set_stream_delay_ms(v)!=x)healthy_=false;});return x;}
  int stream_delay_ms()const override{return real_->stream_delay_ms();}
- void set_stream_key_pressed(bool v)override{real_->set_stream_key_pressed(v);if(healthy_)sync([&](Inner& p){p->set_stream_key_pressed(v);});}
+ void set_stream_key_pressed(bool v)override{std::lock_guard<std::mutex> order(ordered_);real_->set_stream_key_pressed(v);if(healthy_)sync([&](Inner& p){p->set_stream_key_pressed(v);});}
  bool CreateAndAttachAecDump(absl::string_view f,int64_t n,webrtc::TaskQueueBase* q)override{return real_->CreateAndAttachAecDump(f,n,q);}
  bool CreateAndAttachAecDump(FILE* f,int64_t n,webrtc::TaskQueueBase* q)override{return real_->CreateAndAttachAecDump(f,n,q);}
  void AttachAecDump(std::unique_ptr<webrtc::AecDump> d)override{real_->AttachAecDump(std::move(d));}

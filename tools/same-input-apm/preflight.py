@@ -13,7 +13,7 @@ def build(sdk,clang,dest,archive,headers):
  check(len(vals)==1,'official definitions');df=shlex.split(vals[0]);check(df and all(v.startswith('-D') for v in df),'defines only');inc=sdk/'include'
  cmd=[str(clang/'bin/clang++'),'-std=c++20','-O2','-fno-exceptions','-fno-rtti','-nostdinc++','-fuse-ld=lld',*df,'-isystem',str(inc/'buildtools/third_party/libc++'),'-isystem',str(inc/'third_party/libc++/src/include'),'-I'+str(inc),'-I'+str(inc/'third_party/abseil-cpp'),'-I'+str(inc/'out-x64-release/gen'),'-I'+str(headers),str(HERE/'self_check.cc'),str(sdk/'lib/libwebrtc.a'),'-pthread','-ldl','-lm','-o',str(dest)]
  subprocess.run(cmd,check=True)
- for fmt in ('s16','float'):subprocess.run([str(dest),'memory',fmt],check=True)
+ for fmt in ('s16','float','stereo-s16','stereo-float','two-threads'):subprocess.run([str(dest),'memory',fmt],check=True)
 def gated(exe):
  check(os.geteuid()==os.getuid()!=0,'ordinary runner required')
  with tempfile.TemporaryDirectory(prefix='rhgui-',dir='/tmp') as td:
