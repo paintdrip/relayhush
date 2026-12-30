@@ -16,12 +16,13 @@ MARKER_BYTES=b'reviewed-pinned-remote-gain-v1\n'
 PATCH='tools/participant-gain/patch-manifest.json'
 REVIEWED_PATCH_SHA='cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c'
 PATCH_FILES={'webrtc-sys':{'include/livekit/audio_track.h','src/audio_track.cpp','src/audio_track.rs'},'libwebrtc':{'src/native/audio_track.rs','src/audio_track.rs'}}
-DIAGNOSTIC_PATCH_SHA='59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2'
+HISTORIC_DIAGNOSTIC_PATCH_SHA='59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2'
+DIAGNOSTIC_PATCH_SHA='9576b8245ef82aae2c4cd144eff57bb1d003bedcb6ebbce7b5988fac75a8dd2f'
 DIAGNOSTIC_FILES={'webrtc-sys':{'include/livekit/peer_connection_factory.h','src/peer_connection_factory.rs','src/peer_connection_factory.cpp'},'libwebrtc':{'src/peer_connection_factory.rs'}}
 
 def patch_files(digest):
-    require(digest in (REVIEWED_PATCH_SHA,DIAGNOSTIC_PATCH_SHA),'reviewed patch manifest bytes differ')
-    return {name:files|(DIAGNOSTIC_FILES[name] if digest==DIAGNOSTIC_PATCH_SHA else set()) for name,files in PATCH_FILES.items()}
+    require(digest in (REVIEWED_PATCH_SHA,HISTORIC_DIAGNOSTIC_PATCH_SHA,DIAGNOSTIC_PATCH_SHA),'reviewed patch manifest bytes differ')
+    return {name:files|(DIAGNOSTIC_FILES[name] if digest in (HISTORIC_DIAGNOSTIC_PATCH_SHA,DIAGNOSTIC_PATCH_SHA) else set()) for name,files in PATCH_FILES.items()}
 
 def reviewed_edit(name,before,replacement):
     return (b'Relayhush' in replacement or
@@ -94,7 +95,7 @@ def verify_stage(source,project,provenance):
     head,source_rows,crates=source_identity(source);doc=read_json(provenance.read_bytes());require(set(doc)=={'schema','source_commit','source_manifest_hashes','staged_manifest_hashes','patch_manifest_sha256','source_crates_inventory','staged_crates_inventory','inherited_legal','path_packages'} and doc['schema']==1 and doc['source_commit']==head,'source-stage provenance identity/schema mismatch')
     require(doc['source_manifest_hashes']=={n:source_rows[n] for n in ('Cargo.toml','Cargo.lock')} and doc['source_crates_inventory']==crates,'source stage self-reported origin differs from independently checked Git source')
     expected_crates={**crates,MARKER:sha(MARKER_BYTES)};require(MARKER not in crates and inventory(project/'crates')==expected_crates==doc['staged_crates_inventory'],'staged first-party source/marker differs from exact clean source')
-    spec_raw=path(source,PATCH).read_bytes();require(sha(spec_raw) in (REVIEWED_PATCH_SHA,DIAGNOSTIC_PATCH_SHA) and sha(spec_raw)==doc['patch_manifest_sha256'] and sha(spec_raw)==source_rows[PATCH],'reviewed patch manifest bytes differ')
+    spec_raw=path(source,PATCH).read_bytes();require(sha(spec_raw) in (REVIEWED_PATCH_SHA,HISTORIC_DIAGNOSTIC_PATCH_SHA,DIAGNOSTIC_PATCH_SHA) and sha(spec_raw)==doc['patch_manifest_sha256'] and sha(spec_raw)==source_rows[PATCH],'reviewed patch manifest bytes differ')
     spec=read_json(spec_raw);require(spec['schema']==1 and spec['upstream_webrtc_commit']=='a6e44487fb2a1bf9d6e741fe25cb21d21d478215' and set(x['name'] for x in spec['archives'])==set(PINNED) and len(spec['archives'])==2,'unknown source archive/patch scope')
     provided={r['name']:r for r in doc['path_packages']};require(set(provided)==set(PINNED) and len(doc['path_packages'])==2,'unknown/duplicate path patched package')
     expected_dirs={name+'-'+v for name,(v,h) in PINNED.items()};require({p.name for p in (project/'patched-upstream').iterdir()}==expected_dirs,'extra patched source root')

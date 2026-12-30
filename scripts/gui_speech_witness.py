@@ -113,12 +113,27 @@ def check_scope(root,envs):
             raise LabError('FAIL_GUI_SPEECH_PRIVATE_PULSE')
 
 
-def acquire(root,envs,processes,sender,*,delivery_clock=None,prearmed=None):
+def quarter_level(sample):
+    """Fixed -12.04 dB synthetic stimulus; do not normalize it back to full level."""
+    import array
+    import sys
+    if not isinstance(sample, bytes) or len(sample)%2 or not 32000<=len(sample)<=5*RATE*2:
+        raise ValueError('bad private quiet stimulus')
+    source=array.array('h');source.frombytes(sample)
+    if sys.byteorder!='little':source.byteswap()
+    result=array.array('h',(int(value/4) for value in source))
+    if sys.byteorder!='little':result.byteswap()
+    return result.tobytes()
+
+
+def acquire(root,envs,processes,sender,*,delivery_clock=None,prearmed=None,quiet_input=False):
     import run_two_peer_media_lab as lab
     from run_sfu_loopback_lab import LabError,terminate_group
     check_scope(root,envs)
     if sender not in envs or sender not in TEXT:raise LabError('FAIL_GUI_SPEECH_PRIVATE_SCOPE')
     sample=phrase(sender)
+    if type(quiet_input) is not bool:raise LabError('FAIL_PRIVATE_QUIET_INPUT_SCOPE')
+    if quiet_input:sample=quarter_level(sample)
     seconds=math.ceil(1.25+len(sample)/(2*RATE)+1.2)
     with tempfile.TemporaryFile(dir=root) as original:
         # This is solely our invented input, never a captured recording.

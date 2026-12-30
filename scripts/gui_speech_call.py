@@ -65,7 +65,7 @@ def check_prearmed(sender,sample,pcm,heard,reader,click,player,*,report=True):
     if not valid:raise LabError('FAIL_PRIVATE_PREARM_FIRST_UTTERANCE_OR_SECTION')
 
 
-def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None,prearmed=None,window=None):
+def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_listen=None,prearmed=None,window=None,quiet_input=False):
     if (set(people)!=MEMBERS or set(open_mics)!=MEMBERS or any(type(v) is not bool for v in open_mics.values())
             or sender not in MEMBERS or set(heard)!=MEMBERS-{sender} or any(type(v) is not bool for v in heard.values())
             or (not open_mics[sender] and any(heard.values()))):
@@ -76,7 +76,7 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_liste
     time.sleep(.45)  # let the first-party local mute/deafen cue finish before the distinct speech experiment
     from gui_capture_clock import DeliveryClock
     clock=DeliveryClock()
-    sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock,prearmed=prearmed)
+    sample,pcm=acquire(root,envs,processes,sender,delivery_clock=clock,prearmed=prearmed,quiet_input=quiet_input)
     if prearmed is not None:check_prearmed(sender,sample,pcm,heard,prearmed,after_listen,clock.origin)
     try:
         if window is None:return judge_turn(sender,sample,pcm,heard)
@@ -132,9 +132,9 @@ def _turns(people,root,envs,processes,accounts,call,continuous,window):
     if set(raw)!={r+s for r in 'abc' for s in ('','_input')} or not all(quiet(v) for v in raw.values()):
         raise LabError('FAIL_SPEECH_NO_CARRIER_INITIAL_SILENCE')
     open_mics={r:False for r in 'abc'}
-    def turn(stage,sender,*,after_listen=None,prearmed=None,**heard):
+    def turn(stage,sender,*,after_listen=None,prearmed=None,quiet_input=False,**heard):
         print('GPUI_SPEECH_ONLY_PHASE '+stage,flush=True)
-        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen,prearmed=prearmed,window=window)
+        return consent_turn(people,root,envs,processes,sender,heard,open_mics,after_listen=after_listen,prearmed=prearmed,window=window,quiet_input=quiet_input)
     a,b,c=(people[r] for r in 'abc')
     turn('ALL_JOIN_MUTED','a',b=False,c=False)
     for r,g in people.items():g.unmute();open_mics[r]=True
@@ -176,6 +176,13 @@ def _turns(people,root,envs,processes,accounts,call,continuous,window):
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})
+    # Keep every original turn unchanged. The separate continuous endpoint mode
+    # then adds a quieter independent fixture for each of the three active senders.
+    if continuous:
+        for sender in 'abc':
+            turn('QUIET_QUARTER_LEVEL_'+sender.upper(),sender,quiet_input=True,
+                 **{r:True for r in MEMBERS-{sender}})
+        print('GPUI_QUIET_QUARTER_LEVEL_THREE_SENDERS_PASS original_speech_matcher no_gain_threshold_change',flush=True)
     extra_error=None
     try:a.verify_assisted_level()
     except (LabError,RuntimeError,ValueError,TypeError):

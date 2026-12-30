@@ -3,6 +3,8 @@
 pub mod diagnostic;
 #[cfg(feature = "sfu")]
 mod fixed_pcm;
+#[cfg(feature = "sfu")]
+mod headset_processing;
 mod participant_mix;
 #[cfg(feature = "sfu")]
 mod pcm_delivery;

@@ -1122,6 +1122,16 @@ impl VoiceSession {
             let _ = state.silence(self.audio.as_deref());
             return Err(MediaError::DeviceOperation);
         }
+        if self.audio.is_some()
+            && crate::participant_gain_supported()
+            && !crate::headset_processing::headset_processing_verified(
+                livekit::rtc_engine::lk_runtime::LkRuntime::instance().pc_factory(),
+            )
+        {
+            state.gate.mute();
+            let _ = state.silence(self.audio.as_deref());
+            return Err(MediaError::DeviceOperation);
+        }
         track.unmute();
         if !state.signals.accepts_mic(permit) {
             state.gate.mute();
@@ -1598,10 +1608,7 @@ impl VoiceSession {
     }
     pub fn audio_processing_capabilities(&self) -> AudioProcessingCapabilities {
         AudioProcessingCapabilities {
-            hardware_aec: self
-                .audio
-                .as_ref()
-                .is_some_and(|a| a.is_hardware_aec_available()),
+            hardware_aec: false, // Headset-only member profile; no AEC toggle.
             hardware_ns: self
                 .audio
                 .as_ref()
@@ -1621,8 +1628,8 @@ impl VoiceSession {
         agc: bool,
     ) -> Result<(), MediaError> {
         let available = self.audio_processing_capabilities();
-        if !(available.hardware_aec || available.hardware_ns || available.hardware_agc)
-            || (aec && !available.hardware_aec)
+        if aec
+            || !(available.hardware_ns || available.hardware_agc)
             || (ns && !available.hardware_ns)
             || (agc && !available.hardware_agc)
         {
@@ -1632,10 +1639,10 @@ impl VoiceSession {
             .as_ref()
             .ok_or(MediaError::DeviceUnavailable)?
             .configure_audio_processing(AudioProcessingOptions {
-                echo_cancellation: aec,
+                echo_cancellation: false,
                 noise_suppression: ns,
                 auto_gain_control: agc,
-                prefer_hardware_processing: aec || ns || agc,
+                prefer_hardware_processing: ns || agc,
             })
             .map_err(|_| MediaError::DeviceOperation)
     }

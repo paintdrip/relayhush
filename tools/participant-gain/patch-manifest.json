@@ -49,29 +49,37 @@
         {
           "path": "include/livekit/peer_connection_factory.h",
           "before_sha256": "6e9187ac239132dea9c479df6233fe0b0d966ae93cdd39c3a214c91dd3e389eb",
-          "after_sha256": "79014b6524e9558a5629645e85f2c5ca1a8709d74d354001dc3ffc6e0a9173c1",
+          "after_sha256": "87778f69d251bd6f8865853399e9bfbd3d45a11e3d670ccec705f9ca6545aeb1",
           "replacements": [
             {
               "from": "std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();",
               "to": "// Relayhush: explicit isolated evidence process only, before any factory creation.\nvoid enable_diagnostic_loopback_candidates();\nstd::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();"
+            },
+            {
+              "from": "  bool zero_playout_delay_enabled() const;",
+              "to": "  bool zero_playout_delay_enabled() const;\n  // Relayhush: read actual shared device processing, not requested options.\n  uint8_t headset_processing_flags() const;"
             }
           ]
         },
         {
           "path": "src/peer_connection_factory.rs",
           "before_sha256": "70d3a9cec1a11b9b41ef8da73415d0656fa0201940069ba113a7962c7db45a23",
-          "after_sha256": "ef659a8af01f208e96d288df42c0848d0eb852440d825ce461c9ad3a15b7d045",
+          "after_sha256": "7bed64a661fac6c5f3348ea0b5d4edbd6f9cf0c7087335d04db1da15423a135b",
           "replacements": [
             {
               "from": "        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;",
               "to": "        // Relayhush: called only after independent local no-uplink proof.\n        fn enable_diagnostic_loopback_candidates();\n        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;"
+            },
+            {
+              "from": "        fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;",
+              "to": "        fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;\n        // Relayhush: live processing flags from the same native factory.\n        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;"
             }
           ]
         },
         {
           "path": "src/peer_connection_factory.cpp",
           "before_sha256": "b85af7cbf7c0baf4e463e661a4dc455d8f5435d2d7f76d53d1dbb432a100a110",
-          "after_sha256": "53a1ad05d02ca78d4d79a4029d9d5a629745a71495bf210f71780874764d48cd",
+          "after_sha256": "2ff54a566212a293dcf784a16aebc8dcf6a0d826303ac795ecf56fb4db4ebc1f",
           "replacements": [
             {
               "from": "#include <memory>",
@@ -84,6 +92,14 @@
             {
               "from": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n}",
               "to": "  if (peer_factory_.get() == nullptr) {\n    RTC_LOG_ERR(LS_ERROR) << \"Failed to create PeerConnectionFactory\";\n    return;\n  }\n  if (diagnostic_loopback_candidates.load(std::memory_order_acquire)) {\n    // Keep default DTLS/SRTP security; include loopback candidates only in an\n    // externally and internally verified loopback-only process compartment.\n    webrtc::PeerConnectionFactoryInterface::Options options;\n    options.network_ignore_mask = 0;\n    rtc_runtime_->signaling_thread()->BlockingCall([&] {\n      peer_factory_->SetOptions(options);\n    });\n  }\n}"
+            },
+            {
+              "from": "  audio_options.echo_cancellation = true;\n  audio_options.auto_gain_control = true;\n  audio_options.noise_suppression = true;",
+              "to": "  // Relayhush: headset-only member voice; retain NS and AGC.\n  audio_options.echo_cancellation = false;\n  audio_options.auto_gain_control = true;\n  audio_options.noise_suppression = true;"
+            },
+            {
+              "from": "RtpCapabilities PeerConnectionFactory::rtp_sender_capabilities(",
+              "to": "// Relayhush: query the existing factory's active processing state, without\n// touching audio devices, frames, or the user's microphone consent.\nuint8_t PeerConnectionFactory::headset_processing_flags() const {\n  if (!peer_factory_) return 0;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> uint8_t {\n    const auto s = peer_factory_->GetAudioProcessingState();\n    uint8_t flags = s.has_audio_processing_module ? 1 : 0;\n    if (s.echo_cancellation.software_active == false) flags |= 2;\n    if (!s.echo_cancellation.platform_available ||\n        s.echo_cancellation.platform_active == false) flags |= 4;\n    if (s.noise_suppression.software_active == true ||\n        s.noise_suppression.platform_active == true) flags |= 8;\n    if (s.auto_gain_control.software_active == true ||\n        s.auto_gain_control.platform_active == true) flags |= 16;\n    return flags;\n  });\n}\n\nRtpCapabilities PeerConnectionFactory::rtp_sender_capabilities("
             }
           ]
         }
@@ -121,11 +137,19 @@
         {
           "path": "src/peer_connection_factory.rs",
           "before_sha256": "ca35361670635ac49e6d5a6ebb045d6db13f21f0f57a6434825adea7ee750e1f",
-          "after_sha256": "e2dae49ba2521f853644bc2860a5bc6c2ca6aa084fba8c7b0e6add4d1cd3d427",
+          "after_sha256": "ea0e0a85a523c86d9698f262061b73644a01715a8cd5152c49e8967ad8eb720a",
           "replacements": [
             {
               "from": "pub mod native {",
               "to": "pub mod native {\n    /// Relayhush: opt in before any factory creation only in a verified isolated\n    /// loopback-only evidence process; ordinary calls never invoke this function.\n    pub fn enable_diagnostic_loopback_candidates() {\n        webrtc_sys::peer_connection_factory::ffi::enable_diagnostic_loopback_candidates();\n    }\n"
+            },
+            {
+              "from": "        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;",
+              "to": "        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;\n        /// Relayhush: native APM active-state receipt for the headset profile.\n        fn headset_processing_flags(&self) -> u8;"
+            },
+            {
+              "from": "            self.handle.create_device_audio_track(label)\n        }",
+              "to": "            self.handle.create_device_audio_track(label)\n        }\n\n        // Relayhush: use this very factory, never an unrelated factory.\n        fn headset_processing_flags(&self) -> u8 {\n            self.handle.sys_handle.headset_processing_flags()\n        }"
             }
           ]
         }

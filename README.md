@@ -27,6 +27,8 @@ Current release blocker: one group call lost the same test phrase at **both** li
 
 On [ff77923](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-member-ff77923), two-member SFU/TURN calls, per-listener stream levels and both Windows startups passed, but the original group audio dropped to 0.14× of reference at one listener. A separate [Windows JSON verifier correction](docs/WINDOWS-CONTAINED-TRANSPORT.md#host-json-reader-a-measured-fraction-is-still-a-number) changes how an actual fractional measurement is recognized, not the required media, numerical bounds or release status.
 
+**Headphones for v0.2.0.** The member profile is designed for gaming headsets: echo cancellation is off, noise suppression and automatic gain remain on. Use headphones rather than speakers to avoid echo reaching other members. The private staged native build verifies the active SDK processing configuration before transmitting your microphone; the stock developer SDK is not proof of this profile. [Voice design and tests](docs/superpowers/plans/2026-12-30-headset-voice.md).
+
 ## The GPUI member client
 
 The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. The [ordinary Linux and Windows workbenches](https://github.com/paintdrip/relayhush/actions/runs/52650993376) passed on this client. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).

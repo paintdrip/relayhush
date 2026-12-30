@@ -4,6 +4,24 @@ All reported participants and devices here are private fixtures. No human speech
 hardware, home network, native package or production server took part. All inputs
 are original generated test signals. Nothing below opens a microphone for a real user.
 
+## Owner-approved headset-only profile (2026-12-30)
+
+The member product no longer promises echo cancellation for speakers.
+Headphones are required for the intended gaming use. After the owner chose
+this narrower profile, the reviewed device-track factory requests software
+AEC off, NS and AGC still on. Both SFU and direct DM check the *same* factory's
+active state before mic transmission (fail closed if the APM is missing or
+actual flags do not match). This is a new product policy, not a finding that
+echo cancellation is unnecessary with loudspeakers or a remedy for upstream
+AEC itself. The prepared upstream issue below was not sent, and is deferred.
+
+All original group/cold observation thresholds, consent gates and historical
+results remain in force. Three independent quiet utterances at one quarter
+of the original input are added after the original prearmed room's turns.
+The separate unpatched developer path does not certify the headset profile.
+[Primary SDK API](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio/audio_processing_state.h) ·
+[Implementation plan and limits](superpowers/plans/2026-12-30-headset-voice.md).
+
 ## Exact member ff77923
 
 [Ordinary two-client GPUI paths](https://github.com/paintdrip/relayhush/actions/runs/52655582414/job/162951090743) passed on default and named devices, relay-only contact DM and private avatars. [Three isolated SFU peers](https://github.com/paintdrip/relayhush/actions/runs/52655577234/job/162951074083) preserved B's true 0.40× voice / 0.35× stream, C's 1.00× / 1.00×, and silence after republication until explicit selection. This is separate from the [failed group job](https://github.com/paintdrip/relayhush/actions/runs/52655582443/job/162951090699).

@@ -710,6 +710,12 @@ impl PeerSession {
             let _ = self.mute();
             return Err(MediaError::DeviceOperation);
         }
+        if crate::participant_gain_supported()
+            && !crate::headset_processing::headset_processing_verified(&self.adm.0)
+        {
+            let _ = self.mute();
+            return Err(MediaError::DeviceOperation);
+        }
         if self.connection_state() != PeerConnectionState::Connected || !self.intent.activate(epoch)
         {
             let _ = self.mute();

@@ -1,5 +1,16 @@
 # Native media adapter
 
+For v0.2.0 the verified staged member is headset-only. Echo cancellation is off,
+while noise suppression and automatic gain stay on. The [pinned SDK device
+factory](https://github.com/livekit/rust-sdks/blob/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/webrtc-sys/src/peer_connection_factory.cpp)
+and [actual APM state](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio/audio_processing_state.h)
+are the relevant boundaries: PlatformAudio's hardware preferences are not a
+software AEC switch. SFU and direct DM check the same native factory's
+active state before transmitting. An unavailable/mismatched member receipt
+leaves the mic muted; no hidden automatic retry. Use headphones, not speakers.
+The unpatched development SDK has a different default and cannot certify this
+profile. The selected-process stream source does not use this ADC/APM policy.
+
 `relayhush-media` contains media intent/geometry policies and optional real native WebRTC client code (`sfu`, pinned LiveKit Rust SDK 0.15.0). Default features are empty, so the text/policy suite does not fetch or link libwebrtc. The optional feature includes separate SFU and lower-level peer signaling paths. Peer mode defaults to relay-only and allows direct ICE only after mutual scoped consent; it does not provide group E2EE or network anonymity. Actual direct/SFU network verification remains outstanding.
 
 ## Controller contract

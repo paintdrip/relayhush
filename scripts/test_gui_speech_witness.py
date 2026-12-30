@@ -36,6 +36,16 @@ class VoicedEvidence(unittest.TestCase):
             self.assertFalse(match(ref,other)['hit'])
         with self.assertRaises(ValueError):match(bytes(120),wrong)
 
+class QuietInput(unittest.TestCase):
+    def test_quarter_level_keeps_exact_timing_and_both_signs(self):
+        import struct
+        from gui_speech_witness import quarter_level
+        original=struct.pack('<5h',12000,-12000,4096,-4096,0)*4800
+        got=quarter_level(original)
+        self.assertEqual(len(got),len(original))
+        self.assertEqual(struct.unpack('<5h',got[:10]),(3000,-3000,1024,-1024,0))
+        with self.assertRaises(ValueError):quarter_level(b'bad')
+
 class SpeechConsentBoundary(unittest.TestCase):
     def test_denied_existing_capture_prevents_any_synthetic_playback_and_retains_original(self):
         from unittest.mock import Mock,patch

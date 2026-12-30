@@ -21,6 +21,17 @@ fn stream_control(
     })
 }
 
+fn relayhush_headset_member() -> bool {
+    #[cfg(feature = "voice")]
+    {
+        relayhush_media::participant_gain_supported()
+    }
+    #[cfg(not(feature = "voice"))]
+    {
+        false
+    }
+}
+
 impl Shell {
     pub(super) fn audio_devices(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         use relayhush_desktop::device_choice::Direction;
@@ -44,6 +55,16 @@ impl Shell {
                     "New calls start muted. Changing the microphone does not authorize capture.",
                     "При входе микрофон выключен. Выбор устройства не включает передачу.",
                 ),
+                p,
+            ))
+            .child(fine(
+                if cfg!(feature = "voice") && relayhush_headset_member() {
+                    tr("Use headphones; echo cancellation is off.",
+                       "Используйте наушники: эхоподавление отключено.")
+                } else {
+                    tr("Headphones recommended. This development build does not verify echo settings.",
+                       "Рекомендуем наушники. Эта сборка не проверяет настройки эхоподавления.")
+                },
                 p,
             ))
             .child(btn(
@@ -116,10 +137,7 @@ impl Shell {
         };
         for (dir, caption) in [
             (Direction::Input, tr("Microphone", "Микрофон")),
-            (
-                Direction::Output,
-                tr("Headphones or speakers", "Наушники или колонки"),
-            ),
+            (Direction::Output, tr("Audio output", "Устройство вывода")),
         ] {
             l = l.child(
                 heading(
