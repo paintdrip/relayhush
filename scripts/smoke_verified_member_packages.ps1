@@ -15,12 +15,12 @@ function Check-Payload($root,$manifest){
     $actual=@(Get-ChildItem -LiteralPath $root -Recurse -Force -File)
     Need ($actual.Count -eq @($manifest.PSObject.Properties).Count) 'unexpected payload file count'
 }
-function Start-Close($exe,$shortcut=$null,[switch]$AgreePortable){
+function Start-Close($exe,$shortcut=$null,[switch]$AgreePortable,[string]$ExpectedTerms){
     # Actual ordinary GUI launch, not --self-check. No calling/mic/capture action.
     $original=@(Get-Process relayhush-desktop -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     if($shortcut){Start-Process -FilePath $shortcut}else{
         $started=Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
-        if($AgreePortable){Invoke-PortableTerms $started 'Yes'}
+        if($AgreePortable){Invoke-PortableTerms $started 'Yes' $ExpectedTerms}
     }
     $p=$null
     try{
@@ -54,13 +54,15 @@ if($PortableUser){
     Expand-Archive -LiteralPath $Portable -DestinationPath $dest
     Check-Payload $dest $payload.portable
     $exe=Join-Path $dest 'relayhush-desktop.exe'
+    $guide=Get-Content -LiteralPath (Join-Path $dest 'WINDOWS-NATIVE-PREVIEW.md') -Raw
+    $expectedTerms=($guide.Split(@('<!-- binary-terms:start -->'),[StringSplitOptions]::None)[1].Split(@('<!-- binary-terms:end -->'),[StringSplitOptions]::None)[0]).Trim()
     $receipt=Join-Path $roaming 'Relayhush/windows-binary-terms-2026-12-30-1.txt'
     $prefs=Join-Path $roaming 'Relayhush/gpui-preferences-v1.json'
     Need (!(Test-Path -LiteralPath $receipt) -and !(Test-Path -LiteralPath $prefs)) 'fresh portable profile already used'
     $declined=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
-    try {Invoke-PortableTerms $declined 'No';Need ($declined.WaitForExit(10000) -and $declined.ExitCode -eq 0 -and !(Test-Path -LiteralPath $receipt) -and !(Test-Path -LiteralPath $prefs)) 'portable decline did not prevent startup'}
+    try {Invoke-PortableTerms $declined 'No' $expectedTerms;Need ($declined.WaitForExit(10000) -and $declined.ExitCode -eq 0 -and !(Test-Path -LiteralPath $receipt) -and !(Test-Path -LiteralPath $prefs)) 'portable decline did not prevent startup'}
     finally {if(!$declined.HasExited){$declined.Kill();$declined.WaitForExit()}}
-    Start-Close $exe -AgreePortable
+    Start-Close $exe -AgreePortable -ExpectedTerms $expectedTerms
     Need (Test-Path -LiteralPath $receipt -PathType Leaf) 'portable affirmative receipt missing'
     $pin=(Get-FileHash -LiteralPath $receipt).Hash
     Start-Close $exe;Need ((Get-FileHash -LiteralPath $receipt).Hash -ceq $pin) 'portable assent changed on restart'

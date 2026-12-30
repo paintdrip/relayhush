@@ -257,6 +257,7 @@ try {
       # Same exact prepared PE; neither test copy nor marker leaves this runner or enters packaging.
       # Only the test's own RON UI preference is seeded. Checking is off before process startup.
       if($env:GITHUB_ACTIONS -cne 'true' -or !$fixture -or !$ExpectedDesktopSha256){throw 'Isolated source and held app digest required'}
+      $expectedTerms=Get-Content -LiteralPath (Join-Path $PSScriptRoot '../crates/desktop/src/windows_binary_terms.txt') -Raw
       $testRoot=Join-Path $fixture ('update-channels-'+[guid]::NewGuid().ToString('N'))
       $bin=Join-Path $testRoot 'app';$private=Join-Path $testRoot 'profile'
       $null=New-Item $bin,(Join-Path $private 'Relayhush') -ItemType Directory -Force
@@ -277,14 +278,14 @@ try {
             if(Test-Path -LiteralPath $receipt){throw 'Fresh portable fixture already assented'}
             $declined=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru
             try {
-              Invoke-PortableTerms $declined 'No'
+              Invoke-PortableTerms $declined 'No' $expectedTerms
               if(!$declined.WaitForExit(10000) -or $declined.ExitCode -ne 0 -or (Test-Path -LiteralPath $receipt)){throw 'Declining portable terms started or persisted acceptance'}
             }finally{if(!$declined.HasExited){$declined.Kill();$declined.WaitForExit()}}
           }
           $p=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru -NoNewWindow
           try{
             if($family -ceq 'portable'){
-              Invoke-PortableTerms $p 'Yes'
+              Invoke-PortableTerms $p 'Yes' $expectedTerms
             }
             $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
             if($family -ceq 'portable' -and !(Test-Path -LiteralPath $receipt -PathType Leaf)){throw 'Missing affirmative local receipt'}

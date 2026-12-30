@@ -110,3 +110,24 @@ through ordinary Ctrl+C. There is no relaxed field, authenticated server,
 normal process exit, restart, theme, language or DPI assertion. Both
 original red attempts remain recorded; a fresh actual Linux result is
 required.
+
+### Windows binary-only terms dialog
+
+The [ordinary actual Windows 2025 3772f diagnostic](https://github.com/paintdrip/relayhush/actions/runs/52758896452/job/163295064992)
+passed the existing authenticated member, shortcut, settings/restart and
+selected-window WGC assertions and found the real process-owned native terms
+dialog. The new fixture stopped because its UI Automation Text projection
+did not return the expected words. This is not a consent or full native
+pass. Windows uses a classic MessageBoxW static child; the fixture now
+reads the entire actual visible own process child text through the documented
+[WM_GETTEXT](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-gettext)
+with [SendMessageTimeoutW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw),
+bounded buffer and timeout, and verifies the whole canonical text before
+invoking the exact PID-owned IDYES/IDNO native control using UI Automation.
+It cannot pass by reading the receipt or source alone, setting a preference,
+clicking an arbitrary coordinate or lowering any normal GPUI proof.
+A separate cheap real native MessageBoxW fixture with the same canonical text
+and both actual choices precedes the full SDK diagnostic; neither synthetic
+fixture nor native binary is exported. An actual product decline, normal
+affirmative first launch and persisted restart remain required on the exact
+held member executable.
