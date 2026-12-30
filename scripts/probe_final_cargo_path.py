@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Bounded real pinned Cargo layout probe; own inert Rust only, no SDK or export."""
-import argparse
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import build_noffmpeg_windows as builder
 
 
 def run():
-    p=argparse.ArgumentParser();p.add_argument('--expect-old-failure',action='store_true');args=p.parse_args()
     assert os.environ.get('RUNNER_OS')=='Windows' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
     with tempfile.TemporaryDirectory(prefix='rh-cargo-path-',dir=Path(os.environ['RUNNER_TEMP']).resolve()) as temp:
         work=Path(temp).resolve();project=work/'candidate';source=project/'patched-upstream/webrtc-sys-0.4.2';(source/'src').mkdir(parents=True);(project/'src').mkdir()
@@ -20,7 +18,7 @@ def run():
         (project/'Cargo.toml').write_text('[package]\nname="rh-path-fixture"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nwebrtc-sys={path="patched-upstream/webrtc-sys-0.4.2"}\n',encoding='utf-8')
         (project/'src/main.rs').write_text('fn main(){ assert_eq!(webrtc_sys::inert_fixture(),42); }\n',encoding='utf-8')
         target=work/'cargo-target';env=builder.clean_env(os.environ)
-        env.update(CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
+        env.update(CARGO_TARGET_DIR=str(target),CARGO_BUILD_BUILD_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+builder.RUST];opts={'cwd':project,'env':env,'check':True,'capture_output':True,'text':True,'encoding':'utf-8','timeout':120}
         def call(*cmd):return subprocess.run([*cargo,*cmd],**opts).stdout
         ver=subprocess.run(['rustc','+'+builder.RUST,'-Vv'],**opts).stdout
@@ -36,14 +34,9 @@ def run():
         assert (target/builder.TARGET/'release/rh-path-fixture.exe').is_file(), 'actual release binary missing'
         relative=paths[0].relative_to(target).as_posix()
         print('RH_FINAL_PATH_FIXTURE_ACTUAL '+json.dumps({'compiler':builder.RUST,'relative_rlib':relative,'legacy_deps_exists':(target/builder.TARGET/'release/deps').is_dir(),'size':paths[0].stat().st_size}),flush=True)
-        if args.expect_old_failure:
-            try:review.relayhush_rlib(trace,target,package_id=package_id)
-            except review.ReviewError as exc:
-                assert str(exc)=='fresh release deps root absent or redirected',str(exc)
-                print('RH_FINAL_PATH_FIXTURE_OLD_REJECTION_REPRODUCED',flush=True)
-            else:raise AssertionError('old rejection was not reproduced')
-        else:
-            assert review.relayhush_rlib(trace,target,package_id=package_id)==paths[0]
-            print('RH_FINAL_PATH_FIXTURE_VERIFIED_ACTUAL_CARGO_ARTIFACT',flush=True)
+        assert review.relayhush_rlib(trace,target,package_id=package_id)==paths[0]
+        # The old guard demonstrably failed on this exact actual layout.
+        assert not (target/builder.TARGET/'release/deps').is_dir()
+        print('RH_FINAL_PATH_FIXTURE_VERIFIED_ACTUAL_CARGO_ARTIFACT',flush=True)
 
 if __name__=='__main__':run()

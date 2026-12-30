@@ -1,3 +1,4 @@
+import sys
 import unittest
 from pathlib import Path
 from verify_noffmpeg import *
@@ -89,6 +90,29 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ReviewError):check_map(good_map+'libavcodec.lib',reviewed=proof)
         with self.assertRaises(ReviewError):check_imports('avcodec-61.dll')
         with self.assertRaises(ReviewError):check_license('# webrtc\n# opus\n# libvpx\n# ffmpeg')
+    def test_pinned_cargo_v2_nested_release_package_artifact_is_not_legacy_deps(self):
+        import json,tempfile
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();profile=root/'x86_64-pc-windows-msvc/release'
+            out=profile/'build/webrtc-sys/1234567890abcdef/out';out.mkdir(parents=True)
+            artifact=out/'libwebrtc_sys-2322f81b7f1ebc34.rlib';artifact.write_bytes(b'own inert fixture')
+            record={'reason':'compiler-artifact','package_id':WRTC_PACKAGE,'target':{'name':'webrtc_sys','kind':['lib']},'filenames':[str(artifact)],'fresh':False}
+            def trace(row):return json.dumps(row)+'\n'+json.dumps({'reason':'build-finished','success':True})
+            self.assertFalse((profile/'deps').exists())
+            self.assertEqual(relayhush_rlib(trace(record),root),artifact)
+            for parent in (profile/'deps',profile/'build/impostor/1234567890abcdef/out',
+                           profile/'build/webrtc-sys/not-a-unit-hash/out',profile/'build/webrtc-sys/1234567890abcdef',
+                           root/'x86_64-pc-windows-msvc/debug/build/webrtc-sys/1234567890abcdef/out',
+                           root/'release/build/webrtc-sys/1234567890abcdef/out'):
+                parent.mkdir(parents=True,exist_ok=True);wrong=parent/artifact.name;wrong.write_bytes(b'wrong location')
+                with self.subTest(path=parent.relative_to(root)),self.assertRaises(ReviewError):
+                    relayhush_rlib(trace(dict(record,filenames=[str(wrong)])),root)
+            for row in (dict(record,fresh=True),dict(record,package_id=WRTC_PACKAGE+'-other'),dict(record,filenames=[str(artifact),str(artifact)])):
+                with self.assertRaises(ReviewError):relayhush_rlib(trace(row),root)
+            if sys.platform!='win32':
+                redirected=profile/'build/webrtc-sys/fedcba0987654321/out';redirected.parent.mkdir(parents=True);redirected.symlink_to(out,target_is_directory=True)
+                with self.assertRaises(ReviewError):relayhush_rlib(trace(dict(record,filenames=[str(redirected/artifact.name)])),root)
+
     def test_map_bundled_rlib_requires_exact_cargo_identity_unique_byte_equal_member_and_local_demangle(self):
         import json,tempfile
         raw="?MatchCodecPreference@?A0x74333B74@webrtc@@YA?AVCodecList@2@AEBV?$vector@URtpCodecCapability@webrtc@@V?$allocator@URtpCodecCapability@webrtc@@@std@@@std@@AEBV32@1@Z"
@@ -100,7 +124,7 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ReviewError):verify_local_map_demangle(invalid,local_human)
         with self.assertRaises(ReviewError):verify_local_map_demangle(local_raw,local_human.replace('webrtc::CodecList','FFmpeg::AVCodecList',1))
         with tempfile.TemporaryDirectory() as name:
-            root=Path(name).resolve();deps=root/'x86_64-pc-windows-msvc/release/deps';deps.mkdir(parents=True)
+            root=Path(name).resolve();deps=root/'x86_64-pc-windows-msvc/release/build/webrtc-sys/2322f81b7f1ebc34/out';deps.mkdir(parents=True)
             rlib=deps/'libwebrtc_sys-2322f81b7f1ebc34.rlib';rlib.write_bytes(b'rlib')
             sdk=root/'webrtc.lib';sdk.write_bytes(b'sdk')
             obj={'reason':'compiler-artifact','package_id':'registry+https://github.com/rust-lang/crates.io-index#webrtc-sys@0.4.2','target':{'name':'webrtc_sys','kind':['lib']},'filenames':[str(rlib)],'fresh':False}

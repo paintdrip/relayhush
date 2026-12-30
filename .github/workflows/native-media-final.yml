@@ -1,7 +1,7 @@
 name: Private exact native media final candidate
 on:
   push:
-    branches: [media-native-rights-final-20261230]
+    branches: [media-native-rights-final-20261230-r2]
 permissions:
   contents: read
   actions: read
@@ -25,6 +25,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - name: Resolve exact fresh canonical hosted sibling upload root
+        id: artifact-root
+        shell: pwsh
+        run: |
+          python -B scripts/final_artifact_root.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Validate source and exact private build contract
         shell: pwsh
         run: |
@@ -33,6 +39,8 @@ jobs:
           python -B -m unittest discover -s scripts -p 'test_prepare_checkout.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_final_gpui_contract.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_artifact_root.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_final_native_candidate.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -53,9 +61,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate the single factual metadata file before export
         if: steps.build.outputs.public_evidence_ready == 'true'
+        env:
+          RH_FINAL_ARTIFACT_ROOT: ${{ steps.artifact-root.outputs.root }}
         shell: pwsh
         run: |
-          $reviewPath = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID/public-review/review-evidence.json"
+          $reviewPath = Join-Path $env:RH_FINAL_ARTIFACT_ROOT "public-review/review-evidence.json"
           python -B scripts/final_native_review_rendezvous.py validate-public --path "$reviewPath"
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Export only one immutable short-retention public factual JSON
@@ -63,7 +73,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-final-review-evidence-json
-          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/public-review/review-evidence.json
+          path: ${{ steps.artifact-root.outputs.root }}/public-review/review-evidence.json
           retention-days: 1
           if-no-files-found: error
           overwrite: false
@@ -79,7 +89,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-rights-complete-source-text
-          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/rights-review-material/**
+          path: ${{ steps.artifact-root.outputs.root }}/rights-review-material/**
           retention-days: 1
           if-no-files-found: error
           overwrite: false
@@ -103,10 +113,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LOCAL_REVIEWED_PACKAGE_READY: ${{ steps.review.outputs.local_reviewed_package_ready }}
+          RH_FINAL_ARTIFACT_ROOT: ${{ steps.artifact-root.outputs.root }}
         shell: pwsh
         run: |
           if ($env:LOCAL_REVIEWED_PACKAGE_READY -ne 'true') { throw 'Independent same-host package admission absent' }
-          $root = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) "rh-nf-$env:GITHUB_RUN_ID"
+          $root = $env:RH_FINAL_ARTIFACT_ROOT
           $memberResult = & python -B scripts/build_verified_member_packages.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --build-root "$root"
           $memberExit = $LASTEXITCODE
           $memberResult | Write-Output
@@ -123,9 +134,9 @@ jobs:
         with:
           name: native-member-restricted-age-ciphertext
           path: |
-            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.msi.age
-            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.zip.age
-            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/transfer-manifest.json
+            ${{ steps.artifact-root.outputs.root }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.msi.age
+            ${{ steps.artifact-root.outputs.root }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.zip.age
+            ${{ steps.artifact-root.outputs.root }}/member-restricted-transfer/transfer-manifest.json
           retention-days: 1
           if-no-files-found: error
           overwrite: false

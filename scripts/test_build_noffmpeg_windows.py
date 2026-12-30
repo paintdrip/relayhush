@@ -176,6 +176,10 @@ class BuildPreparationTests(unittest.TestCase):
     def test_clean_env_and_no_sdk_fallback(self):
         env=clean_env({'PATH':'path','GITHUB_TOKEN':'secret','AWS_KEY':'secret','ACTIONS_RUNTIME_TOKEN':'secret','GITHUB_OUTPUT':'secret','GITHUB_ENV':'secret','GITHUB_PATH':'secret','GITHUB_STEP_SUMMARY':'secret','LK_CUSTOM_WEBRTC':'wrong','CXX':'wrong','DEPOT_TOOLS_UPDATE':'1','RUSTFLAGS':'wrong'})
         self.assertNotIn('secret',str(env));self.assertNotIn('wrong',str(env));self.assertEqual(env['DEPOT_TOOLS_UPDATE'],'0');self.assertEqual(env['GIT_TERMINAL_PROMPT'],'0')
+    def test_ambient_cargo_build_directory_is_removed(self):
+        env=clean_env({'CARGO_BUILD_BUILD_DIR':'wrong','cargo_build_target_dir':'elsewhere','PATH':'system'})
+        self.assertNotIn('CARGO_BUILD_BUILD_DIR',env)
+        self.assertNotIn('cargo_build_target_dir',env)
     def test_gpui_shader_overrides_cannot_enter_reviewed_final_build(self):
         env=clean_env({'GPUI_FXC_PATH':'arbitrary','gpui_shaders_dir':'outside','PATH':'system'})
         self.assertNotIn('GPUI_FXC_PATH',env);self.assertNotIn('gpui_shaders_dir',env)

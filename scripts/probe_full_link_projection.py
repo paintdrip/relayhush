@@ -62,6 +62,21 @@ def main():
         raw=private_input_facts(audit/(role+'.map'),rights.MAX_LINK_MAP_TEXT,role,'map')
         rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
         trace=private_input_facts(audit/(role+'-artifacts.jsonl'),verbose.MAX_DIAGNOSTIC,role,'trace')
+        if role=='desktop':
+            # Independently validate the same resolver and exact archive object
+            # binding on the actual stock diagnostic Rust dependency. Stock
+            # native rights/codec screening is intentionally NOT asserted.
+            metadata_env=dict(clean,CARGO_TARGET_DIR=str(target),CARGO_BUILD_BUILD_DIR=str(target))
+            metadata=subprocess.check_output(['cargo','+'+builder.RUST,'metadata','--locked','--format-version','1',
+                '--manifest-path',str(stage/'crates/desktop/Cargo.toml'),'--no-default-features','--features',builder.FINAL_FEATURE_ARGS,
+                '--filter-platform',builder.TARGET],cwd=stage,env=metadata_env,timeout=120)
+            review=builder.review
+            package_id=review.staged_webrtc_package_id(metadata.decode('utf-8-sig'),stage)
+            rlib=review.relayhush_rlib(trace.decode('utf-8-sig'),target,package_id=package_id)
+            lib=sdk/'lib/webrtc.lib'
+            alias,member_sha=review.prove_bundled_codec_member(lib,rlib,review.run_tool(ar,'t',lib),review.run_tool(ar,'t',rlib),
+                review.run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),review.run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
+            print('FULL_GPUI_ACTUAL_STOCK_RLIB_PACKAGE_AND_MEMBER_PROVEN alias='+alias+' member_sha256='+member_sha+' stock_diagnostic_only',flush=True)
         body=verbose.rust_verbose_diagnostic(trace,cargo_target='relayhush-'+role)
         mapped=rights.normalize_tool_text(raw,roots,linked_map=True)
         normalized_search=rights.normalize_tool_text(body.encode('utf-8'),roots)

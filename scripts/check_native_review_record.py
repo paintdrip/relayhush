@@ -3,9 +3,9 @@
 import argparse,hashlib,json,os,re,subprocess
 from pathlib import Path,PurePosixPath
 
-REPO='paintdrip/relayhush';OWNER='paintdrip';REF='refs/heads/media-native-rights-review-20261230'
-CANDIDATE_REF='refs/heads/media-native-rights-final-20261230'
-REFERENCE_REF='refs/heads/media-native-rights-reference-20261230'
+REPO='paintdrip/relayhush';OWNER='paintdrip';REF='refs/heads/media-native-rights-review-20261230-r2'
+CANDIDATE_REF='refs/heads/media-native-rights-final-20261230-r2'
+REFERENCE_REF='refs/heads/media-native-rights-reference-20261230-r2'
 REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REVIEW_DIR='tools/native-notices/review-rendezvous'
 CORE={'review.json','expected-graph.json','component-dispositions.json','proofs/installer-toolchain-review.json','proofs/approved-native-installer.json'}

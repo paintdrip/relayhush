@@ -23,13 +23,20 @@ The exact final compiler is Windows Server2022/VS17; Server2025 may not have its
 `link /?`; verify actual two-object COFF report and x64 PE before SDK work.
 [Official LINKREPROFULLPATHRSP](https://learn.microsoft.com/en-us/cpp/build/reference/link-repro-full-path-rsp?view=msvc-170).
 The old frozen run 52702081165 failed before SDK build and must not be rerun.
+The authorized first rights run [52787601432](https://github.com/paintdrip/relayhush/actions/runs/52787601432/job/163392221509)
+likewise remains immutable and failed after the custom SDK/archive and desktop
+link, before complete rights/runtime evidence. Cargo 1.101.0 uses
+[the Cargo 1.100 build-dir v2 layout](https://blog.rust-lang.org/2026/03/13/call-for-testing-build-dir-layout-v2/):
+keep exact `compiler-artifact` identity and the canonical fresh `x86_64-pc-windows-msvc/release/build/webrtc-sys/<unit-hash>/out` path, never guess a filename or accept another profile/package. Pin both target and intermediate build directory. The pinned uploader rejects `workspace/../` patterns; [ordinary real Windows reproduction](https://github.com/paintdrip/relayhush/actions/runs/52797160167/job/163425128867)
+proved both failures and all three equivalent absolute path shapes with only inert text.
+`scripts/final_artifact_root.py` is shared by the final builder, review and upload preflight; preserve exact filenames and one-day retention. [Recovery plan](docs/superpowers/plans/2026-12-30-final-path-recovery.md).
 The [new rights evidence design](docs/superpowers/specs/2026-12-30-native-rights-review-design.md)
 requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
 reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
-media-native-rights-final-20261230 (separate source/text review output);
-independent media-native-rights-reference-20261230 and media-native-rights-review-20261230
+media-native-rights-final-20261230-r2 (separate source/text review output);
+independent media-native-rights-reference-20261230-r2 and media-native-rights-review-20261230-r2
 record refs must never be auto-created by the builder. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash

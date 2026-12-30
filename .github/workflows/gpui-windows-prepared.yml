@@ -187,6 +187,7 @@ jobs:
         run: |
           Set-Location "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source"
           $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/real-member-target"
+          $env:CARGO_BUILD_BUILD_DIR=$env:CARGO_TARGET_DIR
           if((Test-Path target) -or (Test-Path -LiteralPath $env:CARGO_TARGET_DIR)){throw 'Build target must be fresh and outside the sealed Cargo source'}
           if($env:GPUI_SHADERS_DIR -or $env:GPUI_FXC_PATH){throw 'Require GPUI native Windows SDK discovery, no shader/compiler overrides'}
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.

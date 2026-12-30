@@ -14,12 +14,13 @@ import sys
 import time
 from prepare_checkout import SDK_SHA, WEBRTC_SHA, DEPS_SHA
 import verify_noffmpeg as review
+from final_artifact_root import artifact_root
 
 DEPOT_SHA='f16280dcfa3b87960a46ddd57f019f0f6a66c683'
 AUDIT_SHA='3446e4fe0f0c2202c38475dd146b11f84e83769b'
 SDK_URL='https://github.com/livekit/rust-sdks.git'
 DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
-FINAL_REF='refs/heads/media-native-rights-final-20261230'
+FINAL_REF='refs/heads/media-native-rights-final-20261230-r2'
 FINAL_FEATURE_ARGS='stable-client,voice-vp8-only'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
 PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
@@ -42,7 +43,7 @@ def clean_env(env):
     out=dict(env)
     for key in list(out):
         u=key.upper()
-        if u in {'GH_TOKEN','GITHUB_TOKEN','GITHUB_OUTPUT','GITHUB_ENV','GITHUB_PATH','GITHUB_STEP_SUMMARY','GITHUB_EVENT_PATH','ACTIONS_RUNTIME_URL','ACTIONS_RESULTS_URL','ACTIONS_CACHE_URL','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','GPUI_SHADERS_DIR','GPUI_FXC_PATH','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS','RELAYHUSH_CANDIDATE_LOCAL_IPS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
+        if u in {'GH_TOKEN','GITHUB_TOKEN','GITHUB_OUTPUT','GITHUB_ENV','GITHUB_PATH','GITHUB_STEP_SUMMARY','GITHUB_EVENT_PATH','ACTIONS_RUNTIME_URL','ACTIONS_RESULTS_URL','ACTIONS_CACHE_URL','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','CARGO_BUILD_BUILD_DIR','CARGO_BUILD_TARGET_DIR','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','GPUI_SHADERS_DIR','GPUI_FXC_PATH','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS','RELAYHUSH_CANDIDATE_LOCAL_IPS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
     out.update(GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never',GIT_CONFIG_COUNT='2',GIT_CONFIG_KEY_0='core.longpaths',GIT_CONFIG_VALUE_0='true',GIT_CONFIG_KEY_1='core.autocrlf',GIT_CONFIG_VALUE_1='false',DEPOT_TOOLS_UPDATE='0',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',CARGO_TERM_COLOR='never',CARGO_BUILD_JOBS='4')
     return out
 
@@ -700,7 +701,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
     require(not server_target.exists(),'SERVER_CARGO_TARGET_NOT_FRESH')
     saved=r.env.copy()
     try:
-        r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
+        r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env.update(CARGO_TARGET_DIR=str(server_target),CARGO_BUILD_BUILD_DIR=str(server_target))
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
         if capture_inputs:link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
@@ -743,7 +744,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         project=staged_project.resolve() if staged_project is not None else source_project
         require(not final_mode or (staged_project is not None and project.is_dir() and project!=source_project and project.is_relative_to(source_project.parent)),'FINAL_STAGED_PARTICIPANT_SOURCE_REQUIRED')
         require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
-        root=source_project.parent/('rh-nf-'+run_id);require(not root.exists() and not any(c in str(root) for c in ' &|<>^%!"'),'LAB_PATH_REFUSED');root.mkdir();(root/'evidence').mkdir()
+        root=artifact_root(source_project,run_id,fresh=True);root.mkdir();(root/'evidence').mkdir()
         r=Runner(root,temp,clean_env(os.environ));
         if absolute_deadline is not None:r.end=min(r.end,absolute_deadline)
         scripts=source_project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
@@ -843,7 +844,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
-        target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
+        target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),CARGO_BUILD_BUILD_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
         feature_args=FINAL_FEATURE_ARGS if final_mode else 'voice-vp8-only'
         # Preserve both frozen scopes independently of the workspace's normal renderer.
