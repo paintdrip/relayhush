@@ -24,6 +24,17 @@ from final_windows_media_evidence import run_exact_contained_media
 REPOSITORY='paintdrip/relayhush'
 FINAL_REF=builder.FINAL_REF
 FINAL_VERSION='0.2.0'
+# The GitHub job remains 180 minutes; 'end' is the earlier private-process
+# deadline. Retain the same-host approved bytes instead of consuming the
+# remaining window waiting for review. These are bounded reserves, never
+# permission to skip an incomplete independent review or installer check.
+PRIVATE_WINDOW_MINUTES=169
+BUILD_AND_INITIAL_EVIDENCE_RESERVE_MINUTES=70
+REFERENCE_REVIEW_RESERVE_MINUTES=50
+REFERENCE_RECOLLECTION_RESERVE_MINUTES=30
+PACKAGE_STAGE_RESERVE_MINUTES=26
+FINAL_REVIEW_RESERVE_MINUTES=22
+
 FINAL_SERVER_FEATURES={'sfu-gateway'}
 FINAL_FEATURES={'voice','voice-vp8-only','stable-client','gpui-shell','portable-provenance','isolated-media-evidence'}
 EXACT_RUNTIME_CHECKS={'private-server-auth-text','actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation','windows-normal-gui-flow'}
@@ -337,19 +348,19 @@ def await_review(project,root,source):
         # reviewed old noG722 reference against actual same-runner artifacts.
         # It cannot override any unrelated runtime, source, CRT or rights gate.
         require(bool(value['native_reference']),'FINAL_NATIVE_REFERENCE_FACTS_INCOMPLETE')
-        deadline=min(end-35*60,time.monotonic()+40*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
+        deadline=min(end-REFERENCE_REVIEW_RESERVE_MINUTES*60,time.monotonic()+40*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
         reference=rendezvous.wait_for_reference_review(project,public,root/'independent-native-reference-source',deadline,material_pin['sha256'])
         # The independent record must approve the exact full review material
         # and all of the original live input bytes, not just unchanged PEs.
         require(validate_material(root)==material_pin,'FINAL_COMPLETE_MATERIAL_CHANGED_DURING_REFERENCE_REVIEW')
         rights.install_authenticated_toolchain_review(root,reference['toolchain_root'],value,material_pin,inventory)
         require_same_bytes(value['candidate_executables'],desktop,server)
-        inventory=independent_diagnostic(project,staged,stage_provenance,root,end-12*60,reference=reference,prior_inventory=inventory)
+        inventory=independent_diagnostic(project,staged,stage_provenance,root,end-REFERENCE_RECOLLECTION_RESERVE_MINUTES*60,reference=reference,prior_inventory=inventory)
         require_same_bytes(value['candidate_executables'],desktop,server)
         if reference.get('dispositions') is not None:dispositions=reference['dispositions']
         actual=json.loads(regular(inventory).read_text(encoding='utf-8-sig'))
         require(actual.get('native_reference_review'),'FINAL_INDEPENDENT_REFERENCE_RESULT_MISSING')
-        stage=prepare_private_stage(project,staged,stage_provenance,root,inventory,end-10*60,dispositions=dispositions)
+        stage=prepare_private_stage(project,staged,stage_provenance,root,inventory,end-PACKAGE_STAGE_RESERVE_MINUTES*60,dispositions=dispositions)
         updated=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage,source_project=project)
         require(updated['candidate_executables']==value['candidate_executables'] and updated['candidate']==value['candidate'],'FINAL_REFERENCE_REVIEW_CHANGED_CANDIDATE')
         summary=evidence/'post_reference_review_summary.json'
@@ -365,7 +376,7 @@ def await_review(project,root,source):
     elif value['runtime'].get('status')!='actual-exact-candidate-passed' or not value['private_stage_manifest']:
         print('FINAL_PRIVATE_NOT_APPROVED: independently authored exact stage disposition/material absent',flush=True);return 1
     require(dispositions is not None and dispositions.is_file(),'FINAL_STAGE_INDEPENDENT_DISPOSITIONS_MISSING')
-    deadline=min(end-6*60,time.monotonic()+25*60);require(deadline>time.monotonic(),'FINAL_REVIEW_WINDOW_UNAVAILABLE')
+    deadline=min(end-FINAL_REVIEW_RESERVE_MINUTES*60,time.monotonic()+25*60);require(deadline>time.monotonic(),'FINAL_REVIEW_WINDOW_UNAVAILABLE')
     private=root/'independent-reviewed-source';reviewed=rendezvous.wait_for_review(project,public,private,deadline,updated_public=updated)
     require(validate_material(root)==material_pin,'FINAL_COMPLETE_MATERIAL_CHANGED_DURING_PACKAGE_REVIEW')
     require(sha(regular(private/'component-dispositions.json'))==sha(regular(dispositions)),'FINAL_STAGE_DISPOSITION_CHANGED')
@@ -392,10 +403,10 @@ def main():
         if args.await_review:
             return await_review(project,root,source)
         require(not root.exists(),'FINAL_PRIVATE_BUILD_ROOT_EXISTED')
-        end=time.monotonic()+169*60
+        end=time.monotonic()+PRIVATE_WINDOW_MINUTES*60
         # Reserve a bounded same-host acceptance/inventory and review window.
         staged,stage_provenance=stage_member_source(project,root,source,end)
-        code=builder.main(final_mode=True,absolute_deadline=end-50*60,staged_project=staged)
+        code=builder.main(final_mode=True,absolute_deadline=end-BUILD_AND_INITIAL_EVIDENCE_RESERVE_MINUTES*60,staged_project=staged)
         verify_staged_source(project,stage_provenance.parent,source)
         evidence=root/'evidence'
         if evidence.is_dir():

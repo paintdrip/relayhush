@@ -4,6 +4,16 @@ from html import escape
 import native_package_evidence as gate
 
 class EvidenceTests(unittest.TestCase):
+    def test_exact_canonical_stage_guide_exists_and_is_binary_only(self):
+        guide=Path(__file__).resolve().parents[2]/'docs/WINDOWS-NATIVE-PREVIEW.md'
+        self.assertIn('WINDOWS-NATIVE-PREVIEW.md',gate.ROOT_TEXT)
+        self.assertTrue(guide.is_file(),'exact root document required by prepare_private_stage is missing')
+        raw=gate.checked_text(guide.read_bytes())
+        self.assertIn(b'<!-- binary-terms:start -->',raw)
+        self.assertIn(b'<!-- binary-terms:end -->',raw)
+        self.assertIn(b'2026-12-30/1',raw)
+        self.assertIn(b'MIT',raw)
+
     def test_verified_gn_path_bound_to_exact_regular_file_and_digest(self):
         with tempfile.TemporaryDirectory() as td:
             evidence=Path(td)/'evidence';evidence.mkdir();gn=evidence/'gn-default.json';gn.write_text('{"//:default":{}}')

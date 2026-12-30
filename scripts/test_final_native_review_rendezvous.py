@@ -3,6 +3,31 @@ from pathlib import Path
 from final_native_review_rendezvous import *
 
 class RendezvousContractTests(unittest.TestCase):
+    def test_public_runtime_witness_binds_distinct_rsp_search_and_archive_member_counts(self):
+        pin={'size':10,'sha256':'a'*64}
+        lib={'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**pin}
+        binding={'alias':'libcmt','input':lib,'members':['foo.obj'],
+                 'archive_membership':{'index':0,'member_count':2,'matched_member_count':1,'raw_listing':pin,'duplicate_groups':[]}}
+        value={'selected_installed_libraries':[lib],'map_runtime_alias_bindings':[binding],
+               'unclassified_library_input_count':0,'input_path_count':3,'raw_rsp':pin,'raw_verbose':pin,
+               'rsp_input_path_count':1,'verbose_search_count':2,'verbose_search_unique_count':1}
+        self.assertEqual(observed_link_inputs({'desktop':value,'server':value}),{'desktop':value,'server':value})
+        for corrupted in ({**value,'verbose_search_count':1},{**value,'verbose_search_unique_count':3},
+                          {**value,'map_runtime_alias_bindings':[{**binding,'archive_membership':{**binding['archive_membership'],'matched_member_count':2}}]}):
+            with self.assertRaises(RendezvousError):observed_link_inputs({'desktop':corrupted,'server':value})
+
+    def test_public_duplicate_archive_group_factual_projection_has_all_candidates(self):
+        from test_msvc_archive_identity import duplicate_archive
+        import msvc_archive_identity as identity
+        raw=duplicate_archive(b'first bytes',b'second bytes')
+        map_text='0001:00000000 first 0000000000000000 f libcmt:duplicate.obj\n0001:00000001 second 0000000000000001 f libcmt:duplicate.obj'
+        group=identity.duplicate_group(raw,['duplicate.obj']*2,'libcmt','duplicate.obj',map_text)
+        self.assertEqual(observed_duplicate_group(group,['duplicate.obj'],2),group)
+        for changed in ({**group,'resolution':'identical-object-bytes'},
+                        {**group,'selected_archive_indices':[0]},
+                        {**group,'candidates':group['candidates'][:1]}):
+            with self.assertRaises(RendezvousError):observed_duplicate_group(changed,['duplicate.obj'],2)
+
     def public_fixture(self):
         pin={'size':10,'sha256':'a'*64}
         candidate={'repository':REPO,'ref':builder.FINAL_REF,'commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1','cargo_lock_sha256':'b'*64,'product_version':'0.2.0','feature_args':builder.FINAL_FEATURE_ARGS}

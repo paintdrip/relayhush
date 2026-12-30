@@ -81,6 +81,29 @@ class PackageTest(unittest.TestCase):
         self.assertEqual({e.attrib['Value'] for e in dialogs['FilesInUse'].findall('.//w:Publish', NS)}, {'Ignore','Retry','Exit'})
         self.assertNotIn('WixUI', ET.tostring(prod, encoding='unicode'))
 
+    def test_native_install_affirmatively_agrees_before_execute_and_fixture_unchanged(self):
+        root=ET.fromstring(package.render_wix(self.payload,['relayhush-desktop.exe'],'0.2.0','native'))
+        prod=root.find('w:Product',NS)
+        prop=prod.find('w:Property[@Id="MEMBER_BINARY_TERMS"]',NS)
+        self.assertIsNotNone(prop,'no explicit native assent property')
+        self.assertEqual(prop.attrib['Secure'],'yes')
+        self.assertNotEqual(prop.attrib.get('Value'),'1')
+        self.assertIn('Installed OR MEMBER_BINARY_TERMS = "1"',{c.text for c in prod.findall('w:Condition',NS)})
+        self.assertIsNotNone(prod.find('w:InstallUISequence/w:LaunchConditions[@Suppress="yes"]',NS))
+        self.assertIsNotNone(prod.find('w:InstallExecuteSequence/w:LaunchConditions',NS))
+        btn=prod.find('.//w:Dialog[@Id="MemberWelcome"]/w:Control[@Id="Install"]',NS)
+        self.assertEqual(btn.attrib['Text'],'Agree & Install')
+        self.assertIsNone(btn.attrib.get('Default'),'no acceptance by default')
+        agree=btn.find('w:Publish[@Property="MEMBER_BINARY_TERMS"]',NS)
+        finish=btn.find('w:Publish[@Event="EndDialog"]',NS)
+        self.assertEqual((agree.attrib['Value'],agree.attrib['Order'],finish.attrib['Order']),('1','1','2'))
+        body=prod.find('.//w:Dialog[@Id="MemberWelcome"]/w:Control[@Id="Detail"]',NS).attrib['Text']
+        self.assertIn('2026-12-30/1',body)
+        self.assertIn('MIT',body)
+        fixture=ET.fromstring(package.render_wix(self.payload,sorted(self.files),'1.0.1','fixture'))
+        self.assertIsNone(fixture.find('.//w:Property[@Id="MEMBER_BINARY_TERMS"]',NS))
+        self.assertNotIn('Installed OR MEMBER_BINARY_TERMS = "1"',{c.text for c in fixture.findall('.//w:Condition',NS)})
+
     def test_normal_numbered_native_version_is_supported(self):
         root = ET.fromstring(package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0', 'native'))
         product = root.find('w:Product', NS)

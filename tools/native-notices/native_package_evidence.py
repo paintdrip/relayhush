@@ -693,7 +693,11 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
             require(reproduced['status']=='exact-16-renderer-objects-reproduced-not-rights-approval' and reproduced['profile']=='release'
                     and reproduced['executable']==actual['executables']['relayhush-desktop.exe']
                     and reproduced['held_shader_receipt']==evidence['gpui-linked-shaders.json']
-                    and reproduced['objects']==read_json(doc)['objects'] and file_record(binding)==evidence['gpui-shader-compiler-binding.json'],
+                    and reproduced['profile']==read_json(doc)['profile']=='release'
+                    and reproduced['objects']==read_json(doc)['objects']
+                    and reproduced['unique_objects']==read_json(doc)['unique_objects']
+                    and reproduced['duplicate_groups']==read_json(doc)['duplicate_groups']
+                    and file_record(binding)==evidence['gpui-shader-compiler-binding.json'],
                     'exact pinned Windows shader compiler reproduction missing or changed')
         except (OSError,ValueError,KeyError) as exc:blockers.append('exact GPUI renderer source objects/PE: '+str(exc))
     try:

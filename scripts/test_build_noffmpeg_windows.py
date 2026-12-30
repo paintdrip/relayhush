@@ -5,6 +5,168 @@ import unittest
 from build_noffmpeg_windows import *
 
 class BuildPreparationTests(unittest.TestCase):
+
+    def test_local_link_input_canonical_variants_never_accept_multifile_or_device(self):
+        import build_noffmpeg_windows as b
+        expected=r'C:\Program Files\SDK\library.lib'
+        for line in ['"'+expected+'"',expected,r'\\?\C:\Program Files\SDK\library.lib']:
+            self.assertEqual(b.read_link_input_report((line+'\r\n').encode()),[expected])
+        for line in [r'\\host\share\bad.lib',r'\\?\UNC\host\share\bad.lib',
+                     r'C:\local\first.obj D:\other\second.obj',r'/DEFAULTLIB:something.lib',
+                     r'C:\local\..\bad.lib',r'C:\local\bad*.lib','"C:\\bad.lib" "D:\\other.lib"',
+                     r'C:\local\trailing.\bad.lib',expected+' ', ' '+expected,'']:
+            with self.assertRaises(b.BuildError):
+                b.read_link_input_report((line+'\n').encode())
+        counts=b.link_input_report_shapes(('"' + expected + '"\n'+expected+'\n/DEFAULTLIB:do-not-print.lib\n').encode())
+        self.assertEqual(counts['quoted_local'],1)
+        self.assertEqual(counts['bare_local'],1)
+        self.assertEqual(counts['not_local_absolute'],1)
+        self.assertNotIn('do-not-print',str(counts))
+        self.assertEqual(counts['rejected'][0]['kind'],'linker_option')
+        names=b.link_input_report_shapes(b'"libcmt.lib"\n"x:/bad:stream.obj"\n"\\\\unknown\\share\\bad.lib"\n')
+        self.assertEqual(names['rejected'][0]['kind'],'bare_filename_or_other')
+        self.assertTrue(names['rejected'][0]['runtime_alias_pattern'])
+        self.assertEqual(names['rejected'][1]['kind'],'drive_with_invalid_character')
+        self.assertNotIn('libcmt.lib',str(names))
+
+
+    def test_only_exact_natvis_file_option_is_typed_and_counted(self):
+        import build_noffmpeg_windows as b
+        natvis=r'C:\Program Files\Rust\lib\rustlib\etc\intrinsic.natvis'
+        obj=r'D:\work\client.obj'
+        raw=('"'+obj+'"\r\n"/NATVIS:'+natvis+'"\r\n').encode('utf-16')
+        self.assertEqual(b.read_link_input_rows(raw),[
+            {'kind':'file','path':obj},{'kind':'natvis-debugger-visualizer','path':natvis}])
+        self.assertEqual(b.read_link_input_report(raw),[obj,natvis])
+        self.assertEqual(b.link_input_report_shapes(raw)['natvis_debugger_visualizer'],1)
+        for option in ['/NATVIS:'+r'C:\debug\a.obj','/NATVIS:relative.natvis',
+                       '/NATVIS:'+r'\\host\share\a.natvis',
+                       '/NATVIS:'+r'C:\debug\..\a.natvis',
+                       '/NATVIS:'+natvis+' /DEBUG',
+                       '/NATVIS:'+natvis+' /NATVIS:'+natvis,
+                       '/DEFAULTLIB:'+natvis,'/WHOLEARCHIVE:'+natvis,
+                       '/LIBPATH:'+natvis,'/NATVIS:"'+natvis+'"']:
+            with self.subTest(),self.assertRaises(b.BuildError):
+                b.read_link_input_rows(('"'+option+'"\n').encode())
+
+    def test_rejected_linker_option_diagnostic_only_emits_fixed_vendor_name_and_shape(self):
+        import build_noffmpeg_windows as b
+        raw=('"'+r'/MANIFESTINPUT:C:\do-not-print\private-file.manifest'+'"\n'+
+             '"'+r'/SECRET_TOKEN:C:\do-not-print\private-file.bin'+'"\n').encode()
+        facts=b.link_input_report_shapes(raw)
+        self.assertEqual(facts['rejected'][0]['known_option'],'MANIFESTINPUT')
+        self.assertEqual(facts['rejected'][0]['argument_shape'],'local_absolute')
+        self.assertEqual(facts['rejected'][0]['argument_extension'],'manifest')
+        self.assertNotIn('known_option',facts['rejected'][1])
+        self.assertNotIn('SECRET_TOKEN',str(facts))
+        self.assertNotIn('private-file',str(facts))
+        self.assertNotIn('do-not-print',str(facts))
+        with self.assertRaises(b.BuildError):b.read_link_input_rows(raw)
+
+    def test_absolute_default_library_is_retained_and_typed_not_a_general_switch(self):
+        import build_noffmpeg_windows as b
+        lib=r'C:\Program Files\MSVC\lib\libcmt.lib'
+        raw=('"/DEFAULTLIB:'+lib+'"\r\n"'+lib+'"\r\n').encode('utf-16')
+        self.assertEqual(b.read_link_input_rows(raw),[
+            {'kind':'default-library','path':lib},{'kind':'file','path':lib}])
+        self.assertEqual(b.read_link_input_report(raw),[lib,lib])
+        self.assertEqual(b.link_input_report_shapes(raw)['default_library'],1)
+        for option in ['/DEFAULTLIB:libcmt.lib','/DEFAULTLIB:'+r'C:\libs\x.obj',
+                       '/DEFAULTLIB:'+r'C:\libs\..\x.lib',
+                       '/DEFAULTLIB:'+r'\\host\share\x.lib',
+                       '/DEFAULTLIB:'+lib+' /DEFAULTLIB:'+lib,
+                       '/DEFAULTLIB:"'+lib+'"','/WHOLEARCHIVE:'+lib,'/NODEFAULTLIB:'+lib]:
+            with self.subTest(),self.assertRaises(b.BuildError):
+                b.read_link_input_rows(('"'+option+'"\n').encode())
+
+    def test_runtime_alias_diagnostic_identifies_only_standard_names_and_counts(self):
+        import build_noffmpeg_windows as b
+        expected={'root':'msvc','name':'libcmt.lib','relative_path':'lib/secret/path/libcmt.lib'}
+        other={'root':'rust-toolchain','name':'vcruntimeprivate-token.lib','relative_path':'secret/path'}
+        report=b.runtime_alias_diagnostic('libucrt',[],[expected,other],
+                                         [('libucrt','private-member.obj')])
+        self.assertEqual(report['alias'],'libucrt')
+        self.assertEqual(report['candidate_count'],0)
+        self.assertEqual(report['map_member_count'],1)
+        self.assertEqual(report['selected_standard_runtime_names'],[{'root':'msvc','name':'libcmt'}])
+        self.assertNotIn('secret',str(report))
+        self.assertNotIn('private',str(report))
+        self.assertNotIn('path',str(report))
+
+    def test_actual_linker_stdout_is_a_single_explicit_rust_diagnostic(self):
+        import json
+        import msvc_verbose_link as v
+        raw=json.dumps({'$message_type':'diagnostic','message':'linker stdout: Searching libraries\n  Searching C:\\SDK\\libucrt.lib:\n    Loaded libucrt.lib(foo.obj)\nFinished searching libraries',
+                        'level':'warning','code':{'code':'linker_messages'}}).encode()+b'\n'
+        report=v.rust_verbose_diagnostic(raw)
+        self.assertIn('Loaded libucrt.lib(foo.obj)',report)
+        for bad in (raw+raw,b'{}\n',raw.replace(b'linker_messages',b'other'),raw.replace(b'linker stdout:',b'linker stderr:')):
+            with self.assertRaises(v.VerboseLinkError):
+                v.rust_verbose_diagnostic(bad)
+
+    def test_verbose_loaded_member_must_correspond_to_exact_current_search_library(self):
+        import msvc_verbose_link as v
+        text='Searching libraries\n  Searching C:\\SDK\\libucrt.lib:\n    Found _foo\n      Loaded libucrt.lib(foo.obj)\n  Searching D:\\MSVC\\libcmt.lib:\n    Loaded libcmt.lib(start.obj)\nFinished searching libraries'
+        facts=v.verbose_link_facts(text)
+        self.assertEqual(facts['libraries'],2)
+        self.assertEqual(facts['loaded_events'],2)
+        self.assertEqual(facts['unmatched_loaded'],0)
+        self.assertEqual(facts['standard_runtime_loaded'],{'libcmt':1,'libucrt':1})
+        self.assertNotIn('foo.obj',str(facts));self.assertNotIn('C:',str(facts))
+        bad=text.replace('libucrt.lib(foo.obj)','wrong.lib(foo.obj)')
+        self.assertEqual(v.verbose_link_facts(bad)['unmatched_loaded'],1)
+
+    def test_runtime_search_map_binding_requires_unique_actual_searched_path(self):
+        import msvc_verbose_link as v
+        path=r'C:\SDK\libucrt.lib'
+        text='Searching '+path+':\nSearching '+path+':\nFinished searching libraries'
+        mapped='0001 00000000 public libucrt:foo.obj\n0001 00000001 other libucrt:bar.obj'
+        expected=v.runtime_search_candidates(text,mapped,[])
+        self.assertEqual(expected,[{'alias':'libucrt','path':path,'members':['bar.obj','foo.obj']}])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates(text+'\nSearching D:\\SDK\\libucrt.lib:',mapped,[])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates(text,mapped,[r'D:\SDK\libucrt.lib'])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates('Searching C:\\SDK\\another.lib:',mapped,[])
+
+    def test_mapped_archive_members_must_be_unique_actual_member_names(self):
+        import msvc_verbose_link as v
+        raw=b'C:\\vendor\\foo.obj\nD:/vendor/bar.obj\nother.obj\n'
+        receipt=v.archive_member_receipt(raw,['bar.obj','foo.obj'])
+        self.assertEqual(receipt['member_count'],3)
+        self.assertEqual(receipt['matched_member_count'],2)
+        self.assertEqual(receipt['raw_listing_sha256'],__import__('hashlib').sha256(raw).hexdigest())
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_receipt(raw,['missing.obj'])
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_receipt(raw+b'foo.obj\n',['foo.obj'])
+
+    def test_full_archive_member_projection_keeps_all_entries_and_map_match_only(self):
+        import msvc_verbose_link as v
+        raw=b'C:\\vendor\\foo.obj\nD:/vendor/another.obj\n'
+        projection=v.archive_member_projection(raw,['foo.obj'])
+        self.assertEqual(len(projection['ordered_member_identities']),2)
+        self.assertEqual(projection['ordered_member_identities'][0]['matched_map_member'],'foo.obj')
+        self.assertNotIn('matched_map_member',projection['ordered_member_identities'][1])
+        self.assertNotIn('vendor',str(projection))
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_projection(raw,['missing.obj'])
+
+    def test_cargo_verbose_capture_from_only_exact_final_bin(self):
+        import json
+        import msvc_verbose_link as v
+        compiler={'message':'linker stdout: Searching libraries\nFinished searching libraries',
+                  'level':'warning','code':{'code':'linker_messages'}}
+        row={'reason':'compiler-message','target':{'name':'relayhush-desktop','kind':['bin']},'message':compiler}
+        wrong={**row,'target':{'name':'another','kind':['bin']}}
+        raw=(json.dumps(wrong)+'\n'+json.dumps(row)+'\n').encode()
+        self.assertIn('Searching libraries',v.rust_verbose_diagnostic(raw,cargo_target='relayhush-desktop'))
+        with self.assertRaises(v.VerboseLinkError):
+            v.rust_verbose_diagnostic(raw,cargo_target='relayhush-server')
+        with self.assertRaises(v.VerboseLinkError):
+            v.rust_verbose_diagnostic(raw+json.dumps(row).encode()+b'\n',cargo_target='relayhush-desktop')
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

@@ -37,6 +37,36 @@ class ClipboardStage(unittest.TestCase):
         self.assertNotIn('actions/upload-artifact',wf)
         for name in ('$VerifyUnicodeClipboard','Рысь • café 🎧',"PasteOwn 'Написать сообщение' $plain","$_.text -ceq $plain",'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'):
             self.assertIn(name,probe)
+    def test_gui_subsystem_self_check_has_a_real_waited_owned_process(self):
+        probe=(ROOT/'scripts/smoke_gpui_windows.ps1').read_text(encoding='utf-8')
+        for part in ('ProcessStartInfo','RedirectStandardOutput=$true','RedirectStandardError=$true',
+                     'ReadToEndAsync()','WaitForExit(30000)','ExitCode','Confirm-HeldBytes'):
+            self.assertIn(part,probe)
+        self.assertNotIn('(& $exe --self-check) | Out-String',probe)
+        workflow=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8')
+        self.assertIn('id: held_shader',workflow)
+        self.assertIn("steps.held_shader.outcome == 'success'",workflow)
+
+    def test_small_actual_link_rehearsal_must_pass_before_expensive_matrix(self):
+        workflow=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8')
+        probe=(ROOT/'scripts/probe_msvc_link_input.py').read_text(encoding='utf-8')
+        self.assertIn('  link-input-rehearsal:',workflow)
+        self.assertIn('needs: link-input-rehearsal',workflow)
+        self.assertIn('raise SystemExit(1)',probe)
+        self.assertNotIn('actions/upload-artifact',workflow)
+
+    def test_ordinary_trace_filename_exactly_matches_actual_workflow_and_cargo_capture_rehearsal(self):
+        workflow=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8')
+        full=(ROOT/'scripts/probe_full_link_projection.py').read_text(encoding='utf-8')
+        final=(ROOT/'scripts/build_noffmpeg_windows.py').read_text(encoding='utf-8')
+        tiny=(ROOT/'scripts/probe_msvc_link_input.py').read_text(encoding='utf-8')
+        self.assertIn('1> "$audit/desktop-artifacts.jsonl"',workflow)
+        self.assertIn('1> "$audit/server-artifacts.jsonl"',workflow)
+        self.assertIn("audit/(role+'-artifacts.jsonl')",full)
+        self.assertIn("evidence/(role+'_artifacts.jsonl')",final)
+        self.assertIn('fixture_cargo_verbose_capture',tiny)
+        self.assertIn("cargo_target='fixture-link-capture'",tiny)
+
     def test_never_selects_experimental_renderer_from_reserved_gate_or_unpacked_source_wizard(self):
         for f in ('scripts/final_native_candidate.py','tools/voice-setup/voice-setup.ps1'):
             self.assertNotIn('prepare_gpui_member_sources',(ROOT/f).read_text(encoding='utf-8'))

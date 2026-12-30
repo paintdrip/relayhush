@@ -31,14 +31,68 @@ Read the authenticated run and download:
 
 An unavailable/malformed/partial export is **not** rights evidence.
 
+The [complete ordinary 2e09378 release-profile proof](https://github.com/paintdrip/relayhush/actions/runs/52751346118/job/163269399259)
+has independently observed 3,913 original retained desktop and 1,348
+server input/search rows, zero missing, consistent exact original archive
+members and independent shader reproduction. Its stock SDK diagnostic
+libucrt archive had 16 duplicate MAP basename groups with 35 distinct
+original candidate objects in one actual unique Windows SDK library;
+the exact original candidate hashes are known, 173 of 282 mapped symbols
+were not uniquely attributable between those same-archive alternatives
+by its directory. This is a factual proof of bounded archive origin, not
+a license decision or final custom SDK execution. The independently reviewed
+final candidate must cover every actual exact candidate in its own record.
+
 ## 2. Inspect exact factual linkage and license obligations
 
 Use `maps/desktop.txt`, `maps/server.txt`, and their complete
 `*-inputs.json` rows. Each retained RSP input contains its relative
-identity, size and SHA-256. Reconcile linked library/object members to the
-actual selected installed libraries, separately for both roles. If a necessary
-input is missing or ambiguous, do not claim it was reviewed. A missing ephemeral
-first-party rustc object is explicitly marked as such, never silently replaced.
+identity, type, size and SHA-256. Reconcile linked library/object members to
+the actual selected installed libraries, separately for both roles.
+Distinguish retained `natvis-debugger-visualizer` from linked `file` inputs:
+the pinned Rust linker's documented
+[`/NATVIS`](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170)
+local .natvis option is PDB debugger metadata, not linked code. The actual
+full-path report also contains
+[`/DEFAULTLIB`](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170),
+typed `default-library`, whose exact local .lib is a searched library and
+enters ordinary installed-library/map-member attribution. Each input path,
+original byte hash and order remains part of review. Relative default library
+names and every other option remain refused. If a necessary
+input is missing or ambiguous, do not claim it was reviewed. The exact bin
+link uses Rust's documented [save-temps=yes](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps)
+to retain real rustc-generated temporary objects. A missing transient input
+blocks the review projection altogether; no synthetic object or absent hash
+can replace it.
+
+The actual MSVC full-path RSP omitted transitive CRT libraries present in
+the actual map. Therefore also inspect `maps/<role>-search.txt` (the complete
+normalized successful [MSVC /VERBOSE:LIB](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170)
+stdout from the exact final-bin Cargo compiler JSON), `maps/<role>-search-inputs.json`
+(all ordered searched file identities and original hashes), and each
+`maps/<role>-runtime-archive-<index>.json` in the manifest. The searched
+set is an observation, **not** a claim every searched library contributed
+code. Each actual runtime MAP alias has exactly one observed search path
+and no conflicting RSP path, matches the original library hash/size, and
+each actual mapped object appears in the pinned
+[llvm-ar](https://llvm.org/docs/CommandGuide/llvm-ar.html) original archive
+member listing. If a basename is duplicated within that same exact selected
+archive, the [COFF second linker member directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#second-linker-member)
+and actual MAP symbol names bind the exact offsets where possible. Every
+candidate object keeps its original SHA/size, archive ordinal, original
+name hashes and the exact second-directory hash. Distinguish identical
+object bytes, actual MAP/directory membership and explicitly unresolved
+distinct same-archive objects. Do not equate name duplication with unique
+object selection or assume the rights. The projection preserves every
+ordered member identity and exposes actual matched map names (including
+separate possible-candidate rows); it does not disclose unrelated raw
+vendor paths, symbol names or objects. The manifest binds original listing,
+search and RSP hashes, and the builder reconstructs the facts from held
+inputs and the exact Cargo trace before and after independent review.
+Missing input, ambiguous library search origin, conflicting RSP identity
+or absent mapped object remain blocked. An unresolved distinct candidate
+group can proceed only with independent explicit rights assessment of all
+its actual original same-archive candidate bytes.
 
 Review `gn/full-target-source-index.json`, actual argument/Ninja text,
 archive membership and symbol observations, and original source legal texts
@@ -55,6 +109,8 @@ The GPUI renderer's original `build.rs` / HLSL and Apache source identity,
 the same held PE's 16 object hashes, and the independently reconstructed exact
 Windows SDK compiler relation are in `renderer/`. No compiled shader,
 renderer library, compiler or DLL is distributed in this artifact.
+
+Inspect the typed actual VS edition/default compiler version and local REDIST/OTHER-DIST list identity in `toolchain/msvc-installation.json` and the initial summary; compare exact original relative library paths/version with the official applicable terms. Missing installed list, when observed, is not permission. The same-host builder independently reobserves the installed identity before and after each review.
 
 Review applicable actual MSVC/Windows SDK REDIST terms, LLVM/runtime terms and
 Rust notices/exception, and source component license/patent grants. Use the
@@ -95,6 +151,16 @@ Under `tools/native-notices/native-reference-rendezvous/`:
   library/member binding (library root/relative path, SHA/size, official
   terms source), separate official source/decision for MSVC, Windows SDK,
   LLVM, Rust and shader output, and exact public toolchain notice records.
+  Required `duplicate_runtime_archive_members` is a list (empty only
+  when no mapped duplicate exists). For each actual role/alias/map-member
+  group, specify the same selected library identity, SHA/size, SHA-256 of
+  the exact canonical observed duplicate group, all actual candidate
+  archive indexes and object SHA/size, and
+  `scope: all-exact-archive-candidates-reviewed-under-applicable-terms`
+  with an applicable official terms source. Use that scope only after the
+  independent reviewer actually determines rights cover every exact
+  candidate, including any unresolved distinct candidate. This is a
+  separate factual/rights attestation, not automatic license inference.
 - `toolchain-notices/<reviewed relative .txt/.md/.json>`: only necessary
   actual exact public texts enumerated by the preceding manifest; no installer
   material, executable, library or vendor secret.
@@ -117,7 +183,7 @@ A final review cannot waive a runtime or source blocker. Read actual
 `tools/native-notices/native_package_evidence.py` and
 `scripts/build_verified_member_packages.py`. The first candidate ZIP,
 MSI and portable outputs remain on the same runner. The MSI inspection and
-fresh launch/restart/uninstall checks must pass. Only exact reviewed package
+fresh launch/restart/uninstall checks must pass. In particular inspect the exact tracked [binary-only terms guide](WINDOWS-NATIVE-PREVIEW.md), canonical text and actual native MSI built-in launch condition, explicit Agree & Install and default Cancel. The separate standard-user portable must refuse a decline without a receipt and persist only acceptance; no restriction on MIT source or unmarked development binaries. Normal GPUI preferences and user profile data must survive restart/uninstall. This is separate from rights entitlement. Only exact reviewed package
 hashes/sizes may be reported; no draft or release asset is transmitted by
 these steps.
 
@@ -126,7 +192,7 @@ new exact source/run and single Dot-cloud recipient must still be separately
 authorized before creating the final ref. The final authenticated source
 review record must include the exact additional
 `proofs/restricted-member-transfer-authorization.json` if delivery is approved,
-with recipient and SHA-256, full candidate identity, two exact asset names,
+with recipient and SHA-256 matching the exact immutable source pin, full candidate identity, two exact asset names,
 one-day retention, owner-private Dot-cloud-only destination and
 `public_release: false`. After actual reviewed local MSI/portable smoke, the
 held builder may export only the two age v1.4.0 post-quantum ciphertexts and
@@ -136,3 +202,17 @@ Two physical Windows hosts/devices/networks and the agreed independent privacy
 acceptance must be recorded before stable public publication. A failed,
 expired or missing evidence window permits no retry of the reserved ref and
 no reclassification of the package.
+
+
+### Same-host time budget
+
+The explicitly authorized Actions job remains bounded to 180 minutes.
+The private process has a conservative 169-minute deadline; build reserves
+70 minutes for initial evidence, both independent reviews and local package
+work. The reference response, recollection and stage preserve 50/30/26 minutes
+respectively; the final review must arrive at least 22 minutes before that
+private-process deadline, leaving separate time for exact handoff rechecks,
+MSI/portable build and smoke, pinned age verification/encryption and the
+conditional ciphertext-only upload. A reviewer who cannot fully clear the
+evidence within the actual window withholds approval; timeout remains a
+blocked outcome, never an installer or retry authorization.

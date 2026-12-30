@@ -1,0 +1,5 @@
+Windows binary terms 2026-12-30/1
+
+Relayhush source is MIT licensed; third-party open-source rights and notices remain unchanged. These additional terms apply only to proprietary Microsoft runtime code linked into the distributed Windows executable. Use that code only as integrated into Relayhush on Windows. Do not separate, modify, reverse engineer or redistribute that Microsoft code on its own, remove its rights notices, use it unlawfully or imply Microsoft endorsement. Mandatory statutory rights and applicable open-source license permissions take precedence.
+
+Microsoft supplies its code without warranty and, to the extent allowed by law, is not liable for loss arising from its use. A distributor of the complete binary must preserve the notices and these protective terms, obtain recipients' agreement and comply with the applicable Microsoft distribution conditions. Relayhush is not endorsed by Microsoft.

@@ -5,6 +5,20 @@ from pathlib import Path
 from final_native_candidate import *
 from final_windows_owned_gui import markers as legacy_egui_markers
 
+class TransferTimeBudget(unittest.TestCase):
+    def test_keep_bounded_same_host_review_and_package_window(self):
+        import final_native_candidate as f
+        self.assertEqual(f.PRIVATE_WINDOW_MINUTES,169)
+        reserves=[f.BUILD_AND_INITIAL_EVIDENCE_RESERVE_MINUTES,
+                  f.REFERENCE_REVIEW_RESERVE_MINUTES,
+                  f.REFERENCE_RECOLLECTION_RESERVE_MINUTES,
+                  f.PACKAGE_STAGE_RESERVE_MINUTES,
+                  f.FINAL_REVIEW_RESERVE_MINUTES]
+        self.assertEqual(reserves,sorted(set(reserves),reverse=True))
+        self.assertGreaterEqual(f.FINAL_REVIEW_RESERVE_MINUTES,22)
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/native-media-final.yml').read_text(encoding='utf-8')
+        self.assertIn('timeout-minutes: 180',workflow)
+
 class FinalContractTests(unittest.TestCase):
     def setUp(self):
         self.commit='1'*40

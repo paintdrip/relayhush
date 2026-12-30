@@ -223,19 +223,80 @@ def observed_link_library(row):
     require(PurePosixPath(relative_path).name.lower()==name,'PUBLIC_LINK_LIBRARY_NAME_MISMATCH')
     return {'root':row['root'],'relative_path':relative_path,'name':name,'sha256':hex64(row['sha256']),'size':count(row['size'])}
 
+def observed_duplicate_group(group,members,archive_count):
+    fields={'map_member','resolution','candidates','second_linker_member_sha256','mapped_symbol_count',
+            'unparsed_map_rows','unresolved_map_symbol_count','symbol_directory_matches','selected_archive_indices'}
+    require(isinstance(group,dict) and set(group)==fields,'PUBLIC_DUPLICATE_RUNTIME_GROUP_SCHEMA')
+    member=token(group['map_member'],re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj'))
+    require(member in members,'PUBLIC_DUPLICATE_RUNTIME_MAP_MEMBER')
+    candidates=[]
+    for row in bounded(group['candidates'],128):
+        require(set(row)=={'archive_index','header_offset','original_name_sha256','archive_name_sha256','object'},
+                'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_SCHEMA')
+        index=count(row['archive_index']);offset=count(row['header_offset']);obj=record(row['object'])
+        require(index<archive_count and offset>=8 and obj['size']>0,'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_BOUNDS')
+        candidates.append({'archive_index':index,'header_offset':offset,
+            'original_name_sha256':hex64(row['original_name_sha256']),'archive_name_sha256':hex64(row['archive_name_sha256']),'object':obj})
+    by_index={x['archive_index']:(x['object']['size'],x['object']['sha256']) for x in candidates}
+    require(len(candidates)>1 and len(candidates)==len(by_index)==len({x['header_offset'] for x in candidates}) and
+            list(by_index)==sorted(by_index),'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_SET')
+    matches=[];resolved_indexes=set();unresolved=0
+    for row in bounded(group['symbol_directory_matches'],20000):
+        require(set(row)=={'symbol_sha256','candidate_archive_indices','outside_candidate_count'},'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_SCHEMA')
+        indices=[count(x) for x in bounded(row['candidate_archive_indices'],128)]
+        outside=count(row['outside_candidate_count'])
+        require(indices==sorted(set(indices)) and set(indices)<=set(by_index),'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_INDEX')
+        if indices and outside==0 and len({by_index[i] for i in indices})==1:resolved_indexes.update(indices)
+        else:unresolved+=1
+        matches.append({'symbol_sha256':hex64(row['symbol_sha256']),'candidate_archive_indices':indices,'outside_candidate_count':outside})
+    mapped=count(group['mapped_symbol_count']);unparsed=count(group['unparsed_map_rows'])
+    require(mapped==len(matches)==len({x['symbol_sha256'] for x in matches}) and
+            count(group['unresolved_map_symbol_count'])==unresolved,'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_COUNTS')
+    if len(set(by_index.values()))==1:resolution='identical-object-bytes';selected=[]
+    elif mapped and not unparsed and not unresolved:resolution='map-symbol-directory-membership';selected=sorted(resolved_indexes)
+    else:resolution='distinct-same-archive-candidates-review-required';selected=[]
+    require(group['resolution']==resolution and group['selected_archive_indices']==selected,'PUBLIC_DUPLICATE_RUNTIME_RESOLUTION')
+    return {'map_member':member,'resolution':resolution,'candidates':candidates,
+        'second_linker_member_sha256':hex64(group['second_linker_member_sha256']),'mapped_symbol_count':mapped,
+        'unparsed_map_rows':unparsed,'unresolved_map_symbol_count':unresolved,
+        'symbol_directory_matches':matches,'selected_archive_indices':selected}
+
+
 def observed_link_inputs(value):
     require(set(value)=={'desktop','server'},'PUBLIC_LINK_INPUT_ROLE_SET')
     out={}
     for role,row in value.items():
-        require(set(row)=={'selected_installed_libraries','map_runtime_alias_bindings','unclassified_library_input_count','input_path_count','raw_rsp'},'PUBLIC_LINK_INPUT_RECORD_SCHEMA')
+        fields={'selected_installed_libraries','map_runtime_alias_bindings','unclassified_library_input_count',
+                'input_path_count','raw_rsp','raw_verbose','rsp_input_path_count','verbose_search_count','verbose_search_unique_count'}
+        require(set(row)==fields,'PUBLIC_LINK_INPUT_RECORD_SCHEMA')
         libraries=[observed_link_library(x) for x in bounded(row['selected_installed_libraries'],2000)]
         bindings=[]
-        for item in bounded(row['map_runtime_alias_bindings'],2000):
-            require(set(item)=={'alias','input','members'},'PUBLIC_LINK_RUNTIME_BINDING_SCHEMA')
+        for index,item in enumerate(bounded(row['map_runtime_alias_bindings'],2000)):
+            require(set(item)=={'alias','input','members','archive_membership'},'PUBLIC_LINK_RUNTIME_BINDING_SCHEMA')
             alias=token(item['alias']);selected=observed_link_library(item['input'])
             require(selected in libraries and selected['name'].removesuffix('.lib')==alias,'PUBLIC_LINK_RUNTIME_BINDING_MISMATCH')
-            bindings.append({'alias':alias,'input':selected,'members':[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]})
-        out[role]={'selected_installed_libraries':libraries,'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':count(row['unclassified_library_input_count']),'input_path_count':count(row['input_path_count']),'raw_rsp':record(row['raw_rsp'])}
+            members=[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]
+            proof=item['archive_membership']
+            require(isinstance(proof,dict) and set(proof)=={'index','member_count','matched_member_count','raw_listing','duplicate_groups'} and
+                    count(proof['index'])==index and count(proof['matched_member_count'])==len(members)>0 and
+                    count(proof['member_count'])>=len(members) and len(members)==len(set(members)),
+                    'PUBLIC_RUNTIME_ARCHIVE_MEMBERSHIP_SCHEMA')
+            groups=[observed_duplicate_group(group,members,proof['member_count'])
+                    for group in bounded(proof['duplicate_groups'],20000)]
+            require(len(groups)==len({row['map_member'] for row in groups}),'PUBLIC_DUPLICATE_RUNTIME_GROUP_REPEATED')
+            archive={'index':index,'member_count':proof['member_count'],'matched_member_count':len(members),
+                     'raw_listing':record(proof['raw_listing']),'duplicate_groups':groups}
+            require(archive['raw_listing']['size']>0,'PUBLIC_RUNTIME_ARCHIVE_LISTING_EMPTY')
+            bindings.append({'alias':alias,'input':selected,'members':members,'archive_membership':archive})
+        rsp_count=count(row['rsp_input_path_count']);search_count=count(row['verbose_search_count'])
+        unique_count=count(row['verbose_search_unique_count']);total=count(row['input_path_count'])
+        raw_rsp=record(row['raw_rsp']);raw_verbose=record(row['raw_verbose'])
+        require(rsp_count>0 and 0<unique_count<=search_count and total==rsp_count+search_count and
+                raw_rsp['size']>0 and raw_verbose['size']>0,'PUBLIC_LINK_SEARCH_COUNT_SCHEMA')
+        out[role]={'selected_installed_libraries':libraries,'map_runtime_alias_bindings':bindings,
+            'unclassified_library_input_count':count(row['unclassified_library_input_count']),
+            'input_path_count':total,'raw_rsp':raw_rsp,'raw_verbose':raw_verbose,'rsp_input_path_count':rsp_count,
+            'verbose_search_count':search_count,'verbose_search_unique_count':unique_count}
     return out
 
 def actual_map_runtime(path):
@@ -321,6 +382,9 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
         observed=read_json(evidence/'native_toolchain_observed.json')
         toolchain={'status':token(observed['status']),'msvc_linker':{'version':token(observed['msvc_linker']['version']),'sha256':hex64(observed['msvc_linker']['sha256'])},'rustc_commit':hex40(observed['rustc_commit']),'desktop_features':feature(observed['desktop_features']),'desktop_rustflags':brief(observed['desktop_rustflags']),'server_rustflags':brief(observed['server_rustflags']),'target':token(observed['target']),'inspectors':{token(k):hex64(v) for k,v in observed['inspector_sha256'].items()}}
         for field in ('msvc_dumpbin_sha256','clang_sha256','ninja_sha256','gn_sha256'):toolchain[field]=hex64(observed[field])
+        if 'msvc_installation' in observed:
+            import msvc_license_identity as legal
+            toolchain['msvc_installation']=legal.checked(observed['msvc_installation'])
         if 'link_inputs' in observed:toolchain['link_inputs']=observed_link_inputs(observed['link_inputs'])
     runtime={}
     if (evidence/'package_runtime_acceptance.json').is_file():
@@ -542,6 +606,12 @@ def signer_validate(project,expected):
     require(head==hex40(expected),'REVIEW_SIGNER_CHECKOUT_MISMATCH')
     directory=(project/REVIEW_DIR).resolve();value=validate_review_record(read_json(directory/RECORD,MAX_RECORD))
     review_files_local(directory,value)
+    # Optional transfer approval is still separate from legal review. If
+    # supplied, ensure the owner proof matches the pre-bound exact source pin
+    # before attesting any final record. No private identity can be submitted.
+    import restricted_member_transfer as transfer
+    if transfer.AUTH_PROOF in value['files']:
+        require(transfer.load_bound_authorization(value,directory) is not None,'REVIEW_TRANSFER_OWNER_PROOF_MISSING')
     print('REVIEW_SOURCE_RECORD_SCHEMA_PASSED sha256='+sha(directory/RECORD)+'; attestation authenticates source-only record, not automatic legal approval',flush=True)
 
 def reference_proof_path(name):

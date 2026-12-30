@@ -43,11 +43,29 @@ class AuthenticatedCallPublication(unittest.TestCase):
         main=(WF/'ci.yml').read_text(encoding='utf-8')
         release=main.split('  publish-alpha:',1)[1]
         self.assertIn('verify-native-appearance', re.search(r'^    needs: \[([^\]]+)\]', release, re.M).group(1).split(', '))
-        self.assertIn('uses: ./.github/workflows/desktop-ux-lab.yml', main)
-        lab=(WF/'desktop-ux-lab.yml').read_text(encoding='utf-8')
+        self.assertIn('uses: ./.github/workflows/gpui-workbench.yml', main)
+        lab=(WF/'gpui-workbench.yml').read_text(encoding='utf-8')
         self.assertRegex(lab,r'(?m)^  workflow_call:$')
-        self.assertIn('path: ux-captures/*.png',lab)
+        self.assertIn('smoke_gpui_window.py',lab)
+        self.assertIn('smoke_gpui_windows.ps1',lab)
+        self.assertIn('gpui-screens/conversation.png',lab)
+        for prefix in lab.split('uses: actions/upload-artifact@')[:-1]:
+            self.assertIn("github.event_name != 'push'",prefix.rsplit('if:',1)[-1])
         self.assertNotIn('path: target/',lab)
+        legacy=(WF/'desktop-ux-lab.yml').read_text(encoding='utf-8')
+        self.assertIn('path: ux-captures/*.png',legacy)
+
+    def test_primary_avatar_checks_use_real_gpui_and_keep_server_and_legacy_evidence(self):
+        main=(WF/'ci.yml').read_text(encoding='utf-8')
+        self.assertIn('uses: ./.github/workflows/private-avatars-lab.yml',main)
+        self.assertIn('uses: ./.github/workflows/gpui-voice-lab.yml',main)
+        gpui=(WF/'gpui-voice-lab.yml').read_text(encoding='utf-8')
+        self.assertIn('GUI_SCENARIO: avatars',gpui)
+        private=(WF/'private-avatars-lab.yml').read_text(encoding='utf-8')
+        legacy=private.split('  native-avatar-ui:',1)[1].split('  windows-text-scope:',1)[0]
+        self.assertIn("github.ref == 'refs/heads/desktop-private-avatars-20261228'",legacy)
+        self.assertIn('smoke_avatar_ux.py',legacy)
+        self.assertIn('cargo test -p relayhush-server --test avatar_api --locked',private)
 
     def test_windows_helper_runs_the_release_source_export_not_the_checkout(self):
         flow = (WF / 'media-assisted-build.yml').read_text(encoding='utf-8')

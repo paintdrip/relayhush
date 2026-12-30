@@ -116,7 +116,7 @@ def main():
     smoke=evidence/'member-install-smoke.json';manifest=work/'payload-records.json';manifest.write_text(json.dumps(payloads),encoding='utf-8')
     assets=member_asset_records(export)
     subprocess.run(['pwsh','-NoProfile','-File',str(project/'scripts/smoke_verified_member_packages.ps1'),'-Msi',str(msi),'-Portable',str(portable),'-Records',str(manifest),'-Output',str(smoke)],check=True,env=env,timeout=480)
-    require(member_asset_records(export)==assets and read_json(smoke)['status']=='actual-member-launch-restart-uninstall-passed','member smoke or local assets changed')
+    require(member_asset_records(export)==assets and read_json(smoke)['status']=='actual-member-launch-restart-uninstall-passed' and read_json(smoke).get('binary_terms')=='MSI refused without assent; portable actual decline, affirmative acceptance and persisted restart','member smoke, exact binary terms acceptance or local assets changed')
     final.require_same_bytes(rec['candidate_executables'],desktop,server)
     final.write_json(evidence/'member-release-receipt.json',{'status':'exact-local-member-packages-only','source':exact,'review_record_sha256':sha(support/rendezvous.RECORD),'inventory_sha256':sha(candidate),'assets':assets,'executables':rec['candidate_executables'],'msi_inspection':record(proof),'smoke':record(smoke)})
     # Hash/size identities only. This does not authorize transporting the

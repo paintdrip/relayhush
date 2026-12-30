@@ -44,16 +44,42 @@ def inspect(path):
         custom_names={row[0] for row in actions}
         launch_controls=[row for row in rows('SELECT `Dialog_`,`Control_`,`Event`,`Argument`,`Condition` FROM `ControlEvent`',5) if row[2] in {'DoAction','MsiLaunchApp'}]
         scheduled=[[table,*row] for table in sorted(names & {'InstallExecuteSequence','InstallUISequence','AdminExecuteSequence','AdminUISequence','AdvtExecuteSequence'}) for row in rows('SELECT `Action`,`Condition` FROM `'+table+'`',2) if row[0] in custom_names]
+        launch_conditions=rows('SELECT `Condition`,`Description` FROM `LaunchCondition`',2) if 'LaunchCondition' in names else []
+        terms_events=[row for row in rows('SELECT `Dialog_`,`Control_`,`Event`,`Argument`,`Condition`,`Ordering` FROM `ControlEvent`',6) if row[:2]==['MemberWelcome','Install']]
+        controls={r[0]:r[1:] for r in rows("SELECT `Control`,`Text`,`Attributes` FROM `Control` WHERE `Dialog_` = 'MemberWelcome'",3)}
+        defaults=rows("SELECT `Control_Default` FROM `Dialog` WHERE `Dialog` = 'MemberWelcome'",1)
+        terms_control={'label':controls['Install'][0],'body':controls['Detail'][0],'attributes':int(controls['Install'][1]),
+                       'default':defaults[0][0]} if 'Install' in controls and 'Detail' in controls and len(defaults)==1 else {}
+        terms_sequence={table:[row for row in rows('SELECT `Action`,`Condition`,`Sequence` FROM `'+table+'`',3) if row[0]=='LaunchConditions'] for table in ('InstallExecuteSequence','InstallUISequence') if table in names}
         media=rows('SELECT `Cabinet` FROM `Media`',1);s=U();check(summ(h,None,0,C.byref(s)))
         try:
             def summary(i):
                 typ=U();val=C.c_int();buf=C.create_unicode_buffer(1024);n=U(1024);check(prop(s,i,C.byref(typ),C.byref(val),None,buf,C.byref(n)));return val.value if typ.value in (2,3) else buf.value
             summarydata={'template':summary(7),'word_count':summary(15),'page_count':summary(14)}
         finally:close(s)
-        return {'properties':props,'directories':dirs,'actions':sorted(actions),'launch_controls':sorted(launch_controls),'scheduled_custom_actions':sorted(scheduled),'files':files,'binary_streams':embedded,'media':media,'summary':summarydata,'tables':sorted(names)}
+        return {'properties':props,'directories':dirs,'actions':sorted(actions),'launch_controls':sorted(launch_controls),'scheduled_custom_actions':sorted(scheduled),'files':files,'binary_streams':embedded,'media':media,'summary':summarydata,'tables':sorted(names),'launch_conditions':launch_conditions,'terms_events':terms_events,'terms_control':terms_control,'terms_sequence':terms_sequence}
     finally:close(h)
 
+def expected_terms():
+    guide=(Path(__file__).resolve().parents[1]/'docs/WINDOWS-NATIVE-PREVIEW.md').read_text(encoding='utf-8')
+    text=guide.split('<!-- binary-terms:start -->',1)[1].split('<!-- binary-terms:end -->',1)[0].strip()
+    require(text==(Path(__file__).resolve().parents[1]/'crates/desktop/src/windows_binary_terms.txt').read_text(encoding='ascii').strip(),'binary agreement source and package guide differ')
+    return text
+
+def verify_terms(data):
+    props=data['properties'];require(props.get('MEMBER_BINARY_TERMS')=='0' and
+        'MEMBER_BINARY_TERMS' in props.get('SecureCustomProperties','').split(';'),'MSI assent must be explicit, secure and off by default')
+    require('Installed OR MEMBER_BINARY_TERMS = "1"' in {row[0] for row in data['launch_conditions']},'MSI absent required assent launch condition')
+    seq=data['terms_sequence'];execute=seq.get('InstallExecuteSequence',[])
+    require(not seq.get('InstallUISequence') and len(execute)==1 and execute[0][0]=='LaunchConditions' and
+            execute[0][1] in ('','1') and int(execute[0][2])>0,'MSI assent must be evaluated after UI and in silent execute sequence')
+    require(sorted(data['terms_events'])==sorted([['MemberWelcome','Install','[MEMBER_BINARY_TERMS]','1','1','1'],
+                       ['MemberWelcome','Install','EndDialog','Return','1','2']]),'MSI affirmative button must commit terms before continuing')
+    control=data['terms_control'];require(control.get('label')=='Agree & Install' and control.get('body','').replace('\r\n','\n')==expected_terms() and
+        control.get('default')=='Cancel','MSI exact terms or non-accepting default missing')
+
 def verify(data,proof):
+    verify_terms(data)
     p=data['properties'];require(p.get('ProductName')=='Relayhush' and p.get('Manufacturer')=='Relayhush' and p.get('ProductVersion')=='0.2.0' and p.get('UpgradeCode','').lower()=='{ac98289c-74c5-430d-9423-e55d033b0913}' and p.get('ProductCode','').lower()=='{c13d2f84-951a-5473-ab63-a9ced515d518}' and not p.get('ALLUSERS'),'MSI exact per-user product identity mismatch')
     s=data['summary'];require(s['template'].lower()=='x64;1033' and s['word_count']&10==10 and s['page_count']>=500,'MSI architecture or LUA summary mismatch')
     require(any(r[0]=='installFolder' and r[1]=='LocalAppDataFolder' and r[2].split('|')[-1]=='Relayhush Program' for r in data['directories']),'MSI install path mismatch')

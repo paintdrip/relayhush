@@ -23,6 +23,11 @@ class RestrictedMemberTransferTests(unittest.TestCase):
     def test_owner_proof_requires_exact_candidate_scope_and_fingerprint(self):
         value,candidate=self.auth()
         with patch.object(transfer,'validate_recipient',lambda r:hashlib.sha256(r.encode('ascii')).hexdigest()):
+            # A self-consistent recipient and signed proof is not enough:
+            # the immutable source's pre-bound public fingerprint must match.
+            with self.assertRaises(transfer.TransferError):
+                transfer.validate_authorization(value,candidate)
+        with patch.object(transfer,'validate_recipient',lambda r:hashlib.sha256(r.encode('ascii')).hexdigest()), patch.object(transfer,'EXPECTED_RECIPIENT_SHA256',value['recipient_sha256']):
             self.assertEqual(transfer.validate_authorization(value,candidate),value)
             for change in [
                 {'recipient_sha256':'4'*64},{'retention_days':2},{'public_release':True},

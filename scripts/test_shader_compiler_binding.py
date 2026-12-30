@@ -1,10 +1,16 @@
 import unittest
 from pathlib import Path
-from shader_compiler_binding import shader_command, compare_output_rows, ShaderBindingError
+from shader_compiler_binding import shader_command, compare_output_rows, ShaderBindingError, windows_env_value
 from gpui_embedded_shaders import NAMES
 
 
 class ShaderBindingTests(unittest.TestCase):
+
+    def test_sanitized_windows_env_dictionary_case_is_not_os_environ(self):
+        self.assertEqual(windows_env_value({'PROGRAMFILES(X86)':'C:/Program Files (x86)'},'ProgramFiles(x86)'),'C:/Program Files (x86)')
+        with self.assertRaises(ShaderBindingError):windows_env_value({},'ProgramFiles(x86)')
+        with self.assertRaises(ShaderBindingError):windows_env_value({'PROGRAMFILES(X86)':'a','ProgramFiles(x86)':'b'},'ProgramFiles(x86)')
+
     def test_exact_pinned_entry_profiles_and_release_flags(self):
         for name in NAMES:
             shader=Path('source.hlsl')

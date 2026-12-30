@@ -384,20 +384,172 @@ def run_candidate_opus_loopback(r,project,cargo,opts):
     print('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_NOT_RUN_NO_VERIFIED_WINDOWS_NETWORK_ISOLATION',flush=True)
 
 LINK_RSP_RUNTIME=re.compile(r'(?i)^(?:libcmt(?:d)?|libcpmt(?:d)?|libvcruntime(?:d)?|libucrt(?:d)?|msvcrt(?:d)?|msvcprt(?:d)?|vcruntime\w*|ucrt\w*|clang_rt[.\w-]*|oldnames|legacy_stdio_definitions|legacy_stdio_wide_specifiers)(?:\.lib)?$')
-def read_link_input_report(raw):
-    # Official /LINKREPROFULLPATHRSP writes one quoted absolute input file
-    # per line. No command execution, no relative paths, no copied libraries.
+def link_input_report_text(raw):
     require(0<len(raw)<=16*1024*1024,'FINAL_LINK_INPUT_REPORT_SIZE')
-    text=raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig',errors='strict')
-    lines=text.splitlines();require(0<len(lines)<=20000,'FINAL_LINK_INPUT_REPORT_COUNT')
-    paths=[]
-    for line in lines:
-        match=re.fullmatch(r'\s*"([^"\r\n]+)"\s*',line)
+    try:
+        return raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig',errors='strict')
+    except UnicodeError:
+        raise BuildError('FINAL_LINK_INPUT_REPORT_ENCODING') from None
+
+
+def canonical_local_link_input(line):
+    # The documented report is one absolute input file per line. A complete
+    # quoted or bare drive path represents the same single observed input;
+    # reject command switches, multiple paths, UNC, other device namespaces,
+    # dot segments and any ambiguous/malformed component. Never execute it.
+    original=line
+    line=line.strip()
+    require(bool(line),'FINAL_LINK_INPUT_REPORT_EMPTY_LINE')
+    if line.startswith('"') or line.endswith('"'):
+        match=re.fullmatch(r'"([^"\r\n]+)"',line)
         require(bool(match),'FINAL_LINK_INPUT_REPORT_FORMAT')
-        item=PureWindowsPath(match.group(1))
-        require(item.is_absolute() and not str(item).startswith(('\\\\','//')) and re.fullmatch(r'[A-Za-z]:',item.drive) is not None,'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
-        paths.append(str(item))
-    return paths
+        line=match.group(1)
+    else:
+        require(original==line,'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT')
+    require('"' not in line and all(ord(c)>=32 for c in line),'FINAL_LINK_INPUT_REPORT_FORMAT')
+    # Win32's extended local-drive spelling is not an UNC path. Only this
+    # exact prefix may be canonicalized; the known root, retained regular
+    # local object and every input SHA are checked independently afterward.
+    if re.match(r'^\\\\\?\\[A-Za-z]:\\',line):
+        line=line[4:]
+    require(re.fullmatch(r'[A-Za-z]:[\\/].+',line) is not None and
+            not re.search(r'[<>:"|?*\x00-\x1f]',line[2:]),'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
+    parts=re.split(r'[\\/]',line[3:])
+    require(bool(parts) and all(part not in ('','.','..') and not part.endswith(('.', ' ')) for part in parts),
+            'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT')
+    item=PureWindowsPath(line)
+    require(item.is_absolute() and re.fullmatch(r'[A-Za-z]:',item.drive) is not None,
+            'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
+    return str(item)
+
+
+def typed_link_input(line):
+    # The actual pinned Rust/MSVC full-path report exposes two typed
+    # file options. NatVis contributes debugger PDB metadata; DEFAULTLIB
+    # names a searched library and must enter the exact library attribution
+    # just like any other .lib. Never waive either row or execute an option.
+    value=line.strip()
+    quoted=value.startswith('"') and value.endswith('"')
+    if quoted:
+        value=value[1:-1]
+    for prefix,kind,extension,label in (
+            ('/NATVIS:','natvis-debugger-visualizer','.natvis','FINAL_LINK_INPUT_NATVIS_FORMAT'),
+            ('/DEFAULTLIB:','default-library','.lib','FINAL_LINK_INPUT_DEFAULTLIB_FORMAT')):
+        if value.upper().startswith(prefix):
+            require('"' not in value and (quoted or value==line),label)
+            path=canonical_local_link_input(value[len(prefix):])
+            require(PureWindowsPath(path).suffix.lower()==extension,label)
+            return {'kind':kind,'path':path}
+    return {'kind':'file','path':canonical_local_link_input(line)}
+
+
+# Official LINK option names for diagnostics only. This set does NOT admit
+# any option as an input, execute a response file, or expose its path/value.
+LINK_OPTION_DIAGNOSTIC_NAMES=frozenset("""
+ALIGN ALLOWBIND ALLOWISOLATION APPCONTAINER ARM64XFUNCTIONPADMINX64 ASSEMBLYDEBUG
+ASSEMBLYLINKRESOURCE ASSEMBLYMODULE ASSEMBLYRESOURCE BASE CETCOMPAT CGTHREADS
+CLRIMAGETYPE CLRSUPPORTLASTERROR CLRTHREADATTRIBUTE CLRUNMANAGEDCODECHECK DEBUG
+DEBUGTYPE DEF DEFAULTLIB DELAY DELAYLOAD DELAYSIGN DEPENDENTLOADFLAG DLL DRIVER
+DYNAMICBASE DYNAMICDEOPT ENTRY ERRORREPORT EXPORT FILEALIGN FIXED FORCE
+FUNCTIONPADMIN GENPROFILE FASTGENPROFILE GUARD HEAP HIGHENTROPYVA IDLOUT
+IGNORE IGNOREIDL ILK IMPLIB INCLUDE INCREMENTAL INFERASANLIBS INTEGRITYCHECK
+KERNEL KEYCONTAINER KEYFILE LARGEADDRESSAWARE LIBPATH LINKREPRO
+LINKREPROFULLPATHRSP LINKREPROTARGET LTCG LTCGOUT MACHINE MANIFEST
+MANIFESTDEPENDENCY MANIFESTFILE MANIFESTINPUT MANIFESTUAC MAP MAPINFO MERGE
+MIDL MIDLCMD NATVIS NOASSEMBLY NODEFAULTLIB NOENTRY NOFUNCTIONPADSECTION NOLOGO
+NXCOMPAT OPT ORDER OUT PDB PDBALTPATH PDBSTRIPPED PGD POGOSAFEMODE PROFILE
+RELEASE SAFESEH SECTION SOURCELINK SPD SPDEMBED SPDIN STACK STUB SUBSYSTEM
+SWAPRUN TLBID TLBOUT TIME TSAWARE USEPROFILE VERBOSE VERSION WHOLEARCHIVE
+WINMD WINMDFILE WINMDKEYCONTAINER WINMDKEYFILE WX
+""".split())
+LINK_DIAGNOSTIC_EXTENSIONS=frozenset('lib a obj o res rlib natvis def manifest xml pdb json txt exe dll ico pgd spd ilk tlb winmd'.split())
+
+
+def rejected_link_input_shape(line,index,label):
+    # Fixed structural classes, no path or untrusted text. Hash only a
+    # syntactically valid bare filename (public dependency identity candidate),
+    # never log an arbitrary basename or resolve an unproven relative input.
+    original=line.strip()
+    quoted=original.startswith('"') and original.endswith('"')
+    value=original[1:-1] if quoted else original
+    info={'line':index,'chars':len(value),'quoted':quoted,'label':label}
+    if not value:
+        info['kind']='empty'
+    elif value.startswith(('\\\\','//','\\??\\')):
+        info['kind']='unc_or_device'
+    elif re.match(r'^[-/][A-Za-z][A-Za-z0-9_-]*:',value):
+        info['kind']='linker_option'
+        option,argument=value[1:].split(':',1)
+        if option.upper() in LINK_OPTION_DIAGNOSTIC_NAMES:
+            info['known_option']=option.upper()
+            try:
+                local=canonical_local_link_input(argument)
+            except BuildError:
+                info['argument_shape']='not_canonical_local_absolute'
+            else:
+                info['argument_shape']='local_absolute'
+                extension=PureWindowsPath(local).suffix.lower().removeprefix('.')
+                info['argument_extension']=extension if extension in LINK_DIAGNOSTIC_EXTENSIONS else 'no_known_extension'
+    elif re.match(r'^[A-Za-z]:[\\/]',value):
+        info['kind']='drive_with_invalid_character' if re.search(r'[<>:"|?*\x00-\x1f]',value[2:]) else 'drive_other'
+        info['additional_colon_count']=value[2:].count(':')
+    elif re.match(r'^[A-Za-z]:',value):
+        info['kind']='drive_relative'
+    elif value.startswith(('\\','/')):
+        info['kind']='root_relative'
+    elif '\\' not in value and '/' not in value and ':' not in value:
+        info['kind']='bare_filename_or_other'
+        if re.fullmatch(r'[A-Za-z0-9_.+-]{1,120}\.(?:lib|a|obj|o|res|rlib)',value,re.IGNORECASE):
+            info['bare_filename_sha256']=hashlib.sha256(value.lower().encode('ascii')).hexdigest()
+            info['extension']=value.rsplit('.',1)[-1].lower()
+            info['runtime_alias_pattern']=bool(LINK_RSP_RUNTIME.fullmatch(value))
+    else:
+        info['kind']='relative_or_mixed_path'
+    return info
+
+
+def link_input_report_shapes(raw):
+    """Count fixed structural classes only; never output any path or token."""
+    try:lines=link_input_report_text(raw).splitlines()
+    except BuildError as exc:return {'encoding_status':str(exc)}
+    out={'line_count':len(lines),'quoted_local':0,'bare_local':0,'extended_local':0,
+         'blank':0,'invalid_format':0,'not_local_absolute':0,'ambiguous_component':0,
+         'natvis_debugger_visualizer':0,'default_library':0,'rejected':[]}
+    if not 0<len(lines)<=20000:return out
+    for index,line in enumerate(lines,1):
+        trimmed=line.strip()
+        try:
+            row=typed_link_input(line)
+            if row['kind']=='natvis-debugger-visualizer':
+                out['natvis_debugger_visualizer']+=1
+                continue
+            if row['kind']=='default-library':
+                out['default_library']+=1
+                continue
+            if re.match(r'^"?(?:\\\\\?\\)[A-Za-z]:\\',trimmed):out['extended_local']+=1
+            elif trimmed.startswith('"'):out['quoted_local']+=1
+            else:out['bare_local']+=1
+        except BuildError as exc:
+            label={'FINAL_LINK_INPUT_REPORT_EMPTY_LINE':'blank','FINAL_LINK_INPUT_REPORT_FORMAT':'invalid_format',
+                   'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE':'not_local_absolute',
+                   'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT':'ambiguous_component'}.get(str(exc),'invalid_format')
+            out[label]+=1
+            if len(out['rejected'])<32:
+                out['rejected'].append(rejected_link_input_shape(line,index,label))
+    return out
+
+
+def read_link_input_rows(raw):
+    lines=link_input_report_text(raw).splitlines()
+    require(0<len(lines)<=20000,'FINAL_LINK_INPUT_REPORT_COUNT')
+    return [typed_link_input(line) for line in lines]
+
+
+def read_link_input_report(raw):
+    # Existing library/member attribution uses the path projection; all rows,
+    # including NatVis (never a .lib) and DEFAULTLIB (actual .lib), remain
+    # counted in order and available to the installed-library binding.
+    return [row['path'] for row in read_link_input_rows(raw)]
 
 def link_map_runtime_aliases(text):
     rows=set()
@@ -407,6 +559,30 @@ def link_map_runtime_aliases(text):
             rows.add((match[1].lower().removesuffix('.lib'),match[2]))
     require(len(rows)<=20000,'FINAL_LINK_RUNTIME_MAP_LIMIT')
     return sorted(rows)
+
+STANDARD_RUNTIME_ALIAS_NAMES=frozenset("""
+libcmt libcmtd libcpmt libcpmtd libvcruntime libvcruntimed libucrt libucrtd
+msvcrt msvcrtd msvcprt msvcprtd vcruntime vcruntimed vcruntime140
+vcruntime140d vcruntime140_1 vcruntime140_1d ucrt ucrtd ucrtbase ucrtbased
+oldnames legacy_stdio_definitions legacy_stdio_wide_specifiers
+""".split())
+
+
+def runtime_alias_diagnostic(alias, candidates, selected, mapped):
+    # Only fixed runtime identities, safe role names and counts. Keep an
+    # unknown alias hashed, never print its arbitrary suffix, object or path.
+    result={'candidate_count':len(candidates),'map_member_count':sum(name==alias for name,_ in mapped)}
+    if alias in STANDARD_RUNTIME_ALIAS_NAMES:
+        result['alias']=alias
+    else:
+        result['alias_sha256']=hashlib.sha256(alias.encode('ascii')).hexdigest()
+    result['selected_standard_runtime_names']=sorted(
+        [{'root':x['root'],'name':name} for x in selected
+         if x['root'] in {'msvc','windows-sdk','clang','rust-toolchain'} and
+         (name:=x['name'].removesuffix('.lib')) in STANDARD_RUNTIME_ALIAS_NAMES],
+        key=lambda x:(x['root'],x['name']))
+    return result
+
 
 def link_input_records(paths,roots,map_text,*,desktop):
     # Keep paths only in the private RSP. Public tool identities are relative
@@ -430,22 +606,49 @@ def link_input_records(paths,roots,map_text,*,desktop):
         relative=real.relative_to(root).as_posix()
         require(re.fullmatch(r'[A-Za-z0-9_.+/-]{1,320}',relative),'FINAL_LINK_SELECTED_LIBRARY_RELATIVE_PATH')
         key=(role,relative)
-        selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
+        if key not in selected:
+            selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
     require(selected,'FINAL_INSTALLED_LINK_LIBRARIES_NOT_IDENTIFIED')
     mapped=link_map_runtime_aliases(map_text);mapped_names={name for name,_ in mapped}
     if desktop:require(mapped_names & {'libcmt','libcpmt','libvcruntime','libucrt'},'FINAL_STATIC_DESKTOP_RUNTIME_OBJECTS_NOT_IDENTIFIED')
     bindings=[]
     for alias in sorted(mapped_names):
         libs=[value for value in selected.values() if value['name'].removesuffix('.lib')==alias]
+        if len(libs)!=1:
+            print('FINAL_RUNTIME_MAP_ALIAS_PRIVATE_FACTS '+json.dumps(
+                runtime_alias_diagnostic(alias,libs,selected.values(),mapped),sort_keys=True),flush=True)
         require(len(libs)==1,'FINAL_RUNTIME_MAP_ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT')
         bindings.append({'alias':alias,'input':libs[0],'members':[member for name,member in mapped if name==alias]})
     return {'selected_installed_libraries':list(sorted(selected.values(),key=lambda row:(row['root'],row['relative_path']))),'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':unknown,'input_path_count':len(paths)}
 
-def observe_link_inputs(root,role,roots,map_path):
-    rsp=locate(root/'evidence'/(role+'_link_inputs.rsp'));data=read_link_input_report(rsp.read_bytes())
-    result=link_input_records(data,roots,review.read(map_path),desktop=role=='desktop')
-    result['raw_rsp']={'size':rsp.stat().st_size,'sha256':sha(rsp)}
-    print('NOFFMPEG_FINAL_ACTUAL_LINK_INPUTS role='+role+' rsp_sha256='+sha(rsp)+' installed_libraries='+str(len(result['selected_installed_libraries']))+' runtime_aliases='+str(len(result['map_runtime_alias_bindings'])),flush=True)
+def observe_link_inputs(r,root,role,roots,known,map_path,ar):
+    import msvc_verbose_link as verbose
+    import rights_review_material as rights
+    evidence=root/'evidence'
+    rsp=locate(evidence/(role+'_link_inputs.rsp'))
+    trace=locate(evidence/(role+'_artifacts.jsonl'))
+    require(trace.stat().st_size<=verbose.MAX_DIAGNOSTIC,'FINAL_LINK_COMPILER_TRACE_SIZE')
+    try:
+        body=verbose.rust_verbose_diagnostic(trace.read_bytes(),cargo_target='relayhush-'+role)
+        inspector_hash=sha(ar)
+        def archive_reader(index,path):
+            return r.run('final_runtime_archive_members_'+role+'_'+str(index),[ar,'t',path],seconds=60).read_bytes()
+        proof=verbose.prove_runtime_link(role,rsp.read_bytes(),review.read(map_path),body,
+            roots,known,archive_reader,rights.observe_local)
+        require(sha(ar)==inspector_hash,'FINAL_RUNTIME_MEMBER_INSPECTOR_CHANGED')
+    except (verbose.VerboseLinkError,rights.ReviewMaterialError,verbose.builder.BuildError) as exc:
+        raise BuildError('FINAL_LINK_RUNTIME_ORIGIN '+str(exc)) from None
+    result=proof['observed']
+    # Preserve the original exact compiler stdout body and all archive listing
+    # bytes in this held private evidence root. Only typed normalized text
+    # projections are later eligible for the independent source-text review.
+    with (evidence/(role+'_link_search.txt')).open('xb') as f:f.write(proof['verbose_raw'])
+    for index,raw in enumerate(proof['archive_listings']):
+        with (evidence/(role+'_runtime_archive_'+str(index)+'.txt')).open('xb') as f:f.write(raw)
+    print('NOFFMPEG_FINAL_ACTUAL_LINK_INPUTS role='+role+' rsp_sha256='+sha(rsp)+
+          ' rsp='+str(result['rsp_input_path_count'])+' search='+str(result['verbose_search_count'])+
+          ' installed_libraries='+str(len(result['selected_installed_libraries']))+
+          ' runtime_aliases='+str(len(result['map_runtime_alias_bindings']))+' no_export',flush=True)
     return result
 
 def msvc_release_tools(vs):
@@ -500,7 +703,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
         r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
-        if capture_inputs:link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
+        if capture_inputs:link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
         trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features','--features','sfu-gateway']+opts+link_args,cwd=project,seconds=20*60)
         shutil.copy2(trace,evidence/'server_artifacts.jsonl')
         server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
@@ -654,7 +857,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             review.staged_webrtc_package_id(review.read(metadata),project)
             shutil.copy2(metadata,root/'evidence/desktop_cargo_metadata.json')
         desktop_link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)]
-        if final_mode:desktop_link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
+        if final_mode:desktop_link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
         desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+desktop_link_args,cwd=project,seconds=25*60);locate(exe);locate(map_path)
         shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
@@ -687,15 +890,19 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             rust_root_info=r.run('final_rust_sysroot',['rustc','+'+RUST,'--print','sysroot'],cwd=project,seconds=30)
             rust_root=Path(review.read(rust_root_info).strip()).resolve()
             input_roots={'msvc':msvc_link.parents[3],'windows-sdk':(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),'clang':(src/'third_party/llvm-build/Release+Asserts').resolve(),'rust-toolchain':rust_root}
-            held_inputs={'desktop':observe_link_inputs(root,'desktop',input_roots,map_path),'server':observe_link_inputs(root,'server',input_roots,root/'evidence/server.map')}
-            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
-            (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             # Path aliases are private build inputs, never part of the public
             # artifact. The complete review projection rehashes each RSP file.
             review_roots={**input_roots,'desktop-target':target.resolve(),'server-target':(root/'server-cargo-target').resolve(),
                 'sdk':artifact.resolve(),'build':root.resolve(),'source':source_project.resolve(),'staged-source':project.resolve(),
                 'cargo-home':Path(r.env.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),'scratch':Path(r.env.get('TEMP',str(temp))).resolve()}
             if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
+            held_inputs={'desktop':observe_link_inputs(r,root,'desktop',input_roots,review_roots,map_path,ar),
+                         'server':observe_link_inputs(r,root,'server',input_roots,review_roots,root/'evidence/server.map',ar)}
+            import msvc_license_identity as legal
+            installed_legal=legal.observe(vswhere,vs,msvc_link.parents[3],r.env)
+            print('MSVC_INSTALLED_LICENSE_IDENTITY '+json.dumps(installed_legal,sort_keys=True)+' factual_only',flush=True)
+            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'msvc_installation':installed_legal,'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
+            (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             (root/'evidence/rights-private-roots.json').write_text(json.dumps({k:str(v) for k,v in sorted(review_roots.items())},sort_keys=True)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
         media_args=cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts

@@ -58,7 +58,8 @@ def validate_reference(directory):
                                          'executables':q['candidate_executables'],'sdk_archive':q['sdk_archive']}
             and toolchain['initial_inventory_sha256']==q['initial_inventory_sha256']
             and toolchain['review_material_manifest_sha256']==q['review_material_manifest_sha256']
-            and bool(toolchain['reviewer']) and bool(toolchain['review_record']))
+            and bool(toolchain['reviewer']) and bool(toolchain['review_record'])
+            and isinstance(toolchain.get('duplicate_runtime_archive_members'),list))
     names=set()
     for row in toolchain['toolchain_notices']:
         name='toolchain-notices/'+relative(row['path']);require(name not in names and name in files and files[name]=={'size':row['size'],'sha256':row['sha256']});names.add(name)

@@ -75,20 +75,74 @@ class RightsProjectionTests(unittest.TestCase):
             with self.assertRaises(ReviewMaterialError):
                 normalize_tool_text(raw, ROOTS)
 
-    def test_rsp_in_order_all_inputs_hash_or_explicit_missing(self):
+    def test_rsp_in_order_all_inputs_including_rustc_temporary_must_be_hashed(self):
         raw = ('"' + LIB + '"\r\n"' + OBJ + '"\r\n"' + TEMP + '"\r\n').encode('utf-16')
         calls = []
         def observe(path, root):
             calls.append((path, root))
-            return None if root == 'scratch' else PIN
+            return PIN
         rows = rsp_rows(raw, ROOTS, observe)
         self.assertEqual([x['root'] for x in rows], ['msvc','desktop-target','scratch'])
         self.assertEqual([x['relative_path'] for x in rows], ['lib/x64/libcmt.lib','release/deps/client.obj','rustc-123/symbols.o'])
         self.assertEqual(rows[0]['file'], PIN)
-        self.assertEqual(rows[2]['status'], 'ephemeral-input-not-retained')
+        self.assertEqual(rows[2]['status'], 'retained-and-hashed')
+        self.assertEqual(rows[2]['file'], PIN)
         self.assertEqual(len(calls), 3)
         with self.assertRaises(ReviewMaterialError):
             rsp_rows(('"' + LIB + '"\n').encode(), ROOTS, lambda *_:None)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(('"' + TEMP + '"\n').encode(), ROOTS, lambda *_:None)
+
+
+    def test_natvis_remains_ordered_retained_and_typed_never_waived(self):
+        natvis=r'D:\temp\rustc-123\fixture.natvis'
+        raw=('"'+OBJ+'"\n"/NATVIS:'+natvis+'"\n').encode()
+        rows=rsp_rows(raw,ROOTS,lambda *_:PIN)
+        self.assertEqual([x['input_kind'] for x in rows],['file','natvis-debugger-visualizer'])
+        self.assertEqual(rows[1]['root'],'scratch')
+        self.assertEqual(rows[1]['relative_path'],'rustc-123/fixture.natvis')
+        self.assertEqual(rows[1]['file'],PIN)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(raw,ROOTS,lambda path,root:PIN if root!='scratch' else None)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(b'"/NATVIS:E:\\unknown\\fixture.natvis"\n',ROOTS,lambda *_:PIN)
+
+    def test_defaultlib_is_real_library_input_and_installed_binding_includes_it(self):
+        raw=('"/DEFAULTLIB:'+LIB+'"\n"'+OBJ+'"\n').encode()
+        rows=rsp_rows(raw,ROOTS,lambda *_:PIN)
+        self.assertEqual(rows[0]['input_kind'],'default-library')
+        self.assertEqual(rows[0]['root'],'msvc')
+        self.assertEqual(rows[0]['file'],PIN)
+        observed={'input_path_count':2,'selected_installed_libraries':[
+            {'root':'msvc','relative_path':'lib/x64/libcmt.lib',**PIN}]}
+        bind_installed_inputs(rows,observed)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(raw,ROOTS,lambda path,root: None if root=='msvc' else PIN)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(b'"/DEFAULTLIB:E:\\outside\\alien.lib"\n',ROOTS,lambda *_:PIN)
+
+    def test_separate_actual_verbose_search_rows_are_counted_and_rehashed(self):
+        from rights_review_material import project_link_input_rows
+        original=rsp_rows(('"/DEFAULTLIB:'+LIB+'"\n').encode(),ROOTS,lambda *_:PIN)
+        search=project_link_input_rows([{'kind':'verbose-search-library','path':LIB},
+                                        {'kind':'verbose-search-library','path':LIB}],ROOTS,lambda *_:PIN)
+        observed={'input_path_count':3,'rsp_input_path_count':1,'verbose_search_count':2,
+                  'verbose_search_unique_count':1,'raw_verbose':PIN,
+                  'selected_installed_libraries':[{'root':'msvc','relative_path':'lib/x64/libcmt.lib',**PIN}]}
+        bind_installed_inputs(original+search,observed)
+        for changed in ({**observed,'verbose_search_count':3},{**observed,'verbose_search_unique_count':2}):
+            with self.assertRaises(ReviewMaterialError):bind_installed_inputs(original+search,changed)
+
+    def test_windows_path_spelling_is_case_insensitive_but_exact_hash_and_unique_still_required(self):
+        rows=rsp_rows(('"/DEFAULTLIB:'+LIB+'"\n').encode(),ROOTS,lambda *_:PIN)
+        selected={'root':'msvc','relative_path':'LIB/X64/LIBCMT.lib',**PIN}
+        observed={'input_path_count':1,'selected_installed_libraries':[selected]}
+        bind_installed_inputs(rows,observed)
+        for changed in (
+            {'input_path_count':1,'selected_installed_libraries':[{**selected,'sha256':'b'*64}]},
+            {'input_path_count':1,'selected_installed_libraries':[selected,{**selected,'relative_path':'lib/x64/libcmt.lib'}]},
+            {'input_path_count':1,'selected_installed_libraries':[{**selected,'root':'windows-sdk'}]}):
+            with self.assertRaises(ReviewMaterialError):bind_installed_inputs(rows,changed)
 
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
@@ -137,6 +191,7 @@ class RightsProjectionTests(unittest.TestCase):
         public={'candidate':c,'candidate_executables':exes,'raw_evidence_records':{'sdk/lib/webrtc.lib':PIN},'inventory_sha256':'b'*64}
         observed={'msvc_linker':{'version':'14.44.35207','sha256':'1'*64},'msvc_dumpbin_sha256':'2'*64,
                   'clang_sha256':'3'*64,'ninja_sha256':'4'*64,'gn_sha256':'5'*64,'rustc_commit':'6'*40,
+                  'msvc_installation':{'edition':'Enterprise','installation_version':'17.14.123.4','product_display_version':'17.14.1','compiler_default_version':'14.44.35207','installed_lists':[]},
                   'link_inputs':{role:{'selected_installed_libraries':[],'map_runtime_alias_bindings':[]} for role in ('desktop','server')}}
         shader={'status':'exact-16-renderer-objects-reproduced-not-rights-approval','profile':'release','compiler':{'sdk_version':'10.0.26100.0'}}
         terms={'msvc':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',
@@ -148,6 +203,7 @@ class RightsProjectionTests(unittest.TestCase):
                 'initial_inventory_sha256':public['inventory_sha256'],'review_material_manifest_sha256':PIN['sha256'],
                 'reviewer':'fixture only','review_record':'fixture only',**observed_tool_identities(observed,shader),
                 'static_runtime_objects':{'desktop':[],'server':[]},
+                'duplicate_runtime_archive_members':[],
                 'terms_assessment':{key:{'official_sources':[url],'decision':'fixture only'} for key,url in terms.items()},
                 'toolchain_notices':[{'path':'llvm.txt','source':terms['clang_runtime'],'include':True,'reason':'fixture only','root':'clang',**PIN}]}
         self.assertEqual(bind_toolchain_review(review,public,PIN,observed,shader), {'llvm.txt'})
@@ -159,6 +215,28 @@ class RightsProjectionTests(unittest.TestCase):
             {'toolchain_notices':[]}
         ]:
             with self.assertRaises(ReviewMaterialError):bind_toolchain_review(dict(review,**change),public,PIN,observed,shader)
+
+    def test_duplicate_rights_review_covers_all_exact_same_archive_candidates(self):
+        import hashlib
+        from rights_review_material import bind_duplicate_runtime_members,canonical
+        from test_msvc_archive_identity import duplicate_archive
+        import msvc_archive_identity as identity
+        group=identity.duplicate_group(duplicate_archive(b'one',b'two'),['duplicate.obj']*2,'libcmt','duplicate.obj',
+             '0001:00000000 unknown 0000000000000000 f libcmt:duplicate.obj')
+        lib={'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}
+        observed={'desktop':{'map_runtime_alias_bindings':[{'alias':'libcmt','input':lib,'members':['duplicate.obj'],
+                    'archive_membership':{'duplicate_groups':[group]}}]},'server':{'map_runtime_alias_bindings':[]}}
+        review={'role':'desktop','library_alias':'libcmt','member':'duplicate.obj',
+            'selected_library_identity':'msvc/lib/x64/libcmt.lib','library_sha256':PIN['sha256'],'library_size':PIN['size'],
+            'duplicate_group_sha256':hashlib.sha256(canonical(group)).hexdigest(),
+            'candidate_objects':[{'archive_index':x['archive_index'],**x['object']} for x in group['candidates']],
+            'scope':'all-exact-archive-candidates-reviewed-under-applicable-terms',
+            'official_terms_source':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution'}
+        bind_duplicate_runtime_members(observed,[review])
+        for bad in ([],[{**review,'candidate_objects':review['candidate_objects'][:1]}],
+                    [{**review,'duplicate_group_sha256':'b'*64}],
+                    [{**review,'scope':'assume-same-license'}]):
+            with self.assertRaises(ReviewMaterialError):bind_duplicate_runtime_members(observed,bad)
 
     def test_runtime_members_exact_not_superset_or_substitution(self):
         selected = {'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}

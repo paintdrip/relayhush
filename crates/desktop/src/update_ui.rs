@@ -96,7 +96,7 @@ fn verified_actions(_signature_verified: bool) -> [Operation; 2] {
     [Operation::OpenFolder, Operation::Discard]
 }
 
-fn flavor() -> Option<BuildFlavor> {
+pub(crate) fn flavor() -> Option<BuildFlavor> {
     #[cfg(feature = "stable-client")]
     {
         // Read once. This marker only chooses the appropriate *independently verified*

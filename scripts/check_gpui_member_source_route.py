@@ -45,7 +45,8 @@ def check_sources(source,outer,commit,observed,work):
             'incomplete bounded reviewer view of the actual Windows Cargo sources')
     print(f'GPUI_WINDOWS_CANDIDATE_INPUT_MATERIAL registry=433 workspace=8 modified=3 exact_notice_files={count} public_row_shape=true only_source_not_package')
 
-def check_traces(source,outer,commit,work,target):
+def check_traces(source,outer,commit,work,target,profile):
+    require(profile in {'debug','release'},'exact ordinary compiler profile required')
     actual_windows();src,record=route.selected.open_selection(source,outer,commit);collector_proof(source,src,record)
     actual=read_json(path(work,'selected.json').read_bytes());expected=expected_graph(src)
     require(actual.get('scope')==route.selected.ACTUAL_SCOPE and not actual.get('blockers') and actual.get('host')==model.TARGET and
@@ -53,21 +54,21 @@ def check_traces(source,outer,commit,work,target):
     traces={}
     for role,features in [('desktop',final.FINAL_FEATURES),('server',final.FINAL_SERVER_FEATURES)]:
         trace=path(work,role+'-artifacts.jsonl')
-        exe=path(target,model.TARGET+'/debug/relayhush-'+role+'.exe')
+        exe=path(target,model.TARGET+'/'+profile+'/relayhush-'+role+'.exe')
         final.check_compiled_artifact(trace.read_text(encoding='utf-8-sig'),exe,role,features)
         traces[role]=native.compiler_artifact_inventory(trace)
     trace_scope(actual,traces['desktop'],traces['server'])
-    print('GPUI_WINDOWS_COMPILER_SCOPE actual_registry=433 actual_workspace=8 actual_modified=3 exact_native_binary_features=true diagnostic_SDK_no_release')
+    print('GPUI_WINDOWS_COMPILER_SCOPE actual_registry=433 actual_workspace=8 actual_modified=3 exact_native_binary_features=true diagnostic_SDK_no_release profile='+profile)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['sources','traces'])
     for n in ('source','outer','work'):p.add_argument('--'+n,type=Path,required=True)
-    p.add_argument('--commit',required=True);p.add_argument('--observed',type=Path);p.add_argument('--target',type=Path)
+    p.add_argument('--commit',required=True);p.add_argument('--observed',type=Path);p.add_argument('--target',type=Path);p.add_argument('--profile',choices=['debug','release'])
     opt=p.parse_args()
     if opt.action=='sources':
-        require(opt.observed is not None and opt.target is None,'unambiguous source-only mode')
+        require(opt.observed is not None and opt.target is None and opt.profile is None,'unambiguous source-only mode')
         check_sources(opt.source.absolute(),opt.outer.absolute(),opt.commit,opt.observed.absolute(),opt.work.absolute())
     else:
-        require(opt.target is not None and opt.observed is None,'unambiguous actual compiler mode')
-        check_traces(opt.source.absolute(),opt.outer.absolute(),opt.commit,opt.work.absolute(),opt.target.absolute())
+        require(opt.target is not None and opt.observed is None and opt.profile is not None,'unambiguous actual compiler mode')
+        check_traces(opt.source.absolute(),opt.outer.absolute(),opt.commit,opt.work.absolute(),opt.target.absolute(),opt.profile)

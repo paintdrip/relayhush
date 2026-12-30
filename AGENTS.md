@@ -31,13 +31,104 @@ reserved ref, binary/draft delivery or package release before explicit scope app
 media-native-rights-final-20261230 (separate source/text review output);
 independent media-native-rights-reference-20261230 and media-native-rights-review-20261230
 record refs must never be auto-created by the builder. Actual ordinary projection
-and independent shader reproduction precede a new exact authorization.
+and independent shader reproduction precede a new exact authorization. The
+ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
+all retained input rows in a separate inexpensive job before the stock SDK
+matrix starts. It exposes only fixed official linker option names and safe
+structure, not argument values or paths.
+Retain the actual final Rust link's temporary files using
+[`-C save-temps=yes`](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps);
+all ordered LINKREPROFULLPATHRSP inputs including generated COFFs must have
+retained original byte hashes. Only a single quoted/bare canonical local drive
+path (including exact extended-local-drive spelling), or the two actual
+Rust/MSVC full-path-report forms `/NATVIS:<local .natvis file>` and
+`/DEFAULTLIB:<local .lib>`, is permitted. Every row is separately typed,
+kept in order and hashed. NatVis is PDB debugger metadata
+([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170));
+DEFAULTLIB is a searched library and enters the same exact installed-library
+and runtime-map attribution as ordinary library input
+([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170)).
+All other switches, relative names, UNC, device namespaces, unknown or
+ambiguous roots and missing inputs are refused. The exact actual compiler
+also emits [MSVC `/VERBOSE:LIB`](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170)
+via the pinned Rust linker diagnostic lints in the final-bin Cargo JSON;
+it is an additional complete searched-library observation, not an assertion
+that all searches linked code. Preserve its exact original pin and every
+ordered, retained and hashed search path separately from RSP. Every actual
+runtime MAP member must bind a unique exact observed searched library
+without conflicting RSP path and appear in the actual original archive's
+[pinned llvm-ar member index](https://llvm.org/docs/CommandGuide/llvm-ar.html).
+For duplicate member basenames within that same uniquely bound original
+archive, preserve every exact candidate object SHA/size/ordinal; use the
+[official COFF second linker member symbol directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#second-linker-member)
+and actual MAP symbols to identify archive member offsets where possible,
+distinguish byte-identical candidates, and explicitly retain any unresolved
+distinct same-archive candidates. The independent rights reviewer must
+cover all those actual candidate objects under applicable terms, not assume
+their rights or claim unique linked identity. The complete ordered index
+identity hashes, candidate bytes and symbol directory facts are rechecked
+with the same original library hash for independent review. The
+[actual tiny proof](https://github.com/paintdrip/relayhush/actions/runs/52739972740/job/163230447618)
+and [complete actual ordinary Windows 2022 release-profile proof](https://github.com/paintdrip/relayhush/actions/runs/52751346118/job/163269399259)
+establish the factual linkage relationship for the actual stock diagnostic
+desktop/server: 3,913 and 1,348 ordered retained observations, zero missing
+and exact original archive candidate identities. The latter is not the final
+custom SDK or an independent rights approval. A private Xvfb workbench keeps
+its actual X server alive across ordinary close/relaunch and waits for
+xclip's actual content transfer before the fresh copy-back sentinel;
+the [Linux fixture lifecycle](docs/GPUI-VERIFICATION.md#isolated-linux-desktop-fixture-lifecycle)
+preserves every existing user-path assertion. No raw path or error body is exported.
+The release GUI subsystem's no-device self-check uses an exact owned child
+with both standard streams drained before checking its actual zero exit;
+PowerShell pipeline completion does not prove a GUI process has exited.
+The same held EXE hashes and independent FXC reproduction remain mandatory.
+
+
+Windows member packaging must contain exact tracked
+[Windows native setup and binary terms](docs/WINDOWS-NATIVE-PREVIEW.md).
+The unchanged first-party MIT license and separate OSS terms are not replaced.
+The single terms text in `crates/desktop/src/windows_binary_terms.txt`
+travels with the exact crates-only source stage; guide and installer compare
+the same text. Only a marked Windows stable portable binary prompts before
+ordinary GPUI startup (Win32
+[MessageBoxW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-messageboxw),
+No is the default); local exact text receipt persists only upon affirmative
+agreement. Markerless developer builds and the MSI family already accepting
+during setup do not prompt. Native MSI uses a first-party visible Agree &
+Install choice and standard built-in
+[LaunchConditions](https://learn.microsoft.com/en-us/windows/win32/msi/launchconditions-action)
+in execute only, with a default-off secure public assent property. Silent
+installation without explicit agreement fails; uninstall remains possible.
+The ordinary hosted diagnostic compiles a separately identified inert MSI to
+verify actual table/choice and refusal/accept/removal; no binary exported.
+The real hosted GPUI test requires decline without a receipt, affirmative
+ordinary startup and persisted next startup. The initial 3772f Windows 2025
+receipt test found the owned classic dialog but UIA Text lacked its wording;
+verify the full actual owned visible HWND text via documented
+[WM_GETTEXT](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-gettext),
+then use the exact visible native Yes/No HWND and caption with
+[BM_CLICK](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
+(normal button event) after verifying foreground and owner PID. A cheap own native
+MessageBoxW fixture proves this independently before each full build. Final same-byte package smoke
+uses the actual `%APPDATA%/Relayhush/gpui-preferences-v1.json`, not legacy
+egui app.ron. The dedicated portable user's APPDATA/LOCALAPPDATA must bind
+the verified actual profile.
+The installer terms source is part of independent exact review, not a
+license guarantee. Installed VS edition/default compiler version and exact
+local REDIST/OTHER-DIST list identity are collected with
+[vswhere](https://github.com/microsoft/vswhere/wiki) and no private absolute
+paths, product keys or raw proprietary agreement contents. The same-host
+source/text projection reobserves that identity; the independent reviewer
+applies official edition-specific terms to the actual exact SDK/MSVC sources
+and every possible mapped archive object.
 
 The owner expressly authorized **preparing** a restricted encrypted transfer
-on 2026-12-30 12:17 MSK, conditional on clearance. This is not authorization
-to create the new final ref, generate its dedicated key or publish a release.
+on 2026-12-30 12:17 MSK, conditional on clearance. The authorized
+cloud-only dedicated recipient preparation and inert round-trip are complete;
+only its public fingerprint is pinned in the source. This does not authorize
+creating the new final ref, encrypting unreviewed packages or public release.
 The [restricted age PQ contract](docs/superpowers/specs/2026-12-30-restricted-member-transfer.md)
-uses exact owner-authorized single recipient SHA, current source/run, verified
+uses the exact owner-authorized single recipient SHA pre-bound in the immutable source, current source/run, verified
 runtime/rights/stage, real local MSI/portable smoke and exact original/encoded
 hashes. The only post-approval artifact is two specific age v1.4.0 ciphertexts
 and hash/size manifest, one-day retention. Private identity remains only on
@@ -67,6 +158,14 @@ The GPUI signed-out allowlist is in `gpui_shell/pane.rs`: expose Settings, Updat
 
 Group invitations are validated by the authenticated worker and held only in memory for their exact owner group and server. In GPUI, Copy writes one explicit string. Windows uses a foreground-owner Unicode write receipt: only after Windows accepts the allocation does Invite replace Copy. A clipboard held by another process must keep that same in-memory invite and announce an accessible retry, without reading the clipboard or issuing a replacement. On unit-return clipboard backends never turn a dispatch into confirmed success. Retain the same group-scoped invite, leave the header open for the next explicit issuance and offer the separate accessible Copy again action without reading the selection. The no-call audio guidance and member feedback have an explicit, stable AccessKit name. Keep the two-friend cases in `scripts/smoke_gpui_window.py` and the PID-verified `scripts/smoke_gpui_windows.ps1`: two private clipboard receipts, two distinct group joins and two rejected replays without changing conversations. [Member flow and reproduction](docs/INVITATIONS.md).
 
+Main CI member call, member appearance and avatar UI requirements are the
+actual GPUI entry, not the explicitly historical no-default egui fixture.
+Keep independent Windows/server avatar API and notice checks. The old
+native/avatar OCR and text appearance workflows remain on their historical
+explicit workflows; log their failures honestly. Main push uploads no
+new binary or GPUI raster.
+[Avatar behavior and correction](docs/PRIVATE-AVATARS.md).
+
 The selected GPUI voice channel has its own state (text-only, available,
 other active call, connecting, exact connected room), not the text chat
 empty-state. The live roster uses current received participant identities;
@@ -88,7 +187,7 @@ Selected-window capture must refuse if Windows cannot exclude secondary windows;
 
 Ordinary Windows CI rehearses only the 13-minute, clean source-input child used by the gated final candidate; never create the protected ref or run its SDK/PE builder as a substitute. Its original and prepared observation must be the same ones consumed by the ordinary compiler comparison. [Source versus binary evidence](docs/GPUI-WINDOWS-SOURCE-AUDIT.md#actual-windows-compiler-material-and-the-bounded-source-entry).
 
-Final preflight must resolve the G.722 patch and D3D11 shader checker from the exact frozen Git checkout, never the deliberately tool-free staged Cargo tree. Re-read all 16 distinct generated shader objects against the original held PE after UI testing. The final compiled desktop must strictly require GPUI + all media safety features, and the normal UI must deliver the Unicode clipboard string to the server. [Boundaries and routes](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
+Final preflight must resolve the G.722 patch and D3D11 shader checker from the exact frozen Git checkout, never the deliberately tool-free staged Cargo tree. Re-read all 16 named generated shader objects against the original held PE after UI testing; keep debug uniqueness and require independently reconstructed exact release hashes and same-stage equivalence groups. The final compiled desktop must strictly require GPUI + all media safety features, and the normal UI must deliver the Unicode clipboard string to the server. [Boundaries and routes](docs/GPUI-WINDOWS-SOURCE-AUDIT.md).
 
 For the native desktop acceptance, require the ordinary, signed-in, digest-matched GPUI's two actual shortcut edits and persistence plus both honest marker-based update families and the unmarked RU/EN no-helper state. Do not fetch an update or call this in-game support. Ordinary adjacent debug files and the protected desktop/server's exact separate release Cargo directories are both checked; never an arbitrary third directory. [Windows acceptance limits](docs/GPUI-VERIFICATION.md#same-byte-member-controls).
 

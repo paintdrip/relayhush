@@ -61,7 +61,19 @@ class Admission(unittest.TestCase):
         import inspect_member_msi as inspector
         data={'properties':{'ProductName':'Relayhush','Manufacturer':'Relayhush','ProductVersion':'0.2.0','UpgradeCode':'{ac98289c-74c5-430d-9423-e55d033b0913}','ProductCode':'{c13d2f84-951a-5473-ab63-a9ced515d518}'},'summary':{'template':'x64;1033','word_count':10,'page_count':500},'directories':[['installFolder','LocalAppDataFolder','Relayhush Program']],'files':[['clientexe','relayhush-desktop.exe']],'binary_streams':{},'actions':[['LaunchClient','210','clientexe','']],'scheduled_custom_actions':[],'launch_controls':[['MemberFinish','Finish','DoAction','LaunchClient','MEMBER_LAUNCH = 1 AND NOT Installed']],'media':[['#cab1.cab']],'tables':[]}
         proof={'binary_streams':{},'custom_actions':[['LaunchClient','210','clientexe','']]}
+        # Exact Windows native agreement must be enforced by standard MSI,
+        # not merely stated in a staged document. A missing gate stays red.
+        data['properties'].update({'MEMBER_BINARY_TERMS':'0','SecureCustomProperties':'MEMBER_BINARY_TERMS'})
+        data['launch_conditions']=[['Installed OR MEMBER_BINARY_TERMS = "1"','read terms']]
+        data['terms_events']=[['MemberWelcome','Install','[MEMBER_BINARY_TERMS]','1','1','1'],
+                             ['MemberWelcome','Install','EndDialog','Return','1','2']]
+        data['terms_control']={'label':'Agree & Install','body':inspector.expected_terms(),'attributes':3,'default':'Cancel'}
+        data['terms_sequence']={'InstallExecuteSequence':[['LaunchConditions','1','100']],
+                                'InstallUISequence':[]}
         inspector.verify(data,proof)
+        for field in ('launch_conditions','terms_events','terms_control','terms_sequence'):
+            changed=copy.deepcopy(data);changed[field]={} if isinstance(data[field],dict) else []
+            with self.assertRaises((ValueError,KeyError)):inspector.verify(changed,proof)
         for field,val in [('binary_streams',{'WixUIWixca':{'sha256':'a'*64,'size':1}}),('actions',[['LaunchClient','210','clientexe',''],['Print','65','WixUIWixca','PrintEula']]),('launch_controls',[['MemberWelcome','Install','MsiLaunchApp','clientexe','1']]),('scheduled_custom_actions',[['InstallExecuteSequence','LaunchClient','1']])]:
             changed=copy.deepcopy(data);changed[field]=val
             with self.assertRaises(ValueError):inspector.verify(changed,proof)

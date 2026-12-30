@@ -87,3 +87,53 @@ The ordinary direct Windows child and the protected candidate use the same accep
 ### The call-sound switch and assistive technology
 
 A [real Server 2022 GPUI run](https://github.com/paintdrip/relayhush/actions/runs/52463907706/job/162299133265) opened the genuine preference panel and found “Call sounds: On”. Invoking it did not produce the required Off state. In pinned GPUI 0.3.0, an unhandled accessible Click simulates a pointer at the layout centre; for a clipped preferences row that is not a reliable target. The member now handles this one row's named action explicitly, from its current displayed state and only in Settings. It neither requests voice permission nor generates a preview. The Windows acceptance test demands the unique owned button's actual [UI Automation Invoke](https://learn.microsoft.com/en-us/dotnet/api/system.windows.automation.invokepattern.invoke), then its observed new state, ordinary process restart and inverse action. No fallback coordinates, synthetic preference-file edits or audio claims. See the [GPUI accessibility action API](https://gpui.rs/docs/app/accessibility/). The failure above is not a pass on the corrected source.
+
+### Isolated Linux desktop fixture lifecycle
+
+At 2e09378, the [original Linux workbench](https://github.com/paintdrip/relayhush/actions/runs/52751346085/job/163268819946)
+missed the first named invite clipboard round-trip. Its fixture replaced
+the initial X11 selection with an independent sentinel immediately after
+the asynchronous paste dispatch. A single unchanged ordinary
+[retry](https://github.com/paintdrip/relayhush/actions/runs/52751346085/job/163271989703)
+passed invite, name and authenticated chat copy-back, narrow switching,
+two independent one-use invitations and replay refusal, but the normal
+relaunch panicked while connecting to the disposable X server. The
+production desktop source had not changed. The fixture must keep its
+Xvfb process stable between normal application exits:
+[Xserver `-noreset` manual](https://manpages.debian.org/bookworm/xserver-common/Xserver.1.en.html)
+prevents reset after the last client disconnects. The private paste owner
+uses xclip 0.13's foreground `-loops 1` request completion, which
+[does not count the TARGETS query as contents](https://github.com/astrand/xclip/blob/0.13/xclib.c#L345-L401);
+only after the actual content transfer does the fixture write the fresh
+independent copy sentinel and require the exact original field value
+through ordinary Ctrl+C. There is no relaxed field, authenticated server,
+normal process exit, restart, theme, language or DPI assertion. Both
+original red attempts remain recorded; a fresh actual Linux result is
+required.
+
+### Windows binary-only terms dialog
+
+The [ordinary actual Windows 2025 3772f diagnostic](https://github.com/paintdrip/relayhush/actions/runs/52758896452/job/163295064992)
+passed the existing authenticated member, shortcut, settings/restart and
+selected-window WGC assertions and found the real process-owned native terms
+dialog. The new fixture stopped because its UI Automation Text projection
+did not return the expected words. This is not a consent or full native
+pass. Windows uses a classic MessageBoxW static child; the fixture now
+reads the entire actual visible own process child text through the documented
+[WM_GETTEXT](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-gettext)
+with [SendMessageTimeoutW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw),
+bounded buffer and timeout, and verifies the whole canonical text before
+invoking the exact PID-owned IDYES/IDNO native control with its actual
+caption. The [a3bb tiny actual dialog](https://github.com/paintdrip/relayhush/actions/runs/52761979559/job/163304770672)
+passed full-text readback and native ID lookup but failed UIA button metadata.
+Use the documented [BM_CLICK](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
+normal native button notification on the visible enabled Button HWND only
+after exact PID, ancestry, caption and foreground checks. The actual choice
+must still produce its distinct process/receipt/normal GUI outcome.
+It cannot pass by reading the receipt or source alone, setting a preference,
+clicking an arbitrary coordinate or lowering any normal GPUI proof.
+A separate cheap real native MessageBoxW fixture with the same canonical text
+and both actual choices precedes the full SDK diagnostic; neither synthetic
+fixture nor native binary is exported. An actual product decline, normal
+affirmative first launch and persisted restart remain required on the exact
+held member executable.
