@@ -69,8 +69,15 @@ their rights or claim unique linked identity. The complete ordered index
 identity hashes, candidate bytes and symbol directory facts are rechecked
 with the same original library hash for independent review. The
 [actual tiny proof](https://github.com/paintdrip/relayhush/actions/runs/52739972740/job/163230447618)
-establishes this relationship for libcmt, libucrt and libvcruntime, not
-yet for a full native candidate. No raw path or error body is exported.
+and [complete actual ordinary Windows 2022 release-profile proof](https://github.com/paintdrip/relayhush/actions/runs/52751346118/job/163269399259)
+establish the factual linkage relationship for the actual stock diagnostic
+desktop/server: 3,913 and 1,348 ordered retained observations, zero missing
+and exact original archive candidate identities. The latter is not the final
+custom SDK or an independent rights approval. A private Xvfb workbench keeps
+its actual X server alive across ordinary close/relaunch and waits for
+xclip's actual content transfer before the fresh copy-back sentinel;
+the [Linux fixture lifecycle](docs/GPUI-VERIFICATION.md#isolated-linux-desktop-fixture-lifecycle)
+preserves every existing user-path assertion. No raw path or error body is exported.
 The release GUI subsystem's no-device self-check uses an exact owned child
 with both standard streams drained before checking its actual zero exit;
 PowerShell pipeline completion does not prove a GUI process has exited.

@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import select
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -97,15 +98,39 @@ def main():
             sp.run(['xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
         def paste(label, value):
             click(label,'entry')
-            cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-            cp.stdin.write(value.encode());cp.stdin.close();cp.wait(timeout=4)
-            sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
+            # Pin the disposable owner until the actual X11 contents
+            # transfer has finished. xclip 0.13 does not count TARGETS
+            # requests as content (-loops 1); replacing the owner before
+            # this event races the application's ordinary asynchronous paste.
+            cp=sp.Popen(['xclip','-i','-selection','clipboard','-loops','1','-quiet'],
+                        stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.PIPE)
+            try:
+                cp.stdin.write(value.encode());cp.stdin.close()
+                deadline=time.monotonic()+4;ready=bytearray()
+                while b'Waiting for one selection request.' not in ready:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0 or len(ready)>4096 or not select.select([cp.stderr],[],[],remaining)[0]:
+                        raise RuntimeError('private paste owner did not become ready')
+                    chunk=os.read(cp.stderr.fileno(),4096)
+                    if not chunk:raise RuntimeError('private paste owner exited before readiness')
+                    ready.extend(chunk)
+                sp.run(['xdotool','key','ctrl+a','ctrl+v'],check=True)
+                if cp.wait(timeout=5)!=0:raise RuntimeError('paste-owner content transfer failed')
+            except sp.TimeoutExpired:
+                raise RuntimeError('paste-owner content transfer did not complete') from None
+            finally:
+                if cp.poll() is None:
+                    cp.terminate()
+                    try:cp.wait(timeout=3)
+                    except sp.TimeoutExpired:cp.kill();cp.wait()
+                cp.stderr.close()
             # This AccessKit backend need not implement AT-SPI Text, so validate
-            # through the ordinary Copy keyboard action. A fresh sentinel prevents
-            # falsely reading back the value we originally put in the clipboard.
+            # through ordinary Copy. A fresh sentinel is installed only AFTER
+            # actual content transfer and still makes a false readback impossible.
             sentinel=b'relayhush-independent-copy-check'
             cp=sp.Popen(['xclip','-i','-selection','clipboard'],stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             cp.communicate(sentinel,timeout=4)
+            if cp.returncode:raise RuntimeError('private copy sentinel was not written')
             sp.run(['xdotool','key','ctrl+a','ctrl+c'],check=True)
             until(lambda:sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3).stdout==value.encode(),
                   'actual input copied back from named field: '+label,5)

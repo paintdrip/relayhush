@@ -87,3 +87,26 @@ The ordinary direct Windows child and the protected candidate use the same accep
 ### The call-sound switch and assistive technology
 
 A [real Server 2022 GPUI run](https://github.com/paintdrip/relayhush/actions/runs/52463907706/job/162299133265) opened the genuine preference panel and found “Call sounds: On”. Invoking it did not produce the required Off state. In pinned GPUI 0.3.0, an unhandled accessible Click simulates a pointer at the layout centre; for a clipped preferences row that is not a reliable target. The member now handles this one row's named action explicitly, from its current displayed state and only in Settings. It neither requests voice permission nor generates a preview. The Windows acceptance test demands the unique owned button's actual [UI Automation Invoke](https://learn.microsoft.com/en-us/dotnet/api/system.windows.automation.invokepattern.invoke), then its observed new state, ordinary process restart and inverse action. No fallback coordinates, synthetic preference-file edits or audio claims. See the [GPUI accessibility action API](https://gpui.rs/docs/app/accessibility/). The failure above is not a pass on the corrected source.
+
+### Isolated Linux desktop fixture lifecycle
+
+At 2e09378, the [original Linux workbench](https://github.com/paintdrip/relayhush/actions/runs/52751346085/job/163268819946)
+missed the first named invite clipboard round-trip. Its fixture replaced
+the initial X11 selection with an independent sentinel immediately after
+the asynchronous paste dispatch. A single unchanged ordinary
+[retry](https://github.com/paintdrip/relayhush/actions/runs/52751346085/job/163271989703)
+passed invite, name and authenticated chat copy-back, narrow switching,
+two independent one-use invitations and replay refusal, but the normal
+relaunch panicked while connecting to the disposable X server. The
+production desktop source had not changed. The fixture must keep its
+Xvfb process stable between normal application exits:
+[Xserver `-noreset` manual](https://manpages.debian.org/bookworm/xserver-common/Xserver.1.en.html)
+prevents reset after the last client disconnects. The private paste owner
+uses xclip 0.13's foreground `-loops 1` request completion, which
+[does not count the TARGETS query as contents](https://github.com/astrand/xclip/blob/0.13/xclib.c#L345-L401);
+only after the actual content transfer does the fixture write the fresh
+independent copy sentinel and require the exact original field value
+through ordinary Ctrl+C. There is no relaxed field, authenticated server,
+normal process exit, restart, theme, language or DPI assertion. Both
+original red attempts remain recorded; a fresh actual Linux result is
+required.

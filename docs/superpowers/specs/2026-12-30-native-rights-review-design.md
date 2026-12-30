@@ -375,3 +375,27 @@ release remains blocked. Only factual counts and hashes are logged/eligible
 for the complete normalized source-text proof; no object or archive bytes
 leave the runner. The own COFF duplicate-index fixture also rechecks
 actual pinned llvm-ar behavior before the complete hosted build.
+
+On [2e09378 / job 163269399259](https://github.com/paintdrip/relayhush/actions/runs/52751346118/job/163269399259)
+the complete actual ordinary release-profile Windows 2022 stock diagnostic
+passed, with exact owned GPUI GUI and separately reproduced all 16 named
+release shader objects (15 unique). The desktop map had 319,962 complete
+normalized lines; 421 original RSP plus 3,492 actual search rows (390 unique
+paths) yielded 3,913/3,913 retained original observations, 37 installed
+libraries, no missing input. The separate server map had 56,306 lines;
+168 RSP and 1,180 search rows (149 unique paths), 1,348/1,348 original
+retained observations, 13 installed libraries and no missing input.
+Actual runtime MAP members: desktop libcmt 50, libcpmt 26, libucrt 288,
+libvcruntime 33; server msvcrt 37, vcruntime 1. Every exact original library
+and actual mapped archive member is bound to the single observed library
+origin. The 16 duplicate basename groups (35 distinct original object
+candidates) all occur inside the exact observed Windows SDK libucrt
+archive SHA-256 `c3a20426b5142bfd0848468a3b95c47440759f0391ef2764e5020672811803cb`
+(43,370,172 bytes). 173 of 282 observed MAP symbols in those duplicate
+groups remain unresolved between distinct same-archive candidates; no
+unique object identity is fabricated. The separate rights reviewer must
+cover all those actual candidate bytes within the applicable exact archive
+rights, or refuse clearance. The desktop stock diagnostic EXE was 52,118,528
+bytes and signed-in settings idle p95 working set 52,469,760 bytes, private
+committed 36,728,832 bytes and CPU below resolution over 4.01s. This is
+neither physical RAM/WAN proof nor native MSI distribution clearance.

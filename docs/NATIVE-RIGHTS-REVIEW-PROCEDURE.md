@@ -31,6 +31,18 @@ Read the authenticated run and download:
 
 An unavailable/malformed/partial export is **not** rights evidence.
 
+The [complete ordinary 2e09378 release-profile proof](https://github.com/paintdrip/relayhush/actions/runs/52751346118/job/163269399259)
+has independently observed 3,913 original retained desktop and 1,348
+server input/search rows, zero missing, consistent exact original archive
+members and independent shader reproduction. Its stock SDK diagnostic
+libucrt archive had 16 duplicate MAP basename groups with 35 distinct
+original candidate objects in one actual unique Windows SDK library;
+the exact original candidate hashes are known, 173 of 282 mapped symbols
+were not uniquely attributable between those same-archive alternatives
+by its directory. This is a factual proof of bounded archive origin, not
+a license decision or final custom SDK execution. The independently reviewed
+final candidate must cover every actual exact candidate in its own record.
+
 ## 2. Inspect exact factual linkage and license obligations
 
 Use `maps/desktop.txt`, `maps/server.txt`, and their complete
