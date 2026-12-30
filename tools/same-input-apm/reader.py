@@ -4,7 +4,7 @@ from statistics import median
 from pathlib import Path
 CAP=512
 ROW=struct.Struct('<IIQ16I')
-NAMES=('input','actual','stock','linear','no_ns','no_aec','err_rms','actual_rms','stock_rms')
+NAMES=('input','actual','stock','linear','zero_decay','no_aec','err_rms','actual_rms','stock_rms')
 def reduce(raw,start,stop):
  if len(raw)!=CAP*ROW.size or not 750<=stop-start<=1500:return None
  vv=[]
@@ -28,7 +28,7 @@ def snapshot(c,start,stop):
   if any(not stat.S_ISDIR(p.lstat().st_mode) or p.resolve()!=p or stat.S_IMODE(p.lstat().st_mode)!=0o700 or p.lstat().st_uid!=uid for p in (c.parent,c,folder)):return out
   known=[]
   for i in range(4):
-   try:fd=os.open(folder/f'same-input-apm-{i}.counts',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+   try:fd=os.open(folder/f'zero-decay-apm-{i}.counts',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
    except FileNotFoundError:continue
    with os.fdopen(fd,'rb') as f:
     s=os.fstat(f.fileno())

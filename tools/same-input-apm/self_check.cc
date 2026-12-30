@@ -13,6 +13,48 @@ Inner build(bool memory,const webrtc::Environment& e,std::array<Row,cap>& rows){
  auto p=webrtc::BuiltinAudioProcessingBuilder().Build(e);
  return webrtc::make_ref_counted<Compared>(std::move(p),e,std::make_unique<Meter>(rows));
 }
+void verify_zero_decay_column(){
+ auto env=webrtc::CreateEnvironment();
+ for(bool stereo:{false,true}){
+  webrtc::BuiltinAudioProcessingBuilder alt_builder;
+  webrtc::EchoCanceller3Config ec;
+  auto multichannel=webrtc::EchoCanceller3Config::CreateDefaultMultichannelConfig();
+  ec.ep_strength.default_len=ec.ep_strength.nearend_len=0.f;
+  multichannel.ep_strength.default_len=multichannel.ep_strength.nearend_len=0.f;
+  alt_builder.SetEchoCancellerConfig(ec,multichannel);
+  auto independent=alt_builder.Build(env);std::array<Row,cap> rows{};auto use=build(true,env,rows);
+  auto cfg=use->GetConfig();cfg.echo_canceller.enabled=true;cfg.noise_suppression.enabled=true;
+  cfg.noise_suppression.level=A::Config::NoiseSuppression::kHigh;cfg.gain_controller1.enabled=true;
+  cfg.gain_controller1.mode=A::Config::GainController1::kAdaptiveAnalog;
+  independent->ApplyConfig(cfg);use->ApplyConfig(cfg);
+  Conf mic(48000,1),spk(48000,stereo?2:1);double sum=0;unsigned seen=0,different=0;
+  auto wave=[](double t,double hz,double a){return a*(.75+.25*std::sin(6.283185307179586*5*t))*std::sin(6.283185307179586*hz*t);};
+  for(unsigned j=0;j<2400;j++){
+   std::array<int16_t,960> r{},scratch_r{};std::array<int16_t,480> m{},ordinary{},expect{};std::array<float,480> fv{};
+   for(unsigned k=0;k<480;k++){
+    const double t=double(j*480+k)/48000.;const double near=wave(t,400,8000.);
+    m[k]=int16_t(std::lround(near));
+    const double c=j<1500?.005682:((j/10)%2?-.001684:.001684);
+    r[(stereo?2:1)*k]=int16_t(std::lround(wave(t+.00061,700,2700.)+wave(t+.00147,900,3200.)+2100.*std::sin(6.283185307179586*1300*(t+.00271))+c*wave(t-.027,400,8000.)));
+    if(stereo)r[2*k+1]=int16_t(std::lround(wave(t,1120,2200.)+wave(t,1540,1700.)+c*wave(t-.015,400,7000.)));
+   }
+   require(!independent->ProcessReverseStream(r.data(),spk,spk,scratch_r.data())&&!use->ProcessReverseStream(r.data(),spk,spk,scratch_r.data()),"ORACLE_RENDER");
+   independent->set_stream_analog_level(255);use->set_stream_analog_level(255);
+   require(!independent->set_stream_delay_ms(60)&&!use->set_stream_delay_ms(60),"ORACLE_DELAY");
+   require(!independent->ProcessStream(m.data(),mic,mic,expect.data())&&!use->ProcessStream(m.data(),mic,mic,ordinary.data()),"ORACLE_CAPTURE");
+   for(size_t k=0;k<480;k++)fv[k]=expect[k];Values value;sum+=band(fv.data(),480,48000,value);require(value.valid,"ORACLE_BAND");
+   if(j%10==9){
+    auto&rj=rows[(j/10+1)%cap];const unsigned measured=unsigned(std::lround(std::sqrt(sum/10)));sum=0;
+    require(rj.last==j/10+1 && rj.first==rj.last,"ORACLE_INTERVAL");
+    require(rj.fields[4]==measured,"ZERO_DECAY_SHADOW_MUST_EQUAL_INDEPENDENT_10FRAME_BAND");
+    require(rj.changed==0&&rj.fields[1]==rj.fields[2],"ORACLE_PRIMARY_UNCHANGED");
+    different+=rj.fields[4]!=rj.fields[1];++seen;
+   }
+  }
+  require(seen==240&&different>1,"ORACLE_CONTRAST");
+  std::printf("GPUI_ZERO_MODEL_DECAY_COLUMN stereo=%d rows=%u real_samples=%u equals_independently_configured_native=1 distinct_from_stock_rows=%u no_output_substitution\n",int(stereo),seen,2400*480,different);
+ }
+}
 void real_concurrent(){
  auto e=webrtc::CreateEnvironment();std::array<Row,cap> rows{};auto use=build(true,e,rows);
  auto cfg=use->GetConfig();cfg.echo_canceller.enabled=true;cfg.noise_suppression.enabled=true;
@@ -40,6 +82,7 @@ void real_concurrent(){
 }
 int main(int argc,char** argv){
  using namespace rh_same;require(argc==3,"TWO_PUBLIC_ARGUMENTS");
+ if(std::string(argv[1])=="memory"&&std::string(argv[2])=="zero-decay"){verify_zero_decay_column();return 0;}
  if(std::string(argv[1])=="memory"&&std::string(argv[2])=="two-threads"){real_concurrent();return 0;}
  bool memory=std::string(argv[1])=="memory";const std::string mode(argv[2]);
  bool stereo=mode=="stereo-float"||mode=="stereo-s16",floats=mode=="float"||mode=="stereo-float";

@@ -23,7 +23,7 @@ class Meter {
  public:
  Meter(){
   if(rh_diag::scope()!=400)return;
-  for(unsigned i=0;i<4;i++){const auto f="same-input-apm-"+std::to_string(i)+".counts";
+  for(unsigned i=0;i<4;i++){const auto f="zero-decay-apm-"+std::to_string(i)+".counts";
    int fd=open(f.c_str(),O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
    if(fd<0){if(errno==EEXIST)continue;return;}
    if(!ftruncate(fd,cap*sizeof(Row))){void* mem=mmap(nullptr,cap*sizeof(Row),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);if(mem!=MAP_FAILED){rows_=static_cast<Row*>(mem);mapped_=true;}}
@@ -56,19 +56,29 @@ class Compared : public A {
  template<class F> void sync(F&& f){std::lock_guard<std::mutex> l(shadow_);for(auto& p:mirror_)f(p);}
  void configure(const Config& cfg){
   std::lock_guard<std::mutex> l(shadow_);
-  for(unsigned j=0;j<3;j++){auto c=cfg;if(j==1)c.noise_suppression.enabled=false;
+  for(unsigned j=0;j<3;j++){auto c=cfg; // All three keep the actual software NS and gain settings.
    if(j==2)c.echo_canceller.enabled=false;
    c.echo_canceller.export_linear_aec_output=j==0&&cfg.echo_canceller.enabled;
    mirror_[j]->ApplyConfig(c);
   }
   flags_=(cfg.echo_canceller.enabled?1:0)|(cfg.noise_suppression.enabled?2:0)|(cfg.gain_controller1.enabled?4:0);
  }
- static Inner plain(const webrtc::Environment& e,bool linear){
-  webrtc::BuiltinAudioProcessingBuilder b;if(linear){webrtc::EchoCanceller3Config ec;
+ static Inner plain(const webrtc::Environment& e,unsigned variant){
+  webrtc::BuiltinAudioProcessingBuilder b;
+  if(variant>2)return nullptr;
+  if(variant<2){
+   webrtc::EchoCanceller3Config ec;
    auto multi=webrtc::EchoCanceller3Config::CreateDefaultMultichannelConfig();
-   ec.filter.export_linear_aec_output=multi.filter.export_linear_aec_output=true;
+   if(variant==0)ec.filter.export_linear_aec_output=multi.filter.export_linear_aec_output=true;
+   else{
+    // Bounded synthetic shadow only. Keep both native AEC configurations;
+    // zero both model decays, not the linear canceller, NS, or adaptive gain.
+    ec.ep_strength.default_len=ec.ep_strength.nearend_len=0.f;
+    multi.ep_strength.default_len=multi.ep_strength.nearend_len=0.f;
+   }
    if(!webrtc::EchoCanceller3Config::Validate(&ec)||!webrtc::EchoCanceller3Config::Validate(&multi))return nullptr;
-   b.SetEchoCancellerConfig(ec,multi);}
+   b.SetEchoCancellerConfig(ec,multi);
+  }
   return b.Build(e);
  }
  template<class In,class Out,class Alternate,class Primary> int forward(const Conf& i,const Conf& o,In&& input,Out&& output,Alternate&& alternate,Primary&& primary){
@@ -100,7 +110,7 @@ class Compared : public A {
  public:
  Compared(Inner p,const webrtc::Environment& e,std::unique_ptr<Meter> m):real_(std::move(p)),meter_(std::move(m)){
   if(!meter_->ready()){healthy_=false;return;}
-  for(int j=0;j<3;j++){mirror_[j]=plain(e,j==0);if(!mirror_[j]){healthy_=false;return;}}
+  for(int j=0;j<3;j++){mirror_[j]=plain(e,j);if(!mirror_[j]){healthy_=false;return;}}
   configure(real_->GetConfig());
  }
  void ApplyConfig(const Config& c)override{std::lock_guard<std::mutex> order(ordered_);real_->ApplyConfig(c);if(healthy_)configure(c);}

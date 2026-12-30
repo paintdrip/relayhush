@@ -8,8 +8,8 @@ s=importlib.util.spec_from_file_location('prior_observation_only',P);ref=importl
 check,once,digest=ref.check,ref.once,ref.digest
 SOURCE='318bbcea42700335d0af409ac40f23a140463472';ref.SOURCE=ref.base.SOURCE=SOURCE
 HEADER='src/rh_fixture_same_input.h'
-CHANGES={'src/rh_fixture_band.h': '0fd5cafcafc5a8390baac8fdafedd1d7e59af25455f63579c5fb3fafb59cc216', 'src/rh_fixture_render_reference.h': '6a19cf50795f364631c35dc14ee77d1903f60415c3edce82ee4fefae8453551e', 'src/rh_fixture_post_apm.h': 'f88157fc9b18f19d6bfe88452b9acb4bc304816d8104266ef216d65e85126ece', 'src/rh_fixture_same_input.h': 'e2203c795908e35e3caa6dce2fbb2877e6a9e9d0d714abff19aec5f6070b9e4a', 'src/peer_connection_factory.cpp': '4d38db096b2813e1caf8229f8736c96bba296e0a804e8028879c27008b2c89c5'}
-FIX={'run_native_gui_mix_lab.py': 'cf31967e177e38708cdc0e7f28059bdf1cdee537423aaa895df68cb68f0d60b2', 'gui_mix_bracket.py': 'ccbcd3f169f75b4a99b7e34359875575e10dc5ed215225f771763fb823ba8ad3', 'fixture_post_apm.py': 'e835cd9961174f2433ff89c346484376bf5a1873bbc974fdccd6455f2006252c'}
+CHANGES={'src/rh_fixture_band.h': '0fd5cafcafc5a8390baac8fdafedd1d7e59af25455f63579c5fb3fafb59cc216', 'src/rh_fixture_render_reference.h': '6a19cf50795f364631c35dc14ee77d1903f60415c3edce82ee4fefae8453551e', 'src/rh_fixture_post_apm.h': 'f88157fc9b18f19d6bfe88452b9acb4bc304816d8104266ef216d65e85126ece', 'src/rh_fixture_same_input.h': 'f76ad36c05e544e6f654f16ea6a6201212e6592469c2243cfc9e0f5a162916bc', 'src/peer_connection_factory.cpp': '4d38db096b2813e1caf8229f8736c96bba296e0a804e8028879c27008b2c89c5'}
+FIX={'run_native_gui_mix_lab.py': 'cf31967e177e38708cdc0e7f28059bdf1cdee537423aaa895df68cb68f0d60b2', 'gui_mix_bracket.py': 'ccbcd3f169f75b4a99b7e34359875575e10dc5ed215225f771763fb823ba8ad3', 'fixture_post_apm.py': '27c7518e1b0ad611d132743a18b0453419ae3706e7862db0fea4241810a09d30'}
 def compose(m,stage,dest):
  check(ref.assemble(m,stage,dest)==(ref.POST,ref.FIXTURE),'exact preceding verified derivation required')
  loc=stage/ref.BRIDGE;scripts=dest/'scripts';cpp=loc/ref.base.REL
@@ -35,7 +35,7 @@ def binary(when,tmp,stage,dest):
   with p.open('rb') as f:
    if prefix=='desktop':
     with mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
-     check(all(data.find(x)>=0 for x in (b'same-input-apm-',b'allow-only-synthetic-post-apm')),'shadow not linked to real executable')
+     check(all(data.find(x)>=0 for x in (b'zero-decay-apm-',b'allow-only-synthetic-post-apm')),'shadow not linked to real executable')
    known[name]=[hashlib.file_digest(f,'sha256').hexdigest(),p.stat().st_size]
  txt=json.dumps(known,sort_keys=True);save=tmp/'rh-held-same-input.json'
  if when=='hold':

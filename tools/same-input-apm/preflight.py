@@ -13,7 +13,7 @@ def build(sdk,clang,dest,archive,headers):
  check(len(vals)==1,'official definitions');df=shlex.split(vals[0]);check(df and all(v.startswith('-D') for v in df),'defines only');inc=sdk/'include'
  cmd=[str(clang/'bin/clang++'),'-std=c++20','-O2','-fno-exceptions','-fno-rtti','-nostdinc++','-fuse-ld=lld',*df,'-isystem',str(inc/'buildtools/third_party/libc++'),'-isystem',str(inc/'third_party/libc++/src/include'),'-I'+str(inc),'-I'+str(inc/'third_party/abseil-cpp'),'-I'+str(inc/'out-x64-release/gen'),'-I'+str(headers),str(HERE/'self_check.cc'),str(sdk/'lib/libwebrtc.a'),'-pthread','-ldl','-lm','-o',str(dest)]
  subprocess.run(cmd,check=True)
- for fmt in ('s16','float','stereo-s16','stereo-float','two-threads'):subprocess.run([str(dest),'memory',fmt],check=True)
+ for fmt in ('s16','float','stereo-s16','stereo-float','two-threads','zero-decay'):subprocess.run([str(dest),'memory',fmt],check=True)
 def gated(exe):
  check(os.geteuid()==os.getuid()!=0,'ordinary runner required')
  with tempfile.TemporaryDirectory(prefix='rhgui-',dir='/tmp') as td:
@@ -26,7 +26,7 @@ def gated(exe):
    sa.bind(str(a/'pulse.sock'));sb.bind(str(b/'pulse.sock'))
    go(a,'s16');check(not list(a.glob('*.counts')),'no flag must be inert')
    flag(b);go(b,'s16');check(not list(b.glob('*.counts')),'another player must remain untouched')
-   flag(a);go(a,'s16');raw=(a/'same-input-apm-0.counts').read_bytes();check(len(raw)==CAP*ROW.size,'one numeric ring')
+   flag(a);go(a,'s16');raw=(a/'zero-decay-apm-0.counts').read_bytes();check(len(raw)==CAP*ROW.size,'one numeric ring')
    rr=[r for r in ROW.iter_unpack(raw) if r[0] and r[0]==r[-1]];check(len(rr)>=8,'real SDK frames missing')
    stop=max(r[2] for r in rr)+1;v=snapshot(c,stop-1001,stop).get('a')
    check(v and v['n']>=6 and v['valid_mirror']==1 and abs(v['input']-6000)<=2 and v['changed_ppm']==0 and v['analog_min']==212,'complete gated SDK mirror qualification')

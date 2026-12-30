@@ -1,4 +1,4 @@
-name: Compare APM components on the same live synthetic sender input
+name: Observe native echo-model decay on the same synthetic sender
 on:
   push:
     branches: [gpui-device-processing-lab-20261229]
@@ -99,7 +99,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Stage reviewed upstream receiver-gain source bridge
         run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE/member" --stage "$RUNNER_TEMP/rh-gain-gui-stage" --source-commit 318bbcea42700335d0af409ac40f23a140463472
-      - name: Prove bit-identical audible samples, integral and planar inputs, and A-only opt-in ownership
+      - name: Check original audible samples, the independent decay oracle, mono/stereo and A-only ownership
         run: |
           set -eu
           LAB="$GITHUB_WORKSPACE/lab/tools/same-input-apm"
