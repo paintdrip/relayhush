@@ -184,9 +184,15 @@ async fn run_async(
     {
         return Err("DEVICE_BOUNDARY");
     }
-    let peer = format!("user-{}", f.peer);
-    timeout(Duration::from_secs(15), async {
-        while session.participants() != vec![peer.clone()] {
+    let peer = timeout(Duration::from_secs(15), async {
+        loop {
+            let identities = session.participants();
+            if identities.len() == 1
+                && relayhush_core::sfu_member_identity(&identities[0])
+                    .is_some_and(|(uid, suffix)| uid == f.peer && suffix.is_some())
+            {
+                break identities[0].clone();
+            }
             sleep(Duration::from_millis(50)).await;
         }
     })

@@ -165,7 +165,7 @@ internal sealed class VoiceWizard : Form
         FlowLayoutPanel last=Row(); page.Controls.Add(last); last.Controls.Add(ActionButton(launch,"LaunchVerified","3. Открыть проверенный клиент")); last.Controls.Add(ActionButton(folder,"OpenOutput","Папка сборки"));
         launch.Click+=delegate { try { if(!verified || heldDesktop==null || heldServer==null)return;
             ProcessStartInfo pi=new ProcessStartInfo(desktop) {UseShellExecute = false, WorkingDirectory=Path.GetDirectoryName(desktop)};
-            foreach(string name in new string[]{"RELAYHUSH_BIND","RELAYHUSH_DB","RELAYHUSH_LIVEKIT_URL","RELAYHUSH_LIVEKIT_KEY","RELAYHUSH_LIVEKIT_SECRET","RELAYHUSH_TURN_URL","RELAYHUSH_TURN_SHARED_SECRET"}) pi.EnvironmentVariables.Remove(name);
+            foreach(string name in new string[]{"RELAYHUSH_BIND","RELAYHUSH_DB","RELAYHUSH_LIVEKIT_URL","RELAYHUSH_LIVEKIT_UPSTREAM","RELAYHUSH_LIVEKIT_KEY","RELAYHUSH_LIVEKIT_SECRET","RELAYHUSH_TURN_URL","RELAYHUSH_TURN_SHARED_SECRET"}) pi.EnvironmentVariables.Remove(name);
             using(Process child=Process.Start(pi)) { if(child==null) throw new InvalidOperationException("Не удалось открыть клиент GPUI."); }
         } catch(Exception e){ShowError(e.Message);FlushLog();}};
         folder.Click+=delegate{try { if(verified) Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),Quote(Path.GetDirectoryName(desktop))){UseShellExecute = false}); } catch(Exception e){ShowError(e.Message);FlushLog();}};

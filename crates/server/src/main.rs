@@ -17,16 +17,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let config = (
         env::var("RELAYHUSH_LIVEKIT_URL"),
+        env::var("RELAYHUSH_LIVEKIT_UPSTREAM"),
         env::var("RELAYHUSH_LIVEKIT_KEY"),
         env::var("RELAYHUSH_LIVEKIT_SECRET"),
     );
     match config {
-        (Ok(url), Ok(key), Ok(secret))
-            if !url.is_empty() && !key.is_empty() && secret.len() >= 32 =>
-        {
-            settings.livekit = Some(LiveKit { url, key, secret })
+        (Ok(url), Ok(upstream), Ok(key), Ok(secret)) => {
+            if upstream.trim_end_matches('/') == format!("ws://{addr}") {
+                return Err("LiveKit private upstream cannot be the Relayhush listener".into());
+            }
+            settings.livekit = Some(LiveKit::new(url, upstream, key, secret)?);
         }
-        (Err(_), Err(_), Err(_)) => {}
+        (Err(_), Err(_), Err(_), Err(_)) => {}
         _ => return Err("incomplete/invalid LiveKit configuration".into()),
     };
     match (

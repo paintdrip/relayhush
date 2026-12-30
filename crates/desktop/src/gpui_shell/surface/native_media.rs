@@ -604,8 +604,13 @@ impl Shell {
         let names = self.session.participant_names();
         let owner = |identity: &str| {
             crate::participant_mix_ui::remote_user(identity)
-                .and_then(|id| names.get(&id).cloned())
-                .unwrap_or_else(|| identity.to_owned())
+                .map(|id| {
+                    names
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} #{}", tr("Participant", "Участник"), id))
+                })
+                .unwrap_or_else(|| tr("Unknown participant", "Неизвестный участник").to_owned())
         };
         for (key, label, image) in [
             (

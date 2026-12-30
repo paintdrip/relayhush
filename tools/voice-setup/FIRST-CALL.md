@@ -27,7 +27,7 @@
 ```powershell
 $env:RELAYHUSH_LIVEKIT_KEY = "rh-" + [Guid]::NewGuid().ToString("N")
 $env:RELAYHUSH_LIVEKIT_SECRET = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:RELAYHUSH_LIVEKIT_URL = 'ws://127.0.0.1:7880'
+$env:RELAYHUSH_LIVEKIT_UPSTREAM = 'ws://127.0.0.1:7880'
 $env:LIVEKIT_CONFIG = @"
 port: 7880
 bind_addresses:
@@ -54,7 +54,7 @@ try {
     & 'C:\relayhush\tools\voice-setup\voice-setup.ps1' -Action Run
 } finally {
     if ($null -ne $sfup -and !$sfup.HasExited) { Stop-Process -InputObject $sfup }
-    Remove-Item Env:LIVEKIT_CONFIG,Env:RELAYHUSH_LIVEKIT_KEY,Env:RELAYHUSH_LIVEKIT_SECRET,Env:RELAYHUSH_LIVEKIT_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:LIVEKIT_CONFIG,Env:RELAYHUSH_LIVEKIT_KEY,Env:RELAYHUSH_LIVEKIT_SECRET,Env:RELAYHUSH_LIVEKIT_URL,Env:RELAYHUSH_LIVEKIT_UPSTREAM -ErrorAction SilentlyContinue
 }
 ```
 
@@ -75,7 +75,7 @@ try {
 **127.0.0.1 на компьютере друга — это компьютер друга, не ваш.** Не запускайте два независимых control server, если хотите одну общую комнату. Для отдельного компьютера используйте выделенный приватный тестовый сервер H, два клиента A/B. Этот проект не предоставляет публичный хостинг, automatic NAT punch-through или production-ready TLS setup.
 
 - На A и B: собственная сборка desktop с `voice` из одного согласованного исходного ревизионного состояния; запускается **только** свой локальный desktop EXE. На H: один Relayhush control server и один официальный LiveKit server. Control server намеренно слушает только loopback (8080), поэтому оператору H нужен свой проверенный reverse proxy и валидный TLS-сертификат для приватного имени, например `https://relay.example.test` (условный URL, не готовый адрес). DNS/частный VPN доступа к этому H и ACL должны быть настроены отдельно; сервер не открывается в Интернет.
-- SFU signalling должен иметь своё достижимое клиентам TLS/WSS имя, например `wss://rtc.example.test` (условное). Control server H запускается с `RELAYHUSH_LIVEKIT_URL` именно этого WSS origin и совпадающими уникальными key/secret; секреты не передаются A/B. Серверный JWT содержит короткоживущие room/member grants. Оператор настраивает отдельно доступные клиентам приватные ICE media IP/UDP/TCP по [официальным портам LiveKit](https://docs.livekit.io/transport/self-hosting/ports-firewall/). HTTPS proxy для сигналинга сам по себе не передаёт RTC-трафик. Не использовать localhost или loopback ICE candidate для клиента с другой машины. Не отключать проверку сертификатов/ACL; недоверенный сертификат или HTTP вместо HTTPS вне loopback будет отклонён.
+- SFU signalling должен иметь своё достижимое клиентам TLS/WSS имя, например `wss://rtc.example.test` (условное). Control server H запускается с `RELAYHUSH_LIVEKIT_URL` именно публичного WSS origin шлюза Relayhush, `RELAYHUSH_LIVEKIT_UPSTREAM=ws://127.0.0.1:7880` и совпадающими уникальными key/secret; секреты не передаются A/B. Серверный JWT содержит короткоживущие room/member grants. Оператор настраивает отдельно доступные клиентам приватные ICE media IP/UDP/TCP по [официальным портам LiveKit](https://docs.livekit.io/transport/self-hosting/ports-firewall/). HTTPS proxy для сигналинга сам по себе не передаёт RTC-трафик. Не использовать localhost или loopback ICE candidate для клиента с другой машины. Не отключать проверку сертификатов/ACL; недоверенный сертификат или HTTP вместо HTTPS вне loopback будет отклонён.
 - A и B вводят одинаковый точный HTTPS origin H в поле Server (без /path, токена или query). Проверяют HTTPS доступность `/health` и создают отдельные учётные записи, используют приглашение в одно приватное пространство, тот же голосовой канал. Сначала проверяют текст; затем SFU-вызов и screen sharing как выше. Для отдельного P2P режима нужен отдельный аутентифицированный TURN с короткоживущими credentials, на обоих клиентах; прямой путь только с взаимным согласием. Не путать TURN relay для P2P и SFU. Если сигналинг проходит, но медиа нет, проверьте ICE: достижимость advertise IP, UDP/TCP, NAT/VPN routing; не выключайте TLS или firewall. При 401/403 SFU проверьте соответствие key/secret, срок JWT и членство. При timeout HTTP проверьте host/порт/proxy/DNS; при ошибке TLS проверьте имя и цепочку сертификата. При захвате проверьте Windows privacy permissions и выбранное окно/процесс.
  
 Развёртывание такой схемы напрямую не реализовано мастером и не проверено как реальный WAN. Используйте только свою закрытую тестовую инфраструктуру. Нет утверждения о production security, E2EE, evict active SFU sessions, античите или физическом тесте. Источники: [LiveKit v1.14.1 sample config](https://github.com/livekit/livekit/blob/v1.14.1/config-sample.yaml), [official CLI config env options](https://github.com/livekit/livekit/blob/v1.14.1/cmd/server/main.go), [схема self-host Relayhush](../../deploy/README.md), [проверенный исторический изолированный SFU lab](../../docs/SFU-LOOPBACK-LAB.md).

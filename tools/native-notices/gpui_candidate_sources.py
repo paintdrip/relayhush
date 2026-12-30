@@ -17,7 +17,7 @@ import staged_bridge as media
 from derive_renderer_model import derive
 from staged_bridge import canonical, path, read_json, require, sha
 
-EXPECTED='3dfff1bedd4eb5a06f23e9352118fd601bbe0e09754b4ef4e89b69983b6c23e6'
+EXPECTED='c2d9fb934884a91550188ab95ef1a5c67882ab55ef7e5198f02c0fe0753cd2ab'
 RECORD='candidate-source.json'
 MATERIAL='embedded/verified-renderer-source-changes.json'
 SOURCE_SCOPE='Three independently checked path sources for the private GPUI candidate only; no PE, package, legal or release clearance.'
@@ -41,7 +41,7 @@ def raw_expected(project=None):
     raw=derive(model.REF,project)
     require(canonical(raw)==EXPECTED and raw['scope']==model.SCOPE and raw['host']==model.LINUX and
             raw['blockers']==model.MODEL_BLOCKERS and raw['feature']==model.prepared.FEATURE and raw['target']==model.TARGET and
-            len(raw['packages'])==433 and len(raw['workspace'])==7 and len(raw['patched_packages'])==3 and
+            len(raw['packages'])==433 and len(raw['workspace'])==8 and len(raw['patched_packages'])==3 and
             set(model.prepared.indexed(raw['patched_packages']))==PAIR and
             not {('gpui','0.3.0'),('seahash','4.1.0')} & set(model.prepared.indexed(raw['packages'])),
             'unknown separate full source projection; do not adopt observed compiler output as its own expected model')

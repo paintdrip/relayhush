@@ -158,7 +158,7 @@ try{
     $cfg=@{port=7880;bind_addresses=@('127.0.0.1');rtc=@{tcp_port=7881;udp_port=7882;use_external_ip=$false;enable_loopback_candidate=$true;ips=@{includes=@('127.0.0.1/32')}};turn=@{enabled=$false};logging=@{level='error'};keys=@{$key=$secret}}
     $cfg|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $root 'sfucfg.json') -Encoding ascii
     $sf=Start-Own (Join-Path $root 'livekit.exe') '--config sfucfg.json --bind 127.0.0.1 --node-ip 127.0.0.1 --rtc.enable_loopback_candidate' @{};$processes+=@($sf.p)
-    $sv=Start-Own (Join-Path $root 'server.exe') '' @{RELAYHUSH_BIND='127.0.0.1:8080';RELAYHUSH_DB=(Join-Path $root 'test.sqlite');RELAYHUSH_LIVEKIT_URL='ws://127.0.0.1:7880';RELAYHUSH_LIVEKIT_KEY=$key;RELAYHUSH_LIVEKIT_SECRET=$secret};$processes+=@($sv.p)
+    $sv=Start-Own (Join-Path $root 'server.exe') '' @{RELAYHUSH_BIND='127.0.0.1:8080';RELAYHUSH_DB=(Join-Path $root 'test.sqlite');RELAYHUSH_LIVEKIT_URL='ws://127.0.0.1:8080';RELAYHUSH_LIVEKIT_UPSTREAM='ws://127.0.0.1:7880';RELAYHUSH_LIVEKIT_KEY=$key;RELAYHUSH_LIVEKIT_SECRET=$secret};$processes+=@($sv.p)
     $deadline=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
     while([DateTime]::UtcNow -lt $deadline){if($sv.p.HasExited -or $sf.p.HasExited){throw 'PRIVATE_SERVER_EXIT'};try{$health=API '/health';$sfhealth=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:7880/' -TimeoutSec 2;if($health.status -eq 'ok' -and $sfhealth.StatusCode -eq 200){$ready=$true;break}}catch{};Start-Sleep -Milliseconds 250}
     if(!$ready){throw 'PRIVATE_SFU_OR_APP_SERVER_NOT_READY'}

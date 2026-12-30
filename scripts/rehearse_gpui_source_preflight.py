@@ -48,9 +48,9 @@ def run(source,commit):
     before=selected.read_json(selected.path(work,'original.json').read_bytes())
     after=selected.read_json(selected.path(work,'prepared.json').read_bytes())
     count,changed=paired.compare(before,after)
-    if (len(before['packages']),count,changed,len(after['workspace']),after['blockers'])!=(435,433,3,7,[]):
+    if (len(before['packages']),count,changed,len(after['workspace']),after['blockers'])!=(435,433,3,8,[]):
         raise ValueError('different complete native source observation')
-    print(f'GPUI_ORDINARY_BOUNDED_SOURCE_ENTRY elapsed_seconds={round(time.monotonic()-start)} identical_clean_source_preflight=true original_registry=435 prepared_registry=433 workspace=7 modified=3 no_SDK_PE_package_or_authorization',flush=True)
+    print(f'GPUI_ORDINARY_BOUNDED_SOURCE_ENTRY elapsed_seconds={round(time.monotonic()-start)} identical_clean_source_preflight=true original_registry=435 prepared_registry=433 workspace=8 modified=3 no_SDK_PE_package_or_authorization',flush=True)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source',required=True,type=Path);p.add_argument('--commit',required=True)

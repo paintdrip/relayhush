@@ -172,3 +172,48 @@ impl QualityProfile {
         }
     }
 }
+
+/// An authenticated SFU participant has a stable account ID and an opaque,
+/// per-lease fingerprint. Bare identities remain valid only for old isolated
+/// developer fixtures; the member gateway always requires the suffix.
+pub fn sfu_member_identity(identity: &str) -> Option<(i64, Option<&str>)> {
+    let tail = identity.strip_prefix("user-")?;
+    let (id, fingerprint) = match tail.split_once('.') {
+        Some((id, session))
+            if session.len() == 32
+                && session
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) =>
+        {
+            (id, Some(session))
+        }
+        Some(_) => return None,
+        None => (tail, None),
+    };
+    let number: i64 = id.parse().ok()?;
+    (number > 0 && id == number.to_string()).then_some((number, fingerprint))
+}
+
+#[cfg(test)]
+mod sfu_identity_tests {
+    use super::*;
+    #[test]
+    fn exact_canonical_account_and_session_suffix() {
+        assert_eq!(
+            sfu_member_identity("user-42.0123456789abcdef0123456789abcdef"),
+            Some((42, Some("0123456789abcdef0123456789abcdef")))
+        );
+        assert_eq!(sfu_member_identity("user-42"), Some((42, None)));
+        for bad in [
+            "user-042",
+            "user-0",
+            "user--2",
+            "user-1.",
+            "user-5.0",
+            "user-7.0123456789abcdef0123456789abcdEf",
+            "user-2.0123456789abcdef0123456789abcdef.0",
+        ] {
+            assert!(sfu_member_identity(bad).is_none());
+        }
+    }
+}

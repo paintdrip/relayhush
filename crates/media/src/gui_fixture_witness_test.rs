@@ -14,13 +14,18 @@ async fn synthetic_gui_stream_source() {
 mod counters;
 use counters::{Reading, delta};
 
+fn fixture_peer(room: &Room, who: &str) -> Option<RemoteParticipant> {
+    let target = relayhush_core::sfu_member_identity(who)?.0;
+    let mut peers = room.remote_participants().into_iter().filter(|(id, _)| {
+        relayhush_core::sfu_member_identity(id.as_str()).is_some_and(|(u, _)| u == target)
+    });
+    let (_, peer) = peers.next()?;
+    peers.next().is_none().then_some(peer)
+}
+
 async fn read(room: &Room, who: &str) -> Reading {
     let mut r = Reading::default();
-    let Some((_, peer)) = room
-        .remote_participants()
-        .into_iter()
-        .find(|(id, _)| id.as_str() == who)
-    else {
+    let Some(peer) = fixture_peer(room, who) else {
         return r;
     };
     let pubs = peer.track_publications();
@@ -77,11 +82,7 @@ async fn read(room: &Room, who: &str) -> Reading {
 mod bands;
 
 fn eligible_microphone(room: &Room, who: &str) -> Option<(String, RemoteAudioTrack)> {
-    let peer = room
-        .remote_participants()
-        .into_iter()
-        .find(|(id, _)| id.as_str() == who)?
-        .1;
+    let peer = fixture_peer(room, who)?;
     let pubs = peer.track_publications();
     let mut mics = pubs
         .values()

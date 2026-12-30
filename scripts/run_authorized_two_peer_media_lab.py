@@ -73,13 +73,14 @@ def start_control(root, binary, ports, creds, processes):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    url = f'ws://127.0.0.1:{ports.signal}'
+    url = f'ws://127.0.0.1:{port}'
     control_root = root / 'control'
     control_root.mkdir(mode=0o700)
     env = sfu.build_env(control_root) | {
         'RELAYHUSH_BIND': f'127.0.0.1:{port}',
         'RELAYHUSH_DB': str(control_root / 'control.sqlite'),
         'RELAYHUSH_LIVEKIT_URL': url,
+        'RELAYHUSH_LIVEKIT_UPSTREAM':f'ws://127.0.0.1:{ports.signal}',
         'RELAYHUSH_LIVEKIT_KEY': creds.key,
         'RELAYHUSH_LIVEKIT_SECRET': creds.secret,
     }
@@ -133,6 +134,7 @@ def verify_grant(result, expected_url, key, secret, identity, channel, now):
         expected_grant = {
             'roomJoin': True, 'room': f'space-{channel}', 'canPublish': True,
             'canSubscribe': True, 'canPublishData': False,
+            'canUpdateOwnMetadata':False,
             'canPublishSources': ['microphone', 'screen_share', 'screen_share_audio'],
         }
         if claims['video'] != expected_grant:
@@ -190,7 +192,7 @@ def register_and_authorize(port, url, key, secret):
     post(call + '/token', bearers['outsider'], {'lease': leases['a'], 'mode': 'sfu'}, expected=403)
     post(call + '/token', bearers['b'], {'lease': leases['a'], 'mode': 'sfu'}, expected=409)
     post(call + '/token', None, {'lease': leases['a'], 'mode': 'sfu'}, expected=401)
-    identities = {role: f'user-{users[role]}' for role in ('a', 'b')}
+    identities = {role: f'user-{users[role]}.'+hashlib.sha256(leases[role].encode()).hexdigest()[:32] for role in ('a', 'b')}
     tokens = {}
     urls = {}
     for role in ('a', 'b'):
@@ -253,7 +255,7 @@ def run(archive, cargo_json, control_cargo_json, host_inode):
                 tokens, urls, identities, control = register_and_authorize(control_port, url, creds.key, creds.secret)
                 renew_control(control)
                 print('AUTHORIZED_CONTROL_REGISTER_INVITE_VOICE_LEASE_AND_OUTSIDER_DENIAL_VERIFIED', flush=True)
-                sfu.verify_authorization(ports.signal, tokens['a'], tokens['b'], tamper_signature(tokens['a']))
+                sfu.verify_authorization(control_port, tokens['a'], tokens['b'], tamper_signature(tokens['a']))
                 print('AUTHORIZED_CONTROL_TOKEN_SCOPE_AND_LIVEKIT_SIGNATURE_VERIFIED', flush=True)
                 markers = root / 'markers'
                 markers.mkdir(mode=0o700)

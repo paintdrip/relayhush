@@ -1,5 +1,20 @@
 # Relayhush
 
+SFU authorization (owner 2026-12-30 10:25 MSK): no room teardown for normal
+participant leave. Use `crates/server/src/sfu_gateway.rs` with private loopback
+LiveKit signaling and public Relayhush signaling gateway only. Every initial
+and reconnect token must bind exact live membership, lease/session identity
+and room; current original or refreshed token alone is insufficient. Persist
+issued identities before granting and pending revocation across restart;
+only exact confirmed RoomService participant removal clears it. Locally
+stored voice/stream levels remain account-scoped despite changing session
+suffixes. [Official LiveKit self-hosted grants](https://docs.livekit.io/frontends/reference/tokens-grants/),
+[design and checks](docs/superpowers/plans/2026-12-30-sfu-revocation-gateway.md),
+[operator topology](deploy/README.md). Real isolated three-peer proof and
+independent privacy review remain prerequisites; never publish the failed old
+frozen candidate.
+
+
 Fresh Windows-contained transport requires the original push/attempt=1 scope. A missing Docker named pipe may start only the existing local hosted Windows `docker` service, with a bounded wait and exact default local context; do not install a daemon, restart a wrong engine, change a runner guard, or bypass containment. [Observed infrastructure failure and procedure](docs/WINDOWS-CONTAINED-TRANSPORT.md#fresh-hosted-windows-service-availability).
 
 Speech fixture Listen edges: the six owned virtual readers must be ready while the member is still deaf, before the actual Listen click. Never wait after Listen, drop a failed phrase, or replace it with a later room. Preserve the original speech/source/silence/gain gates and every-third evidence; require the independent same-window observation in the covered room. [Evidence explaining the cold reader defect](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-e6f7bd9-headset-media-and-real-measurement-timing).

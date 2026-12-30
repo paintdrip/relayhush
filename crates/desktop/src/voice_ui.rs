@@ -1037,15 +1037,24 @@ impl VoiceUi {
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_mix(&mut self, id: i64, epoch: u64, mix: Mix) {
-        let who = format!("user-{id}");
-        if self.shell_session() != Some(epoch)
-            || self.pending_mix.contains_key(&who)
-            || self.pending_mix.len() >= 64
-            || !self
-                .state
-                .lock()
-                .is_ok_and(|s| s.participants.contains(&who))
-        {
+        if self.shell_session() != Some(epoch) || self.pending_mix.len() >= 64 {
+            return;
+        }
+        let who = {
+            let Ok(s) = self.state.lock() else { return };
+            let mut matching = s
+                .participants
+                .iter()
+                .filter(|identity| participant_mix_ui::remote_user(identity) == Some(id));
+            let Some(who) = matching.next().cloned() else {
+                return;
+            };
+            if matching.next().is_some() {
+                return;
+            }
+            who
+        };
+        if self.pending_mix.contains_key(&who) {
             return;
         }
         if self.send(Command::ParticipantMix(who.clone(), mix, epoch)) {

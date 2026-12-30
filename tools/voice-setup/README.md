@@ -48,7 +48,7 @@ Use an independently installed official [LiveKit server](https://docs.livekit.io
 In a local PowerShell window:
 
 ```powershell
-$env:RELAYHUSH_LIVEKIT_URL = 'ws://127.0.0.1:7880'
+$env:RELAYHUSH_LIVEKIT_UPSTREAM = 'ws://127.0.0.1:7880'
 $env:RELAYHUSH_LIVEKIT_KEY = Read-Host 'Local LiveKit key'
 $env:RELAYHUSH_LIVEKIT_SECRET = Read-Host -MaskInput 'Local LiveKit secret'
 ./tools/voice-setup/voice-setup.ps1 -Action Run

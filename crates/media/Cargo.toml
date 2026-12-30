@@ -6,6 +6,7 @@ rust-version.workspace = true
 license = "MIT"
 
 [dependencies]
+relayhush-core = { path = "../core" }
 url = "2"
 livekit = { version = "=0.15.0", optional = true, features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1", features = ["rt", "sync", "macros", "time"], optional = true }

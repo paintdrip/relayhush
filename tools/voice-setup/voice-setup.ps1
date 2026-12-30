@@ -138,7 +138,8 @@ function Local-Server([int]$Port,[string]$Database,[string]$Url,[string]$Key,[st
     $psi.WorkingDirectory = Split-Path -Parent $Database
     $psi.Environment['RELAYHUSH_BIND'] = "127.0.0.1:$Port"
     $psi.Environment['RELAYHUSH_DB'] = $Database
-    $psi.Environment['RELAYHUSH_LIVEKIT_URL'] = $Url
+    $psi.Environment['RELAYHUSH_LIVEKIT_URL'] = "ws://127.0.0.1:$Port"
+    $psi.Environment['RELAYHUSH_LIVEKIT_UPSTREAM'] = $Url
     $psi.Environment['RELAYHUSH_LIVEKIT_KEY'] = $Key
     $psi.Environment['RELAYHUSH_LIVEKIT_SECRET'] = $Secret
     return [Diagnostics.Process]::Start($psi)
@@ -162,10 +163,10 @@ function Wait-Health($Process,[int]$Port) {
     throw 'Local control server health timeout'
 }
 function Assert-LocalSfu {
-    if ($env:RELAYHUSH_LIVEKIT_URL -notmatch '^ws://127\.0\.0\.1:[1-9][0-9]{0,4}$') {
+    if ($env:RELAYHUSH_LIVEKIT_UPSTREAM -notmatch '^ws://127\.0\.0\.1:[1-9][0-9]{0,4}$') {
         throw 'Run mode requires explicit loopback LiveKit URL ws://127.0.0.1:<port>; no public deployment'
     }
-    if (([uri]$env:RELAYHUSH_LIVEKIT_URL).Port -gt 65535 -or
+    if (([uri]$env:RELAYHUSH_LIVEKIT_UPSTREAM).Port -gt 65535 -or
         [string]::IsNullOrWhiteSpace($env:RELAYHUSH_LIVEKIT_KEY) -or
         [string]::IsNullOrWhiteSpace($env:RELAYHUSH_LIVEKIT_SECRET) -or
         [Text.Encoding]::UTF8.GetByteCount($env:RELAYHUSH_LIVEKIT_SECRET) -lt 32) {
@@ -190,7 +191,7 @@ function Assert-SfuReady {
     $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($env:RELAYHUSH_LIVEKIT_SECRET))
     try { $signature = Encode-Base64Url ($hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes($signed))) }
     finally { $hmac.Dispose() }
-    $uri = $env:RELAYHUSH_LIVEKIT_URL.Replace('ws://','http://') + '/rtc/validate'
+    $uri = $env:RELAYHUSH_LIVEKIT_UPSTREAM.Replace('ws://','http://') + '/rtc/validate'
     try {
         $response = Invoke-WebRequest -Uri $uri -Headers @{Authorization="Bearer $signed.$signature"} -NoProxy -TimeoutSec 5 -SkipHttpErrorCheck -MaximumRedirection 0
     } catch {
@@ -209,13 +210,13 @@ function Start-LocalGui {
     $instance = $null
     $gui = $null
     try {
-        $instance = Local-Server 8080 (Join-Path $data 'relayhush.sqlite') $env:RELAYHUSH_LIVEKIT_URL $env:RELAYHUSH_LIVEKIT_KEY $env:RELAYHUSH_LIVEKIT_SECRET
+        $instance = Local-Server 8080 (Join-Path $data 'relayhush.sqlite') $env:RELAYHUSH_LIVEKIT_UPSTREAM $env:RELAYHUSH_LIVEKIT_KEY $env:RELAYHUSH_LIVEKIT_SECRET
         Wait-Health $instance 8080
         # Member process does not inherit local server storage, SFU configuration or the operator's long-lived relay secret.
         $psi = [Diagnostics.ProcessStartInfo]::new($desktop)
         $psi.UseShellExecute = $false
         $psi.WorkingDirectory = $data
-        foreach ($name in @('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_LIVEKIT_URL','RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_TURN_URL','RELAYHUSH_TURN_SHARED_SECRET')) {
+        foreach ($name in @('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_LIVEKIT_URL','RELAYHUSH_LIVEKIT_UPSTREAM','RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_TURN_URL','RELAYHUSH_TURN_SHARED_SECRET')) {
             [void]$psi.Environment.Remove($name)
         }
         Write-Host 'Native GUI is launching against http://127.0.0.1:8080. Open the same local EXE separately for a second identity.'

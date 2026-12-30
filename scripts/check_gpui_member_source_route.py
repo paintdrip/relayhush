@@ -41,9 +41,9 @@ def check_sources(source,outer,commit,observed,work):
     actual=read_json(dst.read_bytes());separate=bind_graph(read_json(observed.read_bytes()),raw_expected(src))
     require(actual==separate,'separately collected source-only and candidate-collector input results disagree')
     rows=public.package_rows(actual);count=notice_material(notices,actual)
-    require(len(rows['packages'])==433 and len(rows['patched_packages'])==3 and len(rows['workspace'])==7 and not rows['blocker_count'],
+    require(len(rows['packages'])==433 and len(rows['patched_packages'])==3 and len(rows['workspace'])==8 and not rows['blocker_count'],
             'incomplete bounded reviewer view of the actual Windows Cargo sources')
-    print(f'GPUI_WINDOWS_CANDIDATE_INPUT_MATERIAL registry=433 workspace=7 modified=3 exact_notice_files={count} public_row_shape=true only_source_not_package')
+    print(f'GPUI_WINDOWS_CANDIDATE_INPUT_MATERIAL registry=433 workspace=8 modified=3 exact_notice_files={count} public_row_shape=true only_source_not_package')
 
 def check_traces(source,outer,commit,work,target):
     actual_windows();src,record=route.selected.open_selection(source,outer,commit);collector_proof(source,src,record)
@@ -57,7 +57,7 @@ def check_traces(source,outer,commit,work,target):
         final.check_compiled_artifact(trace.read_text(encoding='utf-8-sig'),exe,role,features)
         traces[role]=native.compiler_artifact_inventory(trace)
     trace_scope(actual,traces['desktop'],traces['server'])
-    print('GPUI_WINDOWS_COMPILER_SCOPE actual_registry=433 actual_workspace=7 actual_modified=3 exact_native_binary_features=true diagnostic_SDK_no_release')
+    print('GPUI_WINDOWS_COMPILER_SCOPE actual_registry=433 actual_workspace=8 actual_modified=3 exact_native_binary_features=true diagnostic_SDK_no_release')
 
 
 if __name__=='__main__':

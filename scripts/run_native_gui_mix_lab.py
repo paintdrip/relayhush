@@ -1239,7 +1239,8 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 sfu.wait_ready(server_proc,ports.signal)
                 ctrl_env = sfu.build_env(root) | {'RELAYHUSH_BIND':'127.0.0.1:8080',
                            'RELAYHUSH_DB':str(root/'control.sqlite'),
-                           'RELAYHUSH_LIVEKIT_URL':f'ws://127.0.0.1:{ports.signal}',
+                           'RELAYHUSH_LIVEKIT_URL':'ws://127.0.0.1:8080',
+                           'RELAYHUSH_LIVEKIT_UPSTREAM':f'ws://127.0.0.1:{ports.signal}',
                            'RELAYHUSH_LIVEKIT_KEY':creds.key,'RELAYHUSH_LIVEKIT_SECRET':creds.secret}
                 ctrl = lab.spawn(processes,[str(control)],ctrl_env,root)
                 for _ in range(60):

@@ -221,6 +221,27 @@ fn mix_edits_source(
     retry || old.changed_lane(new, stream)
 }
 
+// Account-local mix persists across a new authenticated SFU lease identity.
+// Unknown diagnostic identities retain their exact prior meaning.
+fn mix_key(identity: &ParticipantIdentity) -> ParticipantIdentity {
+    relayhush_core::sfu_member_identity(identity.as_str()).map_or_else(
+        || identity.clone(),
+        |(id, _)| ParticipantIdentity::from(format!("user-{id}")),
+    )
+}
+#[cfg(test)]
+#[test]
+fn same_member_new_lease_preserves_local_mix_key() {
+    let a = ParticipantIdentity::from("user-42.0123456789abcdef0123456789abcdef".to_owned());
+    let b = ParticipantIdentity::from("user-42.dddddddddddddddddddddddddddddddd".to_owned());
+    assert_eq!(mix_key(&a), mix_key(&b));
+    assert_eq!(mix_key(&a).as_str(), "user-42");
+    assert_ne!(
+        mix_key(&a),
+        mix_key(&ParticipantIdentity::from("user-43".to_owned()))
+    );
+}
+
 fn apply_subscription(
     publication: &RemoteTrackPublication,
     identity: &ParticipantIdentity,
@@ -237,7 +258,7 @@ fn apply_subscription_for(
 ) -> bool {
     let mix = state
         .participant_mix
-        .get(identity)
+        .get(&mix_key(identity))
         .copied()
         .unwrap_or_default();
     let audio_kind = match (publication.kind(), publication.source()) {
@@ -401,7 +422,7 @@ fn update_hearing_hint(room: &Room, state: &mut State) {
         || !room.remote_participants().into_iter().any(|(identity, p)| {
             let gain = state
                 .participant_mix
-                .get(&identity)
+                .get(&mix_key(&identity))
                 .copied()
                 .unwrap_or_default()
                 .effective(false, false);
@@ -852,7 +873,7 @@ impl VoiceSession {
         let state = Arc::new(Mutex::new(State {
             participant_mix: initial
                 .into_iter()
-                .map(|(id, mix)| (ParticipantIdentity::from(id), mix.checked()))
+                .map(|(id, mix)| (mix_key(&ParticipantIdentity::from(id)), mix.checked()))
                 .collect(),
             ..State::default()
         }));
@@ -913,6 +934,11 @@ impl VoiceSession {
                         ..
                     } => {
                         let _ = apply_subscription(&publication, &participant.identity(), &state);
+                    }
+                    RoomEvent::ParticipantDisconnected(participant) => {
+                        // Do not retain obsolete lease identities indefinitely.
+                        // Account-local mix intent remains keyed by stable user.
+                        state.unapplied_mix.remove(&participant.identity());
                     }
                     RoomEvent::TrackUnpublished { publication, .. } => {
                         if let Some((sid, permit)) = state.listening_app_audio.as_ref()
@@ -1287,15 +1313,13 @@ impl VoiceSession {
         if !mix.supported() {
             return Err(MediaError::DeviceUnavailable);
         }
-        if state.participant_mix.len() >= 512 && !state.participant_mix.contains_key(&identity) {
+        let key = mix_key(&identity);
+        if state.participant_mix.len() >= 512 && !state.participant_mix.contains_key(&key) {
             return Err(MediaError::DeviceUnavailable);
         }
         // Save the requested choice before dispatch so racing arrivals and a
         // new publication use the same local (possibly more restrictive) intent.
-        let prior = state
-            .participant_mix
-            .insert(identity.clone(), mix)
-            .unwrap_or_default();
+        let prior = state.participant_mix.insert(key, mix).unwrap_or_default();
         let retry = state.unapplied_mix.remove(&identity);
         let mut applied = true;
         for publication in participant.track_publications().values() {
@@ -1318,9 +1342,8 @@ impl VoiceSession {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .participant_mix
-            .iter()
-            .find(|(id, _)| id.as_str() == identity)
-            .map(|(_, m)| *m)
+            .get(&mix_key(&ParticipantIdentity::from(identity.to_owned())))
+            .copied()
             .unwrap_or_default();
         self.set_participant_mix(
             identity,

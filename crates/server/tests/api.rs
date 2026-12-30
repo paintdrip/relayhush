@@ -570,11 +570,15 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
     use sha2::Sha256;
     let mut settings = Settings::memory();
     let secret = "local-test-key-for-signing-only-012345";
-    settings.livekit = Some(relayhush_server::LiveKit {
-        url: "ws://127.0.0.1:7880".into(),
-        key: "test-local".into(),
-        secret: secret.into(),
-    });
+    settings.livekit = Some(
+        relayhush_server::LiveKit::new(
+            "ws://127.0.0.1:8080".into(),
+            "ws://127.0.0.1:7880".into(),
+            "test-local".into(),
+            secret.into(),
+        )
+        .unwrap(),
+    );
     let a = app(settings).unwrap();
     let (_, alice) = register(&a, "Alice").await;
     let (_, v) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Games"})).await;
@@ -618,6 +622,31 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
     );
     assert_eq!(claims["video"]["canPublishData"], false);
     assert_eq!(claims["video"]["room"], format!("space-{id}"));
+    let identity = claims["sub"].as_str().unwrap();
+    let user = identity
+        .split_once('.')
+        .expect("SFU token must bind a distinct lease identity");
+    assert!(user.0.starts_with("user-"));
+    assert!(
+        user.1.len() == 32
+            && user
+                .1
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    );
+    let old = v["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        503,
+        "valid current JWT can reach only the unavailable private signaling upstream"
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", "not-a-livekit-jwt", Value::Null)
+            .await
+            .0,
+        401
+    );
+
     assert!(claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap() <= 125);
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(format!("{}.{}", parts[0], parts[1]).as_bytes());
@@ -634,6 +663,65 @@ async fn sfu_token_requires_explicit_route_and_limited_grants() {
             .await
             .0,
         200
+    );
+    // No private SFU service on this deterministic fixture. Revocation is
+    // durable even when RoomService cannot acknowledge it; never mint a fresh
+    // identity in that room, never accept the still-signed old bearer.
+    assert_eq!(
+        req(&a, "POST", &format!("{base}/join"), &alice, json!({}))
+            .await
+            .0,
+        503
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        403
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/v1/validate", &old, Value::Null)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &path,
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        503
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/leave"),
+            &alice,
+            json!({"lease":lease["lease"]})
+        )
+        .await
+        .0,
+        503
+    );
+    assert_eq!(
+        req(&a, "GET", "/rtc/validate", &old, Value::Null).await.0,
+        403
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &path,
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        403
     );
 }
 #[tokio::test]

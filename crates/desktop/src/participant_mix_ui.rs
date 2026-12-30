@@ -51,9 +51,7 @@ impl Mix {
 
 #[cfg(any(test, feature = "voice"))]
 pub fn remote_user(identity: &str) -> Option<i64> {
-    let tail = identity.strip_prefix("user-")?;
-    let id = tail.parse::<i64>().ok()?;
-    (id > 0 && tail == id.to_string()).then_some(id)
+    relayhush_core::sfu_member_identity(identity).map(|(id, _)| id)
 }
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MixScope {
@@ -495,6 +493,11 @@ mod tests {
     #[test]
     fn only_canonical_positive_server_user_identity_is_accepted() {
         assert_eq!(remote_user("user-42"), Some(42));
+        assert_eq!(
+            remote_user("user-42.0123456789abcdef0123456789abcdef"),
+            Some(42)
+        );
+        assert_eq!(remote_user("user-42.invalid"), None);
         for invalid in [
             "user-0",
             "user--1",

@@ -12,7 +12,7 @@ import tomllib
 
 TARGET='x86_64-pc-windows-msvc'
 ROOTS=('relayhush-desktop','relayhush-server','relayhush-updater')
-WORKSPACE={*ROOTS,'relayhush-media','relayhush-appaudio','relayhush-platform'}
+WORKSPACE={*ROOTS,'relayhush-media','relayhush-appaudio','relayhush-platform','relayhush-core'}
 FIRST_PARTY_MACRO='from_variants'
 MACRO_PATH='crates/relayhush-enum-compat/Cargo.toml'
 SDK={'livekit','libwebrtc','webrtc-sys','webrtc-sys-build'}

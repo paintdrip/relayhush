@@ -14,9 +14,9 @@ NOW = 100000
 
 
 def claims():
-    return {'iss': KEY, 'sub': 'user-2', 'nbf': NOW-5, 'exp': NOW+120,
+    return {'iss': KEY, 'sub': 'user-2.0123456789abcdef0123456789abcdef', 'nbf': NOW-5, 'exp': NOW+120,
             'video': {'roomJoin': True, 'room': 'space-5', 'canPublish': True,
-                      'canSubscribe': True, 'canPublishData': False,
+                      'canSubscribe': True, 'canPublishData': False, 'canUpdateOwnMetadata':False,
                       'canPublishSources': ['microphone', 'screen_share', 'screen_share_audio']}}
 
 
@@ -29,7 +29,7 @@ def fixture(payload):
 
 class ControlGrantEvidence(unittest.TestCase):
     def verify(self, result):
-        return auth.verify_grant(result, URL, KEY, SECRET, 'user-2', 5, NOW)
+        return auth.verify_grant(result, URL, KEY, SECRET, 'user-2.0123456789abcdef0123456789abcdef', 5, NOW)
 
     def test_exact_grant_accepted_without_rewrite(self):
         value = fixture(claims())

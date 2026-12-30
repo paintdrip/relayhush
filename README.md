@@ -21,6 +21,13 @@ Relayhush is a native Rust chat and voice project for small private gaming group
 
 Это **только переписка**. Распакуйте весь ZIP в отдельную папку: компьютер с локальным тестовым сервером запускает `relayhush-server.exe`, затем пользователь открывает `relayhush-desktop.exe`. Rust не нужен. [Инструкция для текстовой версии](docs/WINDOWS-TEXT-PREVIEW.md).
 
+**Server privacy work:** the member signaling gateway binds every token/reconnect
+to its exact live lease. It records issued identities durably and confirms
+participant-only eviction without intentionally dropping other calls. The
+private LiveKit signaling listener is operator-only; see [self-hosted setup](deploy/README.md).
+Actual fresh three-peer revoke/replay, exact package rights, and independent
+privacy/physical acceptance remain open. No old frozen binary was uploaded.
+
 **Ищете голос или демонстрацию экрана?** Проверенного установщика v0.2.0 пока нет. Не скачивайте текстовый ZIP ради звонка, не устанавливайте компилятор для обычного участия и не берите файлы из CI. [Текущий статус и ограничения по-русски](docs/V020-USER-REPORT-RU.md).
 
 Current release blocker: one group call lost the same test phrase at **both** listeners even though the sender input was clear; a separate private call exceeded its restored-volume limit. Several passing 19-turn rooms do not cancel those failures. [Exact tests and what they establish](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-ordinary-call-failure-and-native-device-evidence).

@@ -91,7 +91,7 @@ class WizardContract(unittest.TestCase):
         self.assertNotIn('Kill()',child)
     def test_members_never_receive_operator_environment_from_either_launcher(self):
         keys=('RELAYHUSH_BIND','RELAYHUSH_DB','RELAYHUSH_TURN_SHARED_SECRET','RELAYHUSH_TURN_URL',
-              'RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_LIVEKIT_URL')
+              'RELAYHUSH_LIVEKIT_KEY','RELAYHUSH_LIVEKIT_SECRET','RELAYHUSH_LIVEKIT_URL','RELAYHUSH_LIVEKIT_UPSTREAM')
         for path in (SOURCE,'tools/voice-setup/voice-setup.ps1'):
             data=(ROOT/path).read_text(encoding='utf-8')
             section=data.split('ProcessStartInfo(desktop)' if path==SOURCE else '$psi = [Diagnostics.ProcessStartInfo]::new($desktop)',1)[1]

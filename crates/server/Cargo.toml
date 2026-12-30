@@ -6,7 +6,11 @@ repository.workspace = true
 rust-version.workspace = true
 edition = "2021"
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
+relayhush-core = { path = "../core" }
+ureq = { version = "3", features = ["json"] }
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
+futures-util = "0.3"
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = {version="1",features=["derive"]}

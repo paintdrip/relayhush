@@ -2,6 +2,16 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Server-side SFU privacy remediation after independent audit: unique lease
+  identity, explicit authorization at the public signaling gateway on
+  connect/reconnect, durable transport revocation and exact participant-only
+  removal/readback, automatic expiry/startup cleanup. No intentional room
+  teardown for normal departure. Stable account-scoped local mix survives the
+  fresh session identity. [Design and open actual tests](docs/superpowers/plans/2026-12-30-sfu-revocation-gateway.md).
+- [Frozen 675b806 diagnostic](https://github.com/paintdrip/relayhush/actions/runs/52702081165/job/163103670258)
+  stopped before SDK build at MSVC linker help exit 1100. No native file or
+  rights approval exported; that ref is immutable and must not be rerun.
+
 - The actual member headset build passed native default/named and relay-only DM calls, original group mix and screen checks, separate local stream/voice levels and three quiet quarter-level speech turns. One cold virtual monitor missed part of the first utterance; fix recorder readiness before the Listen click, retaining the original full match and requiring all thirds. [Exact run and remaining recheck](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-e6f7bd9-headset-media-and-real-measurement-timing).
 
 - Headset-first member voice: native device tracks request echo cancellation and automatic gain off, noise suppression on, fixed system input level, with readback from the same WebRTC factory before the microphone transmits. The Settings page tells members to use headphones. No speaker-mode promise.

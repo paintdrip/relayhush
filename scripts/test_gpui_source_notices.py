@@ -44,10 +44,10 @@ class GpuiNotices(unittest.TestCase):
         import sys
         sys.path.insert(0,str(DIR))
         try:
-            from gpui_host_evidence import known_lock_pair,require_package_rows
+            from gpui_host_evidence import known_lock_pair,require_package_rows,project_gateway_lock
             raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
             base=known_lock_pair(raw)
-            self.assertEqual(len(raw)-len(base),len(b' "accesskit 0.24.1",\n'))
+            self.assertEqual(len(project_gateway_lock(raw))-len(base),len(b' "accesskit 0.24.1",\n'))
             for damaged in (raw.replace(b'"accesskit 0.24.1"',b'"accesskit 0.24.2"',1),raw+b'\n',base):
                 with self.assertRaises(ValueError):known_lock_pair(damaged)
             for rows in ([],[{'name':'fake','version':'1','declared_license':'MIT','registry_sha256':None}]*430):

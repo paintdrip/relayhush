@@ -1,8 +1,8 @@
 {
   "baseline_file": "windows-host-modeled-candidate.json",
   "baseline_sha256": "a09c04a7754eabdcdaaf6f19c62ed8ebe5407b5f5ee31e1d6542334c7f2f8180",
-  "canonical_sha256": "3dfff1bedd4eb5a06f23e9352118fd601bbe0e09754b4ef4e89b69983b6c23e6",
-  "canonical_source_lock_sha256": "a61a9a25e0662818924704cbfb445365c0db43b612932eb483e1b2fef3d4d48c",
+  "canonical_sha256": "c2d9fb934884a91550188ab95ef1a5c67882ab55ef7e5198f02c0fe0753cd2ab",
+  "canonical_source_lock_sha256": "383bbc102289303d4c96ccf039965779511d0557fccc1b1fcfb2dda9c4d6f4a8",
   "model_fields": {
     "blockers": [
       {
@@ -12,7 +12,7 @@
         "reason": "cross-host inventory; actual Windows host required"
       }
     ],
-    "cargo_lock_sha256": "b507a245723e4219d01411ea2b06cf5ec5c4b16c95eb6ba2db32a12de706d024",
+    "cargo_lock_sha256": "5c2b46dc2f0eb0addf8cfb3e84c1d830db09baafc140c9b85f3b3140358b073a",
     "feature": "stable-client,voice-vp8-only",
     "host": "x86_64-unknown-linux-gnu",
     "patched_packages": [
@@ -236,6 +236,13 @@
           ""
         ],
         "name": "relayhush-appaudio",
+        "version": "0.2.0"
+      },
+      {
+        "features": [
+          ""
+        ],
+        "name": "relayhush-core",
         "version": "0.2.0"
       },
       {
@@ -3382,6 +3389,31 @@
   ],
   "package_replacements": [
     {
+      "baseline_row_sha256": "89ced783ea70984211adc9a7baec1fe4c94d21647aecb884fa22aeeb4c496b23",
+      "row": {
+        "archive_notices": {
+          "LICENSE": "6a13bc24a100a6812f053879ec51b126b103af7cda6dbf48c4188722da44da9f"
+        },
+        "checksum": "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90",
+        "embedded_notices": {},
+        "features": [
+          "default,form,http1,json,matched-path,original-uri,query,tokio,tower-log,tracing,ws"
+        ],
+        "inherited_notices": [],
+        "license": "MIT",
+        "name": "axum",
+        "repository": "https://github.com/tokio-rs/axum",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "vcs": {
+          "git": {
+            "sha1": "c59208c86fded335cd85e388030ad59347b0e5ae"
+          },
+          "path_in_vcs": "axum"
+        },
+        "version": "0.8.9"
+      }
+    },
+    {
       "baseline_row_sha256": "f31aea4c92a01bfd7852e722625884d5e0be6358061a7175bb7d982353e28f87",
       "row": {
         "archive_notices": {
@@ -4185,6 +4217,6 @@
   ],
   "registry_count": 433,
   "scope": "Independent read-only Cargo query on Linux projecting Windows build-host selection. Not actual Windows, a final model approval, PE or release clearance.",
-  "source_tree": "73f136e6300641bfba03b89bd48f8ab4bab0a54b",
+  "source_tree": "350b23c995b892c7a126ecbe47a395bd1e4d9f08",
   "status": "MODELED-GPUI-PREPARED-SOURCES-NOT-ACTUAL-WINDOWS-OR-FINAL-CLEARANCE"
 }
