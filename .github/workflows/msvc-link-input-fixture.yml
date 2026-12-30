@@ -1,0 +1,18 @@
+name: Actual MSVC linker input report preflight fixture
+on:
+  push:
+    branches: [gpui-device-processing-lab-20261229]
+    paths: ['tools/msvc-link-input-fixture/probe.ps1','.github/workflows/msvc-link-input-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  fresh-windows-link-report:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        name: Actual default Microsoft linker with two first-party COFF inputs; no binaries uploaded
+        run: ./tools/msvc-link-input-fixture/probe.ps1
