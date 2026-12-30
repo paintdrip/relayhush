@@ -154,16 +154,29 @@ def project_link_input_rows(inputs,roots,observe):
 
 def bind_installed_inputs(rows, observed):
     """Every installed library matches the actual ordered RSP and search observations."""
-    expected={(x['root'],x['relative_path']):{'size':x['size'],'sha256':x['sha256']}
-              for x in observed['selected_installed_libraries']}
-    require(len(expected)==len(observed['selected_installed_libraries']),'RIGHTS_DUPLICATE_INSTALLED_LIB')
-    actual={}
+    # Win32/MSVC returns a mix of original and canonical spelling. The
+    # actual resolved plain file, known root and retained original digest
+    # still must agree; casing itself is not a second Windows path identity.
+    selected=observed['selected_installed_libraries']
+    expected={(x['root'],x['relative_path'].casefold()):{'size':x['size'],'sha256':x['sha256']}
+              for x in selected}
+    require(len(expected)==len(selected),'RIGHTS_DUPLICATE_INSTALLED_LIB')
+    exact_names={(x['root'],x['relative_path']) for x in selected}
+    actual={};spelling_matches=0
     for row in rows:
-        key=(row['root'],row['relative_path'])
+        key=(row['root'],row['relative_path'].casefold())
         if key in expected:
             require(row['status']=='retained-and-hashed' and row['file']==expected[key],
                     'RIGHTS_INSTALLED_INPUT_HASH_MISMATCH')
             actual[key]=row['file']
+            if (row['root'],row['relative_path']) not in exact_names:spelling_matches+=1
+    if spelling_matches or actual!=expected or len(rows)!=observed['input_path_count']:
+        # No path or untrusted identifier; show whether the actual Windows
+        # spelling comparison recovered exact-byte matches or remains red.
+        print('RIGHTS_INSTALLED_INPUT_PRIVATE_COUNTS '+json.dumps({
+            'selected':len(expected),'matched':len(actual),'missing':len(set(expected)-set(actual)),
+            'case_variant_exact_byte_rows':spelling_matches,'actual_rows':len(rows),
+            'expected_rows':observed['input_path_count']},sort_keys=True),flush=True)
     require(actual==expected and len(rows)==observed['input_path_count'],'RIGHTS_INSTALLED_RSP_SET_MISMATCH')
     if 'raw_verbose' in observed:
         search=[row for row in rows if row['input_kind']=='verbose-search-library']
@@ -348,7 +361,7 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
             identity=project_link_input_rows([{'kind':'verbose-search-library','path':item['path']}],roots,observe_once)[0]
             inp=binding['input']
             require(item['members']==binding['members'] and identity['root']==inp['root'] and
-                    identity['relative_path']==inp['relative_path'] and
+                    identity['relative_path'].casefold()==inp['relative_path'].casefold() and
                     identity['file']=={'sha256':inp['sha256'],'size':inp['size']},
                     'RIGHTS_RUNTIME_ARCHIVE_LIBRARY_CHANGED')
             membership=binding['archive_membership']

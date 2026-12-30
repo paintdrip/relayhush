@@ -312,3 +312,18 @@ no runtime object, compiled library or raw unrelated vendor build path is
 exported. Actual full desktop/server proof and independent rights decision
 are still required. This is a transitive link-input attribution fix, not
 an optimization or license waiver.
+
+On [7218abd / job 163237163007](https://github.com/paintdrip/relayhush/actions/runs/52741968011/job/163237163007)
+the combined tiny proof reached its final installed-library set binding,
+then refused `RIGHTS_INSTALLED_RSP_SET_MISMATCH`. Original reported and
+canonical resolved Windows paths can differ only in casing; this is not a
+second physical library identity on normal Windows installed roots
+([Win32 official naming conventions](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)).
+Match the known root and ASCII relative Windows spelling case-insensitively
+but retain each original spelling in the ordered row. Every row must still
+have the exact same original SHA-256 and size, canonical regular path and
+expected count; duplicate installed identities even with differing case,
+wrong roots and differing bytes remain refused. Log only aggregate count of
+actual case-variant exact-byte matches, missing identities and expected rows.
+The next actual link must verify whether the mismatch was casing; do not
+erase the previous failure or infer a pass.

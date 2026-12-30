@@ -227,7 +227,7 @@ def prove_runtime_link(role,rsp_raw,map_text,verbose_text,installed,known,archiv
         identity=rights.project_link_input_rows([{'kind':'verbose-search-library','path':item['path']}],known,cached)[0]
         inp=binding['input']
         require(item['members']==binding['members'] and identity['root']==inp['root'] and
-                identity['relative_path']==inp['relative_path'] and
+                identity['relative_path'].casefold()==inp['relative_path'].casefold() and
                 identity['file']=={'sha256':inp['sha256'],'size':inp['size']},
                 'VERBOSE_RUNTIME_BINDING_LIBRARY_CHANGED')
         raw=archive_reader(index,item['path'])

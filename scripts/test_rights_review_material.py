@@ -133,6 +133,17 @@ class RightsProjectionTests(unittest.TestCase):
         for changed in ({**observed,'verbose_search_count':3},{**observed,'verbose_search_unique_count':2}):
             with self.assertRaises(ReviewMaterialError):bind_installed_inputs(original+search,changed)
 
+    def test_windows_path_spelling_is_case_insensitive_but_exact_hash_and_unique_still_required(self):
+        rows=rsp_rows(('"/DEFAULTLIB:'+LIB+'"\n').encode(),ROOTS,lambda *_:PIN)
+        selected={'root':'msvc','relative_path':'LIB/X64/LIBCMT.lib',**PIN}
+        observed={'input_path_count':1,'selected_installed_libraries':[selected]}
+        bind_installed_inputs(rows,observed)
+        for changed in (
+            {'input_path_count':1,'selected_installed_libraries':[{**selected,'sha256':'b'*64}]},
+            {'input_path_count':1,'selected_installed_libraries':[selected,{**selected,'relative_path':'lib/x64/libcmt.lib'}]},
+            {'input_path_count':1,'selected_installed_libraries':[{**selected,'root':'windows-sdk'}]}):
+            with self.assertRaises(ReviewMaterialError):bind_installed_inputs(rows,changed)
+
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
             with self.assertRaises(ReviewMaterialError):
