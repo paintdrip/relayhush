@@ -357,6 +357,8 @@ class Gui:
         startup = bytearray()
         retaining = threading.Event()
         retaining.set()
+        from headset_receipts import ReceiptReader
+        headset_receipts=ReceiptReader()
         def drain():
             # No disk log; store at most 64 KiB before the first window only.
             # Continue draining/discarding after login, so no later data retained.
@@ -365,6 +367,8 @@ class Gui:
                     data = os.read(self.proc.stderr.fileno(),4096)
                     if not data:
                         return
+                    for flag in headset_receipts.feed(data):
+                        print(f'GPUI_NATIVE_HEADSET_{self.role.upper()} flags={flag}',flush=True)
                     if b'Duplicate a11y node id' in data:
                         self.crash_site='DUPLICATE_ACCESSIBILITY_ID'
                         continue

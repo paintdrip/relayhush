@@ -2,7 +2,7 @@ name: Production DM priority deafen while signaling blocked
 on:
   push:
     branches: [dm-priority-deafen-20261228, media-release-integration-20261228]
-    paths: ['crates/media/src/direct*.rs', 'crates/media/tests/direct_policy.rs', 'crates/media/tests/dm_peer_media.rs', 'scripts/dm_route_delay_proxy.py', 'scripts/run_dm_peer_lab.py', '.github/workflows/dm-priority-deafen-lab.yml']
+    paths: ['scripts/headset_receipts.py','scripts/run_two_peer_media_lab.py','crates/media/src/direct*.rs', 'crates/media/tests/direct_policy.rs', 'crates/media/tests/dm_peer_media.rs', 'scripts/dm_route_delay_proxy.py', 'scripts/run_dm_peer_lab.py', '.github/workflows/dm-priority-deafen-lab.yml']
 permissions:
   contents: read
 jobs:

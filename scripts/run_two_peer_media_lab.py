@@ -216,12 +216,14 @@ def mark(dir, name):
 
 
 def wait_markers(dir, names, children, stage):
+    from headset_receipts import report_private_children
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         if all((dir / n).is_file() for n in names):
             return
         for child in children:
             if child.poll() is not None:
+                report_private_children(children)
                 if hasattr(child, 'rh_private_log'):
                     with child.rh_private_log.open('rb') as log:
                         data = log.read(262144)
@@ -235,6 +237,7 @@ def wait_markers(dir, names, children, stage):
                             raise LabError('FAIL_PEER_' + label)
                 raise LabError('FAIL_PEER_EXIT_' + stage)
         time.sleep(0.05)
+    report_private_children(children)
     raise LabError('FAIL_PHASE_TIMEOUT_' + stage)
 
 

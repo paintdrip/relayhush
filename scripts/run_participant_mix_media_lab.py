@@ -272,7 +272,7 @@ def run(archive, cargo_json, host_inode, uid, gid):
                                         'RH_LAB_PUBLISHER': ident['a'], 'RH_LAB_MARKERS': str(markers)}
                     log_path = cwd/'peer-log'
                     with log_path.open('wb') as log:
-                        child = unpriv_spawn(processes, [str(binary), 'production_participant_mix_peer', '--exact', '--ignored', '--test-threads=1'],
+                        child = unpriv_spawn(processes, [str(binary), 'production_participant_mix_peer', '--exact', '--ignored', '--test-threads=1', '--nocapture'],
                                              env, cwd, stdout=log, stderr=subprocess.STDOUT, namespace=role)
                     child.rh_private_log = log_path
                     children.append(child)
@@ -362,6 +362,8 @@ def run(archive, cargo_json, host_inode, uid, gid):
                 phase('zero-gain',0,0,False)
                 lab.mark(markers,'finish-mix')
                 if any(c.wait(timeout=20)!=0 for c in children):raise LabError('FAIL_MIX_PEER_TEST')
+                from headset_receipts import report_private_children
+                report_private_children(children)
                 print('MIX_INDEPENDENT_RECEIVE_GAIN_MUTE_DEAFEN_REPUBLISH_PASS',flush=True)
             finally:
                 for sig in old_signals:
