@@ -123,7 +123,13 @@ reads the entire actual visible own process child text through the documented
 [WM_GETTEXT](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-gettext)
 with [SendMessageTimeoutW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw),
 bounded buffer and timeout, and verifies the whole canonical text before
-invoking the exact PID-owned IDYES/IDNO native control using UI Automation.
+invoking the exact PID-owned IDYES/IDNO native control with its actual
+caption. The [a3bb tiny actual dialog](https://github.com/paintdrip/relayhush/actions/runs/52761979559/job/163304770672)
+passed full-text readback and native ID lookup but failed UIA button metadata.
+Use the documented [BM_CLICK](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
+normal native button notification on the visible enabled Button HWND only
+after exact PID, ancestry, caption and foreground checks. The actual choice
+must still produce its distinct process/receipt/normal GUI outcome.
 It cannot pass by reading the receipt or source alone, setting a preference,
 clicking an arbitrary coordinate or lowering any normal GPUI proof.
 A separate cheap real native MessageBoxW fixture with the same canonical text

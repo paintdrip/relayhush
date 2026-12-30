@@ -106,7 +106,9 @@ ordinary startup and persisted next startup. The initial 3772f Windows 2025
 receipt test found the owned classic dialog but UIA Text lacked its wording;
 verify the full actual owned visible HWND text via documented
 [WM_GETTEXT](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-gettext),
-then invoke its exact Yes/No control via UI Automation. A cheap own native
+then use the exact visible native Yes/No HWND and caption with
+[BM_CLICK](https://learn.microsoft.com/en-us/windows/win32/controls/bm-click)
+(normal button event) after verifying foreground and owner PID. A cheap own native
 MessageBoxW fixture proves this independently before each full build. Final same-byte package smoke
 uses the actual `%APPDATA%/Relayhush/gpui-preferences-v1.json`, not legacy
 egui app.ron. The dedicated portable user's APPDATA/LOCALAPPDATA must bind

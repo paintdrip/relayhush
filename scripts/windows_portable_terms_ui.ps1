@@ -14,6 +14,14 @@ public static class RelayhushOwnedTerms {
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr dialog,int id);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    private static extern int GetClassNameW(IntPtr h,StringBuilder name,int capacity);
+    [DllImport("user32.dll",ExactSpelling=true,EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr SendButtonMessage(IntPtr h,uint msg,UIntPtr wParam,IntPtr lParam,uint flags,uint timeout,out UIntPtr result);
+
     [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     private static extern IntPtr SendMessageTimeoutW(IntPtr h,uint msg,UIntPtr wParam,StringBuilder value,uint flags,uint timeout,out UIntPtr result);
     private static bool Owned(IntPtr h,int target) {
@@ -36,10 +44,31 @@ public static class RelayhushOwnedTerms {
         if(children>100)throw new InvalidOperationException("Too many terms child windows");
         return text.ToArray();
     }
-    public static IntPtr Button(IntPtr dialog,int target,int id) {
-        if(!Owned(dialog,target) || (id!=6 && id!=7)) return IntPtr.Zero;
+    public static void Click(IntPtr dialog,int target,int id,string expectedCaption) {
+        if(!Owned(dialog,target) || !IsWindowVisible(dialog) || (id!=6 && id!=7))
+            throw new InvalidOperationException("Not a verified terms dialog");
         var button=GetDlgItem(dialog,id);
-        return Owned(button,target) && GetAncestor(button,2)==dialog && IsWindowVisible(button) ? button : IntPtr.Zero;
+        if(!Owned(button,target) || GetAncestor(button,2)!=dialog || !IsWindowVisible(button) || !IsWindowEnabled(button))
+            throw new InvalidOperationException("Exact owned native terms button absent");
+        var name=new StringBuilder(80);
+        if(GetClassNameW(button,name,name.Capacity)==0 || name.ToString()!="Button")
+            throw new InvalidOperationException("Terms choice is not a native button");
+        var caption=new StringBuilder(128);UIntPtr count;
+        if(SendMessageTimeoutW(button,0x000D,(UIntPtr)128,caption,0x23,750,out count)==IntPtr.Zero ||
+           count.ToUInt64()<1 || count.ToUInt64()>=127 || caption.ToString().Replace("&","").Trim()!=expectedCaption)
+            throw new InvalidOperationException("Native terms button caption did not match");
+        if(GetForegroundWindow()!=dialog) {
+            SetForegroundWindow(dialog);
+            for(int i=0;i<20 && GetForegroundWindow()!=dialog;i++)System.Threading.Thread.Sleep(25);
+        }
+        if(GetForegroundWindow()!=dialog || !Owned(dialog,target) || !Owned(button,target) || GetAncestor(button,2)!=dialog)
+            throw new InvalidOperationException("Refusing inactive or foreign terms button");
+        // Documented BM_CLICK generates the normal button mouse and BN_CLICKED
+        // notifications. Do not send a direct app command or write a receipt.
+        UIntPtr result;
+        SendButtonMessage(button,0x00F5,UIntPtr.Zero,IntPtr.Zero,0x03,1000,out result);
+        // Caller requires actual choice-dependent process exit or normal GUI
+        // startup and local receipt; closing a dialog can destroy its HWND.
     }
 }
 '@
@@ -66,11 +95,5 @@ public static class RelayhushOwnedTerms {
     $actual=@([RelayhushOwnedTerms]::Texts($hw,$Process.Id))
     $matches=@($actual | Where-Object {$_.Replace([string][char]13+[string][char]10,[string][char]10).Contains($expected)})
     if(!$matches.Count){throw ('Actual owned rendered binary terms mismatch; child text count='+$actual.Count+' max length='+(@($actual|ForEach-Object {$_.Length}|Measure-Object -Maximum)[0].Maximum))}
-    $button=[RelayhushOwnedTerms]::Button($hw,$Process.Id,$(if($Choice -ceq 'Yes'){6}else{7}))
-    if($button -eq [IntPtr]::Zero){throw 'Exact owned binary terms choice missing'}
-    $n=[System.Windows.Automation.AutomationElement]::FromHandle($button)
-    if($n.Current.ProcessId -ne $Process.Id -or $n.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or $n.Current.Name.Replace('&','') -cne $Choice){throw 'Actual named owned terms button mismatch'}
-    $pattern=$null
-    if(!$n.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Actual terms choice cannot be invoked'}
-    $pattern.Invoke()
+    [RelayhushOwnedTerms]::Click($hw,$Process.Id,$(if($Choice -ceq 'Yes'){6}else{7}),$Choice)
 }
