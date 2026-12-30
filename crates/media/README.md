@@ -5,8 +5,11 @@ while noise suppression and automatic gain stay on. The [pinned SDK device
 factory](https://github.com/livekit/rust-sdks/blob/3e9c6ef26537d11623a56729ffb56f42cccfe2a0/webrtc-sys/src/peer_connection_factory.cpp)
 and [actual APM state](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio/audio_processing_state.h)
 are the relevant boundaries: PlatformAudio's hardware preferences are not a
-software AEC switch. SFU and direct DM check the same native factory's
-active state before transmitting. An unavailable/mismatched member receipt
+software AEC switch. SFU and direct DM explicitly apply only the software echo setting of the same
+APM created by the stock builder on its worker thread, then verify actual
+state before recording, before enabling the track and after activating it.
+The 29 bitset observed in the initial staged call distinguished an actual AEC
+that remained on from NS/AGC working. No second processor or data tap is used. An unavailable/mismatched member receipt
 leaves the mic muted; no hidden automatic retry. Use headphones, not speakers.
 The unpatched development SDK has a different default and cannot certify this
 profile. The selected-process stream source does not use this ADC/APM policy.

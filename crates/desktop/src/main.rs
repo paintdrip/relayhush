@@ -2336,6 +2336,7 @@ fn main() -> eframe::Result<()> {
         #[cfg(not(feature = "voice"))]
         let track_gain = false;
         println!("Subscriber-local voice/stream gain compiled: {track_gain}");
+        println!("Headset-only native policy compiled: {track_gain}");
         println!(
             "Windows native DX12 renderer compiled: {}",
             cfg!(all(

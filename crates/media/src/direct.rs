@@ -706,6 +706,12 @@ impl PeerSession {
             return Err(MediaError::MicrophoneBlocked);
         }
         self.mic = Some(track.clone());
+        if crate::participant_gain_supported()
+            && !crate::headset_processing::apply_headset_processing(&self.adm.0)
+        {
+            let _ = self.mute();
+            return Err(MediaError::DeviceOperation);
+        }
         if !self.intent.start_recording(self.io_id, epoch) {
             let _ = self.mute();
             return Err(MediaError::DeviceOperation);
@@ -720,6 +726,12 @@ impl PeerSession {
         {
             let _ = self.mute();
             return Err(MediaError::MicrophoneBlocked);
+        }
+        if crate::participant_gain_supported()
+            && !crate::headset_processing::headset_processing_verified(&self.adm.0)
+        {
+            let _ = self.mute();
+            return Err(MediaError::DeviceOperation);
         }
         Ok(())
     }

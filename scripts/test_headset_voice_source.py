@@ -20,12 +20,36 @@ class HeadsetPolicy(unittest.TestCase):
         self.assertIn("GetAudioProcessingState()", " ".join(r["to"] for r in entry["replacements"]))
         self.assertIn("software_active", " ".join(r["to"] for r in entry["replacements"]))
 
+    def test_actual_factory_applies_only_the_requested_echo_change_before_readback(self):
+        manifest=json.loads(read("tools/participant-gain/patch-manifest.json"))
+        entry=next(p for p in manifest["archives"][0]["patches"] if p["path"]=="src/peer_connection_factory.cpp")
+        source=" ".join(edit["to"] for edit in entry["replacements"])
+        self.assertIn("RelayhushHeadsetBuilder",source)
+        self.assertIn("BuiltinAudioProcessingBuilder::Build",source)
+        body=source.split("PeerConnectionFactory::apply_headset_echo_disabled()",1)[1].split("PeerConnectionFactory::",1)[0]
+        self.assertIn("worker_thread()->BlockingCall",body)
+        self.assertIn("GetConfig()",body)
+        self.assertIn("config.echo_canceller.enabled = false;",body)
+        self.assertIn("ApplyConfig(config)",body)
+        self.assertNotIn("config.noise_suppression",body)
+        self.assertNotIn("config.gain_controller",body)
+        actual=read("crates/media/src/headset_processing.rs")
+        self.assertIn("apply_headset_echo_disabled()",actual)
+
     def test_both_real_device_paths_reject_mismatch_before_audible_unmute(self):
         for file,start_marker,end_marker in [
             ("sfu.rs","pub async fn unmute_with_permit","track.unmute();"),
             ("direct.rs","pub(crate) fn unmute_with_epoch","self.intent.activate(epoch)")]:
             code=read("crates/media/src/"+file).split(start_marker,1)[1].split(end_marker,1)[0]
             self.assertIn("headset_processing_verified",code)
+
+    def test_actual_two_client_workflow_uses_the_same_verified_native_source(self):
+        for name in ("gpui-voice-lab.yml","gpui-participant-mix.yml"):
+            workflow=read(".github/workflows/"+name)
+            self.assertIn("scripts/prepare_participant_gain_source.py --source",workflow)
+            compile_section=workflow.split("cargo build -p relayhush-desktop",1)[0]
+            self.assertRegex(compile_section,r'cd "\$RUNNER_TEMP/rh-(?:gain-gui|headset-voice)-stage/source"')
+        self.assertIn("Headset-only native policy compiled:",read("crates/desktop/src/main.rs"))
 
     def test_members_see_headphone_guidance_before_device_selection(self):
         ui=read("crates/desktop/src/gpui_shell/surface/native_media.rs")

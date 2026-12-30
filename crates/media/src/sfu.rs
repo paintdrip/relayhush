@@ -1113,6 +1113,16 @@ impl VoiceSession {
             let _ = state.silence(self.audio.as_deref());
             return Err(MediaError::MicrophoneBlocked);
         }
+        if self.audio.is_some()
+            && crate::participant_gain_supported()
+            && !crate::headset_processing::apply_headset_processing(
+                livekit::rtc_engine::lk_runtime::LkRuntime::instance().pc_factory(),
+            )
+        {
+            state.gate.mute();
+            let _ = state.silence(self.audio.as_deref());
+            return Err(MediaError::DeviceOperation);
+        }
         if self
             .audio
             .as_ref()
@@ -1133,6 +1143,16 @@ impl VoiceSession {
             return Err(MediaError::DeviceOperation);
         }
         track.unmute();
+        if self.audio.is_some()
+            && crate::participant_gain_supported()
+            && !crate::headset_processing::headset_processing_verified(
+                livekit::rtc_engine::lk_runtime::LkRuntime::instance().pc_factory(),
+            )
+        {
+            state.gate.mute();
+            let _ = state.silence(self.audio.as_deref());
+            return Err(MediaError::DeviceOperation);
+        }
         if !state.signals.accepts_mic(permit) {
             state.gate.mute();
             let _ = state.silence(self.audio.as_deref());

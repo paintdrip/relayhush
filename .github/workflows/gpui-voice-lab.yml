@@ -105,11 +105,14 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
           python3 -m unittest discover -s scripts -p 'test_gpui_dm_voice.py'
           python3 -m unittest discover -s scripts -p 'test_gpui_avatar_fixture.py'
-      - name: Build exact GUI voice executable and control server
+      - name: Stage the same verified headset and gain source as the member
+        run: python3 scripts/prepare_participant_gain_source.py --source "$GITHUB_WORKSPACE" --stage "$RUNNER_TEMP/rh-headset-voice-stage" --source-commit "$GITHUB_SHA"
+      - name: Build exact staged GUI voice executable and control server
         id: compiled
         shell: bash
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP/rh-headset-voice-stage/source"
           cargo build -p relayhush-desktop --features voice --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-desktop-build.jsonl"
           cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
