@@ -8,6 +8,7 @@ class CompiledMemberScope(unittest.TestCase):
         for actual in (required-{'gpui-shell'}|{'windows-native-renderer'},required|{'windows-native-renderer'},
                        required-{'isolated-media-evidence'},required-{'voice'},set(),required|{'default'}):
             with self.assertRaises(ValueError):collector.compiled_features('desktop',collector.FINAL_FEATURES,actual)
-        collector.compiled_features('server',collector.FINAL_FEATURES,set())
+        collector.compiled_features('server',collector.FINAL_FEATURES,{'sfu-gateway'})
+        with self.assertRaises(ValueError):collector.compiled_features('server',collector.FINAL_FEATURES,set())
         with self.assertRaises(ValueError):collector.compiled_features('server',collector.FINAL_FEATURES,required)
         collector.compiled_features('desktop','voice-vp8-only',{'voice','voice-vp8-only'})

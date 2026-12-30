@@ -17,7 +17,7 @@ import staged_bridge as media
 from derive_renderer_model import derive
 from staged_bridge import canonical, path, read_json, require, sha
 
-EXPECTED='c2d9fb934884a91550188ab95ef1a5c67882ab55ef7e5198f02c0fe0753cd2ab'
+EXPECTED='1931b4ae74d083b323613873477cc3e1dba477b4c412fc06a9c49337159b6653'
 RECORD='candidate-source.json'
 MATERIAL='embedded/verified-renderer-source-changes.json'
 SOURCE_SCOPE='Three independently checked path sources for the private GPUI candidate only; no PE, package, legal or release clearance.'

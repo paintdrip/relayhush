@@ -120,7 +120,7 @@ function Invoke-LocalBuild {
         }
         Write-Host 'Compiling native Rust desktop with voice + local control server. This can take many minutes.'
         $features = Get-VoiceSourceFeatures ([bool]$WindowsNativeRenderer)
-        & rustup run $toolchain cargo build --frozen --no-default-features --target $triple --release -p relayhush-desktop --features $features -p relayhush-server
+        & rustup run $toolchain cargo build --frozen --no-default-features --target $triple --release -p relayhush-desktop --features "$features,relayhush-server/sfu-gateway" -p relayhush-server
         if ($LASTEXITCODE -ne 0) { throw 'Local build failed; check official MSVC/SDK prerequisites and Cargo output' }
         Assert-Binaries
         Write-Host "Private build ready: $work. Do not redistribute linked executables."

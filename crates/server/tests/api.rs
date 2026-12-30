@@ -563,6 +563,7 @@ async fn relay_epoch_and_lease_reject_stale_requests_after_peer_swap() {
         409
     );
 }
+#[cfg(feature = "sfu-gateway")]
 #[tokio::test]
 async fn sfu_token_requires_explicit_route_and_limited_grants() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -1170,4 +1171,37 @@ async fn management_capability_follows_the_actual_owner_without_exposing_other_u
         assert_eq!(row["can_manage"], expected);
         assert!(row.get("owner_id").is_none());
     }
+}
+
+#[cfg(not(feature = "sfu-gateway"))]
+#[tokio::test]
+async fn text_only_cannot_configure_or_issue_native_signaling() {
+    assert!(relayhush_server::LiveKit::new(
+        "ws://127.0.0.1:8080".into(),
+        "ws://127.0.0.1:7880".into(),
+        "test".into(),
+        "0".repeat(32)
+    )
+    .is_err());
+    let a = app(Settings::memory()).unwrap();
+    let (_, alice) = register(&a, "Alice").await;
+    assert_ne!(
+        req(&a, "GET", "/rtc/validate", &alice, Value::Null).await.0,
+        200
+    );
+    let (_, v) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Games"})).await;
+    let base = format!("/api/spaces/{}/call", v["id"].as_i64().unwrap());
+    let (_, lease) = req(&a, "POST", &format!("{base}/join"), &alice, json!({})).await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            &format!("{base}/token"),
+            &alice,
+            json!({"lease":lease["lease"],"mode":"sfu"})
+        )
+        .await
+        .0,
+        503
+    );
 }

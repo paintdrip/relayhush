@@ -1,7 +1,7 @@
 {
   "baseline_file": "windows-host-modeled-candidate.json",
   "baseline_sha256": "a09c04a7754eabdcdaaf6f19c62ed8ebe5407b5f5ee31e1d6542334c7f2f8180",
-  "canonical_sha256": "c2d9fb934884a91550188ab95ef1a5c67882ab55ef7e5198f02c0fe0753cd2ab",
+  "canonical_sha256": "1931b4ae74d083b323613873477cc3e1dba477b4c412fc06a9c49337159b6653",
   "canonical_source_lock_sha256": "383bbc102289303d4c96ccf039965779511d0557fccc1b1fcfb2dda9c4d6f4a8",
   "model_fields": {
     "blockers": [
@@ -268,7 +268,7 @@
       },
       {
         "features": [
-          ""
+          "sfu-gateway"
         ],
         "name": "relayhush-server",
         "version": "0.2.0"

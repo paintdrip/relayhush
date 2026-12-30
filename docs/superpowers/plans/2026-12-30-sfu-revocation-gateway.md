@@ -35,14 +35,14 @@ not sufficient. [RoomService API](https://docs.livekit.io/reference/other/roomse
 [pinned room service](https://github.com/livekit/livekit/blob/v1.14.1/pkg/service/roomservice.go),
 [pinned signaling routes](https://github.com/livekit/livekit/blob/v1.14.1/pkg/service/rtcservice.go).
 
-- [ ] Write negative SQL/API/gateway tests; verify red before implementation.
-- [ ] Implement shared canonical member identity, exact source signing, durable
+- [x] Write negative SQL/API/gateway tests; verify red before implementation.
+- [x] Implement shared canonical member identity, exact source signing, durable
   issued/revoke ledger and authenticated gateway, bounded forwarding and
   independent eviction/retry. Reject ambiguous credentials and unknown paths.
-- [ ] Keep local subscriber voice/stream choices scoped to stable user ID
+- [x] Keep local subscriber voice/stream choices scoped to stable user ID
   across session suffix changes; reject ambiguous target, exact current
   LiveKit publication identity for control.
-- [ ] Migrate isolated fixtures to actual gateway grants, no positive JWT
+- [x] Migrate isolated fixtures to actual gateway grants, no positive JWT
   invented by fixture. Add a real three-peer test: revoked peer remains
   adversarially active, replay/refreshed token denied, remaining peers still
   exchange actual media; also expiry and control restart. Negative direct
@@ -68,3 +68,40 @@ full source model `c2d9fb934884a91550188ab95ef1a5c67882ab55ef7e5198f02c0fe0753cd
 433 registry, eight workspace, three path-patched upstream packages.
 These are independent source expectations, **not** actual Windows compiler,
 complete linked rights or redistribution approval.
+
+## Actual isolated result and regression handling
+
+The actual 3ff514 source [run 52706715448](https://github.com/paintdrip/relayhush/actions/runs/52706715448/job/163118801501)
+passed three independent private namespaces, exact live and refreshed tokens,
+active removal with rejection of both old tokens, continuing two-way audible
+media in the remaining peers (same session IDs), fresh lease/identity rejoin,
+expiry and control restart. A separate [ordinary GPUI pair
+run](https://github.com/paintdrip/relayhush/actions/runs/52706724453/job/163118829271)
+passed initial duplex/default and named device paths, capture cessation and
+silence on killing the SFU, but failed the next explicit rejoin in both
+paths. SQL-only success and a fresh group result must not replace that test.
+
+The prior request removed at most one pending identity and rejected a new
+join when the second revoked identity was still queued (especially after
+SFU loss). The bounded per-room drain handles up to 16 fast healthy confirmations
+in a one-second initiation budget; each admin operation still has its existing
+three-second global deadline. A failed operation or remaining obligation denies
+admission and leaves durable work for the periodic retry. The added deterministic
+test clears only confirmed revoked entries, preserves failure, active peers and
+other rooms. It is not a substitute for the real GPUI rejoin check.
+No claim of instantaneous hostile late-handshake or healthy-media/admin-only-outage
+cutoff: the gateway denies admission, keeps durable retries, and honest clients
+stop on failing heartbeats; the private upstream and dedicated key topology are mandatory.
+
+The no-feature historical text server now cannot initialize SFU or proxy
+signaling; the default native server enables `sfu-gateway`. The separate
+native desktop core dependency is activated only by voice. Independent locked
+query-only Windows text/provenance graph: the original four workspace packages
+and 230 total identities, optional scope adds exactly snap. For native, the
+independently queried graph had exactly the existing known unmodified seahash
+row (removed by the selected GPUI source stage); all other package features
+matched. Only the server workspace feature changes from empty to `sfu-gateway`,
+no source lock/registry/legal material change. New canonical projected model
+`1931b4ae74d083b323613873477cc3e1dba477b4c412fc06a9c49337159b6653`.
+Both scopes have a separate fail-closed test (19 native tests, 18 text).
+Actual native Windows and exact source/package rights still require real runs.

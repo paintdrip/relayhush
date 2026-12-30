@@ -227,26 +227,7 @@ fn admitted(c: &Connection, a: &Admission, t: i64) -> ApiResult<()> {
     }
     Ok(())
 }
-pub(super) fn mark(c: &Connection, space: i64, user: i64) -> rusqlite::Result<()> {
-    c.execute(
-        "UPDATE sfu_admissions SET revoked=1 WHERE space=?1 AND user=?2",
-        params![space, user],
-    )?;
-    Ok(())
-}
-pub(super) fn mark_expired(c: &Connection, t: i64) -> rusqlite::Result<()> {
-    c.execute("UPDATE sfu_admissions SET revoked=1 WHERE revoked=0 AND NOT EXISTS (SELECT 1 FROM calls x JOIN users u ON u.id=x.user JOIN members m ON m.user=x.user AND m.space=COALESCE((SELECT parent FROM channels WHERE space=x.space),x.space) WHERE x.space=sfu_admissions.space AND x.user=sfu_admissions.user AND x.expires>?1 AND u.expires>?1)",[t])?;
-    Ok(())
-}
-pub(super) fn pending(c: &Connection, space: i64) -> ApiResult<bool> {
-    Ok(c.query_row(
-        "SELECT 1 FROM sfu_admissions WHERE space=?1 AND revoked=1 LIMIT 1",
-        [space],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()?
-    .is_some())
-}
+pub(super) use super::sfu_persistence::{mark, mark_expired, pending};
 
 fn agent() -> ureq::Agent {
     ureq::Agent::new_with_config(
@@ -316,20 +297,58 @@ fn remove(lk: &LiveKit, space: i64, id: &str) -> ApiResult<()> {
 }
 /// A single bounded idempotent deletion. Persistent pending rows survive
 /// failures and process restarts. Called from spawn_blocking, never media/UI.
-pub(super) fn flush_one(c: &Connection, lk: &LiveKit, space: Option<i64>) -> ApiResult<()> {
+fn flush_one_with(
+    c: &Connection,
+    space: Option<i64>,
+    remove: &mut impl FnMut(i64, &str) -> ApiResult<()>,
+) -> ApiResult<()> {
     let next=c.query_row("SELECT identity,space FROM sfu_admissions WHERE revoked=1 AND (?1 IS NULL OR space=?1) ORDER BY last_attempt,rowid LIMIT 1",[space],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?;
     if let Some((id, space)) = next {
         c.execute(
             "UPDATE sfu_admissions SET last_attempt=?2 WHERE identity=?1 AND revoked=1",
             params![id, now()],
         )?;
-        remove(lk, space, &id)?;
+        remove(space, &id)?;
         c.execute(
             "DELETE FROM sfu_admissions WHERE identity=?1 AND revoked=1",
             [id],
         )?;
     }
     Ok(())
+}
+
+/// Periodic retry processes one entry to bound work across all rooms.
+pub(super) fn flush_one(c: &Connection, lk: &LiveKit, space: Option<i64>) -> ApiResult<()> {
+    flush_one_with(c, space, &mut |room, id| remove(lk, room, id))
+}
+
+/// A user explicitly rejoining after an SFU restart must not consume only
+/// one stale identity per click. Drain a small room's healthy revocations
+/// together, but retain any failed or remaining obligation and deny admission.
+fn flush_room_with(
+    c: &Connection,
+    space: i64,
+    mut evict: impl FnMut(i64, &str) -> ApiResult<()>,
+) -> ApiResult<()> {
+    let start = std::time::Instant::now();
+    for _ in 0..16 {
+        if !pending(c, space)? {
+            return Ok(());
+        }
+        if start.elapsed() >= Duration::from_secs(1) {
+            return Err(unavailable());
+        }
+        flush_one_with(c, Some(space), &mut evict)?;
+    }
+    if pending(c, space)? {
+        Err(unavailable())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn flush_room(c: &Connection, lk: &LiveKit, space: i64) -> ApiResult<()> {
+    flush_room_with(c, space, |room, id| remove(lk, room, id))
 }
 
 fn credential(headers: &HeaderMap, query: Option<&str>) -> ApiResult<(String, String)> {
@@ -532,4 +551,44 @@ async fn bridge(
     }
     let _ = tokio::time::timeout(IO_TIMEOUT, up.close(None)).await;
     let _ = tokio::time::timeout(IO_TIMEOUT, down.send(Down::Close(None))).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejoin_drains_all_stale_leases_but_never_clears_failed_evictions() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE sfu_admissions(identity TEXT PRIMARY KEY,space INTEGER NOT NULL,user INTEGER NOT NULL,revoked INTEGER NOT NULL,last_attempt INTEGER NOT NULL DEFAULT 0);
+          INSERT INTO sfu_admissions(identity,space,user,revoked) VALUES('a',1,1,1),('b',1,2,1),('c',1,3,0),('d',2,4,1);").unwrap();
+        let mut removed = Vec::new();
+        let res = flush_room_with(&c, 1, |_, id| {
+            removed.push(id.to_owned());
+            if id == "b" {
+                Err(unavailable())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(res.is_err());
+        assert_eq!(removed, ["a", "b"]);
+        assert!(pending(&c, 1).unwrap());
+        flush_room_with(&c, 1, |_, id| {
+            assert_eq!(id, "b");
+            Ok(())
+        })
+        .unwrap();
+        assert!(!pending(&c, 1).unwrap());
+        assert!(pending(&c, 2).unwrap());
+        assert_eq!(
+            c.query_row(
+                "SELECT revoked FROM sfu_admissions WHERE identity='c'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
 }

@@ -465,6 +465,31 @@ def msvc_release_tools(vs):
             require(f.read(6)==b'PE\x00\x00\x64\x86','MSVC_SELECTED_TOOL_NOT_X64')
     return linker,dumpbin
 
+def msvc_link_input_preflight(r,linker):
+    # LINK /? returns 1100 on the actual VS 17.14.29 runner. Only this
+    # documented help command allows that exit, never a real link.
+    help_out=r.run('msvc_link_input_report_help',[linker,'/?'],seconds=30,ok=(0,1100))
+    help_text=(review.read(help_out)+review.read(r.root/'evidence/msvc_link_input_report_help.stderr')).upper()
+    require('LINK [OPTIONS] [FILES] [@COMMANDFILE]' in help_text and '/LINKREPROFULLPATHRSP' in help_text,'FINAL_MSVC_LINK_INPUT_REPORT_UNSUPPORTED')
+    fixture=r.root/'msvc-link-input-probe'
+    fixture.mkdir()
+    compiler=locate(linker.with_name('cl.exe'))
+    require(compiler.resolve()==compiler,'MSVC_FIXTURE_COMPILER_REDIRECTED')
+    (fixture/'entry.c').write_text('extern int fixture_other(void); int fixture_entry(void) { return fixture_other(); }\n',encoding='ascii')
+    (fixture/'other.c').write_text('int fixture_other(void) { return 0; }\n',encoding='ascii')
+    objects=[]
+    for stem in ('entry','other'):
+        obj=fixture/(stem+'.obj')
+        r.run('msvc_link_probe_compile_'+stem,[compiler,'/nologo','/c','/TC','/GS-','/Zl','/Fo'+str(obj),fixture/(stem+'.c')],cwd=fixture,seconds=30)
+        require(locate(obj).read_bytes()[:2]==b'\x64\x86','MSVC_FIXTURE_COFF_MACHINE')
+        objects.append(obj)
+    rsp=fixture/'inputs.rsp';pe=fixture/'probe.exe'
+    r.run('msvc_link_probe',[linker,'/NOLOGO','/NODEFAULTLIB','/ENTRY:fixture_entry','/SUBSYSTEM:CONSOLE','/MACHINE:X64','/OUT:'+str(pe),'/LINKREPROFULLPATHRSP:'+str(rsp),*objects],cwd=fixture,seconds=30)
+    raw=locate(pe).read_bytes()
+    require(len(raw)>64 and raw[:2]==b'MZ' and raw[struct.unpack_from('<I',raw,60)[0]:][:6]==b'PE\x00\x00\x64\x86','MSVC_FIXTURE_PE_MACHINE')
+    inputs=read_link_input_report(locate(rsp).read_bytes())
+    require(len(inputs)==2 and {str(PureWindowsPath(x)).lower() for x in inputs}=={str(PureWindowsPath(x)).lower() for x in objects},'MSVC_FIXTURE_LINK_INPUT_SET')
+
 def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=False):
     evidence=root/'evidence';server_target=root/'server-cargo-target'
     require(not server_target.exists(),'SERVER_CARGO_TARGET_NOT_FRESH')
@@ -474,7 +499,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
         if capture_inputs:link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
-        trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features']+opts+link_args,cwd=project,seconds=20*60)
+        trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features','--features','sfu-gateway']+opts+link_args,cwd=project,seconds=20*60)
         shutil.copy2(trace,evidence/'server_artifacts.jsonl')
         server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
         headers=r.run('server_headers',[dumpbin,'/HEADERS',server_exe],seconds=120)
@@ -531,8 +556,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         vs=Path(vs_out.read_text(encoding='utf-8-sig').strip());require(vs.is_dir(),'VS_NOT_FOUND')
         if final_mode:
             msvc_link,msvc_dumpbin=msvc_release_tools(vs)
-            link_help=r.run('msvc_link_input_report_help',[msvc_link,'/?'],seconds=30)
-            require('/LINKREPROFULLPATHRSP' in (review.read(link_help)+review.read(root/'evidence/msvc_link_input_report_help.stderr')).upper(),'FINAL_MSVC_LINK_INPUT_REPORT_UNSUPPORTED')
+            msvc_link_input_preflight(r,msvc_link)
             print('NOFFMPEG_FINAL_LINK_INPUT_REPORT_SUPPORTED',flush=True)
         r.env.update(PATH=str(depot)+os.pathsep+r.env['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
         gclient=locate(depot/'gclient.bat')

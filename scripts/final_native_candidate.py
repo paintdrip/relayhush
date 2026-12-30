@@ -23,6 +23,7 @@ from final_windows_media_evidence import run_exact_contained_media
 REPOSITORY='paintdrip/relayhush'
 FINAL_REF=builder.FINAL_REF
 FINAL_VERSION='0.2.0'
+FINAL_SERVER_FEATURES={'sfu-gateway'}
 FINAL_FEATURES={'voice','voice-vp8-only','stable-client','gpui-shell','portable-provenance','isolated-media-evidence'}
 EXACT_RUNTIME_CHECKS={'private-server-auth-text','actual-opus-audio-duplex','actual-vp8-screen-evidence','privacy-revocation','windows-normal-gui-flow'}
 HEX=re.compile(r'[0-9a-f]{40}')
@@ -368,7 +369,7 @@ def main():
             exact_features=False
             try:
                 check_compiled_artifact(regular(evidence/'desktop_artifacts.jsonl').read_text(encoding='utf-8-sig'),desktop,'desktop',FINAL_FEATURES)
-                check_compiled_artifact(regular(evidence/'server_artifacts.jsonl').read_text(encoding='utf-8-sig'),server,'server',set())
+                check_compiled_artifact(regular(evidence/'server_artifacts.jsonl').read_text(encoding='utf-8-sig'),server,'server',FINAL_SERVER_FEATURES)
                 exact_features=True
             except (FinalError,OSError,ValueError,KeyError):
                 print('FINAL_ACTUAL_COMPILER_ARTIFACT_IDENTITY_BLOCKED',flush=True)

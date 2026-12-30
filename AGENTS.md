@@ -12,7 +12,16 @@ suffixes. [Official LiveKit self-hosted grants](https://docs.livekit.io/frontend
 [design and checks](docs/superpowers/plans/2026-12-30-sfu-revocation-gateway.md),
 [operator topology](deploy/README.md). Real isolated three-peer proof and
 independent privacy review remain prerequisites; never publish the failed old
-frozen candidate.
+frozen candidate. Exact 3ff514 isolated [privacy proof](https://github.com/paintdrip/relayhush/actions/runs/52706715448/job/163118801501).
+Explicit rejoin must drain the bounded set of healthy pending identities, never
+clear a failed readback or a different room. Preserve the historical text
+provenance graph: native server default uses `sfu-gateway`; explicit native
+`--no-default-features` adds `--features sfu-gateway`. The no-feature server
+has no RTC proxy and cannot construct a LiveKit configuration. [Design and
+new graph scope](docs/superpowers/plans/2026-12-30-sfu-revocation-gateway.md).
+The final link-report check accepts known MSVC help exit 1100 only for
+`link /?`; verify actual two-object COFF report and x64 PE before SDK work.
+[Official LINKREPROFULLPATHRSP](https://learn.microsoft.com/en-us/cpp/build/reference/link-repro-full-path-rsp?view=msvc-170).
 
 
 Fresh Windows-contained transport requires the original push/attempt=1 scope. A missing Docker named pipe may start only the existing local hosted Windows `docker` service, with a bounded wait and exact default local context; do not install a daemon, restart a wrong engine, change a runner guard, or bypass containment. [Observed infrastructure failure and procedure](docs/WINDOWS-CONTAINED-TRANSPORT.md#fresh-hosted-windows-service-availability).

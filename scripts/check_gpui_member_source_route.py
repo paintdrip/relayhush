@@ -51,7 +51,7 @@ def check_traces(source,outer,commit,work,target):
     require(actual.get('scope')==route.selected.ACTUAL_SCOPE and not actual.get('blockers') and actual.get('host')==model.TARGET and
             all(actual[f]==expected[f] for f in model.FIELDS),'unverified Windows source rows for the compiler comparison')
     traces={}
-    for role,features in [('desktop',final.FINAL_FEATURES),('server',set())]:
+    for role,features in [('desktop',final.FINAL_FEATURES),('server',final.FINAL_SERVER_FEATURES)]:
         trace=path(work,role+'-artifacts.jsonl')
         exe=path(target,model.TARGET+'/debug/relayhush-'+role+'.exe')
         final.check_compiled_artifact(trace.read_text(encoding='utf-8-sig'),exe,role,features)

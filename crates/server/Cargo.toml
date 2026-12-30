@@ -6,11 +6,11 @@ repository.workspace = true
 rust-version.workspace = true
 edition = "2021"
 [dependencies]
-axum = { version = "0.8", features = ["ws"] }
-relayhush-core = { path = "../core" }
-ureq = { version = "3", features = ["json"] }
-tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
-futures-util = "0.3"
+axum = "0.8"
+relayhush-core = { path = "../core", optional = true }
+ureq = { version = "3", features = ["json"], optional = true }
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"], optional = true }
+futures-util = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = {version="1",features=["derive"]}
@@ -24,3 +24,7 @@ url = "2"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 [dev-dependencies]
 tower = {version="0.5",features=["util"]}
+
+[features]
+default = ["sfu-gateway"]
+sfu-gateway = ["axum/ws", "dep:relayhush-core", "dep:ureq", "dep:tokio-tungstenite", "dep:futures-util"]

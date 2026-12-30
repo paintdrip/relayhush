@@ -188,7 +188,7 @@ def inventory(project, destination,feature,notice_dir=None,source_project=None,s
         stage_proof,renderer=prepared.verified_sources(source_project,diagnostic_renderer,project)
     # Baseline voice is a read-only inventory comparison, never a candidate.
     require(feature in ('voice','voice-vp8-only','voice-vp8-only,windows-native-renderer','voice-vp8-only,windows-native-renderer,portable-provenance','stable-client','stable-client,voice-vp8-only'),'unexpected feature')
-    qualified=','.join('relayhush-desktop/'+f for f in feature.split(','))
+    qualified=','.join('relayhush-desktop/'+f for f in feature.split(','))+',relayhush-server/sfu-gateway'
     common_args=['--locked','--offline','--no-default-features','--features',qualified]
     tree=call(project,'cargo','tree','--color','never',*common_args,'--target',TARGET,*[arg for p in ROOTS for arg in ('-p',p)],'-e','normal,build','--prefix','none','--format','{p}|{f}')
     graph=graph_keys(tree)

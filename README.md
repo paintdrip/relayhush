@@ -25,8 +25,15 @@ Relayhush is a native Rust chat and voice project for small private gaming group
 to its exact live lease. It records issued identities durably and confirms
 participant-only eviction without intentionally dropping other calls. The
 private LiveKit signaling listener is operator-only; see [self-hosted setup](deploy/README.md).
-Actual fresh three-peer revoke/replay, exact package rights, and independent
-privacy/physical acceptance remain open. No old frozen binary was uploaded.
+[Three actual isolated native peers passed](https://github.com/paintdrip/relayhush/actions/runs/52706715448/job/163118801501)
+on 3ff514: active eviction, original/refreshed token replay denial, unaffected
+survivors (same session IDs), new identity on rejoin, expiry and restart.
+This applies only with the documented private upstream; physical/WAN and
+exact package rights remain open. The ordinary GPUI transport loss test
+found a subsequent explicit-rejoin failure; the revised bounded drain
+still requires a fresh actual Windows/Linux and two-client proof. The
+historical text-only server cannot configure the native gateway; normal
+source builds enable it by default. No old frozen binary was uploaded.
 
 **Ищете голос или демонстрацию экрана?** Проверенного установщика v0.2.0 пока нет. Не скачивайте текстовый ZIP ради звонка, не устанавливайте компилятор для обычного участия и не берите файлы из CI. [Текущий статус и ограничения по-русски](docs/V020-USER-REPORT-RU.md).
 

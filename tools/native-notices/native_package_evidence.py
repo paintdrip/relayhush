@@ -280,7 +280,7 @@ def expected_scope_graph(features,project=None):
 def compiled_features(role,features,observed):
     require(role in ('desktop','server') and features in ALLOWED_FEATURES,'unexpected compiled Rust scope')
     expected=({'voice','voice-vp8-only','gpui-shell','portable-provenance','stable-client','isolated-media-evidence'}
-              if features==FINAL_FEATURES else {'voice','voice-vp8-only'}) if role=='desktop' else set()
+              if features==FINAL_FEATURES else {'voice','voice-vp8-only'}) if role=='desktop' else {'sfu-gateway'}
     require(set(observed)==expected,'wrong actual executable compiled features: '+role)
 
 
