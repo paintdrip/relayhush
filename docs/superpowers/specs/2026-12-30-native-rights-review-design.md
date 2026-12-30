@@ -240,3 +240,14 @@ runtime-map-member binding. Do not resolve guesses or relative library
 names, ignore absent files, permit `/WHOLEARCHIVE` or any other switch.
 A fresh actual tiny and complete desktop/server proof must now demonstrate
 the retained file bytes and exact attribution, not merely grammar.
+
+On [4b96e92 / job 163221490691](https://github.com/paintdrip/relayhush/actions/runs/52737297847/job/163221490691),
+the tiny actual Rust report parsed every one of 28 ordered rows: 23 file
+paths, four NatVis and one DEFAULTLIB; original inputs were read/hashed and
+the map normalized before the next linkage step refused a runtime map alias
+with no unique selected installed input. The original alias criterion is not
+changed: before the next bounded tiny link, emit only a known standard
+runtime alias name (otherwise SHA-256), exact candidate and member counts,
+and selected standard runtime alias names/known toolchain roles, never
+a raw map row, path, arbitrary suffix or binary. A genuine missing or
+ambiguous linked runtime origin remains blocked.

@@ -79,6 +79,20 @@ class BuildPreparationTests(unittest.TestCase):
             with self.subTest(),self.assertRaises(b.BuildError):
                 b.read_link_input_rows(('"'+option+'"\n').encode())
 
+    def test_runtime_alias_diagnostic_identifies_only_standard_names_and_counts(self):
+        import build_noffmpeg_windows as b
+        expected={'root':'msvc','name':'libcmt.lib','relative_path':'lib/secret/path/libcmt.lib'}
+        other={'root':'rust-toolchain','name':'vcruntimeprivate-token.lib','relative_path':'secret/path'}
+        report=b.runtime_alias_diagnostic('libucrt',[],[expected,other],
+                                         [('libucrt','private-member.obj')])
+        self.assertEqual(report['alias'],'libucrt')
+        self.assertEqual(report['candidate_count'],0)
+        self.assertEqual(report['map_member_count'],1)
+        self.assertEqual(report['selected_standard_runtime_names'],[{'root':'msvc','name':'libcmt'}])
+        self.assertNotIn('secret',str(report))
+        self.assertNotIn('private',str(report))
+        self.assertNotIn('path',str(report))
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

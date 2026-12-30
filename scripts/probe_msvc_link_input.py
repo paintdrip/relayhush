@@ -68,6 +68,8 @@ def main():
             actual_rows=rights.rsp_rows(rust_raw,known,rights.observe_local)
             actual_map=builder.locate(rust_map).read_bytes()
             normalized_map=rights.normalize_tool_text(actual_map,known,linked_map=True)
+            print('MSVC_RUST_COMPLETE_RETAINED_INPUT_ROWS inputs='+str(len(actual_rows))+
+                  ' retained='+str(len(actual_rows))+' map_lines='+str(len(normalized_map.decode().splitlines()))+' no_export',flush=True)
             observed=builder.link_input_records(actual_inputs,installed,rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True),desktop=True)
             rights.bind_installed_inputs(actual_rows,observed)
             builder.require(len(rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(normalized_map.decode().splitlines()),

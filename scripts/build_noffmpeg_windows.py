@@ -560,6 +560,30 @@ def link_map_runtime_aliases(text):
     require(len(rows)<=20000,'FINAL_LINK_RUNTIME_MAP_LIMIT')
     return sorted(rows)
 
+STANDARD_RUNTIME_ALIAS_NAMES=frozenset("""
+libcmt libcmtd libcpmt libcpmtd libvcruntime libvcruntimed libucrt libucrtd
+msvcrt msvcrtd msvcprt msvcprtd vcruntime vcruntimed vcruntime140
+vcruntime140d vcruntime140_1 vcruntime140_1d ucrt ucrtd ucrtbase ucrtbased
+oldnames legacy_stdio_definitions legacy_stdio_wide_specifiers
+""".split())
+
+
+def runtime_alias_diagnostic(alias, candidates, selected, mapped):
+    # Only fixed runtime identities, safe role names and counts. Keep an
+    # unknown alias hashed, never print its arbitrary suffix, object or path.
+    result={'candidate_count':len(candidates),'map_member_count':sum(name==alias for name,_ in mapped)}
+    if alias in STANDARD_RUNTIME_ALIAS_NAMES:
+        result['alias']=alias
+    else:
+        result['alias_sha256']=hashlib.sha256(alias.encode('ascii')).hexdigest()
+    result['selected_standard_runtime_names']=sorted(
+        [{'root':x['root'],'name':name} for x in selected
+         if x['root'] in {'msvc','windows-sdk','clang','rust-toolchain'} and
+         (name:=x['name'].removesuffix('.lib')) in STANDARD_RUNTIME_ALIAS_NAMES],
+        key=lambda x:(x['root'],x['name']))
+    return result
+
+
 def link_input_records(paths,roots,map_text,*,desktop):
     # Keep paths only in the private RSP. Public tool identities are relative
     # to the actual verified selected MSVC/SDK/LLVM/Rust installation roots.
@@ -589,6 +613,9 @@ def link_input_records(paths,roots,map_text,*,desktop):
     bindings=[]
     for alias in sorted(mapped_names):
         libs=[value for value in selected.values() if value['name'].removesuffix('.lib')==alias]
+        if len(libs)!=1:
+            print('FINAL_RUNTIME_MAP_ALIAS_PRIVATE_FACTS '+json.dumps(
+                runtime_alias_diagnostic(alias,libs,selected.values(),mapped),sort_keys=True),flush=True)
         require(len(libs)==1,'FINAL_RUNTIME_MAP_ALIAS_INPUT_NOT_UNIQUE_OR_ABSENT')
         bindings.append({'alias':alias,'input':libs[0],'members':[member for name,member in mapped if name==alias]})
     return {'selected_installed_libraries':list(sorted(selected.values(),key=lambda row:(row['root'],row['relative_path']))),'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':unknown,'input_path_count':len(paths)}
