@@ -1,7 +1,10 @@
 # Exact consumer device-free transport evidence; no media is ever started on the host.
-param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='')
+param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='',[switch]$OrdinaryStockDiagnostic)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
+if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
+if($OrdinaryStockDiagnostic){
+    if($env:GITHUB_EVENT_NAME -ne 'pull_request' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_HEAD_REF -cne 'native-runtime-evidence-recovery-20261231' -or $env:GITHUB_BASE_REF -cne 'main' -or !$EvidencePath -or ![IO.Path]::GetFullPath($EvidencePath).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Exact ordinary stock containment scope required'}
+} elseif($env:GITHUB_EVENT_NAME -ne 'push'){throw 'Exact hosted push scope required'}
 # Only the already installed local Windows engine on this scoped hosted runner.
 # A previous fresh runner had docker.exe but its named pipe was unavailable.
 $localPipe = 'npipe:////./pipe/docker_engine'

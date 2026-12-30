@@ -116,6 +116,20 @@ def fetch_sfu(directory, deadline):
         require(exe.stat().st_size==member.file_size,'EXACT_MEDIA_SFU_EXE_SIZE')
     return exe,sha(exe)
 
+def windows_powershell_env(base):
+    # Windows PowerShell launched indirectly from pwsh through Python does not
+    # receive the direct-launch edition-specific PSModulePath correction.
+    # Remove only this inherited variable (case-insensitive on Windows).
+    return {key:value for key,value in base.items() if key.upper()!='PSMODULEPATH'}
+
+
+def windows_powershell(env):
+    roots=[value for key,value in env.items() if key.upper()=='SYSTEMROOT']
+    require(len(roots)==1,'EXACT_WINDOWS_POWERSHELL_SYSTEMROOT')
+    path=Path(roots[0])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    return regular(path.resolve())
+
+
 def cleanup_owned_container(env):
     # A timeout may terminate PowerShell before its own finally. Only remove
     # exact, private, per-run leftover containers; never global prune/host work.
@@ -138,17 +152,31 @@ def cleanup_owned_container(env):
 
 def run_exact_contained_media(project,root,desktop,server,pins,end):
     """Call only after final compiler-artifact identity checks; return three check rows."""
+    return _run_contained_media(project,root,desktop,server,pins,end,ordinary=False)
+
+
+def run_ordinary_stock_contained_media(project,root,desktop,server,pins,end):
+    # Separate explicitly scoped internal PR witness. Never an exact final
+    # result, never package admission, never an exported stock binary.
+    import final_evidence_preflight as prereq
+    require(prereq.ordinary_checkout()==Path(project).resolve(),'ORDINARY_CONTAINED_CHECKOUT')
+    require(Path(root).resolve().is_relative_to(Path(os.environ['RUNNER_TEMP']).resolve()),'ORDINARY_CONTAINED_PRIVATE_ROOT')
+    return _run_contained_media(project,root,desktop,server,pins,end,ordinary=True)
+
+
+def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
     import build_noffmpeg_windows as builder
     failure={key:{'status':'failed','evidence':'same-byte Windows contained media gate failed; private log retained where available'} for key in RUNTIME_KEYS}
     private=None
     created=False
     env=builder.clean_env(os.environ)
-    env={k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')}
+    env=windows_powershell_env({k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')})
     try:
-        require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
-                 {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
-                  'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
-                  'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
+        if not ordinary:
+            require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
+                     {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
+                      'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
+                      'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
         project=Path(project).resolve();root=Path(root).resolve()
         desktop=regular(desktop);server=regular(server)
         require(desktop.name=='relayhush-desktop.exe' and server.name=='relayhush-server.exe'
@@ -165,10 +193,11 @@ def run_exact_contained_media(project,root,desktop,server,pins,end):
         out=root/'evidence'/'final-windows-contained-media.json'
         require(not out.exists(),'EXACT_MEDIA_FRESH_EVIDENCE_PATH')
         runner=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),env);runner.end=end
-        argv=['powershell.exe','-NoProfile','-NonInteractive','-File',script,
+        argv=[windows_powershell(env),'-NoProfile','-NonInteractive','-File',script,
               '-DesktopExe',desktop,'-ServerExe',server,'-LiveKitExe',sfuexe,
               '-ExpectedDesktopSha256',dsha,'-ExpectedServerSha256',ssha,
               '-ExpectedLiveKitSha256',lksha,'-ImageFamily','server-full','-EvidencePath',out]
+        if ordinary:argv+=['-OrdinaryStockDiagnostic']
         log=runner.run('final_windows_contained_media',argv,cwd=project,seconds=min(17*60,end-time.monotonic()))
         require(regular(log).read_text(encoding='utf-8-sig').splitlines().count(PASS)==1,
                 'EXACT_MEDIA_FIXED_PASS_MARKER_MISSING')

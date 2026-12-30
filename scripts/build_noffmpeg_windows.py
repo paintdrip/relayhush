@@ -892,6 +892,9 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_d
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
+        if final_mode:
+            import final_evidence_preflight as prereq
+            _,rust_root=prereq.rust_version_and_root(r.env);prereq.rust_notice_files(rust_root)
         if archive_diagnostic:
             # This bounded ordinary branch ends here: no production desktop,
             # server, install stage, reviewer refs or binary export. Both real

@@ -306,7 +306,7 @@ class PrivateTextBundle:
         return value
 
 
-def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=observe_local):
+def add_link_text(bundle,evidence,inventory,roots,observe=observe_local):
     """Only these actual evidence files; unrelated runner files never inspected.
 
     The caller must independently verify the inventory/held PE/SDK identity and
@@ -377,6 +377,10 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
                     'RIGHTS_RUNTIME_ARCHIVE_MEMBER_COUNT_OR_DUPLICATE_IDENTITY_CHANGED')
             bundle.add('maps/'+role+'-runtime-archive-'+str(index)+'.json',
                 canonical({'alias':item['alias'],'library':inp,**proof}),member_pin,'complete-ordered-runtime-member-identities')
+
+
+def add_native_source_text(bundle,evidence,sdk,inventory,roots):
+    records=inventory['evidence']
     for name in ('args.gn','webrtc.ninja','desktop_capture.ninja'):
         pin=checked_record(records['sdk/'+name])
         raw=read_regular_text(sdk/name,MAX_TOOL_TEXT,pin)
@@ -388,6 +392,10 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
         raw=read_regular_text(evidence/name,MAX_TOOL_TEXT,pin)
         bundle.add('observed/'+name+'.txt',normalize_tool_text(raw,roots,gn_paths=name.startswith('gn_')),pin,'complete-normalized-observation')
 
+
+def add_link_and_source_text(bundle,evidence,sdk,inventory,roots,observe=observe_local):
+    add_link_text(bundle,evidence,inventory,roots,observe)
+    add_native_source_text(bundle,evidence,sdk,inventory,roots)
 
 def exact_legal_source(bundle, name, path, sha, size=None):
     raw=read_regular_text(path,MAX_LEGAL_TEXT)
@@ -537,6 +545,14 @@ def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
     add_link_and_source_text(bundle,evidence,root/'custom-sdk',inventory,roots)
     add_gn_source_index(bundle,inventory_path.parent,inventory,roots)
     add_original_notice_text(bundle,inventory_path.parent,inventory)
+    add_renderer_source_text(bundle,evidence,inventory,roots,candidate)
+    read_actual_candidate(root,candidate)
+    bundle.finish(candidate,initial)
+    return verify_bundle(dest,candidate,initial)
+
+
+def add_renderer_source_text(bundle,evidence,inventory,roots,candidate):
+    import shader_compiler_binding as shader_source
     binding=evidence/'gpui-shader-compiler-binding.json'
     raw=read_regular_text(binding,MAX_TOOL_TEXT,inventory['evidence']['gpui-shader-compiler-binding.json'])
     receipt=json.loads(raw)
@@ -554,9 +570,6 @@ def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
         raw=read_regular_text(path,MAX_LEGAL_TEXT,pin)
         bundle.add('renderer/original/'+name,raw,pin,'exact-public-renderer-source-text')
     require(set(receipt['source_files'])=={'build.rs','src/shaders.hlsl'},'RIGHTS_RENDERER_SOURCE_SET')
-    read_actual_candidate(root,candidate)
-    bundle.finish(candidate,initial)
-    return verify_bundle(dest,candidate,initial)
 
 
 def observed_tool_identities(observed, shader):

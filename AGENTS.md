@@ -60,7 +60,15 @@ dependency. The exact old/current native notice reconstruction now proves both
 known raw Windows hashes and only G.722 removal from official pinned sources.
 Retain complete libc++ LICENSE.TXT, CREDITS.TXT and wrapper README.chromium,
 classify actual use by GN/objects/MAP only. `python -B tools/native-notices/reproduce_native_notice_baseline.py --fetch-pinned-originals`
-is a bounded source-only check, never candidate approval. Actual ordinary projection
+is a bounded source-only check, never candidate approval. The [immutable r3 run](https://github.com/paintdrip/relayhush/actions/runs/52843031726/job/163581231925)
+proved actual full custom desktop/server PE and codec/linked-input screens but
+failed contained Windows media pre-invocation (`Get-FileHash` cross-edition
+PSModulePath) and oversized verified GN input before public projection. Keep
+public JSON cap 16MiB; only independently sealed GN input max64MiB. Early
+Windows PowerShell child and exact pinned Rust COPYRIGHT original preflight,
+ordinary actual same held stock containment and full text projection are source
+verification, never final media or rights approval. Preserve all exact r3 logs,
+no rerun. [Recovery evidence and official references](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
 all retained input rows in a separate inexpensive job before the stock SDK

@@ -273,18 +273,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Independently project complete actual held desktop/server linker facts (no exported material)
-        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.compiler_scope.outcome == 'success'
-        shell: pwsh
-        run: |
-          python -B scripts/probe_full_link_projection.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --source "$env:GITHUB_WORKSPACE" --sdk "$env:LK_CUSTOM_WEBRTC"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently reproduce exact held GPUI shaders with the pinned Windows SDK discovery (VS2022 host)
         if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.held_shader.outcome == 'success'
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"
           python -B scripts/shader_compiler_binding.py --target $target --exe "$target/x86_64-pc-windows-msvc/$env:RH_ORDINARY_PROFILE/relayhush-desktop.exe" --trace "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl" --held "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --output "$env:RUNNER_TEMP/gpui-shader-compiler-binding.json" --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual same held stock synthetic Opus VP8 and revocation through corrected Python Windows PowerShell child
+        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.compiler_scope.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'native-runtime-evidence-recovery-20261231' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' && github.actor == 'paintdrip'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          python -B scripts/probe_ordinary_stock_contained.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --sdk "$env:LK_CUSTOM_WEBRTC"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Independently project full actual held desktop/server linker facts and optional ordinary material rehearsal
+        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.compiler_scope.outcome == 'success'
+        shell: pwsh
+        run: |
+          $linkProbeArgs=@('--target',"$env:RUNNER_TEMP/real-member-target",'--audit',"$env:RUNNER_TEMP/gpui-closed-source-audit",'--stage',"$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source",'--source',"$env:GITHUB_WORKSPACE",'--sdk',"$env:LK_CUSTOM_WEBRTC")
+          if ('${{ github.event_name }}' -eq 'pull_request' -and '${{ github.event.pull_request.head.ref }}' -eq 'native-runtime-evidence-recovery-20261231' -and '${{ github.event.pull_request.head.repo.full_name }}' -eq 'paintdrip/relayhush' -and '${{ github.actor }}' -eq 'paintdrip') {$linkProbeArgs+='--material-rehearsal'}
+          python -B scripts/probe_full_link_projection.py @linkProbeArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

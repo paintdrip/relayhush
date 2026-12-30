@@ -23,6 +23,21 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+    def test_full_size_inert_native_source_text_projection_uses_production_normalizer(self):
+        import rights_review_material as rights
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();ev=root/'evidence';sdk=root/'sdk';ev.mkdir();sdk.mkdir();bundle=rights.PrivateTextBundle(root/'bundle');pins={}
+            # Exact r3 observed archive/symbol/list payload sizes, but inert text
+            # only; this deliberately does not assert actual archive/source facts.
+            sizes={'archive_members.stdout':176231,'archive_symbols.stdout':11771005,'archive_demangled_symbols.stdout':15226971,'archive_undefined_symbols.stdout':2537851,'gn_webrtc_deps.stdout':53357,'gn_default_deps.stdout':53367}
+            for name in ('pe_dependents.stdout','pe_imports.stdout','server_dependents.stdout','server_imports.stdout','gpui-linked-shaders.json'):sizes[name]=512
+            for name,size in sizes.items():
+                line=b'fixture source row only\n';raw=(line*((size//len(line))+1))[:size];self.assertEqual(len(raw),size);(ev/name).write_bytes(raw);pins[name]=rights.file_record_bytes(raw)
+            for name in ('args.gn','webrtc.ninja','desktop_capture.ninja'):
+                raw=b'fixture gn text\n';(sdk/name).write_bytes(raw);pins['sdk/'+name]=rights.file_record_bytes(raw)
+            rights.add_native_source_text(bundle,ev,sdk,{'evidence':pins},ROOTS)
+            self.assertEqual(len(bundle.files),len(sizes)+3)
+            self.assertEqual(sum(r['original']['size'] for r in bundle.files.values()),sum(v['size'] for v in pins.values()))
     def test_libcxx_original_credits_projection_verified_byte_for_byte(self):
         import rights_review_material as rights
         raw=b'fixture original copyright and credits\n'
