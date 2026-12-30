@@ -2,7 +2,36 @@
 param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='')
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
-if ((docker info --format '{{.OSType}}') -ne 'windows' -or $LASTEXITCODE) { throw 'No Windows Docker engine' }
+# Only the already installed local Windows engine on this scoped hosted runner.
+# A previous fresh runner had docker.exe but its named pipe was unavailable.
+$localPipe = 'npipe:////./pipe/docker_engine'
+if (($env:DOCKER_HOST -and $env:DOCKER_HOST -cne $localPipe) -or ($env:DOCKER_CONTEXT -and $env:DOCKER_CONTEXT -cne 'default')) { throw 'Different Docker endpoint refused' }
+$activeContext = @(docker context show 2>$null)
+if ($LASTEXITCODE -or $activeContext.Count -ne 1 -or $activeContext[0] -cne 'default') { throw 'Different Docker context refused' }
+$contextEndpoint = @(docker context inspect default --format '{{.Endpoints.docker.Host}}' 2>$null)
+if ($LASTEXITCODE -or $contextEndpoint.Count -ne 1 -or $contextEndpoint[0] -cne $localPipe) { throw 'Different Docker context endpoint refused' }
+function Test-LocalWindowsEngine {
+    try {
+        $kind = @(docker --host $localPipe info --format '{{.OSType}}' 2>$null)
+        return ($LASTEXITCODE -eq 0 -and $kind.Count -eq 1 -and $kind[0] -ceq 'windows')
+    } catch { return $false }
+}
+if (!(Test-LocalWindowsEngine)) {
+    $service = Get-Service -Name 'docker' -ErrorAction SilentlyContinue
+    if ($null -eq $service) { throw 'No Windows Docker engine' }
+    if ($service.Status -eq 'Stopped') { Start-Service -Name 'docker' -ErrorAction Stop }
+    elseif ($service.Status -notin @('Running','StartPending')) { throw 'No Windows Docker engine' }
+    $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running,[TimeSpan]::FromSeconds(20))
+    $ready = $false
+    $until = [DateTime]::UtcNow.AddSeconds(25)
+    while ([DateTime]::UtcNow -lt $until) {
+        if (Test-LocalWindowsEngine) { $ready=$true;break }
+        Start-Sleep -Seconds 1
+    }
+    if (!$ready) { throw 'No Windows Docker engine' }
+    Write-Output 'HOSTED_LOCAL_WINDOWS_DOCKER_READY_AFTER_SERVICE_CHECK'
+}
+if (!(Test-LocalWindowsEngine)) { throw 'No Windows Docker engine' }
 $DesktopExe=(Resolve-Path -LiteralPath $DesktopExe).Path; $ServerExe=(Resolve-Path -LiteralPath $ServerExe).Path; $LiveKitExe=(Resolve-Path -LiteralPath $LiveKitExe).Path
 $hashes=@{desktop=(Get-FileHash -LiteralPath $DesktopExe -Algorithm SHA256).Hash;server=(Get-FileHash -LiteralPath $ServerExe -Algorithm SHA256).Hash;livekit=(Get-FileHash -LiteralPath $LiveKitExe -Algorithm SHA256).Hash}
 foreach($expected in @($ExpectedDesktopSha256,$ExpectedServerSha256,$ExpectedLiveKitSha256)){

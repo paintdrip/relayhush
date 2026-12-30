@@ -49,6 +49,19 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(m.MediaEvidenceError):
                 self.checked(item)
 
+    def test_only_fresh_hosted_windows_may_start_its_existing_local_engine(self):
+        src=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")
+        self.assertIn("$env:GITHUB_RUN_ATTEMPT -ne '1'",src)
+        self.assertIn("$env:GITHUB_EVENT_NAME -ne 'push'",src)
+        self.assertIn("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'",src)
+        self.assertLess(src.index("Scope: fresh project-hosted Windows job required"),src.index("Start-Service -Name 'docker'"))
+        self.assertIn("Get-Service -Name 'docker'",src)
+        self.assertIn("npipe:////./pipe/docker_engine",src)
+        self.assertIn("No Windows Docker engine",src)
+        self.assertIn("--network none --isolation process --user ContainerUser",src)
+        self.assertNotIn("Install-Package",src)
+        self.assertNotIn("Restart-Service",src)
+
     def test_windows_serializer_uses_actual_boolean_literals_not_bare_words(self):
         script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")
         row=next(l for l in script.splitlines() if '$summary=[ordered]@{' in l)
