@@ -7,34 +7,51 @@ ROOT = Path(__file__).resolve().parents[1]
 def read(name): return (ROOT / name).read_text(encoding="utf-8")
 
 class HeadsetPolicy(unittest.TestCase):
-    def test_device_track_changes_only_echo_cancellation(self):
+    def test_device_track_changes_echo_and_automatic_gain_only(self):
         manifest=json.loads(read("tools/participant-gain/patch-manifest.json"))
         entry=next(p for p in manifest["archives"][0]["patches"] if p["path"]=="src/peer_connection_factory.cpp")
         policy=[r for r in entry["replacements"] if "audio_options.echo_cancellation = true;" in r["from"]]
         self.assertEqual(len(policy),1)
         old,new=policy[0]["from"],policy[0]["to"]
         self.assertIn("audio_options.echo_cancellation = false;",new)
-        for setting in ("noise_suppression","auto_gain_control"):
-            self.assertIn(f"audio_options.{setting} = true;",old)
-            self.assertIn(f"audio_options.{setting} = true;",new)
+        self.assertIn("audio_options.noise_suppression = true;",old)
+        self.assertIn("audio_options.noise_suppression = true;",new)
+        self.assertIn("audio_options.auto_gain_control = true;",old)
+        self.assertIn("audio_options.auto_gain_control = false;",new)
         self.assertIn("GetAudioProcessingState()", " ".join(r["to"] for r in entry["replacements"]))
         self.assertIn("software_active", " ".join(r["to"] for r in entry["replacements"]))
 
-    def test_actual_factory_applies_only_the_requested_echo_change_before_readback(self):
+    def test_actual_factory_applies_only_requested_headset_changes_before_readback(self):
         manifest=json.loads(read("tools/participant-gain/patch-manifest.json"))
         entry=next(p for p in manifest["archives"][0]["patches"] if p["path"]=="src/peer_connection_factory.cpp")
         source=" ".join(edit["to"] for edit in entry["replacements"])
         self.assertIn("RelayhushHeadsetBuilder",source)
         self.assertIn("BuiltinAudioProcessingBuilder::Build",source)
-        body=source.split("PeerConnectionFactory::apply_headset_echo_disabled()",1)[1].split("PeerConnectionFactory::",1)[0]
+        body=source.split("PeerConnectionFactory::apply_headset_fixed_input()",1)[1].split("PeerConnectionFactory::",1)[0]
         self.assertIn("worker_thread()->BlockingCall",body)
         self.assertIn("GetConfig()",body)
         self.assertIn("config.echo_canceller.enabled = false;",body)
         self.assertIn("ApplyConfig(config)",body)
         self.assertNotIn("config.noise_suppression",body)
-        self.assertNotIn("config.gain_controller",body)
+        self.assertIn("config.gain_controller1.enabled = false;",body)
+        self.assertIn("config.gain_controller2.enabled = false;",body)
         actual=read("crates/media/src/headset_processing.rs")
-        self.assertIn("apply_headset_echo_disabled()",actual)
+        self.assertIn("apply_headset_fixed_input()",actual)
+
+    def test_fixed_input_profile_does_not_accept_old_agc_on_receipts(self):
+        manifest=json.loads(read("tools/participant-gain/patch-manifest.json"))
+        entry=next(p for p in manifest["archives"][0]["patches"] if p["path"]=="src/peer_connection_factory.cpp")
+        source=" ".join(edit["to"] for edit in entry["replacements"])
+        for setting in ("echo_cancellation","auto_gain_control"):
+            self.assertIn(f"audio_options.{setting} = false;",source)
+        self.assertIn("audio_options.noise_suppression = true;",source)
+        self.assertIn("config.gain_controller1.enabled = false;",source)
+        self.assertIn("config.gain_controller2.enabled = false;",source)
+        self.assertIn("s.auto_gain_control.software_active == false",source)
+        self.assertIn("s.auto_gain_control.platform_active == false",source)
+        self.assertIn("RELAYHUSH_HEADSET_FIXED_PROCESSING",read("crates/media/src/headset_processing.rs"))
+        self.assertIn("RELAYHUSH_HEADSET_FIXED_PROCESSING",read("scripts/headset_receipts.py"))
+        self.assertIn("hardware_agc: false",read("crates/media/src/sfu.rs"))
 
     def test_both_real_device_paths_reject_mismatch_before_audible_unmute(self):
         for file,start_marker,end_marker in [

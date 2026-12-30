@@ -17,7 +17,7 @@ PATCH='tools/participant-gain/patch-manifest.json'
 REVIEWED_PATCH_SHA='cfbde7098b03ef483467878e16f1bacd135df0b30fc694be4e483b4334a4d84c'
 PATCH_FILES={'webrtc-sys':{'include/livekit/audio_track.h','src/audio_track.cpp','src/audio_track.rs'},'libwebrtc':{'src/native/audio_track.rs','src/audio_track.rs'}}
 HISTORIC_DIAGNOSTIC_PATCH_SHA='59f05896b1302bf6c3bfcf738a2aa649cc5e32349577f88a0d6e0aef499f3fa2'
-DIAGNOSTIC_PATCH_SHA='1d18b36ee43ac75afec0105beb5c368fc09c1f1062c184c0ea2c04b78edad7da'
+DIAGNOSTIC_PATCH_SHA='156d07f16354108e6732e7f661407a85b2714c78dd9e3105760f0e4ae90adad5'
 DIAGNOSTIC_FILES={'webrtc-sys':{'include/livekit/peer_connection_factory.h','src/peer_connection_factory.rs','src/peer_connection_factory.cpp'},'libwebrtc':{'src/peer_connection_factory.rs'}}
 
 def patch_files(digest):

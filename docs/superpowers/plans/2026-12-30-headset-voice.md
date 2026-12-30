@@ -27,3 +27,18 @@ source and never opens a mic on an unverified active configuration.
    turns. Preserve original failures and the separate virtual observer issue.
 5. Exact frozen redistribution evidence, approval of the one-shot ref, physical
    Windows headset/WAN and independent review remain separate release gates.
+
+## Approved follow-up, 09:46 MSK
+
+The original AEC-off/AGC-on variant passed the speech rooms but repeatedly
+amplified one unchanged sender at both independent listeners beyond the
+original numeric band. The [exact 8b473ac group](
+https://github.com/paintdrip/relayhush/actions/runs/52694543801/job/163079072767)
+includes shared maxima 1.96/2.16. An independent [pinned native input-level
+control](https://github.com/paintdrip/relayhush/blob/b4fd03e96c61093b0b4e2d552c8744ee196b5fa0/tools/headset-gain-control/README.md) retained all eight qualified speech cases, including
+dry quarter-level complete phrases, with AGC off; both tested forms of AGC
+had 54 failed windows each, vs zero without AGC. User explicitly approved
+disabling automatic gain by default and using system microphone volume.
+Keep NS, no speakers claim, no other gain/device changes, same test gates.
+Repeat all original ordinary GPUI rooms and exact staged audit. A physical
+headset/WAN and independent review remain separate checkpoints.

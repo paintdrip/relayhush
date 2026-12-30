@@ -1633,10 +1633,7 @@ impl VoiceSession {
                 .audio
                 .as_ref()
                 .is_some_and(|a| a.is_hardware_ns_available()),
-            hardware_agc: self
-                .audio
-                .as_ref()
-                .is_some_and(|a| a.is_hardware_agc_available()),
+            hardware_agc: false, // Keep fixed system mic gain; no automatic gain toggle.
         }
     }
     /// Request hardware processing only where the SDK reports capability. This is
@@ -1648,11 +1645,7 @@ impl VoiceSession {
         agc: bool,
     ) -> Result<(), MediaError> {
         let available = self.audio_processing_capabilities();
-        if aec
-            || !(available.hardware_ns || available.hardware_agc)
-            || (ns && !available.hardware_ns)
-            || (agc && !available.hardware_agc)
-        {
+        if aec || agc || !available.hardware_ns {
             return Err(MediaError::DeviceOperation);
         }
         self.audio
@@ -1661,8 +1654,8 @@ impl VoiceSession {
             .configure_audio_processing(AudioProcessingOptions {
                 echo_cancellation: false,
                 noise_suppression: ns,
-                auto_gain_control: agc,
-                prefer_hardware_processing: ns || agc,
+                auto_gain_control: false,
+                prefer_hardware_processing: ns,
             })
             .map_err(|_| MediaError::DeviceOperation)
     }

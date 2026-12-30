@@ -1,7 +1,7 @@
 """Consume only exact short APM-state lines of owned synthetic member processes."""
 import re
 
-STATE=re.compile(rb'RELAYHUSH_HEADSET_PROCESSING flags=(0|[1-9]|[12][0-9]|3[01])\r?')
+STATE=re.compile(rb'RELAYHUSH_HEADSET_FIXED_PROCESSING flags=(0|[1-9]|[12][0-9]|3[01])\r?')
 
 class ReceiptReader:
     def __init__(self):
@@ -40,4 +40,4 @@ def report_private_children(children):
             with path.open('rb') as f:data=f.read(262144)
         except OSError:continue
         for flag in ReceiptReader().feed(data):
-            print(f'GPUI_NATIVE_HEADSET_CHILD slot={index} flags={flag}',flush=True)
+            print(f'GPUI_NATIVE_HEADSET_FIXED_CHILD slot={index} flags={flag}',flush=True)

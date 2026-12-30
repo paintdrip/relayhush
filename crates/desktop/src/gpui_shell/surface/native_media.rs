@@ -59,8 +59,8 @@ impl Shell {
             ))
             .child(fine(
                 if cfg!(feature = "voice") && relayhush_headset_member() {
-                    tr("Use headphones; echo cancellation is off.",
-                       "Используйте наушники: эхоподавление отключено.")
+                    tr("Use headphones; echo cancellation is off. Automatic gain is off; noise suppression is on.",
+                       "Используйте наушники: эхоподавление отключено. Автоусиление выключено, шумоподавление включено.")
                 } else {
                     tr("Headphones recommended. This development build does not verify echo settings.",
                        "Рекомендуем наушники. Эта сборка не проверяет настройки эхоподавления.")

@@ -8,7 +8,7 @@ pub(crate) fn apply_headset_processing(factory: &PeerConnectionFactory) -> bool 
     #[cfg(relayhush_pinned_track_gain)]
     {
         use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
-        factory.apply_headset_echo_disabled() && headset_processing_verified(factory)
+        factory.apply_headset_fixed_input() && headset_processing_verified(factory)
     }
     #[cfg(not(relayhush_pinned_track_gain))]
     {
@@ -21,9 +21,9 @@ pub(crate) fn headset_processing_verified(factory: &PeerConnectionFactory) -> bo
     #[cfg(relayhush_pinned_track_gain)]
     {
         use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
-        // APM present; software and hardware AEC off; NS and AGC active.
+        // APM present; software/hardware AEC and AGC off; NS active.
         let flags = factory.headset_processing_flags();
-        eprintln!("RELAYHUSH_HEADSET_PROCESSING flags={flags}");
+        eprintln!("RELAYHUSH_HEADSET_FIXED_PROCESSING flags={flags}");
         flags == 31
     }
     #[cfg(not(relayhush_pinned_track_gain))]

@@ -49,7 +49,7 @@
         {
           "path": "include/livekit/peer_connection_factory.h",
           "before_sha256": "6e9187ac239132dea9c479df6233fe0b0d966ae93cdd39c3a214c91dd3e389eb",
-          "after_sha256": "c1eb51e885f2c5549d1de53ebede9924c3aa3e9ae607bd5aa57f2072ac2b4f1f",
+          "after_sha256": "54e9ae953c1469a90684ee12627a69564851e70e3e0c82db1a4b1d8f9507a36a",
           "replacements": [
             {
               "from": "std::shared_ptr<PeerConnectionFactory> create_peer_connection_factory();",
@@ -61,7 +61,7 @@
             },
             {
               "from": "  uint8_t headset_processing_flags() const;",
-              "to": "  uint8_t headset_processing_flags() const;\n  // Relayhush: apply only the software echo setting of this APM.\n  bool apply_headset_echo_disabled() const;"
+              "to": "  uint8_t headset_processing_flags() const;\n  // Relayhush: apply only headset echo and automatic gain settings of this APM.\n  bool apply_headset_fixed_input() const;"
             },
             {
               "from": "  webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;",
@@ -72,7 +72,7 @@
         {
           "path": "src/peer_connection_factory.rs",
           "before_sha256": "70d3a9cec1a11b9b41ef8da73415d0656fa0201940069ba113a7962c7db45a23",
-          "after_sha256": "57314f5b41f3c8b64d1e8f30122e98e594d0879aa2a8cf74734c386fc1dc67f6",
+          "after_sha256": "76e82e89926051ef007b720afc32f1bad9efd5627fca03ea9e9391e293757175",
           "replacements": [
             {
               "from": "        fn create_peer_connection_factory() -> SharedPtr<PeerConnectionFactory>;",
@@ -84,14 +84,14 @@
             },
             {
               "from": "        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;",
-              "to": "        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;\n        // Relayhush: explicit member AEC setting on the same live APM.\n        fn apply_headset_echo_disabled(self: &PeerConnectionFactory) -> bool;"
+              "to": "        fn headset_processing_flags(self: &PeerConnectionFactory) -> u8;\n        // Relayhush: explicit fixed-input headset settings on the same live APM.\n        fn apply_headset_fixed_input(self: &PeerConnectionFactory) -> bool;"
             }
           ]
         },
         {
           "path": "src/peer_connection_factory.cpp",
           "before_sha256": "b85af7cbf7c0baf4e463e661a4dc455d8f5435d2d7f76d53d1dbb432a100a110",
-          "after_sha256": "2a792957dc0ea2e3b6116309f151b2303ace2c8b39499aee6107ea30b92736cc",
+          "after_sha256": "845caafd8dfd31571c224289be8ac9c6ba598a30b0b7bdcc5297a39cae220665",
           "replacements": [
             {
               "from": "#include <memory>",
@@ -107,11 +107,11 @@
             },
             {
               "from": "  audio_options.echo_cancellation = true;\n  audio_options.auto_gain_control = true;\n  audio_options.noise_suppression = true;",
-              "to": "  // Relayhush: headset-only member voice; retain NS and AGC.\n  audio_options.echo_cancellation = false;\n  audio_options.auto_gain_control = true;\n  audio_options.noise_suppression = true;"
+              "to": "  // Relayhush: headset-only member voice; retain NS, use fixed system input gain.\n  audio_options.echo_cancellation = false;\n  audio_options.auto_gain_control = false;\n  audio_options.noise_suppression = true;"
             },
             {
               "from": "RtpCapabilities PeerConnectionFactory::rtp_sender_capabilities(",
-              "to": "// Relayhush: query the existing factory's active processing state, without\n// touching audio devices, frames, or the user's microphone consent.\nuint8_t PeerConnectionFactory::headset_processing_flags() const {\n  if (!peer_factory_) return 0;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> uint8_t {\n    const auto s = peer_factory_->GetAudioProcessingState();\n    uint8_t flags = s.has_audio_processing_module ? 1 : 0;\n    if (s.echo_cancellation.software_active == false) flags |= 2;\n    if (!s.echo_cancellation.platform_available ||\n        s.echo_cancellation.platform_active == false) flags |= 4;\n    if (s.noise_suppression.software_active == true ||\n        s.noise_suppression.platform_active == true) flags |= 8;\n    if (s.auto_gain_control.software_active == true ||\n        s.auto_gain_control.platform_active == true) flags |= 16;\n    return flags;\n  });\n}\n\nRtpCapabilities PeerConnectionFactory::rtp_sender_capabilities("
+              "to": "// Relayhush: query the existing factory's active processing state, without\n// touching audio devices, frames, or the user's microphone consent.\nuint8_t PeerConnectionFactory::headset_processing_flags() const {\n  if (!peer_factory_) return 0;\n  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> uint8_t {\n    const auto s = peer_factory_->GetAudioProcessingState();\n    uint8_t flags = s.has_audio_processing_module ? 1 : 0;\n    if (s.echo_cancellation.software_active == false) flags |= 2;\n    if (!s.echo_cancellation.platform_available ||\n        s.echo_cancellation.platform_active == false) flags |= 4;\n    if (s.noise_suppression.software_active == true ||\n        s.noise_suppression.platform_active == true) flags |= 8;\n    if (s.auto_gain_control.software_active == false &&\n        (!s.auto_gain_control.platform_available ||\n         s.auto_gain_control.platform_active == false)) flags |= 16;\n    return flags;\n  });\n}\n\nRtpCapabilities PeerConnectionFactory::rtp_sender_capabilities("
             },
             {
               "from": "class PeerConnectionObserver;",
@@ -123,7 +123,11 @@
             },
             {
               "from": "uint8_t PeerConnectionFactory::headset_processing_flags() const {",
-              "to": "bool PeerConnectionFactory::apply_headset_echo_disabled() const {\n  if (!peer_factory_ || !headset_apm_ || !*headset_apm_) return false;\n  return rtc_runtime_->worker_thread()->BlockingCall([this] {\n    auto apm = *headset_apm_;\n    auto config = apm->GetConfig();\n    if (config.echo_canceller.enabled) {\n      // Relayhush: preserve every other live APM setting. No change to gain,\n      // noise suppression, filters, device selection or consent.\n      config.echo_canceller.enabled = false;\n      apm->ApplyConfig(config);\n    }\n    return !apm->GetConfig().echo_canceller.enabled;\n  });\n}\n\nuint8_t PeerConnectionFactory::headset_processing_flags() const {"
+              "to": "bool PeerConnectionFactory::apply_headset_fixed_input() const {\n  if (!peer_factory_ || !headset_apm_ || !*headset_apm_) return false;\n  return rtc_runtime_->worker_thread()->BlockingCall([this] {\n    auto apm = *headset_apm_;\n    auto config = apm->GetConfig();\n    if (config.echo_canceller.enabled || config.gain_controller1.enabled ||\n        config.gain_controller2.enabled) {\n      // Relayhush: headset-only, fixed system input gain. Preserve NS,\n      // filters, device selection, all other settings and existing consent.\n      config.echo_canceller.enabled = false;\n      config.gain_controller1.enabled = false;\n      config.gain_controller2.enabled = false;\n      apm->ApplyConfig(config);\n    }\n    const auto actual = apm->GetConfig();\n    return !actual.echo_canceller.enabled && !actual.gain_controller1.enabled &&\n           !actual.gain_controller2.enabled;\n  });\n}\n\nuint8_t PeerConnectionFactory::headset_processing_flags() const {"
+            },
+            {
+              "from": "[this] { adm_proxy_ = nullptr; });",
+              "to": "[this] {\n        // Relayhush: release the retained APM reference on its owning worker.\n        headset_apm_.reset();\n        adm_proxy_ = nullptr;\n      });"
             }
           ]
         }
@@ -161,7 +165,7 @@
         {
           "path": "src/peer_connection_factory.rs",
           "before_sha256": "ca35361670635ac49e6d5a6ebb045d6db13f21f0f57a6434825adea7ee750e1f",
-          "after_sha256": "31745de736ac0b63897e5cfd91683c473105466f949bc04a55f11663c4d298c9",
+          "after_sha256": "99f53dcbb894e2f07346aa1e90dfd5a7ae9fa13aecad5090de9edff39f3138b6",
           "replacements": [
             {
               "from": "pub mod native {",
@@ -177,11 +181,11 @@
             },
             {
               "from": "        fn headset_processing_flags(&self) -> u8;",
-              "to": "        fn headset_processing_flags(&self) -> u8;\n        /// Relayhush: apply only software AEC off to the existing factory processor.\n        fn apply_headset_echo_disabled(&self) -> bool;"
+              "to": "        fn headset_processing_flags(&self) -> u8;\n        /// Relayhush: apply the fixed-input headset policy to the existing factory processor.\n        fn apply_headset_fixed_input(&self) -> bool;"
             },
             {
               "from": "            self.handle.sys_handle.headset_processing_flags()\n        }",
-              "to": "            self.handle.sys_handle.headset_processing_flags()\n        }\n\n        // Relayhush: unchanged APM instance and remaining settings.\n        fn apply_headset_echo_disabled(&self) -> bool {\n            self.handle.sys_handle.apply_headset_echo_disabled()\n        }"
+              "to": "            self.handle.sys_handle.headset_processing_flags()\n        }\n\n        // Relayhush: unchanged APM instance and remaining settings.\n        fn apply_headset_fixed_input(&self) -> bool {\n            self.handle.sys_handle.apply_headset_fixed_input()\n        }"
             }
           ]
         }

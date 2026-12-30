@@ -8,8 +8,10 @@ are original generated test signals. Nothing below opens a microphone for a real
 
 The member product no longer promises echo cancellation for speakers.
 Headphones are required for the intended gaming use. After the owner chose
-this narrower profile, the reviewed device-track factory requests software
-AEC off, NS and AGC still on. Both SFU and direct DM check the *same* factory's
+this narrower profile, the first reviewed device-track factory requested software
+AEC off, NS and AGC still on. The owner additionally approved AGC off at 09:46
+MSK because the controlled comparison below identified a separate input-level
+instability; NS stays on and system input level is used. Both SFU and direct DM check the *same* factory's
 active state before mic transmission (fail closed if the APM is missing or
 actual flags do not match). This is a new product policy, not a finding that
 echo cancellation is unnecessary with loudspeakers or a remedy for upstream
@@ -23,6 +25,35 @@ The separate unpatched developer path does not certify the headset profile.
 [Implementation plan and limits](superpowers/plans/2026-12-30-headset-voice.md).
 
 The first headset-policy source [8eed5c7](https://github.com/paintdrip/relayhush/commit/8eed5c792b80783131eb7678009fc9174f7513bb) exposed a critical distinction: the old two-client GPUI lab compiled the stock SDK. Its results cannot certify the headset profile. The [staged group job](https://github.com/paintdrip/relayhush/actions/runs/52687126875/job/163054873857) stopped before first audible unmute in every room. In the [staged DM worker](https://github.com/paintdrip/relayhush/actions/runs/52688659012/job/163059851867), both genuine factory receipts were 29: APM present, hardware AEC off/absent, NS/AGC on, but no confirmed software AEC disable. The [pinned GetAudioProcessingState implementation](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/media/engine/audio_processing_controller.cc) reads the actual APM config. The follow-up retains the same APM created by the original SDK builder and explicitly applies only echo_canceller.enabled=false on its owning worker before capture, then verifies before and after the device/track transition. It must not create another APM, read audio, change other processing configuration, or reuse an old receipt. Both normal GUI call workflows now stage the same exact bridge. Local private Pulse and dummy-control socket creation were refused by cloud permissions; no physical input was tried.
+
+## Fixed system input gain decision
+
+The [ordinary exact 8b473ac group run](https://github.com/paintdrip/relayhush/actions/runs/52694543801/job/163079072767)
+passed all three 19-turn independent speech rooms and all three quarter-level
+stimuli; the original carrier room remained red (B receives A max 1.46 vs 1.45).
+In another room the same unchanged input A had recipient B/C medians 1.54/1.43,
+maxima 1.96/2.16 after stream restoration. B's own input and A/C's B reception
+remained close to baseline. This is not a local fader decision or missed speech.
+
+The [independent exact native SDK control](https://github.com/paintdrip/relayhush/blob/b4fd03e96c61093b0b4e2d552c8744ee196b5fa0/tools/headset-gain-control/README.md) compared no gain
+controller, the original adaptive analog controller and fixed digital AGC with
+AEC off/NS on in all three modes. At unchanged criteria, 144 windows per mode:
+0 outside bounds with no controller (0.778–1.222), 54 each with adaptive/digital
+gain (0.769–1.501). All eight source-qualified generated utterances passed in
+each profile; two quarter-level noisy inputs themselves failed the original
+source qualification. In the fixed system-input case, both dry quarter-level
+voices retained all thirds and match 0.936/0.898. These are synthetic inputs,
+not WAN, physical microphones or a positive noisy-voice claim.
+
+The owner approved fixed system microphone level on December 30 at 09:46 MSK.
+Disable only AEC and [both native software gain controllers](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/api/audio/audio_processing.h),
+keep NS and other live APM fields, disable hardware AEC/AGC preferences and
+verify the actual software/platform states. The current bounded receipt is
+`RELAYHUSH_HEADSET_FIXED_PROCESSING flags=31`, where bit 16 now means software
+AGC off and hardware AGC off or absent. Older `RELAYHUSH_HEADSET_PROCESSING`
+receipts mean AGC active and do not certify the revised profile. No change to
+numeric level, original speech, device intent or independent stream gates.
+Member tests on this new source are separate and must pass before packaging.
 
 ## Exact e6f7bd9: headset media and real measurement timing
 
