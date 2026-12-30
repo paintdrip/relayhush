@@ -30,6 +30,25 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertNotIn('libcmt.lib',str(names))
 
 
+    def test_only_exact_natvis_file_option_is_typed_and_counted(self):
+        import build_noffmpeg_windows as b
+        natvis=r'C:\Program Files\Rust\lib\rustlib\etc\intrinsic.natvis'
+        obj=r'D:\work\client.obj'
+        raw=('"'+obj+'"\r\n"/NATVIS:'+natvis+'"\r\n').encode('utf-16')
+        self.assertEqual(b.read_link_input_rows(raw),[
+            {'kind':'file','path':obj},{'kind':'natvis-debugger-visualizer','path':natvis}])
+        self.assertEqual(b.read_link_input_report(raw),[obj,natvis])
+        self.assertEqual(b.link_input_report_shapes(raw)['natvis_debugger_visualizer'],1)
+        for option in ['/NATVIS:'+r'C:\debug\a.obj','/NATVIS:relative.natvis',
+                       '/NATVIS:'+r'\\host\share\a.natvis',
+                       '/NATVIS:'+r'C:\debug\..\a.natvis',
+                       '/NATVIS:'+natvis+' /DEBUG',
+                       '/NATVIS:'+natvis+' /NATVIS:'+natvis,
+                       '/DEFAULTLIB:'+natvis,'/WHOLEARCHIVE:'+natvis,
+                       '/LIBPATH:'+natvis,'/NATVIS:"'+natvis+'"']:
+            with self.subTest(),self.assertRaises(b.BuildError):
+                b.read_link_input_rows(('"'+option+'"\n').encode())
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

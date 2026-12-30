@@ -35,8 +35,14 @@ An unavailable/malformed/partial export is **not** rights evidence.
 
 Use `maps/desktop.txt`, `maps/server.txt`, and their complete
 `*-inputs.json` rows. Each retained RSP input contains its relative
-identity, size and SHA-256. Reconcile linked library/object members to the
-actual selected installed libraries, separately for both roles. If a necessary
+identity, type, size and SHA-256. Reconcile linked library/object members to
+the actual selected installed libraries, separately for both roles.
+Distinguish retained `natvis-debugger-visualizer` from linked `file` inputs:
+only the pinned Rust linker's documented
+[`/NATVIS`](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170)
+local .natvis option is accepted. Its path, original byte hash and order
+remain part of review; Microsoft describes the file as PDB debugger metadata,
+not linked code. Every other option remains refused. If a necessary
 input is missing or ambiguous, do not claim it was reviewed. The exact bin
 link uses Rust's documented [save-temps=yes](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps)
 to retain real rustc-generated temporary objects. A missing transient input

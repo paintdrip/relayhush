@@ -94,6 +94,19 @@ class RightsProjectionTests(unittest.TestCase):
             rsp_rows(('"' + TEMP + '"\n').encode(), ROOTS, lambda *_:None)
 
 
+    def test_natvis_remains_ordered_retained_and_typed_never_waived(self):
+        natvis=r'D:\temp\rustc-123\fixture.natvis'
+        raw=('"'+OBJ+'"\n"/NATVIS:'+natvis+'"\n').encode()
+        rows=rsp_rows(raw,ROOTS,lambda *_:PIN)
+        self.assertEqual([x['input_kind'] for x in rows],['file','natvis-debugger-visualizer'])
+        self.assertEqual(rows[1]['root'],'scratch')
+        self.assertEqual(rows[1]['relative_path'],'rustc-123/fixture.natvis')
+        self.assertEqual(rows[1]['file'],PIN)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(raw,ROOTS,lambda path,root:PIN if root!='scratch' else None)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(b'"/NATVIS:E:\\unknown\\fixture.natvis"\n',ROOTS,lambda *_:PIN)
+
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
             with self.assertRaises(ReviewMaterialError):

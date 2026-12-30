@@ -115,14 +115,14 @@ def rsp_rows(raw, roots, observe):
     """All inputs, in order. Never output a raw path or the input bytes."""
     normalized=validate_roots(roots)
     try:
-        paths=builder.read_link_input_report(raw)
+        inputs=builder.read_link_input_rows(raw)
     except (builder.BuildError,UnicodeError,ValueError) as exc:
         # Fixed parser category only, no path or untrusted response text.
         label=str(exc) if isinstance(exc,builder.BuildError) and re.fullmatch(r'FINAL_LINK_INPUT_[A-Z_]+',str(exc)) else type(exc).__name__
         raise ReviewMaterialError('RIGHTS_RSP_FORMAT_REFUSED_'+label) from None
     rows=[]
-    for path in paths:
-        p=PureWindowsPath(path)
+    for item in inputs:
+        p=PureWindowsPath(item['path'])
         root=next(((name,base) for name,base in normalized.items() if p.is_relative_to(base)),None)
         require(root is not None and '..' not in p.parts,'RIGHTS_UNCLASSIFIED_LINK_INPUT')
         name,base=root
@@ -133,9 +133,10 @@ def rsp_rows(raw, roots, observe):
         # final rustc bin link uses -C save-temps=yes; no missing ephemeral
         # object is a reviewable substitute for its original bytes.
         require(result is not None,'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
-        row={'root':name,'relative_path':relative,'status':'retained-and-hashed','file':checked_record(result)}
+        row={'input_kind':item['kind'],'root':name,'relative_path':relative,
+             'status':'retained-and-hashed','file':checked_record(result)}
         rows.append(row)
-    require(len(rows)==len(paths),'RIGHTS_RSP_ROW_COUNT')
+    require(len(rows)==len(inputs),'RIGHTS_RSP_ROW_COUNT')
     return rows
 
 

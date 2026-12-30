@@ -195,6 +195,7 @@ jobs:
           python -B scripts/check_gpui_member_source_route.py traces --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA" --work "$env:RUNNER_TEMP/gpui-closed-source-audit" --target "$env:RUNNER_TEMP/real-member-target" --profile "$env:RH_ORDINARY_PROFILE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Match actual generated GPUI shaders to initialized data in the exact held PE
+        id: held_shader
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"
@@ -232,7 +233,7 @@ jobs:
           python -B scripts/probe_full_link_projection.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --source "$env:GITHUB_WORKSPACE" --sdk "$env:LK_CUSTOM_WEBRTC"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently reproduce exact held GPUI shaders with the pinned Windows SDK discovery (VS2022 host)
-        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.member_ui.outcome == 'success'
+        if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.held_shader.outcome == 'success'
         shell: pwsh
         run: |
           $target="$env:RUNNER_TEMP/real-member-target"

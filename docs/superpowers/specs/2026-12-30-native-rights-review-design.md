@@ -171,3 +171,34 @@ temporary objects and raw full-path RSP; only the structural census is logged.
 If an input is still unclassified, the probe reports it blocked and does not
 turn that observation into rights clearance. The complete held desktop/server
 RSP gates remain mandatory.
+
+On [414f057 / job 163196489184](https://github.com/paintdrip/relayhush/actions/runs/52729899685/job/163196489184),
+the release held PE matched all 16 named valid generated shaders and 15
+unique byte streams; the only equivalent group was
+`monochrome_sprite_vs.cso` / `subpixel_sprite_vs.cso`. This was not yet
+independent FXC reproduction. The release self-check failed with Windows
+pipe-closed error 232 while the GUI-subsystem process was printing; its
+normal user path was not reached. The harness must own the child, drain
+both redirected streams, require bounded completion and actual zero exit,
+before the same UI markers, graphical tests and held-file checks. See
+[official ProcessStartInfo redirection](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.redirectstandardoutput).
+Independent FXC reproduction now depends on the separately observed held
+PE shader receipt rather than successful GUI interaction; neither gate
+waives the other.
+
+The minimal actual Rust RSP had 28 rows, 23 quoted local file paths and
+five structurally classified quoted linker options. The full actual desktop
+RSP had 421 rows, 413 paths and eight such options: five matching the
+minimal fixture's lengths and three additional. This is consistent with the
+pinned [rustc MSVC linker](https://github.com/rust-lang/rust/blob/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/linker.rs#L1033-L1054)
+and [crate debugger visualizer construction](https://github.com/rust-lang/rust/blob/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/link.rs#L3139-L3185).
+The new parser recognizes only an exact single `/NATVIS:<absolute local
+.natvis file>` argument, with or without one complete quote wrapper, and
+records the type `natvis-debugger-visualizer` alongside all ordered file
+inputs. [MSVC's actual option](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170)
+embeds debugger visualizations in the PDB and is ignored without a PDB.
+Every accepted file, including every NatVis record, must still be retained,
+identified under a known precise root and hashed. Missing, redirected,
+unknown/ambiguous inputs and every other linker switch stay blocked.
+Actual exact option classification and retained original hashes must be
+confirmed by a fresh hosted preflight; the prior failures are not erased.

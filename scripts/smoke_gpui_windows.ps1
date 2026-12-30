@@ -11,8 +11,30 @@ function Confirm-HeldBytes {
   if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedServerSha256){throw 'Held GPUI application or server bytes changed'}
 }
 Confirm-HeldBytes
-$flavor=(& $exe --self-check) | Out-String
-if($LASTEXITCODE -ne 0){throw 'Exact GPUI binary self-check failed'}
+# The release GUI subsystem is asynchronous in a PowerShell native pipeline.
+# Own the child and both redirected streams until its real exit; otherwise
+# stdout can be closed while the Rust process is still printing (Win32 232).
+$checkInfo=[Diagnostics.ProcessStartInfo]::new()
+$checkInfo.FileName=$exe
+$checkInfo.Arguments='--self-check'
+$checkInfo.UseShellExecute=$false
+$checkInfo.RedirectStandardOutput=$true
+$checkInfo.RedirectStandardError=$true
+$check=[Diagnostics.Process]::Start($checkInfo)
+if(!$check){throw 'Exact GPUI binary self-check could not start'}
+try {
+  $checkOut=$check.StandardOutput.ReadToEndAsync()
+  $checkErr=$check.StandardError.ReadToEndAsync()
+  if(!$check.WaitForExit(30000)){throw 'Exact GPUI binary self-check timed out'}
+  if(!$checkOut.Wait(5000) -or !$checkErr.Wait(5000)){throw 'Exact GPUI binary self-check streams did not finish'}
+  if($check.ExitCode -ne 0 -or $checkErr.Result.Length -ne 0){throw ('Exact GPUI binary self-check failed exit='+$check.ExitCode)}
+  $flavor=$checkOut.Result
+  if([string]::IsNullOrWhiteSpace($flavor) -or $flavor.Length -gt 8192){throw 'Exact GPUI binary self-check report missing or oversized'}
+} finally {
+  if(!$check.HasExited){$check.Kill();$null=$check.WaitForExit(5000)}
+  $check.Dispose()
+}
+Confirm-HeldBytes
 if($flavor -notlike '*GPUI workbench compiled: true*' -or $flavor -notlike '*Windows GPUI D3D11 renderer selected: true*'){throw 'Wrong renderer'}
 if($RequireVoice -and $flavor -notlike '*native voice compiled: true*'){throw 'Expected real native voice feature'}
 if($RequireGain -and $flavor -notlike '*Subscriber-local voice/stream gain compiled: true*'){throw 'Expected actual reviewed local receiver gain'}

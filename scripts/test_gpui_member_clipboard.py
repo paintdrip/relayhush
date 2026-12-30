@@ -37,6 +37,16 @@ class ClipboardStage(unittest.TestCase):
         self.assertNotIn('actions/upload-artifact',wf)
         for name in ('$VerifyUnicodeClipboard','Рысь • café 🎧',"PasteOwn 'Написать сообщение' $plain","$_.text -ceq $plain",'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'):
             self.assertIn(name,probe)
+    def test_gui_subsystem_self_check_has_a_real_waited_owned_process(self):
+        probe=(ROOT/'scripts/smoke_gpui_windows.ps1').read_text(encoding='utf-8')
+        for part in ('ProcessStartInfo','RedirectStandardOutput=$true','RedirectStandardError=$true',
+                     'ReadToEndAsync()','WaitForExit(30000)','ExitCode','Confirm-HeldBytes'):
+            self.assertIn(part,probe)
+        self.assertNotIn('(& $exe --self-check) | Out-String',probe)
+        workflow=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8')
+        self.assertIn('id: held_shader',workflow)
+        self.assertIn("steps.held_shader.outcome == 'success'",workflow)
+
     def test_never_selects_experimental_renderer_from_reserved_gate_or_unpacked_source_wizard(self):
         for f in ('scripts/final_native_candidate.py','tools/voice-setup/voice-setup.ps1'):
             self.assertNotIn('prepare_gpui_member_sources',(ROOT/f).read_text(encoding='utf-8'))
