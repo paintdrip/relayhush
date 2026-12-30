@@ -3,6 +3,12 @@ from pathlib import Path
 from final_native_review_rendezvous import *
 
 class RendezvousContractTests(unittest.TestCase):
+    def test_libcxx_public_factual_notice_paths_and_gn_are_exact(self):
+        name='third-party/native/libc++/webrtc/third_party/libc++/src/CREDITS.TXT'
+        row={'component':'libc++','path':name,'sha256':'a'*64,'size':4124,'revision':'5abc7f839700f0f17338434e1c1c6a8c87c00c11','checkout':'third_party/libc++/src','root':'webrtc','generator_primary':False,'source':'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git'}
+        self.assertEqual(native_notices([row]),[row]);self.assertEqual(token('//third_party/libc++:headers',GN),'//third_party/libc++:headers')
+        for bad in ('third-party/native/libc++/../CREDITS.TXT','third-party/native/libc++/private\\CREDITS.TXT','C:/private/CREDITS.TXT'):
+            with self.assertRaises(RendezvousError):native_notices([{**row,'path':bad}])
     def test_public_runtime_witness_binds_distinct_rsp_search_and_archive_member_counts(self):
         pin={'size':10,'sha256':'a'*64}
         lib={'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**pin}

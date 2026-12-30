@@ -1,0 +1,47 @@
+name: Ordinary private custom native archive evidence (no package)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-custom-archive-diagnostic.yml'
+      - 'scripts/build_noffmpeg_windows.py'
+      - 'scripts/verify_noffmpeg.py'
+      - 'scripts/native_archive_projection.py'
+      - 'scripts/probe_custom_archive_graph.py'
+      - 'scripts/probe_final_cargo_path.py'
+      - 'tools/native-notices/native_package_evidence.py'
+permissions:
+  contents: read
+jobs:
+  custom-archive-facts:
+    if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' && github.event.pull_request.head.ref == 'native-final-archive-recovery-20261230' && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 75
+    env:
+      EXPECTED_DIAGNOSTIC_SHA: ${{ github.event.pull_request.head.sha }}
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Validate source-only regression and original guards
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_*noffmpeg*.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_native_archive_projection.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s tools/native-notices -p 'test_native_package_evidence.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
+      - name: Actual pinned custom SDK and tiny rlib, complete native archive and repeated GN/source facts (no exported native bytes)
+        shell: pwsh
+        run: |
+          python -B -c "import sys; sys.path.insert(0,'scripts'); import build_noffmpeg_windows as b; raise SystemExit(b.main(archive_diagnostic=True))"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # No upload-artifact, package stage, review refs, device capture, or release step.

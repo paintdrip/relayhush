@@ -20,6 +20,7 @@ from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Requ
 
 import verify_noffmpeg as screen
 import build_noffmpeg_windows as builder
+import native_archive_projection as archive_projection
 
 REPO='paintdrip/relayhush';REPO_ID='1511597455';OWNER_ID='108071652';OWNER='paintdrip'
 REVIEW_REF='refs/heads/media-native-rights-review-20261230-r2'
@@ -310,22 +311,28 @@ def actual_map_runtime(path):
     require(len(rows)<=20000,'RUNTIME_MAP_ROWS_LIMIT');return rows
 
 def native_members(root):
-    path=root/'evidence/archive_members.stdout'
-    if not path.is_file():return {'rows':[]}
-    lines=regular(path).read_text(encoding='utf-8-sig').splitlines();require(len(lines)<=15000,'ARCHIVE_MEMBER_LIMIT')
-    pattern=re.compile(r'[A-Za-z0-9_.+~-]{1,180}\.(?:obj|o)');rows=[]
-    for raw in lines:
-        if pattern.fullmatch(raw):rows.append({'member':raw})
-        else:
-            # Never include an unreviewed archive member path. Its raw line
-            # digest remains bound; ambiguity explicitly prevents assuming
-            # this is a reviewed basename. No raw bytes or path leaves host.
-            name=re.split(r'[\\/:]',raw)[-1]
-            rows.append({'member':name if pattern.fullmatch(name) else '<redacted>','raw_name_sha256':sha_bytes(raw.encode()),'redacted':True})
-    src=root/'sdk/webrtc-sys/libwebrtc/src';out=src/'out-rh-nf'
-    origins=screen.source_origin_candidates(out,src,{row['member'] for row in rows if row['member']!='<redacted>'})
-    for row in rows:row['origins']=[relative(x) for x in origins.get(row['member'],[])]
-    return {'raw':file_record(path),'rows':rows,'redacted_count':sum(row.get('redacted',False) for row in rows)}
+    return archive_projection.validate(archive_projection.project(root))
+
+def source_bound_bundle_facts(evidence,archive):
+    path=evidence/'final_evidence_screen.stdout'
+    if not path.is_file():return {}
+    members={};expected=screen.exact_bundle_sources()
+    for line in regular(path).read_text(encoding='utf-8-sig').splitlines():
+        if not line.startswith('NOFFMPEG_SOURCE_BOUND_BUNDLE_MEMBER '):continue
+        row=json.loads(line.split(' ',1)[1],object_pairs_hook=duplicate_free)
+        require(set(row)=={'member','origin','gn_object','sdk_member','bundle_member','sdk_ordinal','bundle_ordinal','sdk_raw_name_sha256','bundle_raw_name_sha256','sha256','bytes'},'PUBLIC_SOURCE_BOUND_MEMBER_SCHEMA')
+        member=token(row['member']);require(member in expected and member not in members and relative(row['origin'])==expected[member],'PUBLIC_SOURCE_BOUND_MEMBER_ORIGIN')
+        name=screen.canonical_gn_object_path(row['gn_object'],member)
+        for key in ('sdk_member','bundle_member'):require(relative(row[key]) in (member,name),'PUBLIC_SOURCE_BOUND_MEMBER_NAME')
+        for key in ('sdk_raw_name_sha256','bundle_raw_name_sha256','sha256'):hex64(row[key])
+        for key in ('sdk_ordinal','bundle_ordinal','bytes'):count(row[key])
+        require(row['bytes']>0 and row['sdk_ordinal']<len(archive['rows']),'PUBLIC_SOURCE_BOUND_MEMBER_ORDINAL')
+        actual=archive['rows'][row['sdk_ordinal']]
+        require(not actual['redacted'] and actual['member']==member and actual['normalized_name']==name and actual['raw_name_sha256']==row['sdk_raw_name_sha256'] and actual['object']=={'size':row['bytes'],'sha256':row['sha256']} and actual['origins']==[row['origin']],'PUBLIC_SOURCE_BOUND_MEMBER_ARCHIVE_MISMATCH')
+        members[member]=row
+    # Partial proof can appear in a terminal diagnostic, never in the actual
+    # successful map-bundle classification.
+    return members
 
 def staged_source_metadata(root):
     # This existing schema describes the original two media sources ONLY. The
@@ -402,6 +409,18 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
             match=re.fullmatch(r'NOFFMPEG_MAP_BUNDLE_PROVEN alias=(libwebrtc_sys-[0-9a-f]{16}) unique_codec_vendor_sha256=([0-9a-f]{64})',line)
             if match:
                 require(not bundle,'DUPLICATE_BUNDLE_PROOF');bundle={'alias':match[1],'codec_vendor_object_sha256':match[2],'raw_signatures':list(screen.CODEC_LIST_DEMANGLED),'demangled_signatures':screen.CODEC_LIST_DEMANGLED,'map_local_signature':screen.LOCAL_CODEC_MAP_SYMBOL,'map_local_demangled':screen.LOCAL_CODEC_MAP_DEMANGLED}
+    archive=native_members(root)
+    if bundle:
+        # Keep factual output available on a terminal incomplete diagnostic;
+        # never treat a missing full archive/selected-member binding as a
+        # complete review. Source/text reconstruction requires this proof.
+        try:
+            details=source_bound_bundle_facts(evidence,archive)
+            require(set(details)==set(screen.exact_bundle_sources()) and details['codec_vendor.obj']['sha256']==bundle['codec_vendor_object_sha256'],'PUBLIC_SOURCE_BOUND_MEMBER_PROOF_INCOMPLETE')
+            bundle['source_bound_members']=details
+        except (RendezvousError,screen.ReviewError,ValueError,KeyError):
+            bundle={}
+            print('PUBLIC_SOURCE_BOUND_MEMBER_PROJECTION_BLOCKED',flush=True)
     require(set(actual.get('dlls',{}))<={'desktop','server'},'INVALID_DLL_ROLE')
     dlls={}
     for role,dep,imp in [('desktop','pe_dependents.stdout','pe_imports.stdout'),('server','server_dependents.stdout','server_imports.stdout')]:
@@ -421,7 +440,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
       'graphs':graphs,'native_reference':reference,'gn':graph_info,'native_notice_headings':[token(x) for x in bounded(actual.get('generated_notice_headings',[]),1000)],'native_notices':native_notices(actual.get('native_notices',[])),
       'staged_source_proof':staged_source_metadata(root),'source_pins':{'sdk':builder.SDK_SHA,'webrtc':builder.WEBRTC_SHA,'depot_tools':builder.DEPOT_SHA,'gn':builder.GN_REV,'g722_patch_sha256':builder.G722_PATCH_SHA,'deps':{relative(k):hex40(v) for k,v in builder.PINNED_DEPS.items()}},
       'rust':package_rows(actual.get('rust_inventory',{})),'cargo_artifacts':{role:cargo_artifacts(actual.get(role+'_artifacts',{})) for role in ('desktop','server')},
-      'archive':native_members(root),'scoped_symbols':{name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))},
+      'archive':archive,'scoped_symbols':{name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))},
       'codec_list_source_sha256':screen.CODEC_LIST_SOURCES,'codec_bundle_proof':bundle,'g722_protocol_metadata':actual_g722_protocol_metadata(evidence),'toolchain':toolchain,'map_runtime':{'desktop':actual_map_runtime(evidence/'relayhush-desktop.map'),'server':actual_map_runtime(evidence/'server.map')},
       'dlls':{role:[token(x,re.compile(r'[A-Za-z0-9_.-]{1,180}\.dll')) for x in bounded(values,1000)] for role,values in dlls.items()},'runtime':runtime,'private_stage_manifest':stages}
 
@@ -429,6 +448,7 @@ def validate_public_json(path):
     raw=regular(path).read_bytes();require(0<len(raw)<=MAX_JSON and raw==json_bytes(json.loads(raw.decode('ascii'),object_pairs_hook=duplicate_free)),'PUBLIC_EVIDENCE_NOT_CANONICAL_JSON')
     value=json.loads(raw);require(set(value)=={'schema','status','candidate','inventory_sha256','candidate_executables','raw_evidence_records','hard_blocker_count','hard_blocker_rows','review_decisions','graphs','native_reference','gn','native_notice_headings','native_notices','staged_source_proof','source_pins','rust','cargo_artifacts','archive','scoped_symbols','codec_list_source_sha256','codec_bundle_proof','g722_protocol_metadata','toolchain','map_runtime','dlls','runtime','private_stage_manifest'},'PUBLIC_EVIDENCE_SCHEMA')
     require(value['schema']==1 and value['status']=='public-factual-evidence-not-approval','PUBLIC_EVIDENCE_STATUS')
+    archive_projection.validate(value['archive'])
     # Last defense: canonical ASCII JSON cannot contain binary signature/body
     # or secret-bearing absolute Windows paths. Every row was typed above.
     require(not re.search(rb'(?i)(?:[a-z]:\\\\|-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|Bearer [a-z0-9_.-]{20,})',raw),'PUBLIC_EVIDENCE_SENSITIVE_PATTERN')
@@ -561,7 +581,7 @@ def wait_for_review(project,public_path,private_root,deadline,*,updated_public=N
     initial=validate_public_json(public_path);digest=sha(public_path)
     public=updated_public if updated_public is not None else initial
     require(public['candidate']==initial['candidate'] and public['candidate_executables']==initial['candidate_executables'],'POST_REFERENCE_CANDIDATE_CHANGED')
-    require(not public['hard_blocker_count'] and public['runtime'].get('status')=='actual-exact-candidate-passed' and bool(public['private_stage_manifest']) and not public['archive'].get('redacted_count',0),'REVIEW_ACTUAL_BLOCKERS_OR_STAGE_NOT_READY')
+    require(not public['hard_blocker_count'] and public['runtime'].get('status')=='actual-exact-candidate-passed' and bool(public['private_stage_manifest']) and public['archive'].get('complete') is True and not public['archive'].get('redacted_count',0),'REVIEW_ACTUAL_BLOCKERS_OR_STAGE_NOT_READY')
     require(not private_root.exists(),'REVIEW_PRIVATE_DIR_EXISTS');private_root.mkdir()
     observed=None
     while time.monotonic()<deadline:
@@ -642,7 +662,7 @@ def validate_reference_delta(delta,public):
 
 def wait_for_reference_review(project,public_path,private_root,deadline,material_digest):
     public=validate_public_json(public_path);digest=sha(public_path)
-    require(not private_root.exists() and public['native_reference'] and set(public['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'} and 'sdk/lib/webrtc.lib' in public['raw_evidence_records'],'REFERENCE_DELTA_RUN_PREREQUISITES')
+    require(not private_root.exists() and public['native_reference'] and set(public['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'} and 'sdk/lib/webrtc.lib' in public['raw_evidence_records'] and public['archive'].get('complete') is True,'REFERENCE_DELTA_RUN_PREREQUISITES')
     private_root.mkdir();observed=None
     while time.monotonic()<deadline:
         try:

@@ -173,6 +173,17 @@ class BuildPreparationTests(unittest.TestCase):
         for k,v in [('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_REF','refs/heads/main'),('GITHUB_EVENT_NAME','pull_request')]:
             with self.assertRaises(BuildError):scope(env|{k:v},'win32')
         with self.assertRaises(BuildError):scope(env,'linux')
+    def test_ordinary_archive_diagnostic_scope_is_separate_and_exact(self):
+        import build_noffmpeg_windows as b
+        sha='1'*40;env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_EVENT_NAME':'pull_request','GITHUB_RUN_ATTEMPT':'1','GITHUB_ACTOR':'paintdrip','GITHUB_HEAD_REF':b.ORDINARY_ARCHIVE_BRANCH,'GITHUB_BASE_REF':'main','EXPECTED_DIAGNOSTIC_SHA':sha}
+        event={'repository':{'full_name':'paintdrip/relayhush'},'pull_request':{'head':{'repo':{'full_name':'paintdrip/relayhush'},'ref':b.ORDINARY_ARCHIVE_BRANCH,'sha':sha},'base':{'ref':'main'}}}
+        b.archive_diagnostic_scope(env,'win32',event,sha)
+        for k,v in [('GITHUB_EVENT_NAME','push'),('GITHUB_HEAD_REF',b.FINAL_REF),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_ACTOR','not-owner'),('EXPECTED_DIAGNOSTIC_SHA','2'*40)]:
+            with self.assertRaises(b.BuildError):b.archive_diagnostic_scope(dict(env,**{k:v}),'win32',event,sha)
+        with self.assertRaises(b.BuildError):b.scope(env,'win32',final_mode=True)
+        with self.assertRaises(b.BuildError):b.archive_diagnostic_scope(env,'linux',event,sha)
+        flow=(Path(__file__).resolve().parents[1]/'.github/workflows/native-custom-archive-diagnostic.yml').read_text(encoding='utf-8')
+        self.assertIn('timeout-minutes: 75',flow);self.assertNotIn('uses: actions/upload-artifact',flow);self.assertNotIn('contents: write',flow)
     def test_clean_env_and_no_sdk_fallback(self):
         env=clean_env({'PATH':'path','GITHUB_TOKEN':'secret','AWS_KEY':'secret','ACTIONS_RUNTIME_TOKEN':'secret','GITHUB_OUTPUT':'secret','GITHUB_ENV':'secret','GITHUB_PATH':'secret','GITHUB_STEP_SUMMARY':'secret','LK_CUSTOM_WEBRTC':'wrong','CXX':'wrong','DEPOT_TOOLS_UPDATE':'1','RUSTFLAGS':'wrong'})
         self.assertNotIn('secret',str(env));self.assertNotIn('wrong',str(env));self.assertEqual(env['DEPOT_TOOLS_UPDATE'],'0');self.assertEqual(env['GIT_TERMINAL_PROMPT'],'0')
@@ -180,6 +191,12 @@ class BuildPreparationTests(unittest.TestCase):
         env=clean_env({'CARGO_BUILD_BUILD_DIR':'wrong','cargo_build_target_dir':'elsewhere','PATH':'system'})
         self.assertNotIn('CARGO_BUILD_BUILD_DIR',env)
         self.assertNotIn('cargo_build_target_dir',env)
+    def test_pinned_gn_context_shared_generation_and_independent_query(self):
+        import build_noffmpeg_windows as b, os
+        env=b.gn_build_environment(b.clean_env({'PATH':'system','GH_TOKEN':'do-not-forward'}),Path('depot'),Path('vs2022'))
+        self.assertEqual(env['PATH'],'depot'+os.pathsep+'system')
+        self.assertEqual(env['DEPOT_TOOLS_WIN_TOOLCHAIN'],'0');self.assertEqual(env['GYP_MSVS_VERSION'],'2022')
+        self.assertEqual(env['GYP_MSVS_OVERRIDE_PATH'],'vs2022');self.assertNotIn('GH_TOKEN',env)
     def test_gpui_shader_overrides_cannot_enter_reviewed_final_build(self):
         env=clean_env({'GPUI_FXC_PATH':'arbitrary','gpui_shaders_dir':'outside','PATH':'system'})
         self.assertNotIn('GPUI_FXC_PATH',env);self.assertNotIn('gpui_shaders_dir',env)

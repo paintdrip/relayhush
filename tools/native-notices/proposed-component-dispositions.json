@@ -8,6 +8,7 @@
     "fiat",
     "g711",
     "libaom",
+    "libc++",
     "libjpeg_turbo",
     "libsrtp",
     "libvpx",
@@ -23,7 +24,7 @@
     "webrtc",
     "zlib"
   ],
-  "base_reference_sha256": "d4727b16b46484bb3907bd2a5167e2244546273b3822edf6e5dea1d147a623a5",
+  "base_reference_sha256": "3595e26b624d2242a31b011ebf7b4b3da279af021555a1fcba529bcc8df8d295",
   "components": {
     "abseil-cpp": {
       "actual_evidence_required": "Actual GN target and archive/link inclusion; nested actual legal obligations.",
@@ -179,6 +180,35 @@
         }
       ],
       "proposed_relationship": "linked"
+    },
+    "libc++": {
+      "actual_evidence_required": "Historical active GN component confirmed in both generated notices. Determine selected/header/generated/tool-only relationship from actual GN source, archive and MAP; inspect complete source-adjacent terms. Vendor Shipped: yes is not proof of actual selected linkage.",
+      "license": "Apache-2.0 WITH LLVM-exception; full legacy University of Illinois/NCSA and MIT texts and credits, actual use-dependent obligations require review",
+      "obligations": "Retain exact original LICENSE.TXT, CREDITS.TXT and pinned Chromium README.chromium metadata; retain applicable notices and licenses; independently determine source changes/attribution, actual relationship and binary obligations.",
+      "pinned_original_source_legal_files": [
+        {
+          "path": "LICENSE.TXT",
+          "revision": "5abc7f839700f0f17338434e1c1c6a8c87c00c11",
+          "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git/+/5abc7f839700f0f17338434e1c1c6a8c87c00c11/LICENSE.TXT"
+        },
+        {
+          "path": "CREDITS.TXT",
+          "revision": "5abc7f839700f0f17338434e1c1c6a8c87c00c11",
+          "sha256": "054e099bf5954c8821b880f5751d2fbf221bf43cf7c57ac1c2c5ff6263d6d9c3",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git/+/5abc7f839700f0f17338434e1c1c6a8c87c00c11/CREDITS.TXT"
+        },
+        {
+          "path": "libc++/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "sha256": "94b83e180a70242bed69838b476eaee19e8c3b589d799a20a016869cc987a93c",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/libc++/README.chromium"
+        }
+      ],
+      "proposed_relationship": "unresolved-pending-actual-relationship-review"
     },
     "libjpeg_turbo": {
       "actual_evidence_required": "Actual JPEG target and object/link closure with all adjacent notice files.",

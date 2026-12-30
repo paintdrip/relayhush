@@ -24,7 +24,7 @@ FINAL_REF='refs/heads/media-native-rights-final-20261230-r2'
 FINAL_FEATURE_ARGS='stable-client,voice-vp8-only'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
 PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
-PINNED_DEPS={'build':'d2fe8a958bfecec159f7a478ba487e41dd635a13','third_party':'7c92732938de0ef7e28f5da231994723f938f407','buildtools':'17495e454aae81b581e8b3caccbb53054509b280','third_party/depot_tools':'2f9bc10799af5aeb4a0ed903742ad69bb1d0ef75','third_party/libvpx/source/libvpx':'31af37b1bd2774d11a932c1cd9a3849328375f64','third_party/libaom/source/libaom':'c213343c8d32bcae729fe09fcba16e1f371cb23b','third_party/dav1d/libdav1d':'1718ff9aded99f0a89f5c7940d6afb8948301e33','third_party/libyuv':'de63bd90f4396313f864ad58b65279e7894451a9','third_party/boringssl/src':'f91f1447397c6719f9774dfb8e67329378e1f3d3','third_party/libsrtp':'cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e','third_party/ffmpeg':'ad41607c61898cf7150e0fb20fe4bbabd44922a3','third_party/openh264/src':'652bdb7719f30b52b08e506645a7322ff1b2cc6f'}
+PINNED_DEPS={'build':'d2fe8a958bfecec159f7a478ba487e41dd635a13','third_party':'7c92732938de0ef7e28f5da231994723f938f407','buildtools':'17495e454aae81b581e8b3caccbb53054509b280','third_party/depot_tools':'2f9bc10799af5aeb4a0ed903742ad69bb1d0ef75','third_party/libvpx/source/libvpx':'31af37b1bd2774d11a932c1cd9a3849328375f64','third_party/libaom/source/libaom':'c213343c8d32bcae729fe09fcba16e1f371cb23b','third_party/dav1d/libdav1d':'1718ff9aded99f0a89f5c7940d6afb8948301e33','third_party/libyuv':'de63bd90f4396313f864ad58b65279e7894451a9','third_party/boringssl/src':'f91f1447397c6719f9774dfb8e67329378e1f3d3','third_party/libsrtp':'cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e','third_party/ffmpeg':'ad41607c61898cf7150e0fb20fe4bbabd44922a3','third_party/openh264/src':'652bdb7719f30b52b08e506645a7322ff1b2cc6f','third_party/libc++/src':'5abc7f839700f0f17338434e1c1c6a8c87c00c11'}
 class BuildError(Exception): pass
 
 def require(ok,label):
@@ -39,6 +39,40 @@ def scope(env,platform,*,final_mode=False):
     branch=FINAL_REF if final_mode else 'refs/heads/media-native-sdk-20261228'
     require(platform=='win32' and all(env.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':branch,'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}.items()),'HOST_OR_RUN_SCOPE_REFUSED')
 
+ORDINARY_ARCHIVE_BRANCH='native-final-archive-recovery-20261230'
+
+def archive_diagnostic_env_scope(env,platform,actual_head):
+    require(platform=='win32' and all(env.get(k)==v for k,v in {'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_EVENT_NAME':'pull_request','GITHUB_RUN_ATTEMPT':'1','GITHUB_ACTOR':'paintdrip','GITHUB_HEAD_REF':ORDINARY_ARCHIVE_BRANCH,'GITHUB_BASE_REF':'main'}.items()),'ORDINARY_ARCHIVE_HOST_SCOPE_REFUSED')
+    require(re.fullmatch(r'[0-9a-f]{40}',actual_head) and actual_head==env.get('EXPECTED_DIAGNOSTIC_SHA'),'ORDINARY_ARCHIVE_EXACT_HEAD_REFUSED')
+
+
+def archive_diagnostic_scope(env,platform,event,actual_head):
+    archive_diagnostic_env_scope(env,platform,actual_head)
+    pr=event.get('pull_request',{});head=pr.get('head',{});base=pr.get('base',{})
+    require(event.get('repository',{}).get('full_name')=='paintdrip/relayhush' and head.get('repo',{}).get('full_name')=='paintdrip/relayhush' and head.get('ref')==ORDINARY_ARCHIVE_BRANCH and head.get('sha')==actual_head and base.get('ref')=='main','ORDINARY_ARCHIVE_EVENT_REFUSED')
+
+
+def archive_diagnostic_receipt(project,env):
+    return {'commit':subprocess.check_output(['git','-C',str(project),'rev-parse','HEAD'],text=True,timeout=30).strip(),
+            'tree':subprocess.check_output(['git','-C',str(project),'rev-parse','HEAD^{tree}'],text=True,timeout=30).strip(),
+            'run_id':env['GITHUB_RUN_ID'],'branch':ORDINARY_ARCHIVE_BRANCH,'repository':'paintdrip/relayhush'}
+
+
+def verify_archive_diagnostic_checkout(env,platform,*,child=False):
+    project=Path(env['GITHUB_WORKSPACE']).resolve();receipt=archive_diagnostic_receipt(project,env)
+    if child:
+        # Builder clean_env intentionally removes the raw event path. The
+        # already validated parent scope receipt plus exact child checkout
+        # and unchanged GitHub ordinary PR env bind this non-exporting child.
+        archive_diagnostic_env_scope(env,platform,receipt['commit'])
+        path=artifact_root(project,env['GITHUB_RUN_ID'])/'evidence/ordinary-archive-scope.json'
+        require(path.is_file() and path.resolve()==path and json.loads(path.read_text(encoding='utf-8-sig'))==receipt,'ORDINARY_ARCHIVE_CHILD_RECEIPT_REFUSED')
+    else:
+        event=json.loads(Path(env['GITHUB_EVENT_PATH']).read_text(encoding='utf-8-sig'))
+        archive_diagnostic_scope(env,platform,event,receipt['commit'])
+    require(not subprocess.check_output(['git','-C',str(project),'status','--porcelain','--untracked-files=no'],text=True,timeout=30).strip(),'ORDINARY_ARCHIVE_DIRTY_CHECKOUT')
+    return project
+
 def clean_env(env):
     out=dict(env)
     for key in list(out):
@@ -46,6 +80,13 @@ def clean_env(env):
         if u in {'GH_TOKEN','GITHUB_TOKEN','GITHUB_OUTPUT','GITHUB_ENV','GITHUB_PATH','GITHUB_STEP_SUMMARY','GITHUB_EVENT_PATH','ACTIONS_RUNTIME_URL','ACTIONS_RESULTS_URL','ACTIONS_CACHE_URL','GIT_ASKPASS','SSH_ASKPASS','GIT_SSH_COMMAND','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','CARGO_TARGET_DIR','CARGO_BUILD_BUILD_DIR','CARGO_BUILD_TARGET_DIR','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER','LK_CUSTOM_WEBRTC','LK_DEBUG_WEBRTC','GPUI_SHADERS_DIR','GPUI_FXC_PATH','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CC','CXX','CFLAGS','CXXFLAGS','DEPOT_TOOLS_UPDATE','PYTHONPATH','PYTHONHOME','BASE_COMMIT_HASH','BASE_COMMIT_SUBMISSION_MS','RELAYHUSH_CANDIDATE_LOCAL_IPS'} or u.startswith(('ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN','GIT_CONFIG_','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS','AWS_','AZURE_','GOOGLE_APPLICATION_CREDENTIALS')):out.pop(key,None)
     out.update(GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='Never',GIT_CONFIG_COUNT='2',GIT_CONFIG_KEY_0='core.longpaths',GIT_CONFIG_VALUE_0='true',GIT_CONFIG_KEY_1='core.autocrlf',GIT_CONFIG_VALUE_1='false',DEPOT_TOOLS_UPDATE='0',PYTHONUTF8='1',PYTHONIOENCODING='utf-8',CARGO_TERM_COLOR='never',CARGO_BUILD_JOBS='4')
     return out
+
+def gn_build_environment(base,depot,vs):
+    # Exact same pinned toolchain discovery context for generation and the
+    # independent post-build GN query. No inherited overrides or token access.
+    result=dict(base)
+    result.update(PATH=str(depot)+os.pathsep+result['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
+    return result
 
 def argv_for(args,comspec):
     args=list(map(str,args))
@@ -738,15 +779,22 @@ def manifests(out,graph,default):
     review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
     desk=review.read(locate(out/'obj/modules/desktop_capture/desktop_capture.ninja'));review.clean(desk,'desktop_capture.ninja');review.require(not review.MACROS.search(desk),'desktop macro')
 
-def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
+def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_diagnostic=False):
     try:
-        scope(os.environ,sys.platform,final_mode=final_mode);source_project=Path(os.environ['GITHUB_WORKSPACE']).resolve();temp=Path(os.environ['RUNNER_TEMP']).resolve()
+        require(not archive_diagnostic or (not final_mode and staged_project is None),'ORDINARY_ARCHIVE_CANNOT_ENTER_FINAL_SCOPE')
+        if archive_diagnostic:source_project=verify_archive_diagnostic_checkout(os.environ,sys.platform)
+        else:
+            scope(os.environ,sys.platform,final_mode=final_mode);source_project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
+        temp=Path(os.environ['RUNNER_TEMP']).resolve()
         project=staged_project.resolve() if staged_project is not None else source_project
         require(not final_mode or (staged_project is not None and project.is_dir() and project!=source_project and project.is_relative_to(source_project.parent)),'FINAL_STAGED_PARTICIPANT_SOURCE_REQUIRED')
         require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
         root=artifact_root(source_project,run_id,fresh=True);root.mkdir();(root/'evidence').mkdir()
+        if archive_diagnostic:
+            with (root/'evidence/ordinary-archive-scope.json').open('x',encoding='utf-8') as receipt:json.dump(archive_diagnostic_receipt(source_project,os.environ),receipt,sort_keys=True)
         r=Runner(root,temp,clean_env(os.environ));
         if absolute_deadline is not None:r.end=min(r.end,absolute_deadline)
+        if archive_diagnostic:r.end=min(r.end,time.monotonic()+70*60)
         scripts=source_project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
         patch_file=source_project/'tools/native-sdk/patches/no-g722-builtins.patch';shader_check=None
         if final_mode:
@@ -764,7 +812,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             msvc_link,msvc_dumpbin=msvc_release_tools(vs)
             msvc_link_input_preflight(r,msvc_link)
             print('NOFFMPEG_FINAL_LINK_INPUT_REPORT_SUPPORTED',flush=True)
-        r.env.update(PATH=str(depot)+os.pathsep+r.env['PATH'],DEPOT_TOOLS_WIN_TOOLCHAIN='0',GYP_GENERATORS='ninja,msvs-ninja',GYP_MSVS_VERSION='2022',GYP_MSVS_OVERRIDE_PATH=str(vs),vs2022_install=str(vs),vs2019_install=str(vs))
+        r.env=gn_build_environment(r.env,depot,vs)
         gclient=locate(depot/'gclient.bat')
         help_output=r.run('gclient_help',[gclient,'help','sync'],cwd=work,seconds=240);help_text=review.read(help_output);require('--jobs' in help_text and '--no-history' in help_text,'UNVERIFIED_GCLIENT_FLAGS')
         r.run('gclient_sync',[gclient,'sync','-D','--no-history','--jobs','4'],cwd=work,seconds=40*60)
@@ -802,11 +850,11 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         for label,tool in [('ninja',ninja),('clang',clang)]:
             info=r.run(label+'_version',[tool,'--version'],seconds=30);print(f'NOFFMPEG_TOOL {label} sha256={sha(tool)}',flush=True)
             if label in ('clang','ninja'):print('NOFFMPEG_TOOL_VERSION '+info.read_text(encoding='utf-8',errors='replace').splitlines()[0][:200],flush=True)
-        protoc_limit=min(15*60,r.end-time.monotonic()-55*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
+        protoc_limit=min(15*60,r.end-time.monotonic()-(10 if archive_diagnostic else 55)*60);require(protoc_limit>0,'INSUFFICIENT_PROTOC_BUDGET')
         r.run('ninja_protoc',[ninja,'-C',out,'-j','4','protoc.exe'],cwd=src,seconds=protoc_limit)
         protoc=locate(out/'protoc.exe');actual_protoc_epoch=check_protoc_pe_timestamp(protoc,build_timestamp)
         print(f'NOFFMPEG_PROTOC_PE_TIMESTAMP epoch={actual_protoc_epoch} sha256={sha(protoc)}',flush=True)
-        limit=min(120*60,r.end-time.monotonic()-35*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
+        limit=min(120*60,r.end-time.monotonic()-(8 if archive_diagnostic else 35)*60);require(limit>0,'INSUFFICIENT_REMAINING_BUDGET');r.run('ninja_build',[ninja,'-C',out,'-j','4',':default'],cwd=src,seconds=limit)
         r.run('generate_licenses',[py,src/'tools_webrtc/libs/generate_licenses.py','--target',':default',out,out],cwd=src,seconds=300)
         (artifact/'lib').mkdir(parents=True);(artifact/'include').mkdir()
         for source,dest in [(out/'obj/webrtc.lib',artifact/'lib/webrtc.lib'),(out/'args.gn',artifact/'args.gn'),(out/'obj/webrtc.ninja',artifact/'webrtc.ninja'),(out/'obj/modules/desktop_capture/desktop_capture.ninja',artifact/'desktop_capture.ninja'),(out/'LICENSE.md',artifact/'LICENSE.md')]:shutil.copy2(locate(source),dest)
@@ -844,6 +892,26 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         print('NOFFMPEG_ARCHIVE_SCREENED sha256='+archive_digest+' notice_sha256='+notice_digest+f' bytes={lib.stat().st_size} members={len(member_text.splitlines())} symbol_lines={len(symbol_text.splitlines())}',flush=True)
         r.run('rust_toolchain',['rustup','toolchain','install',RUST,'--profile','minimal','--target',TARGET],cwd=project,seconds=300)
         ver=r.run('rustc_version',['rustc','+'+RUST,'-Vv'],cwd=project,seconds=30);require(RUST_COMMIT in review.read(ver),'RUST_PIN_MISMATCH')
+        if archive_diagnostic:
+            # This bounded ordinary branch ends here: no production desktop,
+            # server, install stage, reviewer refs or binary export. Both real
+            # archive/member and graph checks run on the SAME held custom SDK.
+            args=[py,scripts/'probe_final_cargo_path.py','--custom-sdk',artifact,'--custom-source-root',src,'--custom-gn-out',out]
+            bundle_log=r.run('ordinary_custom_rust_bundle',args,cwd=source_project,seconds=300,ok=(0,1))
+            bundle_lines=review.read(bundle_log).splitlines()
+            for line in bundle_lines:
+                if line.startswith(('RH_FINAL_PATH_FIXTURE_ACTUAL ','RH_FINAL_PATH_FIXTURE_VERIFIED_ACTUAL_CARGO_ARTIFACT','NOFFMPEG_SOURCE_BOUND_BUNDLE_MEMBER ','RH_CUSTOM_TINY_RUST_BUNDLE_PROVEN ','RH_CUSTOM_TINY_RUST_BUNDLE_BLOCKED ')):print(line,flush=True)
+            # Reproduce the final independent collector's clean child env,
+            # not the builder's mutable depot/VS environment.
+            private=Runner(root,temp,clean_env(os.environ));private.end=r.end
+            private.env.update(RUSTUP_TOOLCHAIN=RUST,LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(root/'cargo-target'),CARGO_BUILD_BUILD_DIR=str(root/'cargo-target'),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
+            diagnostic_log=private.run('ordinary_custom_archive_graph',[py,scripts/'probe_custom_archive_graph.py','--root',root],cwd=source_project,seconds=min(20*60,max(1,int(private.end-time.monotonic()))),ok=(0,1))
+            diagnostic_lines=review.read(diagnostic_log).splitlines()
+            for line in diagnostic_lines:
+                if line.startswith(('RH_CUSTOM_ARCHIVE_','RH_CUSTOM_GN_','NATIVE_REVIEW_NATIVE_GRAPH_STAGE ')):print(line,flush=True)
+            require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
+            require(any(line.startswith('RH_CUSTOM_TINY_RUST_BUNDLE_PROVEN ') for line in bundle_lines) and any(line.startswith('RH_CUSTOM_ARCHIVE_GRAPH_DIAGNOSTIC_COMPLETE ') for line in diagnostic_lines),'ORDINARY_CUSTOM_ARCHIVE_DIAGNOSTIC_BLOCKED')
+            print('ORDINARY_CUSTOM_ARCHIVE_ONLY_PASS no_native_artifact no_desktop_server_runtime no_review_or_release',flush=True);return 0
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),CARGO_BUILD_BUILD_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
         feature_args=FINAL_FEATURE_ARGS if final_mode else 'voice-vp8-only'

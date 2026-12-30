@@ -113,6 +113,41 @@ class EvidenceTests(unittest.TestCase):
                 redirected=profile/'build/webrtc-sys/fedcba0987654321/out';redirected.parent.mkdir(parents=True);redirected.symlink_to(out,target_is_directory=True)
                 with self.assertRaises(ReviewError):relayhush_rlib(trace(dict(record,filenames=[str(redirected/artifact.name)])),root)
 
+    def test_gn_qualified_archive_member_requires_unique_exact_path_and_three_equal_objects(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();sdk=root/'webrtc.lib';sdk.write_bytes(b'archive');rlib=root/'libwebrtc_sys-0123456789abcdef.rlib';rlib.write_bytes(b'bundle')
+            good=b'actual own COFF fixture';qualified='obj/pc/codec_vendor/codec_vendor.obj'
+            listing=qualified+'\nopus.obj\nvp8.obj\n'
+            # This exact qualified spelling is not a new codec exception. A
+            # GN-bound object, original archive and Rust bundle must be equal.
+            alias,digest=prove_bundled_codec_member(sdk,rlib,listing,listing,good,good,gn_relative=qualified,gn_object=good)
+            self.assertEqual((alias,digest),(rlib.stem,hashlib.sha256(good).hexdigest()))
+            for sdk_names,bundle_names,src_bytes,left,right in (
+                (listing+'other/codec_vendor.obj\n',listing,good,good,good),
+                (listing,listing+'Codec_Vendor.obj\n',good,good,good),
+                (listing.replace(qualified,'other/codec_vendor.obj'),listing,good,good,good),
+                (listing,listing.replace(qualified,'obj/pc/../codec_vendor.obj'),good,good,good),
+                (listing,listing,good,b'other',good),(listing,listing,b'other',good,good),
+                (listing,listing,good,good,b'other'),(listing,listing,b'',good,good)):
+                with self.assertRaises(ReviewError):prove_bundled_codec_member(sdk,rlib,sdk_names,bundle_names,left,right,gn_relative=qualified,gn_object=src_bytes)
+
+    def test_exact_gn_output_files_bind_all_pinned_source_objects(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve();out=root/'out';out.mkdir();expected=exact_bundle_sources();lines=[]
+            for member,source in expected.items():
+                file=root/source;file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(b'own source fixture')
+                relative='obj/'+source.removesuffix('.cc')+'/'+member;obj=out/relative;obj.parent.mkdir(parents=True,exist_ok=True);obj.write_bytes(member.encode())
+                lines.append('build '+relative+': cxx ../'+source)
+            ninja=out/'objects.ninja';ninja.write_text('\n'.join(lines)+'\n')
+            rows=exact_gn_object_files(root,out);self.assertEqual(set(rows),set(expected));self.assertTrue(all(path.read_bytes()==member.encode() and relative.endswith('/'+member) for member,(relative,path) in rows.items()))
+            for extra in (lines[0],lines[0].replace('obj/','obj/other/',1),lines[0].replace('../pc/codec_vendor.cc','../api/webrtc_sdp.cc')):
+                ninja.write_text('\n'.join(lines+[extra])+'\n')
+                with self.assertRaises(ReviewError):exact_gn_object_files(root,out)
+            ninja.write_text('\n'.join(lines)+'\n');relative,path=rows['codec_vendor.obj'];path.unlink()
+            with self.assertRaises(ReviewError):exact_gn_object_files(root,out)
+
     def test_map_bundled_rlib_requires_exact_cargo_identity_unique_byte_equal_member_and_local_demangle(self):
         import json,tempfile
         raw="?MatchCodecPreference@?A0x74333B74@webrtc@@YA?AVCodecList@2@AEBV?$vector@URtpCodecCapability@webrtc@@V?$allocator@URtpCodecCapability@webrtc@@@std@@@std@@AEBV32@1@Z"
@@ -142,11 +177,11 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ReviewError):relayhush_rlib(trace+'\n'+json.dumps(obj),root)
             member_list='codec_vendor.obj\nopus.obj\nvp8.obj\n'
             good=b'actual object bytes'
-            alias,member_sha=prove_bundled_codec_member(sdk,rlib,member_list,member_list,good,good)
+            alias,member_sha=prove_bundled_codec_member(sdk,rlib,member_list,member_list,good,good,gn_relative="obj/pc/codec_vendor/codec_vendor.obj",gn_object=good)
             self.assertEqual(alias,rlib.stem)
             self.assertEqual(member_sha,hashlib.sha256(good).hexdigest())
             for left,right,lbytes,rbytes in [(member_list,member_list+'codec_vendor.obj\n',good,good),(member_list.replace('codec_vendor.obj','wrong.obj'),member_list,good,good),(member_list,member_list,good,b'other object'),(member_list,member_list,b'',b'')]:
-                with self.assertRaises(ReviewError):prove_bundled_codec_member(sdk,rlib,left,right,lbytes,rbytes)
+                with self.assertRaises(ReviewError):prove_bundled_codec_member(sdk,rlib,left,right,lbytes,rbytes,gn_relative="obj/pc/codec_vendor/codec_vendor.obj",gn_object=good)
             proof=frozenset(CODEC_LIST_DEMANGLED)
             external=next(iter(proof))
             good_map=f' 0001:00000000 {external} 0000000000000000 f {alias}:codec_vendor.obj\n 0001:00000001 {raw} 0000000000000001 f {alias}:codec_vendor.obj\n 0001:00000002 opus_encode 0000000000000002 f {alias}:opus.obj\n 0001:00000003 vpx_codec_vp8 0000000000000003 f {alias}:vp8.obj\n'
@@ -194,9 +229,9 @@ class EvidenceTests(unittest.TestCase):
         import tempfile
         good=b'actual checked passive metadata COFF member'
         member='webrtc_sdp.obj';members='webrtc_sdp.obj\nmedia_constants.obj\npayload_type_picker.obj\n'
-        self.assertEqual(prove_metadata_bundle_member(members,members,member,good,good),hashlib.sha256(good).hexdigest())
+        self.assertEqual(prove_metadata_bundle_member(members,members,member,good,good,gn_relative="obj/api/webrtc_sdp.obj",gn_object=good),hashlib.sha256(good).hexdigest())
         for wrong in [(members,members,member,good,b'other bytes'),(members,members+member+'\n',member,good,good),(members,members,'codec_vendor.obj',good,good)]:
-            with self.assertRaises(ReviewError):prove_metadata_bundle_member(*wrong)
+            with self.assertRaises(ReviewError):prove_metadata_bundle_member(*wrong,gn_relative="obj/api/webrtc_sdp.obj",gn_object=good)
         with tempfile.TemporaryDirectory() as name:
             root=Path(name).resolve();out=root/'out';out.mkdir();(root/'api').mkdir();(root/'api/webrtc_sdp.cc').write_text('unreviewed')
             with self.assertRaisesRegex(ReviewError,'G.722 protocol source SHA'):verify_g722_protocol_provenance(root,out)
