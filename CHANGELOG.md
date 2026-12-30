@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The actual member headset build passed native default/named and relay-only DM calls, original group mix and screen checks, separate local stream/voice levels and three quiet quarter-level speech turns. One cold virtual monitor missed part of the first utterance; fix recorder readiness before the Listen click, retaining the original full match and requiring all thirds. [Exact run and remaining recheck](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-e6f7bd9-headset-media-and-real-measurement-timing).
+
 - Headset-first member voice: native device tracks request echo cancellation off, noise suppression and AGC on, with readback from the same WebRTC factory before the microphone transmits. The Settings page tells members to use headphones. No speaker-mode promise.
 
 - The Windows contained-transport host verifies numeric fractions on Windows PowerShell 5.1 and PowerShell 7 without changing amplitude, packet, isolation or identity requirements. [Reproduced reader difference](docs/WINDOWS-CONTAINED-TRANSPORT.md#host-json-reader-a-measured-fraction-is-still-a-number); not a voice-release clearance.

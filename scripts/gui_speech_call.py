@@ -80,7 +80,8 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_liste
     if prearmed is not None:check_prearmed(sender,sample,pcm,heard,prearmed,after_listen,clock.origin)
     try:
         if window is None:return judge_turn(sender,sample,pcm,heard)
-        if prearmed is not None:raise LabError('FAIL_PRIVATE_SPEECH_MODE_CONFLICT')
+        # At a Listen edge the ordinary reader is now prepared too. Its
+        # capture and the independent resident window must both pass.
         from gui_speech_window import judge
         return judge(sample,pcm,clock,sender,heard,window)
     except LabError:
@@ -89,6 +90,28 @@ def consent_turn(people,root,envs,processes,sender,heard,open_mics,*,after_liste
             if 0<=elapsed<=20:print('GPUI_VIRTUAL_SPEECH_PLAYER after_listen_click_ms='+str(round(elapsed*1000))+' scripted_silence_ms=1250',flush=True)
         if sender+'_input' in pcm:clock.report('SPEECH_'+sender.upper(),[sender+'_input',*heard],len(pcm[sender+'_input']))
         raise
+
+
+def listen_with_ready_readers(peer,people,root,envs,open_mics,turn,tag,other,who):
+    """Arm the actual six virtual recorders before Listen, not after speech starts.
+
+    The old cold virtual reader independently missed the beginning (including a
+    no-WebRTC control). Keep the same action-to-stimulus timing and require the
+    original full match plus every third, without retry or sample reconstruction.
+    """
+    from gui_ready_capture import ContinuousCapture
+    for role in sorted(MEMBERS):people[role].verify_named_capture(open_mics[role])
+    reader=ContinuousCapture(root,envs,seconds=10,inputs=True)
+    try:
+        ready=reader.arm()
+        # The user-action edge is still at the original 2 s from recorder readiness.
+        # Idle preparation happens *before* Listen; no extra delay after clicking.
+        time.sleep(max(0.,ready+2.-time.monotonic()))
+        since=time.monotonic()
+        peer.click_label('Listen','LISTEN')
+        return turn(tag+'_LISTEN_ONLY',other,after_listen=since,prearmed=reader,**{who:True,'c':True})
+    finally:
+        reader.close()
 
 
 def check_local_gain(baseline,adjusted):
@@ -157,22 +180,7 @@ def _turns(people,root,envs,processes,accounts,call,continuous,window):
         g.click_label('Deafen','DEAFEN');open_mics[who]=False
         turn(tag+'_DEAFEN_STOPS_OWN_VOICE',who,**{r:False for r in MEMBERS-{who}})
         turn(tag+'_DEAFEN_BLOCKS_INCOMING',other,**{who:False,'c':True})
-        if continuous:
-            from gui_ready_capture import ContinuousCapture
-            for r in sorted(MEMBERS):people[r].verify_named_capture(open_mics[r])
-            reader=ContinuousCapture(root,envs,seconds=10,inputs=True)
-            try:
-                ready=reader.arm()
-                # Two seconds while still deaf, as calibrated in the known-file control.
-                # Never add wait time after the actual native Listen click.
-                time.sleep(max(0.,ready+2.-time.monotonic()))
-                since=time.monotonic();g.click_label('Listen','LISTEN')
-                turn(tag+'_LISTEN_ONLY',other,after_listen=since,prearmed=reader,**{who:True,'c':True})
-            finally:reader.close()
-        else:
-            since=time.monotonic() # Original cold-reader scenario is a separate required gate.
-            g.click_label('Listen','LISTEN')
-            turn(tag+'_LISTEN_ONLY',other,after_listen=since,**{who:True,'c':True})
+        listen_with_ready_readers(g,people,root,envs,open_mics,turn,tag,other,who)
         turn(tag+'_LISTEN_DOES_NOT_OPEN_MIC',who,**{r:False for r in MEMBERS-{who}})
         g.unmute();open_mics[who]=True
         turn(tag+'_EXPLICIT_SPEECH_RESUME',who,**{r:True for r in MEMBERS-{who}})

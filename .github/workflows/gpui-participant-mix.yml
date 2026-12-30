@@ -159,10 +159,10 @@ jobs:
       - name: Run unchanged consent, numeric mix and screen gates on two real member clients
         id: original
         run: bash scripts/run_isolated_gpui_mix.sh tones
-      - name: Independently exercise three normal clients with only utterances, local gain and both explicit mic resumes
+      - name: Independently exercise three normal clients with ready Listen readers, speech, local gain and both explicit mic resumes
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh speech
-      - name: Separately exercise both first post-Listen phrases with six already-reading private endpoints
+      - name: Separately validate both first post-Listen phrases and three quarter-level utterances
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh speech-continuous
       - name: Check unchanged cold acquisition against fifty known virtual source transfers without WebRTC
@@ -171,8 +171,8 @@ jobs:
       - name: Only after original failure, localize the same interval on C's two separate synthetic decoders in another room
         if: ${{ !cancelled() && steps.original.outcome == 'failure' && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh tones-overlap
-      - name: Independently cover whole source and silent output intervals without replacing any cold-reader verdict
+      - name: Independently cover source and silent output intervals alongside the prepared ordinary Listen reader
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.strict.outcome == 'success' }}
         run: bash scripts/run_isolated_gpui_mix.sh speech-covered
-      # Neither passing this extra private room nor missing a witness overrides the original.
+      # Neither passing an extra private room nor missing a witness overrides any failed gate.
       # No screenshot, executable, SDK, captured PCM, log, credentials or other artifact upload.

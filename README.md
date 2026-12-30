@@ -29,6 +29,8 @@ On [ff77923](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-member-ff77923), two-membe
 
 **Headphones for v0.2.0.** The member profile is designed for gaming headsets: echo cancellation is off, noise suppression and automatic gain remain on. Use headphones rather than speakers to avoid echo reaching other members. The private staged native build verifies the active SDK processing configuration before transmitting your microphone; the stock developer SDK is not proof of this profile. [Voice design and tests](docs/superpowers/plans/2026-12-30-headset-voice.md).
 
+The [exact prepared headset member e6f7bd9](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-e6f7bd9-headset-media-and-real-measurement-timing) passed two-member SFU/TURN, independent stream/voice mix, original group numeric/screen checks and the three quiet speech turns. The cold-reader speech room failed its first partial utterance when the virtual observer started late; the corrected acquisition must pass without lowering thresholds. This is not a distributable release.
+
 ## The GPUI member client
 
 The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. The [ordinary Linux and Windows workbenches](https://github.com/paintdrip/relayhush/actions/runs/52650993376) passed on this client. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).

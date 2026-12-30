@@ -56,3 +56,38 @@ class SpeechEntry(unittest.TestCase):
                             dict.fromkeys('abc'), None, **options)
                     self.assertEqual(Path(err.exception.filename), root / 'c')
                     self.assertEqual(processes, [])
+
+class ListenPreparation(unittest.TestCase):
+    def test_every_listen_edge_requires_owned_readers_before_click(self):
+        from gui_speech_call import listen_with_ready_readers
+        from run_sfu_loopback_lab import LabError
+        events=[]
+        peer=Mock()
+        peer.click_label.side_effect=lambda *a:events.append('click')
+        readers=Mock()
+        readers.arm.side_effect=lambda:(events.append('ready') or 1.0)
+        readers.close.side_effect=lambda:events.append('close')
+        turn=Mock(side_effect=lambda *a,**k:events.append('turn'))
+        people={r:Mock(spec=['verify_named_capture']) for r in 'abc'}
+        with patch('gui_ready_capture.ContinuousCapture',return_value=readers),patch('gui_speech_call.time.monotonic',return_value=3.0),patch('gui_speech_call.time.sleep'):
+            listen_with_ready_readers(peer,people,None,None,{r:True for r in 'abc'},turn,'A','b','a')
+        self.assertEqual(events,['ready','click','turn','close'])
+        self.assertEqual(turn.call_args.kwargs['after_listen'],3.0)
+        self.assertIs(turn.call_args.kwargs['prearmed'],readers)
+        self.assertTrue(turn.call_args.kwargs['a'])
+        self.assertTrue(turn.call_args.kwargs['c'])
+        events.clear();peer.reset_mock();turn.reset_mock();readers.arm.side_effect=LabError('not ready')
+        with patch('gui_ready_capture.ContinuousCapture',return_value=readers):
+            with self.assertRaises(LabError):
+                listen_with_ready_readers(peer,people,None,None,{r:True for r in 'abc'},turn,'A','b','a')
+        peer.click_label.assert_not_called();turn.assert_not_called()
+
+    def test_complete_listener_capture_no_mode_can_opt_out(self):
+        from pathlib import Path
+        code=Path(__file__).with_name('gui_speech_call.py').read_text(encoding="utf-8")
+        loop=code.split("for who,other in [('a','b'),('b','a')]:",1)[1].split("extra_error=None",1)[0]
+        self.assertIn('listen_with_ready_readers(',loop)
+        self.assertNotIn("g.click_label('Listen','LISTEN')",loop)
+        # Supplemental resident room must still judge the same turn independently.
+        self.assertIn('from gui_speech_window import judge',code)
+        self.assertIn('return judge(sample,pcm,clock,sender,heard,window)',code)
