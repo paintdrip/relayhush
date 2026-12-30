@@ -327,3 +327,19 @@ wrong roots and differing bytes remain refused. Log only aggregate count of
 actual case-variant exact-byte matches, missing identities and expected rows.
 The next actual link must verify whether the mismatch was casing; do not
 erase the previous failure or infer a pass.
+
+On [01719c0 / tiny job 163239782837](https://github.com/paintdrip/relayhush/actions/runs/52742740136/job/163239782837)
+the strict actual common witness passed: all 177 original ordered
+observations (28 RSP and 149 searches), 10 selected installed libraries,
+zero missing, 34 case-variant rows proved identical original SHA/size.
+All three exact original archive membership proofs again passed.
+The [full release-profile job 163240265701](https://github.com/paintdrip/relayhush/actions/runs/52742740136/job/163240265701)
+passed the actual held desktop/server GUI entry and independent FXC 16/15
+reproduction again, but the ordinary link projection referred to
+`desktop_artifacts.jsonl` rather than the actual ordinary workflow's
+`desktop-artifacts.jsonl`. These are role-specific filename contracts;
+the protected builder correctly uses underscore paths. Fix the exact
+ordinary filename and run an additional actual dependency-free offline
+tiny Cargo `compiler-message` JSON capture before the expensive build, so
+both direct Rust and final Cargo stdout extraction are exercised. No new
+physical, package, or full linkage pass is claimed from the earlier run.

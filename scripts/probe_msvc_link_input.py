@@ -79,6 +79,26 @@ def main():
             normalized_map=rights.normalize_tool_text(actual_map,known,linked_map=True)
             actual_map_text=rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True)
             if verbose_text is None:raise verbose.VerboseLinkError('VERBOSE_RUST_CAPTURE_ABSENT')
+            normal_search=rights.normalize_tool_text(verbose_text.encode('utf-8'),known)
+            builder.require(len(normal_search.decode().splitlines())==len(verbose_text.splitlines()),
+                            'MSVC_RUST_FIXTURE_SEARCH_LINE_COUNT')
+            # Exercise the actual Cargo compiler-message JSON transport used
+            # by the full desktop/server trace; no dependencies or network.
+            cargo_fixture=root/'cargo-link-capture'
+            (cargo_fixture/'src').mkdir(parents=True)
+            (cargo_fixture/'Cargo.toml').write_text('[package]\nname="fixture-link-capture"\nversion="0.0.0"\nedition="2024"\n',encoding='ascii')
+            (cargo_fixture/'src/main.rs').write_text('fn main() { std::hint::black_box(7u32); }\n',encoding='ascii')
+            cargo_trace=r.run('fixture_cargo_verbose_capture',['cargo','+'+builder.RUST,'rustc','--offline','--release',
+                '--target',builder.TARGET,'--message-format=json','--','-C','target-feature=+crt-static',
+                '-C','linker='+str(linker),'-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB'],
+                cwd=cargo_fixture,seconds=120)
+            cargo_body=verbose.rust_verbose_diagnostic(cargo_trace.read_bytes(),cargo_target='fixture-link-capture')
+            cargo_facts=verbose.verbose_link_facts(cargo_body)
+            builder.require(cargo_facts['libraries']>0 and cargo_facts['unknown_search']==0 and
+                            cargo_facts['unmatched_loaded']==0 and
+                            cargo_facts['standard_runtime_searched_paths'].get('libucrt')==1,
+                            'MSVC_CARGO_VERBOSE_TRANSPORT_INCOMPLETE')
+            print('MSVC_CARGO_VERBOSE_TRANSPORT_ACTUAL_PASS '+json.dumps(cargo_facts,sort_keys=True)+' no_export',flush=True)
             ar,_=builder.inspector_paths(Path(e['ProgramFiles']))
             version=r.run('fixture_runtime_ar_version',[ar,'--version'],cwd=rust_fixture,seconds=30)
             builder.llvm_inspector_version(version.read_text(encoding='utf-8-sig'))

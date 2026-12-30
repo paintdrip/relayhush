@@ -61,7 +61,7 @@ def main():
     for role in ('desktop','server'):
         raw=private_input_facts(audit/(role+'.map'),rights.MAX_LINK_MAP_TEXT,role,'map')
         rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
-        trace=private_input_facts(audit/(role+'_artifacts.jsonl'),verbose.MAX_DIAGNOSTIC,role,'trace')
+        trace=private_input_facts(audit/(role+'-artifacts.jsonl'),verbose.MAX_DIAGNOSTIC,role,'trace')
         body=verbose.rust_verbose_diagnostic(trace,cargo_target='relayhush-'+role)
         mapped=rights.normalize_tool_text(raw,roots,linked_map=True)
         normalized_search=rights.normalize_tool_text(body.encode('utf-8'),roots)
