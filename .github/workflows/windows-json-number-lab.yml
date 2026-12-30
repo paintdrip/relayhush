@@ -1,0 +1,22 @@
+name: Same JSON audio number across Windows PowerShell readers
+on:
+  push:
+    branches: [gpui-device-processing-lab-20261229]
+    paths: ['tools/windows-json-number-lab/**', '.github/workflows/windows-json-number-lab.yml']
+permissions:
+  contents: read
+jobs:
+  numeric-readers:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: In-box Windows PowerShell reader
+        shell: powershell
+        run: ./tools/windows-json-number-lab/measure.ps1
+      - name: PowerShell Core reader
+        shell: pwsh
+        run: ./tools/windows-json-number-lab/measure.ps1
