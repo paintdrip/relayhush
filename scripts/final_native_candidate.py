@@ -19,6 +19,7 @@ import build_noffmpeg_windows as builder
 import final_gpui_contract as gpui_contract
 import final_native_review_rendezvous as rendezvous
 import rights_review_material as rights
+from final_artifact_root import artifact_root
 from final_windows_media_evidence import run_exact_contained_media
 
 REPOSITORY='paintdrip/relayhush'
@@ -227,7 +228,7 @@ def independent_diagnostic(project,staged,stage_provenance,root,end,*,reference=
     inventory=root.parent/(root.name+('-private-review-reference' if reference else '-private-review'))
     require(not inventory.exists(),'FINAL_PRIVATE_REVIEW_PATH_EXISTED')
     r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
-    r.env.update(RUSTUP_TOOLCHAIN=builder.RUST,LK_CUSTOM_WEBRTC=str((root/'custom-sdk').resolve()),CARGO_TARGET_DIR=str(root/'cargo-target'),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
+    r.env.update(RUSTUP_TOOLCHAIN=builder.RUST,LK_CUSTOM_WEBRTC=str((root/'custom-sdk').resolve()),CARGO_TARGET_DIR=str(root/'cargo-target'),CARGO_BUILD_BUILD_DIR=str(root/'cargo-target'),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
     argv=[sys.executable,tool,'collect','--source-project',project,'--project',staged,'--stage-provenance',stage_provenance,'--build-root',root,'--output',inventory,'--gn-json',evidence/'gn-default.json','--features',builder.FINAL_FEATURE_ARGS,'--emit-public-source-summary']
     if reference:
         require(prior_inventory is not None,'FINAL_NATIVE_REFERENCE_INITIAL_INVENTORY_REQUIRED')
@@ -397,7 +398,7 @@ def main():
         # checkout together identify the expressly approved candidate build.
         project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
         source=exact_checkout(project,args.expected_project_sha)
-        root=project.parent/('rh-nf-'+os.environ['GITHUB_RUN_ID'])
+        root=artifact_root(project,os.environ['GITHUB_RUN_ID'])
         if args.validate_material:
             validate_material(root);return 0
         if args.await_review:

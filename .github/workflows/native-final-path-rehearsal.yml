@@ -1,0 +1,83 @@
+name: Bounded final path rehearsal (inert source and text only)
+on:
+  push:
+    branches: [native-final-recovery-20261230]
+permissions:
+  contents: read
+jobs:
+  paths:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Verify exact resolver on a tiny actual pinned Cargo inert Rust path dependency
+        shell: pwsh
+        run: |
+          python -B scripts/probe_final_cargo_path.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Resolve exact fresh fixture sibling with the production path helper
+        id: fixture
+        shell: pwsh
+        run: |
+          python -B scripts/final_artifact_root.py --fixture
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Write only tiny inert own text fixtures outside checkout
+        shell: pwsh
+        env:
+          FIXTURE_ROOT: ${{ steps.fixture.outputs.root }}
+        run: |
+          $root = $env:FIXTURE_ROOT
+          if (Test-Path -LiteralPath $root) { throw 'Fixture root not fresh' }
+          $paths = @('public-review/review-evidence.json','rights-review-material/manifest.json','rights-review-material/nested/notice.txt','member-restricted-transfer/fixture-first.txt','member-restricted-transfer/fixture-second.txt','member-restricted-transfer/transfer-manifest.json')
+          foreach ($relative in $paths) {
+            $path = Join-Path $root $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+            [IO.File]::WriteAllText($path,'{"fixture":"own inert text only"}')
+          }
+      - name: Confirm absolute path single text
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inert-final-path-single
+          path: ${{ steps.fixture.outputs.root }}/public-review/review-evidence.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Confirm absolute path exact source-text subtree
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inert-final-path-tree
+          path: ${{ steps.fixture.outputs.root }}/rights-review-material/**
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Confirm absolute multi-path allowlist (plain inert text, never native bytes)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inert-final-path-three
+          path: |
+            ${{ steps.fixture.outputs.root }}/member-restricted-transfer/fixture-first.txt
+            ${{ steps.fixture.outputs.root }}/member-restricted-transfer/fixture-second.txt
+            ${{ steps.fixture.outputs.root }}/member-restricted-transfer/transfer-manifest.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Download only the three inert text fixtures from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: inert-final-path-*
+          path: ${{ runner.temp }}/rh-path-downloaded-fixtures
+      - name: Verify the exact downloaded paths and literal fixture bytes
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'rh-path-downloaded-fixtures'
+          python -B -c "from pathlib import Path; import sys; root=Path(sys.argv[1]); expected={'inert-final-path-single/review-evidence.json','inert-final-path-tree/manifest.json','inert-final-path-tree/nested/notice.txt','inert-final-path-three/fixture-first.txt','inert-final-path-three/fixture-second.txt','inert-final-path-three/transfer-manifest.json'}; files={p.relative_to(root).as_posix():p for p in root.rglob('*') if p.is_file()}; assert set(files)==expected,sorted(files); assert all(p.read_bytes()==__import__('json').dumps({'fixture':'own inert text only'},separators=(',',':')).encode('utf-8') for p in files.values()); print('RH_FINAL_PATH_FIXTURE_EXACT_DOWNLOADED_TEXT_FILES',len(files))" "$root"
+          if ($LASTEXITCODE -ne 0) { exit 1 }

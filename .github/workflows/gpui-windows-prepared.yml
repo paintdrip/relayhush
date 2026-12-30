@@ -34,6 +34,9 @@ on:
       - 'scripts/test_verified_gpui_source_route.py'
       - 'scripts/check_gpui_member_source_route.py'
       - 'scripts/probe_full_link_projection.py'
+      - 'scripts/probe_final_cargo_path.py'
+      - 'scripts/stock_windows_bundle_diagnostic.py'
+      - 'scripts/test_stock_windows_bundle_diagnostic.py'
       - 'scripts/probe_msvc_link_input.py'
       - 'scripts/msvc_license_identity.py'
       - 'scripts/test_msvc_license_identity.py'
@@ -89,6 +92,16 @@ jobs:
         run: |
           python -B scripts/probe_msvc_link_input.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the exact stock qualified COFF member through tiny genuine bundled Rust rlib (no desktop build/export)
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'rh-stock-tiny-sdk.zip'
+          Invoke-WebRequest -Uri 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-x64-release.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c') { throw 'SDK checksum mismatch' }
+          $destination = Join-Path $env:RUNNER_TEMP 'rh-stock-tiny-sdk'
+          Expand-Archive -Path $archive -DestinationPath $destination
+          python -B scripts/probe_final_cargo_path.py --stock-sdk (Join-Path $destination 'win-x64-release')
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Actual inert MSI terms table, silent refusal, explicit synthetic assent and uninstall
         shell: pwsh
         run: ./scripts/probe_windows_terms_msi.ps1
@@ -187,6 +200,7 @@ jobs:
         run: |
           Set-Location "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source"
           $env:CARGO_TARGET_DIR="$env:RUNNER_TEMP/real-member-target"
+          $env:CARGO_BUILD_BUILD_DIR=$env:CARGO_TARGET_DIR
           if((Test-Path target) -or (Test-Path -LiteralPath $env:CARGO_TARGET_DIR)){throw 'Build target must be fresh and outside the sealed Cargo source'}
           if($env:GPUI_SHADERS_DIR -or $env:GPUI_FXC_PATH){throw 'Require GPUI native Windows SDK discovery, no shader/compiler overrides'}
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.

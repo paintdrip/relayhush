@@ -22,12 +22,12 @@ import verify_noffmpeg as screen
 import build_noffmpeg_windows as builder
 
 REPO='paintdrip/relayhush';REPO_ID='1511597455';OWNER_ID='108071652';OWNER='paintdrip'
-REVIEW_REF='refs/heads/media-native-rights-review-20261230'
+REVIEW_REF='refs/heads/media-native-rights-review-20261230-r2'
 REVIEW_BRANCH=REVIEW_REF.rsplit('/',1)[1]
 REVIEW_DIR='tools/native-notices/review-rendezvous'
 REVIEW_WORKFLOW='.github/workflows/native-media-review.yml'
 REVIEW_SCRIPT='scripts/check_native_review_record.py'
-REFERENCE_REF='refs/heads/media-native-rights-reference-20261230'
+REFERENCE_REF='refs/heads/media-native-rights-reference-20261230-r2'
 REFERENCE_WORKFLOW='.github/workflows/native-media-reference-review.yml'
 REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REFERENCE_RECORD='reference-review-record.json'

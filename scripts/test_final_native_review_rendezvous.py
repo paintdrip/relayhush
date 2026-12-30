@@ -76,7 +76,7 @@ class RendezvousContractTests(unittest.TestCase):
     def test_new_ref_source_text_then_separately_authorized_encrypted_transfer_read_only_job(self):
         root=Path(__file__).resolve().parents[1]
         workflow=(root/'.github/workflows/native-media-final.yml').read_text(encoding='utf-8')
-        self.assertIn('branches: [media-native-rights-final-20261230]',workflow)
+        self.assertIn('branches: [media-native-rights-final-20261230-r2]',workflow)
         self.assertNotIn('branches: [media-native-final-20261228]',workflow)
         self.assertIn('contents: read',workflow)
         self.assertNotIn('contents: write',workflow)

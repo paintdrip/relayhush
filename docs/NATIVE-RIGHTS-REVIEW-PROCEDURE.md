@@ -6,10 +6,26 @@ fixture do not allow native binary distribution. Do not create reviewer refs
 from the builder, and do not rerun or mutate the failed historical frozen run
 52702081165. A new exact frozen source and scope must be separately authorized.
 
+The second historical attempt, [52787601432](https://github.com/paintdrip/relayhush/actions/runs/52787601432/job/163392221509), was authorized on commit
+`863cd4c46271a6a066b182b30663a8eed75d50bc` and failed. Its immutable lane was
+`media-native-rights-final-20261230` (without `-r2`). The custom native archive
+screen passed (80,506,808 bytes, SHA-256 `e62eb8847a6a956bbc69042d2cbb8c8bb63a4f9c9a0c4661d5506c8a03a04d80`), and the actual desktop linked
+(49,022,976 bytes **unscreened**, SHA-256 `575bd355a91aa3c59e1bb1207d2f6fac8045ff075049cb656dc0131f5066edcb`).
+The final guard rejected the obsolete `release/deps` root; server and runtime
+acceptance did not run. Fourteen private inventory blockers remained. A bounded
+1,701,693-byte factual JSON was ready locally (SHA-256
+`38ede80fd4675baa6cb1627b197ff2b56fb3b5074f5e9d72195bc976549e187e`), but the exact action rejected a `../` upload pattern; no artifacts were produced and no rights or transfer was approved.
+
+[Real eight-minute-capped ordinary Windows reproduction](https://github.com/paintdrip/relayhush/actions/runs/52797160167/job/163425128867)
+uses the actual pinned compiler and own inert path dependency. Its real
+compiler record emitted `x86_64-pc-windows-msvc/release/build/webrtc-sys/b20a89c42496fb4e/out/libwebrtc_sys-b20a89c42496fb4e.rlib`; no legacy `deps` existed. It reproduced the old guard rejection and the exact uploader's parent-relative rejection. Three canonical absolute path uploads succeeded, containing only inert own text. The fixed candidate scope uses the documented [Cargo build cache](https://doc.rust-lang.org/cargo/reference/build-cache.html), explicit fresh build-dir and exact compiler record, plus the [pinned uploader](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/README.md)'s absolute-path semantics. The real final rights, runtime, staging, review and encrypted transfer all remain unverified; no ordinary fixture can grant these. No old ref should be rerun, moved, or used for approval.
+
+[Fixed actual ordinary path run](https://github.com/paintdrip/relayhush/actions/runs/52798970283/job/163431219798) selected that genuine Cargo package unit and verified all six downloaded inert text files. A separate [stock Windows2022 diagnostic](https://github.com/paintdrip/relayhush/actions/runs/52799031622/job/163432225198) selected the real prepared member rlib but the additional stock object check failed on its qualified original member name. The official stock archive's exact one `obj/pc/codec_vendor/codec_vendor.obj` is not the custom archive's plain name; [documented stock-only binding and proof](superpowers/plans/2026-12-30-final-path-recovery.md) uses exact qualified extraction and unchanged original object bytes. Neither a stock success nor its red evidence may substitute for the custom final bundle screen.
+
 ## 1. Identify the run and source evidence
 
 The prepared (currently inactive) candidate lane is
-`media-native-rights-final-20261230`, Windows Server 2022, first push/first
+`media-native-rights-final-20261230-r2`, Windows Server 2022, first push/first
 attempt only, 180-minute bound, repository contents read. The new lane exports
 only typed initial JSON and the complete source/text directory if the equivalent
 same-host projection was successfully reconstructed. It never uploads native
@@ -125,7 +141,7 @@ guarantee from hashes alone.
 
 Only a reviewer who has enough evidence and whose source record is separately
 authorized by the repository owner can submit to the exact new
-`media-native-rights-reference-20261230` ref. No ref is auto-created.
+`media-native-rights-reference-20261230-r2` ref. No ref is auto-created.
 The signer checks one-time owner push and attests the record via GitHub OIDC.
 
 Under `tools/native-notices/native-reference-rendezvous/`:
@@ -174,7 +190,7 @@ failures. If the required scope is not proven, withhold the record.
 ## 4. Final review and package
 
 The second independent record on
-`media-native-rights-review-20261230` must bind the post-reference actual
+`media-native-rights-review-20261230-r2` must bind the post-reference actual
 inventory digest, exact same SDK/PE, reviewed independent Cargo model and
 component dispositions, all required policy decisions, actual original notice
 hashes, exact complete package-stage manifest and installer-toolchain proofs.

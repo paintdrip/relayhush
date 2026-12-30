@@ -262,8 +262,13 @@ def staged_webrtc_package_id(metadata,project):
 def relayhush_rlib(trace,cargo_target,*,package_id=WRTC_PACKAGE):
     # Cargo's exact compiler-artifact message identifies the real bundled Rust
     # archive. No guessed suffix or generic libwebrtc_sys wildcard is authorized.
-    target=cargo_target.resolve()/'x86_64-pc-windows-msvc/release/deps'
-    require(target.is_dir() and target.resolve()==target,'fresh release deps root absent or redirected')
+    # Cargo 1.100+ scopes intermediate files by build unit. Our pinned 1.101
+    # compiler emits the actual archive under the isolated package unit, not
+    # the old release/deps directory. Only the exact compiler message selects it.
+    root=cargo_target.absolute()
+    require(root.is_dir() and root.resolve()==root,'fresh Cargo target root absent or redirected')
+    target=root/'x86_64-pc-windows-msvc/release/build/webrtc-sys'
+    require(target.is_dir() and target.resolve()==target,'fresh release WebRTC package root absent or redirected')
     paths=[];finished=0
     for line in trace.splitlines():
         if not line.strip():continue
@@ -279,7 +284,10 @@ def relayhush_rlib(trace,cargo_target,*,package_id=WRTC_PACKAGE):
         for filename in item.get('filenames',[]):
             path=Path(filename)
             if path.suffix=='.rlib':
-                require(path.is_file() and path.resolve()==path and path.parent==target and BUNDLE_ALIAS.fullmatch(path.stem),'unreviewed or redirected webrtc-sys release artifact')
+                require(path.is_absolute() and path.is_file() and path.resolve()==path and
+                    path.parent.name=='out' and path.parent.parent.parent==target and
+                    re.fullmatch(r'[0-9a-f]{16}',path.parent.parent.name) and
+                    BUNDLE_ALIAS.fullmatch(path.stem),'unreviewed or redirected webrtc-sys release artifact')
                 paths.append(path)
     require(finished==1 and len(paths)==1,'exactly one successful webrtc-sys release artifact required')
     return paths[0]
