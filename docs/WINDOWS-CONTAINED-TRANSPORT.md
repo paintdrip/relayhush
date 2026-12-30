@@ -1,5 +1,11 @@
 # Experimental exact desktop Windows device-free transport evidence
 
+## Host JSON reader: a measured fraction is still a number
+
+On [the ordinary ff77923 transport run](https://github.com/paintdrip/relayhush/actions/runs/52655577257/job/162951074028), both actual Windows processes exchanged Opus and VP8, revoked the source and produced their private reports. The *separate host reader* rejected the reports, so that run is **not** release evidence. A [two-reader control on Windows Server 2022](https://github.com/paintdrip/relayhush/actions/runs/52659307997/job/162963339766) reproduced a precise mismatch: literal `4000.125` becomes a Decimal in Windows PowerShell 5.1 and a Double in PowerShell 7. Both give a Double for `4.000125e3`. The old CLR-type list rejected the first representation although the JSON numeric values agree.
+
+The host accepts only Int32, Int64, Double or Decimal for this field; it compares the *original* value with `40 < amplitude <= 65536` and both Opus packet counts still must be positive. No strings, booleans, nulls, out-of-bounds fractions, NaN or infinities. No rounding, no conversion of text to evidence, and no inferred coverage from the inner success marker. Exact shape, packet bounds, distinct real roles, revocation, VP8, no-uplink, hashes and the independent Python verifier are unchanged. [Microsoft: ConvertFrom-Json](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/convertfrom-json?view=powershell-5.1) · [.NET Framework JSON numeric parsing](https://github.com/microsoft/referencesource/blob/main/System.Web.Extensions/Script/Serialization/JavaScriptObjectDeserializer.cs). The ordinary contained check does not authorize or execute the one-time redistribution audit.
+
 This is an isolated **source candidate lab**, not a distributable product flavor,
 ordinary GUI test, or a claim that physical Windows devices work. Its feature
 `isolated-media-evidence` is never enabled by default. The native GUI entrypoint,

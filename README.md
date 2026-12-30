@@ -25,6 +25,8 @@ Relayhush is a native Rust chat and voice project for small private gaming group
 
 Current release blocker: one group call lost the same test phrase at **both** listeners even though the sender input was clear; a separate private call exceeded its restored-volume limit. Several passing 19-turn rooms do not cancel those failures. [Exact tests and what they establish](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-ordinary-call-failure-and-native-device-evidence).
 
+On [ff77923](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-member-ff77923), two-member SFU/TURN calls, per-listener stream levels and both Windows startups passed, but the original group audio dropped to 0.14× of reference at one listener. A separate [Windows JSON verifier correction](docs/WINDOWS-CONTAINED-TRANSPORT.md#host-json-reader-a-measured-fraction-is-still-a-number) changes how an actual fractional measurement is recognized, not the required media, numerical bounds or release status.
+
 ## The GPUI member client
 
 The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. The [ordinary Linux and Windows workbenches](https://github.com/paintdrip/relayhush/actions/runs/52650993376) passed on this client. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).

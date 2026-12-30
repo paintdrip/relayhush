@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The Windows contained-transport host verifies numeric fractions on Windows PowerShell 5.1 and PowerShell 7 without changing amplitude, packet, isolation or identity requirements. [Reproduced reader difference](docs/WINDOWS-CONTAINED-TRANSPORT.md#host-json-reader-a-measured-fraction-is-still-a-number); not a voice-release clearance.
+
 - The explicitly shared application now supplies exact stereo 10 ms frames with no second SDK buffer or duplicate buffer copy on the member path. The sender rechecks the original 100 ms frame deadline and selected process state before native submission. A delayed or failed old source cannot cancel a new selection; the real microphone's processing, local faders and release gates did not change.
 - [Paired resource measurements](docs/benchmarks/GPUI-NATIVE-WAKE-RU.md): the diagnostic Windows EXE was 2.62 MiB smaller on both hosted images. Resident and committed memory, CPU and the Linux two-member workload are listed separately.
 

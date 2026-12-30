@@ -21,8 +21,36 @@ def specimen():
 class EvidenceTests(unittest.TestCase):
     def checked(self,row):
         return m.validate_evidence(row,'a'*64,'b'*64,'c'*64)
+    def test_host_accepts_known_json_numeric_representations_only(self):
+        script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")
+        check=next(line for line in script.splitlines() if "throw 'Actual decoded duplex evidence failed'" in line)
+        for t in ("[int]", "[long]", "[double]", "[decimal]"):
+            self.assertIn("$e.decoded_audio_amplitude -isnot "+t, check)
+        for boundary in ("::IsNaN(", "::IsInfinity(", "$e.opus_sent_packets -le 0",
+                         "$e.opus_received_packets -le 0", "$e.decoded_audio_amplitude -le 40",
+                         "$e.decoded_audio_amplitude -gt 65536"):
+            self.assertIn(boundary, check)
+        self.assertNotIn("[string]",check)
+
+    def test_fraction_is_evidence_only_within_the_original_interval_and_with_two_positive_packet_counts(self):
+        for literal in ("4000.125", "4.000125e3", "65536"):
+            item=specimen()
+            item["roles"][0]["decoded_audio_amplitude"]=json.loads(literal)
+            self.checked(item)
+        for literal in ('"4000.125"', "true", "null", "-5", "40.0", "65536.0001", "1e309"):
+            with self.subTest(literal=literal):
+                item=specimen()
+                item["roles"][0]["decoded_audio_amplitude"]=json.loads(literal)
+                with self.assertRaises(m.MediaEvidenceError):
+                    self.checked(item)
+        for key in ("opus_sent_packets","opus_received_packets"):
+            item=specimen()
+            item["roles"][1][key]=0
+            with self.assertRaises(m.MediaEvidenceError):
+                self.checked(item)
+
     def test_windows_serializer_uses_actual_boolean_literals_not_bare_words(self):
-        script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text()
+        script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")
         row=next(l for l in script.splitlines() if '$summary=[ordered]@{' in l)
         for key in ('no_uplink','unprivileged','exact_loader_pass'):
             self.assertIn(key+'=$true;',row)
@@ -35,7 +63,7 @@ class EvidenceTests(unittest.TestCase):
             for file,key in zip(pe,('desktop_sha256','server_sha256','livekit_sha256')):
                 file.write_bytes(file.name.encode());row[key]=m.sha(file)
             out=root/'rh-actual-held-pe-role-evidence.json'
-            out.write_text(json.dumps(row))
+            out.write_text(json.dumps(row),encoding="utf-8")
             self.assertEqual(len(m.validate_owned_lab_file(root,out,*pe)),2)
             pe[0].write_bytes(b'changed')
             with self.assertRaises(m.MediaEvidenceError):m.validate_owned_lab_file(root,out,*pe)
