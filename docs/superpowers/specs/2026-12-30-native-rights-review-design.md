@@ -251,3 +251,19 @@ runtime alias name (otherwise SHA-256), exact candidate and member counts,
 and selected standard runtime alias names/known toolchain roles, never
 a raw map row, path, arbitrary suffix or binary. A genuine missing or
 ambiguous linked runtime origin remains blocked.
+
+On [158b5fb / job 163223547975](https://github.com/paintdrip/relayhush/actions/runs/52737910737/job/163223547975)
+the actual tiny Rust link confirmed all 28 retained original input hashes
+and 3,197 normalized map lines. The map identified 110 `libucrt` members
+but no selected full-path RSP library of that name; the only selected
+standard runtime alias was `libcmt`. The transitive/default CRT input is
+not visible in the original RSP and must not be assigned by guessed path.
+The official [MSVC `/VERBOSE:LIB`](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170)
+reports searched library/object names with paths and the symbols resolved
+from libraries. The pinned [rustc successful linker diagnostic](https://github.com/rust-lang/rust/blob/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/link.rs#L982-L1138)
+and [documented linker-info/message lints](https://doc.rust-lang.org/rustc/lints/listing/allowed-by-default.html#linker_info)
+allow the same-link stdout to be retained privately as compiler JSON,
+without modifying inputs or relinking the held executable. The tiny
+experiment requests this progress output and emits fixed counts only;
+unobserved, ambiguous or incomplete search/library/member identities remain
+a blocker. No actual source/text package rights result yet.

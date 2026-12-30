@@ -93,6 +93,29 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertNotIn('private',str(report))
         self.assertNotIn('path',str(report))
 
+    def test_actual_linker_stdout_is_a_single_explicit_rust_diagnostic(self):
+        import json
+        import msvc_verbose_link as v
+        raw=json.dumps({'$message_type':'diagnostic','message':'linker stdout: Searching libraries\n  Searching C:\\SDK\\libucrt.lib:\n    Loaded libucrt.lib(foo.obj)\nFinished searching libraries',
+                        'level':'warning','code':{'code':'linker_messages'}}).encode()+b'\n'
+        report=v.rust_verbose_diagnostic(raw)
+        self.assertIn('Loaded libucrt.lib(foo.obj)',report)
+        for bad in (raw+raw,b'{}\n',raw.replace(b'linker_messages',b'other'),raw.replace(b'linker stdout:',b'linker stderr:')):
+            with self.assertRaises(v.VerboseLinkError):
+                v.rust_verbose_diagnostic(bad)
+
+    def test_verbose_loaded_member_must_correspond_to_exact_current_search_library(self):
+        import msvc_verbose_link as v
+        text='Searching libraries\n  Searching C:\\SDK\\libucrt.lib:\n    Found _foo\n      Loaded libucrt.lib(foo.obj)\n  Searching D:\\MSVC\\libcmt.lib:\n    Loaded libcmt.lib(start.obj)\nFinished searching libraries'
+        facts=v.verbose_link_facts(text)
+        self.assertEqual(facts['libraries'],2)
+        self.assertEqual(facts['loaded_events'],2)
+        self.assertEqual(facts['unmatched_loaded'],0)
+        self.assertEqual(facts['standard_runtime_loaded'],{'libcmt':1,'libucrt':1})
+        self.assertNotIn('foo.obj',str(facts));self.assertNotIn('C:',str(facts))
+        bad=text.replace('libucrt.lib(foo.obj)','wrong.lib(foo.obj)')
+        self.assertEqual(v.verbose_link_facts(bad)['unmatched_loaded'],1)
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

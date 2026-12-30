@@ -35,6 +35,7 @@ on:
       - 'scripts/check_gpui_member_source_route.py'
       - 'scripts/probe_full_link_projection.py'
       - 'scripts/probe_msvc_link_input.py'
+      - 'scripts/msvc_verbose_link.py'
       - 'scripts/build_noffmpeg_windows.py'
       - 'scripts/test_build_noffmpeg_windows.py'
       - 'scripts/rights_review_material.py'

@@ -8,6 +8,7 @@ import struct
 import tempfile
 import build_noffmpeg_windows as builder
 import rights_review_material as rights
+import msvc_verbose_link as verbose
 
 
 def main():
@@ -40,12 +41,20 @@ def main():
         builder.require(builder.RUST_COMMIT in ver.read_text(encoding='utf-8-sig'),'MSVC_RUST_FIXTURE_COMPILER_PIN')
         r.run('fixture_rust_link',['rustc','+'+builder.RUST,'--edition=2024','--target',builder.TARGET,str(source),
               '-C','target-feature=+crt-static','-C','save-temps=yes','-C','linker='+str(linker),
+              '--error-format=json','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB',
               '-C','link-arg=/MAP:'+str(rust_map),'-C','link-arg=/LINKREPROFULLPATHRSP:'+str(rust_rsp),
               '-o',str(rust_exe)],cwd=rust_fixture,seconds=90)
         with builder.locate(rust_exe).open('rb') as binary:
             header=binary.read(64);builder.require(len(header)==64 and header[:2]==b'MZ','MSVC_RUST_FIXTURE_PE')
             binary.seek(struct.unpack_from('<I',header,60)[0])
             builder.require(binary.read(6)==b'PE\x00\x00\x64\x86','MSVC_RUST_FIXTURE_X64_PE')
+        # Capture the successful *same-link* official Rust linker diagnostic.
+        # It never leaves this disposable host; log only fixed aggregate facts.
+        try:
+            verbose_text=verbose.rust_verbose_diagnostic((root/'evidence/fixture_rust_link.stderr').read_bytes())
+            print('MSVC_RUST_VERBOSE_LINK_PRIVATE_FACTS '+json.dumps(verbose.verbose_link_facts(verbose_text),sort_keys=True)+' no_export',flush=True)
+        except verbose.VerboseLinkError as exc:
+            print('MSVC_RUST_VERBOSE_LINK_CAPTURE_BLOCKED '+str(exc)+' no_input_waiver',flush=True)
         rust_raw=builder.locate(rust_rsp).read_bytes()
         shape=builder.link_input_report_shapes(rust_raw)
         print('MSVC_RUST_LINK_INPUT_FORMAT_PRIVATE_FACTS '+json.dumps(shape,sort_keys=True)+' no_export',flush=True)
