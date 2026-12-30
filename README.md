@@ -27,7 +27,7 @@ Current release blocker: one group call lost the same test phrase at **both** li
 
 ## The GPUI member client
 
-The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).
+The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. The [ordinary Linux and Windows workbenches](https://github.com/paintdrip/relayhush/actions/runs/52650993376) passed on this client. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).
 
 Before joining a group, **Settings → Voice and audio** lets you set push-to-talk and the optional Windows HUD without opening a microphone. The HUD distinguishes muting your mic from turning off all call sound. [Controls and what was tested](docs/GLOBAL-HOTKEYS.md#game-hud-and-local-preferences).
 

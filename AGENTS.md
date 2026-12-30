@@ -1,6 +1,6 @@
 # Relayhush
 
-Normal GPUI worker completions use the capacity-one `service_ui::ServiceUi::Native` notification and are consumed by the window's existing actor. Never allocate or run an invisible egui frame to rearm them. Store exactly one renderer image per authorized avatar; the historical fallback keeps its own texture. [Implementation, local commands and scope](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).
+Normal GPUI worker completions use the capacity-one `service_ui::ServiceUi::Native` notification and are consumed by the window's existing actor. Never allocate or run an invisible egui frame to rearm them. Store exactly one renderer image per authorized avatar; the historical fallback keeps its own texture. [Implementation, local commands and scope](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images). Python checks must explicitly decode repository source as UTF-8, including on Windows hosts whose active code page cannot represent the Russian labels.
 
 For the ordinary two-member SFU gate keep exactly the original two-second samples, consent expectations and A/B checking order. Report fixed-band aggregates only on failure, never a new capture or substituted verdict. [Procedure and evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#the-original-two-member-sfu-window-and-three-independent-group-rooms).
 
