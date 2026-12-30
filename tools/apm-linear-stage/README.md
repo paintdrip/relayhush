@@ -1,0 +1,12 @@
+# The same frames before and after the linear echo estimate
+
+Development-only, without any real device, network or audio output. Start from the SHA-checked [known-reference synthetic protocol](../apm-window-control), not arbitrary input. The public [linear AEC output API](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/audio_processing/audio_processing_impl.cc#L1523-L1540) exposes a mono 16 kHz 10-ms signal normalized to ±1. The native upstream test utility enables **both** the [echo filter output](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/audio_processing/test/audioproc_float_impl.cc#L745-L775) and [APM-level output](https://github.com/livekit/libwebrtc/blob/a6e44487fb2a1bf9d6e741fe25cb21d21d478215/modules/audio_processing/test/audio_processing_simulator.cc#L450-L456). Only the ephemeral standalone control does this.
+
+```sh
+python3 -B tools/apm-linear-stage/control.py SDK_DIR CLANG_DIR FRESH_PRIVATE_DIR SDK_ZIP
+python3 -B tools/apm-linear-stage/policy.py SDK_DIR CLANG_DIR A_DIFFERENT_FRESH_DIR SDK_ZIP
+```
+
+The first command compares the actual final 48 kHz signed-16-bit output of an ordinary APM to its passive linear-export counterpart before interpreting intermediate values. No frames are retained after the process; only bounded numeric summaries leave the control. **53,568,000 of 53,568,000** final samples were equal across 36 paired runs, aggregate directly checked over 252 measured phases; there were zero differences. In one hypothetical three-party 400 Hz low point with adaptive gain and imposed 1.2% coherent render component, the same 100-ms slice had input **4,726**, linear residual **729** and final **2.7**. In the 700 Hz two-party case input **7,273**, linear **211**, final **1.6**. Both the linear stage and subsequent stages can contribute in this *model*. It is not the measured in-app transfer function.
+
+The second command is a separate, predeclared candidate using the public NS option to analyze the linear AEC residual. Echo cancellation, noise suppression and the same gain mode stay in place. It **did not qualify**: nonbaseline diagnostic windows outside the comparison range on independent / 0.083% coherent / 1.2% coherent / 1.2% phase-alternating controls changed from **0/0/230/60** to **9/9/274/90**, and the largest ratio rose from 4.037× to 10.703×. No option is set in the ordinary client.

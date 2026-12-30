@@ -197,3 +197,5 @@ GPUI media: `gpui_shell/media_view.rs` holds only the current permitted frame; `
 Stable packaging deliberately selects the GPUI renderer and rejects the legacy DX12 frontend. Existing audio/codec, exact application dependency trace, binary, notice and physical/privacy gates are mandatory. The isolated GPUI media workflow uses two fresh app processes, authenticated service leases and private synthetic PulseAudio devices; never substitute workstation audio or call it real-hardware acceptance. The ordinary GPUI Windows entry got a separate process-owned HWND/UIA/WM_CLOSE check.
 
 This auxiliary diagnostic branch also contains an [isolated native render-reference observation](tools/actual-render-reference/README.md) and a [known-input, no-device APM control](tools/apm-window-control/README.md). Neither changes member DSP defaults, clears red media tests, or produces a distributable binary.
+
+The [same-input APM comparison](tools/same-input-apm/README.md) runs only for the synthetic A publisher. No shadow data reaches the user or network; the real member processing path is preserved.

@@ -69,3 +69,5 @@ The test server listens on loopback by default. To host a private group, see [ad
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. This is an independent project, not affiliated with Discord.
 
 This auxiliary diagnostic branch also contains an [isolated native render-reference observation](tools/actual-render-reference/README.md) and a [known-input, no-device APM control](tools/apm-window-control/README.md). Neither changes member DSP defaults, clears red media tests, or produces a distributable binary.
+
+[Same-input APM comparison and limits](tools/same-input-apm/README.md) · [passive linear output control](tools/apm-linear-stage/README.md). These are not shipping audio options.
