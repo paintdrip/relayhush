@@ -9,6 +9,7 @@ import sys
 import build_noffmpeg_windows as builder
 import rights_review_material as rights
 import msvc_verbose_link as verbose
+import stock_windows_bundle_diagnostic as stock_diag
 
 
 def private_input_facts(path, limit, role, kind):
@@ -74,9 +75,9 @@ def main():
             package_id=review.staged_webrtc_package_id(metadata.decode('utf-8-sig'),stage)
             rlib=review.relayhush_rlib(trace.decode('utf-8-sig'),target,package_id=package_id)
             lib=sdk/'lib/webrtc.lib'
-            alias,member_sha=review.prove_bundled_codec_member(lib,rlib,review.run_tool(ar,'t',lib),review.run_tool(ar,'t',rlib),
-                review.run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),review.run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
-            print('FULL_GPUI_ACTUAL_STOCK_RLIB_PACKAGE_AND_MEMBER_PROVEN alias='+alias+' member_sha256='+member_sha+' stock_diagnostic_only',flush=True)
+            print('FULL_GPUI_ACTUAL_STOCK_RLIB_PACKAGE_PROVEN alias='+rlib.stem+' stock_diagnostic_only',flush=True)
+            alias,bundled_name,member_sha=stock_diag.prove_stock_bundle_member(ar,lib,rlib)
+            print('FULL_GPUI_ACTUAL_STOCK_RLIB_PACKAGE_AND_MEMBER_PROVEN alias='+alias+' bundled_member='+bundled_name+' member_sha256='+member_sha+' stock_diagnostic_only',flush=True)
         body=verbose.rust_verbose_diagnostic(trace,cargo_target='relayhush-'+role)
         mapped=rights.normalize_tool_text(raw,roots,linked_map=True)
         normalized_search=rights.normalize_tool_text(body.encode('utf-8'),roots)
@@ -103,8 +104,8 @@ def main():
 
 if __name__=='__main__':
     try:main()
-    except (builder.BuildError,rights.ReviewMaterialError,verbose.VerboseLinkError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+    except (builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         # Only known fixed exception labels, never an upstream path or body.
-        if isinstance(exc,(builder.BuildError,rights.ReviewMaterialError,verbose.VerboseLinkError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
+        if isinstance(exc,(builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
         else:print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+type(exc).__name__,flush=True)
         raise SystemExit(1)
