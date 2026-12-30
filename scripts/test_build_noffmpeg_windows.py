@@ -49,6 +49,20 @@ class BuildPreparationTests(unittest.TestCase):
             with self.subTest(),self.assertRaises(b.BuildError):
                 b.read_link_input_rows(('"'+option+'"\n').encode())
 
+    def test_rejected_linker_option_diagnostic_only_emits_fixed_vendor_name_and_shape(self):
+        import build_noffmpeg_windows as b
+        raw=('"'+r'/MANIFESTINPUT:C:\do-not-print\private-file.manifest'+'"\n'+
+             '"'+r'/SECRET_TOKEN:C:\do-not-print\private-file.bin'+'"\n').encode()
+        facts=b.link_input_report_shapes(raw)
+        self.assertEqual(facts['rejected'][0]['known_option'],'MANIFESTINPUT')
+        self.assertEqual(facts['rejected'][0]['argument_shape'],'local_absolute')
+        self.assertEqual(facts['rejected'][0]['argument_extension'],'manifest')
+        self.assertNotIn('known_option',facts['rejected'][1])
+        self.assertNotIn('SECRET_TOKEN',str(facts))
+        self.assertNotIn('private-file',str(facts))
+        self.assertNotIn('do-not-print',str(facts))
+        with self.assertRaises(b.BuildError):b.read_link_input_rows(raw)
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

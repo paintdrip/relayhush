@@ -47,6 +47,14 @@ class ClipboardStage(unittest.TestCase):
         self.assertIn('id: held_shader',workflow)
         self.assertIn("steps.held_shader.outcome == 'success'",workflow)
 
+    def test_small_actual_link_rehearsal_must_pass_before_expensive_matrix(self):
+        workflow=(ROOT/'.github/workflows/gpui-windows-prepared.yml').read_text(encoding='utf-8')
+        probe=(ROOT/'scripts/probe_msvc_link_input.py').read_text(encoding='utf-8')
+        self.assertIn('  link-input-rehearsal:',workflow)
+        self.assertIn('needs: link-input-rehearsal',workflow)
+        self.assertIn('raise SystemExit(1)',probe)
+        self.assertNotIn('actions/upload-artifact',workflow)
+
     def test_never_selects_experimental_renderer_from_reserved_gate_or_unpacked_source_wizard(self):
         for f in ('scripts/final_native_candidate.py','tools/voice-setup/voice-setup.ps1'):
             self.assertNotIn('prepare_gpui_member_sources',(ROOT/f).read_text(encoding='utf-8'))

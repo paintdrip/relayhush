@@ -121,10 +121,11 @@ def rsp_rows(raw, roots, observe):
         label=str(exc) if isinstance(exc,builder.BuildError) and re.fullmatch(r'FINAL_LINK_INPUT_[A-Z_]+',str(exc)) else type(exc).__name__
         raise ReviewMaterialError('RIGHTS_RSP_FORMAT_REFUSED_'+label) from None
     rows=[]
-    for item in inputs:
+    for index,item in enumerate(inputs,1):
         p=PureWindowsPath(item['path'])
         root=next(((name,base) for name,base in normalized.items() if p.is_relative_to(base)),None)
-        require(root is not None and '..' not in p.parts,'RIGHTS_UNCLASSIFIED_LINK_INPUT')
+        require(root is not None and '..' not in p.parts,
+                'RIGHTS_UNCLASSIFIED_LINK_INPUT row='+str(index)+' kind='+item['kind'])
         name,base=root
         relative=normalized_relative(p.relative_to(base))
         result=observe(p,name)
@@ -132,7 +133,7 @@ def rsp_rows(raw, roots, observe):
         # rustc-generated temporary COFFs, to be retained and hashed. The exact
         # final rustc bin link uses -C save-temps=yes; no missing ephemeral
         # object is a reviewable substitute for its original bytes.
-        require(result is not None,'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
+        require(result is not None,'RIGHTS_REQUIRED_LINK_INPUT_MISSING row='+str(index)+' root='+name+' kind='+item['kind'])
         row={'input_kind':item['kind'],'root':name,'relative_path':relative,
              'status':'retained-and-hashed','file':checked_record(result)}
         rows.append(row)

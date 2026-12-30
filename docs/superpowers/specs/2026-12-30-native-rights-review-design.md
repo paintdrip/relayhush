@@ -202,3 +202,27 @@ identified under a known precise root and hashed. Missing, redirected,
 unknown/ambiguous inputs and every other linker switch stay blocked.
 Actual exact option classification and retained original hashes must be
 confirmed by a fresh hosted preflight; the prior failures are not erased.
+
+On [d0c7e60 / job 163207374808](https://github.com/paintdrip/relayhush/actions/runs/52733114290/job/163207374808),
+the actual release-profile desktop/server compiler scopes and held native
+GUI entry, authenticated server chat receipt, settings, restart and normal
+close passed. Exact independent pinned Windows SDK FXC /O3 reconstruction
+also passed **all 16 named objects, 15 unique byte streams**. The ordinary
+stock diagnostic PE was 52,118,528 bytes; signed-in settings idle p95
+working set 52,428,800 and private committed 37,064,704 bytes in the
+eight-measurement 4.02s observation; private committed is not resident RAM.
+The exact desktop map normalized; 421 ordered RSP rows comprised 413
+ordinary file paths, seven recognized NatVis arguments and one still rejected
+quoted linker option at the first row. The same first 113-character option
+was present in the tiny Rust RSP of 28 rows, of which 23 were ordinary file
+paths and four were NatVis. The former assumption of five system NatVis
+records was not confirmed; the actual one remaining option is unresolved and
+not waived. The separate small Windows2022 prerequisite now exits red on
+unknown syntax or missing retained input before the expensive stock SDK
+matrix can start. It uses only an allowlist from the
+[MSVC official options](https://learn.microsoft.com/en-us/cpp/build/reference/linker-options?view=msvc-170)
+for diagnostic name and structural argument classification, without printing
+any argument value or arbitrary option name. It also must project all
+original tiny binary link input hashes and typed runtime members. Complete
+desktop/server projection remains mandatory; the exact candidate is not yet
+cleared.

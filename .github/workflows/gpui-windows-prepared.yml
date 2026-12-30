@@ -52,7 +52,30 @@ on:
 permissions:
   contents: read
 jobs:
+  link-input-rehearsal:
+    # Separate first gate: a blocked tiny actual Rust report must finish
+    # immediately, instead of hiding one unknown row until another SDK build.
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Rehearse exact VS2022 linker and ordered inputs using two own COFF objects and tiny Rust link (no SDK)
+        shell: pwsh
+        run: |
+          python -B scripts/probe_msvc_link_input.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   ordinary-prepared-app:
+    needs: link-input-rehearsal
     if: github.repository == 'paintdrip/relayhush'
     strategy:
       fail-fast: false
@@ -79,14 +102,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
-      - name: Rehearse exact final VS2022 link-report and text projection using two own COFF objects (no SDK)
-        # The protected exact native compiler is explicitly Server2022/VS17;
-        # ordinary Server2025 GPUI still uses its actual own installed compiler.
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        run: |
-          python -B scripts/probe_msvc_link_input.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the two pinned official age 1.4.0 tools privately (no key, encryption or export)
         if: matrix.os == 'windows-2022'
         shell: pwsh

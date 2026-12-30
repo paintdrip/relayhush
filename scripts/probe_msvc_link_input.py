@@ -57,6 +57,26 @@ def main():
             label=str(exc)
             builder.require(label.startswith('FINAL_LINK_INPUT_'),'MSVC_RUST_FIXTURE_UNEXPECTED_FAILURE')
             print('MSVC_RUST_LINK_INPUT_FORMAT_STILL_BLOCKED '+label+' no_input_waiver',flush=True)
-    print('MSVC_FINAL_LINK_INPUT_PREFLIGHT_PASS actual_x64_two_objects_no_sdk_no_export',flush=True)
+            raise SystemExit(1)
+        rust_sysroot=r.run('fixture_rust_sysroot',['rustc','+'+builder.RUST,'--print','sysroot'],cwd=rust_fixture,seconds=30)
+        installed={'msvc':linker.parents[3],
+                   'windows-sdk':(Path(e['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),
+                   'rust-toolchain':Path(rust_sysroot.read_text(encoding='utf-8-sig').strip()).resolve()}
+        known={**installed,'build':rust_fixture.resolve(),'scratch':Path(e.get('TEMP',str(temp))).resolve()}
+        if temp!=known['scratch']:known['runner-temp']=temp
+        try:
+            actual_rows=rights.rsp_rows(rust_raw,known,rights.observe_local)
+            actual_map=builder.locate(rust_map).read_bytes()
+            normalized_map=rights.normalize_tool_text(actual_map,known,linked_map=True)
+            observed=builder.link_input_records(actual_inputs,installed,rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True),desktop=True)
+            rights.bind_installed_inputs(actual_rows,observed)
+            builder.require(len(rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(normalized_map.decode().splitlines()),
+                            'MSVC_RUST_FIXTURE_MAP_COUNT')
+            print('MSVC_RUST_FULL_INPUT_PREFLIGHT_PASS inputs='+str(len(actual_rows))+' retained='+str(len(actual_rows))+
+                  ' installed='+str(len(observed['selected_installed_libraries']))+' no_export',flush=True)
+        except (builder.BuildError,rights.ReviewMaterialError) as exc:
+            print('MSVC_RUST_FULL_INPUT_PREFLIGHT_BLOCKED '+str(exc)+' no_input_waiver',flush=True)
+            raise SystemExit(1)
+    print('MSVC_FINAL_LINK_INPUT_PREFLIGHT_PASS actual_x64_two_objects_and_rust_no_sdk_no_export',flush=True)
 
 if __name__=='__main__':main()

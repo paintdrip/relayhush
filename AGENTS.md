@@ -31,7 +31,11 @@ reserved ref, binary/draft delivery or package release before explicit scope app
 media-native-rights-final-20261230 (separate source/text review output);
 independent media-native-rights-reference-20261230 and media-native-rights-review-20261230
 record refs must never be auto-created by the builder. Actual ordinary projection
-and independent shader reproduction precede a new exact authorization.
+and independent shader reproduction precede a new exact authorization. The
+ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
+all retained input rows in a separate inexpensive job before the stock SDK
+matrix starts. It exposes only fixed official linker option names and safe
+structure, not argument values or paths.
 Retain the actual final Rust link's temporary files using
 [`-C save-temps=yes`](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps);
 all ordered LINKREPROFULLPATHRSP inputs including generated COFFs must have
@@ -50,8 +54,10 @@ The same held EXE hashes and independent FXC reproduction remain mandatory.
 
 
 The owner expressly authorized **preparing** a restricted encrypted transfer
-on 2026-12-30 12:17 MSK, conditional on clearance. This is not authorization
-to create the new final ref, generate its dedicated key or publish a release.
+on 2026-12-30 12:17 MSK, conditional on clearance. The authorized
+cloud-only dedicated recipient preparation and inert round-trip are complete;
+only its public fingerprint is pinned in the source. This does not authorize
+creating the new final ref, encrypting unreviewed packages or public release.
 The [restricted age PQ contract](docs/superpowers/specs/2026-12-30-restricted-member-transfer.md)
 uses the exact owner-authorized single recipient SHA pre-bound in the immutable source, current source/run, verified
 runtime/rights/stage, real local MSI/portable smoke and exact original/encoded

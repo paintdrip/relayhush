@@ -442,6 +442,28 @@ def typed_link_input(line):
     return {'kind':'file','path':canonical_local_link_input(line)}
 
 
+# Official LINK option names for diagnostics only. This set does NOT admit
+# any option as an input, execute a response file, or expose its path/value.
+LINK_OPTION_DIAGNOSTIC_NAMES=frozenset("""
+ALIGN ALLOWBIND ALLOWISOLATION APPCONTAINER ARM64XFUNCTIONPADMINX64 ASSEMBLYDEBUG
+ASSEMBLYLINKRESOURCE ASSEMBLYMODULE ASSEMBLYRESOURCE BASE CETCOMPAT CGTHREADS
+CLRIMAGETYPE CLRSUPPORTLASTERROR CLRTHREADATTRIBUTE CLRUNMANAGEDCODECHECK DEBUG
+DEBUGTYPE DEF DEFAULTLIB DELAY DELAYLOAD DELAYSIGN DEPENDENTLOADFLAG DLL DRIVER
+DYNAMICBASE DYNAMICDEOPT ENTRY ERRORREPORT EXPORT FILEALIGN FIXED FORCE
+FUNCTIONPADMIN GENPROFILE FASTGENPROFILE GUARD HEAP HIGHENTROPYVA IDLOUT
+IGNORE IGNOREIDL ILK IMPLIB INCLUDE INCREMENTAL INFERASANLIBS INTEGRITYCHECK
+KERNEL KEYCONTAINER KEYFILE LARGEADDRESSAWARE LIBPATH LINKREPRO
+LINKREPROFULLPATHRSP LINKREPROTARGET LTCG LTCGOUT MACHINE MANIFEST
+MANIFESTDEPENDENCY MANIFESTFILE MANIFESTINPUT MANIFESTUAC MAP MAPINFO MERGE
+MIDL MIDLCMD NATVIS NOASSEMBLY NODEFAULTLIB NOENTRY NOFUNCTIONPADSECTION NOLOGO
+NXCOMPAT OPT ORDER OUT PDB PDBALTPATH PDBSTRIPPED PGD POGOSAFEMODE PROFILE
+RELEASE SAFESEH SECTION SOURCELINK SPD SPDEMBED SPDIN STACK STUB SUBSYSTEM
+SWAPRUN TLBID TLBOUT TIME TSAWARE USEPROFILE VERBOSE VERSION WHOLEARCHIVE
+WINMD WINMDFILE WINMDKEYCONTAINER WINMDKEYFILE WX
+""".split())
+LINK_DIAGNOSTIC_EXTENSIONS=frozenset('lib a obj o res rlib natvis def manifest xml pdb json txt exe dll ico pgd spd ilk tlb winmd'.split())
+
+
 def rejected_link_input_shape(line,index,label):
     # Fixed structural classes, no path or untrusted text. Hash only a
     # syntactically valid bare filename (public dependency identity candidate),
@@ -456,7 +478,17 @@ def rejected_link_input_shape(line,index,label):
         info['kind']='unc_or_device'
     elif re.match(r'^[-/][A-Za-z][A-Za-z0-9_-]*:',value):
         info['kind']='linker_option'
-        if value.upper().startswith('/NATVIS:'):info['known_option']='NATVIS'
+        option,argument=value[1:].split(':',1)
+        if option.upper() in LINK_OPTION_DIAGNOSTIC_NAMES:
+            info['known_option']=option.upper()
+            try:
+                local=canonical_local_link_input(argument)
+            except BuildError:
+                info['argument_shape']='not_canonical_local_absolute'
+            else:
+                info['argument_shape']='local_absolute'
+                extension=PureWindowsPath(local).suffix.lower().removeprefix('.')
+                info['argument_extension']=extension if extension in LINK_DIAGNOSTIC_EXTENSIONS else 'no_known_extension'
     elif re.match(r'^[A-Za-z]:[\\/]',value):
         info['kind']='drive_with_invalid_character' if re.search(r'[<>:"|?*\x00-\x1f]',value[2:]) else 'drive_other'
         info['additional_colon_count']=value[2:].count(':')
