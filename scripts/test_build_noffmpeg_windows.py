@@ -63,6 +63,22 @@ class BuildPreparationTests(unittest.TestCase):
         self.assertNotIn('do-not-print',str(facts))
         with self.assertRaises(b.BuildError):b.read_link_input_rows(raw)
 
+    def test_absolute_default_library_is_retained_and_typed_not_a_general_switch(self):
+        import build_noffmpeg_windows as b
+        lib=r'C:\Program Files\MSVC\lib\libcmt.lib'
+        raw=('"/DEFAULTLIB:'+lib+'"\r\n"'+lib+'"\r\n').encode('utf-16')
+        self.assertEqual(b.read_link_input_rows(raw),[
+            {'kind':'default-library','path':lib},{'kind':'file','path':lib}])
+        self.assertEqual(b.read_link_input_report(raw),[lib,lib])
+        self.assertEqual(b.link_input_report_shapes(raw)['default_library'],1)
+        for option in ['/DEFAULTLIB:libcmt.lib','/DEFAULTLIB:'+r'C:\libs\x.obj',
+                       '/DEFAULTLIB:'+r'C:\libs\..\x.lib',
+                       '/DEFAULTLIB:'+r'\\host\share\x.lib',
+                       '/DEFAULTLIB:'+lib+' /DEFAULTLIB:'+lib,
+                       '/DEFAULTLIB:"'+lib+'"','/WHOLEARCHIVE:'+lib,'/NODEFAULTLIB:'+lib]:
+            with self.subTest(),self.assertRaises(b.BuildError):
+                b.read_link_input_rows(('"'+option+'"\n').encode())
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

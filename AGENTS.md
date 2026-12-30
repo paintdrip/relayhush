@@ -40,13 +40,16 @@ Retain the actual final Rust link's temporary files using
 [`-C save-temps=yes`](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps);
 all ordered LINKREPROFULLPATHRSP inputs including generated COFFs must have
 retained original byte hashes. Only a single quoted/bare canonical local drive
-path (including exact extended-local-drive spelling), or the pinned Rust
-linker's exact `/NATVIS:<local .natvis file>` debugger-visualizer option,
-is permitted. NatVis rows are separately typed, kept in order and hashed;
-they are PDB metadata, not executable inputs
-([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170)).
-All other switches, UNC, device namespaces, unknown or ambiguous roots and
-missing inputs are refused. No raw path or error body is exported.
+path (including exact extended-local-drive spelling), or the two actual
+Rust/MSVC full-path-report forms `/NATVIS:<local .natvis file>` and
+`/DEFAULTLIB:<local .lib>`, is permitted. Every row is separately typed,
+kept in order and hashed. NatVis is PDB debugger metadata
+([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170));
+DEFAULTLIB is a searched library and enters the same exact installed-library
+and runtime-map attribution as ordinary library input
+([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170)).
+All other switches, relative names, UNC, device namespaces, unknown or
+ambiguous roots and missing inputs are refused. No raw path or error body is exported.
 The release GUI subsystem's no-device self-check uses an exact owned child
 with both standard streams drained before checking its actual zero exit;
 PowerShell pipeline completion does not prove a GUI process has exited.

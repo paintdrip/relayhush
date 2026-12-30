@@ -424,21 +424,22 @@ def canonical_local_link_input(line):
 
 
 def typed_link_input(line):
-    # LINKREPROFULLPATHRSP includes pinned rustc's /NATVIS:<file> rows.
-    # This is PDB-only debugger metadata, not a linked code object. Preserve
-    # every row and require exactly one retained local .natvis file; other
-    # switches (even those with a file argument) remain forbidden.
+    # The actual pinned Rust/MSVC full-path report exposes two typed
+    # file options. NatVis contributes debugger PDB metadata; DEFAULTLIB
+    # names a searched library and must enter the exact library attribution
+    # just like any other .lib. Never waive either row or execute an option.
     value=line.strip()
     quoted=value.startswith('"') and value.endswith('"')
     if quoted:
         value=value[1:-1]
-    if value.upper().startswith('/NATVIS:'):
-        require('"' not in value and (quoted or value==line),
-                'FINAL_LINK_INPUT_NATVIS_FORMAT')
-        path=canonical_local_link_input(value[len('/NATVIS:'):])
-        require(PureWindowsPath(path).suffix.lower()=='.natvis',
-                'FINAL_LINK_INPUT_NATVIS_FORMAT')
-        return {'kind':'natvis-debugger-visualizer','path':path}
+    for prefix,kind,extension,label in (
+            ('/NATVIS:','natvis-debugger-visualizer','.natvis','FINAL_LINK_INPUT_NATVIS_FORMAT'),
+            ('/DEFAULTLIB:','default-library','.lib','FINAL_LINK_INPUT_DEFAULTLIB_FORMAT')):
+        if value.upper().startswith(prefix):
+            require('"' not in value and (quoted or value==line),label)
+            path=canonical_local_link_input(value[len(prefix):])
+            require(PureWindowsPath(path).suffix.lower()==extension,label)
+            return {'kind':kind,'path':path}
     return {'kind':'file','path':canonical_local_link_input(line)}
 
 
@@ -513,7 +514,7 @@ def link_input_report_shapes(raw):
     except BuildError as exc:return {'encoding_status':str(exc)}
     out={'line_count':len(lines),'quoted_local':0,'bare_local':0,'extended_local':0,
          'blank':0,'invalid_format':0,'not_local_absolute':0,'ambiguous_component':0,
-         'natvis_debugger_visualizer':0,'rejected':[]}
+         'natvis_debugger_visualizer':0,'default_library':0,'rejected':[]}
     if not 0<len(lines)<=20000:return out
     for index,line in enumerate(lines,1):
         trimmed=line.strip()
@@ -521,6 +522,9 @@ def link_input_report_shapes(raw):
             row=typed_link_input(line)
             if row['kind']=='natvis-debugger-visualizer':
                 out['natvis_debugger_visualizer']+=1
+                continue
+            if row['kind']=='default-library':
+                out['default_library']+=1
                 continue
             if re.match(r'^"?(?:\\\\\?\\)[A-Za-z]:\\',trimmed):out['extended_local']+=1
             elif trimmed.startswith('"'):out['quoted_local']+=1
@@ -543,7 +547,8 @@ def read_link_input_rows(raw):
 
 def read_link_input_report(raw):
     # Existing library/member attribution uses the path projection; all rows,
-    # including NatVis (which is never a .lib), remain counted in order.
+    # including NatVis (never a .lib) and DEFAULTLIB (actual .lib), remain
+    # counted in order and available to the installed-library binding.
     return [row['path'] for row in read_link_input_rows(raw)]
 
 def link_map_runtime_aliases(text):

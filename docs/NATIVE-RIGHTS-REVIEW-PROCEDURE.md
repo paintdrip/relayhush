@@ -38,11 +38,15 @@ Use `maps/desktop.txt`, `maps/server.txt`, and their complete
 identity, type, size and SHA-256. Reconcile linked library/object members to
 the actual selected installed libraries, separately for both roles.
 Distinguish retained `natvis-debugger-visualizer` from linked `file` inputs:
-only the pinned Rust linker's documented
+the pinned Rust linker's documented
 [`/NATVIS`](https://learn.microsoft.com/en-us/cpp/build/reference/natvis-add-natvis-to-pdb?view=msvc-170)
-local .natvis option is accepted. Its path, original byte hash and order
-remain part of review; Microsoft describes the file as PDB debugger metadata,
-not linked code. Every other option remains refused. If a necessary
+local .natvis option is PDB debugger metadata, not linked code. The actual
+full-path report also contains
+[`/DEFAULTLIB`](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170),
+typed `default-library`, whose exact local .lib is a searched library and
+enters ordinary installed-library/map-member attribution. Each input path,
+original byte hash and order remains part of review. Relative default library
+names and every other option remain refused. If a necessary
 input is missing or ambiguous, do not claim it was reviewed. The exact bin
 link uses Rust's documented [save-temps=yes](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps)
 to retain real rustc-generated temporary objects. A missing transient input

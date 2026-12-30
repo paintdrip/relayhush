@@ -107,6 +107,20 @@ class RightsProjectionTests(unittest.TestCase):
         with self.assertRaises(ReviewMaterialError):
             rsp_rows(b'"/NATVIS:E:\\unknown\\fixture.natvis"\n',ROOTS,lambda *_:PIN)
 
+    def test_defaultlib_is_real_library_input_and_installed_binding_includes_it(self):
+        raw=('"/DEFAULTLIB:'+LIB+'"\n"'+OBJ+'"\n').encode()
+        rows=rsp_rows(raw,ROOTS,lambda *_:PIN)
+        self.assertEqual(rows[0]['input_kind'],'default-library')
+        self.assertEqual(rows[0]['root'],'msvc')
+        self.assertEqual(rows[0]['file'],PIN)
+        observed={'input_path_count':2,'selected_installed_libraries':[
+            {'root':'msvc','relative_path':'lib/x64/libcmt.lib',**PIN}]}
+        bind_installed_inputs(rows,observed)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(raw,ROOTS,lambda path,root: None if root=='msvc' else PIN)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(b'"/DEFAULTLIB:E:\\outside\\alien.lib"\n',ROOTS,lambda *_:PIN)
+
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
             with self.assertRaises(ReviewMaterialError):

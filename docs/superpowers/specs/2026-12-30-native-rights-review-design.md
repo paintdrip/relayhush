@@ -226,3 +226,17 @@ any argument value or arbitrary option name. It also must project all
 original tiny binary link input hashes and typed runtime members. Complete
 desktop/server projection remains mandatory; the exact candidate is not yet
 cleared.
+
+The new separate tiny [7d2455b / job 163219134330](https://github.com/paintdrip/relayhush/actions/runs/52736587697/job/163219134330)
+identified row 1 in the actual 28-row Rust linker report as the official
+`DEFAULTLIB` option, with a canonical local absolute `.lib` argument
+(length 113); it did not prematurely run the large stock SDK diagnostic.
+The actual MSVC
+[`/DEFAULTLIB`](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170)
+argument is a searched library, not PDB metadata. Recognize only that exact
+one absolute local .lib spelling, typed `default-library`, retained and
+hashed in its original row, participating in the full selected-library /
+runtime-map-member binding. Do not resolve guesses or relative library
+names, ignore absent files, permit `/WHOLEARCHIVE` or any other switch.
+A fresh actual tiny and complete desktop/server proof must now demonstrate
+the retained file bytes and exact attribution, not merely grammar.
