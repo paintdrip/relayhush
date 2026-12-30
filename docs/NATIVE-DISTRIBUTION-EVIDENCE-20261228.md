@@ -46,3 +46,23 @@ The candidate must use the exact custom SDK path, source and patches and never d
 Primary references: [Cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html), [Cargo registry protocol/checksum](https://doc.rust-lang.org/cargo/reference/registry-index.html), [Cargo manifest license](https://doc.rust-lang.org/cargo/reference/manifest.html#the-license-and-license-file-fields), [Rust macro semantics](https://doc.rust-lang.org/reference/procedural-macros.html), [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0), [CDLA Permissive 2.0](https://cdla.dev/permissive-2-0/), [WebRTC license/IP grants](https://webrtc.org/support/license), [Microsoft import/delay imports](https://learn.microsoft.com/en-us/cpp/build/reference/imports-dumpbin), [FFmpeg legal](https://ffmpeg.org/legal.html), [SPDX](https://spdx.dev/), [CycloneDX](https://cyclonedx.org/).
 
 No verified actual native SDK, native license manifest, Windows-host candidate build, PEs, runtime, SBOM, independent release approval or publication is asserted by this audit.
+
+## 30 December: exact frozen failure and new review material plan
+
+The explicitly authorized frozen 675b806 run [52702081165](https://github.com/paintdrip/relayhush/actions/runs/52702081165)
+failed before SDK build at the VS linker help exit 1100. No artifact was uploaded.
+An independently created two-object Windows fixture [52707536974](https://github.com/paintdrip/relayhush/actions/runs/52707536974)
+verified actual help option and link input report. The later exact same Python
+preflight passed on ordinary Server2022 [52709754310](https://github.com/paintdrip/relayhush/actions/runs/52709754310).
+No successful build is inferred from that fixture. Do not retry the old frozen ref.
+
+The review record also had a structural missing input: the actual collector requires
+a reviewed `native_toolchain_provenance.json` while the builder produces only observed
+facts, and the old reference rendezvous cannot carry the separate reviewed toolchain
+record and its notice texts. The [new source-only evidence design](superpowers/specs/2026-12-30-native-rights-review-design.md)
+and [implementation plan](superpowers/plans/2026-12-30-native-rights-review.md)
+explain exact map/RSP projection, open original notices and independent attested
+runtime/rights input. The private projection library is tested but is not an approval
+or active artifact export. Any future frozen run must use a new specifically
+authorized exact ref/SHA and text-only scope; public binaries remain forbidden
+until independently cleared.

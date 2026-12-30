@@ -97,6 +97,15 @@ class WizardContract(unittest.TestCase):
             section=data.split('ProcessStartInfo(desktop)' if path==SOURCE else '$psi = [Diagnostics.ProcessStartInfo]::new($desktop)',1)[1]
             section=section.split('Process.Start(pi)' if path==SOURCE else '$gui = [Diagnostics.Process]::Start($psi)',1)[0]
             self.assertTrue(all(k in section for k in keys),path)
+    def test_source_verify_expects_gateway_origin_and_lease_identity(self):
+        verify=(ROOT/'tools/voice-setup/voice-setup.ps1').read_text(encoding='utf-8').split('function Verify-NativeLocalBuild',1)[1]
+        self.assertIn('$expectedGateway = "ws://127.0.0.1:$port"',verify)
+        self.assertIn('$tokenResponse.url -cne $expectedGateway',verify)
+        self.assertNotIn('$tokenResponse.url -ne $url',verify)
+        self.assertIn('$expectedSubject',verify)
+        self.assertIn('$claims.sub -cne $expectedSubject',verify)
+        self.assertIn('JWT signature mismatch',verify)
+        self.assertIn('Outsider call authorization not denied',verify)
     def test_first_screen_separates_downloadable_text_from_unreleased_voice(self):
         s=(ROOT/'README.md').read_text(encoding='utf-8')
         download='relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip'

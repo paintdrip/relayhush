@@ -68,7 +68,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
-      - name: Rehearse exact final link-report capability using two own COFF objects (no SDK)
+      - name: Rehearse exact final VS2022 link-report and text projection using two own COFF objects (no SDK)
+        # The protected exact native compiler is explicitly Server2022/VS17;
+        # ordinary Server2025 GPUI still uses its actual own installed compiler.
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           python -B scripts/probe_msvc_link_input.py

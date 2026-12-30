@@ -19,9 +19,16 @@ provenance graph: native server default uses `sfu-gateway`; explicit native
 `--no-default-features` adds `--features sfu-gateway`. The no-feature server
 has no RTC proxy and cannot construct a LiveKit configuration. [Design and
 new graph scope](docs/superpowers/plans/2026-12-30-sfu-revocation-gateway.md).
-The final link-report check accepts known MSVC help exit 1100 only for
+The exact final compiler is Windows Server2022/VS17; Server2025 may not have its default VCToolsVersion file. The ordinary Server2025 actual GPUI build remains enabled. The final link-report check accepts known MSVC help exit 1100 only for
 `link /?`; verify actual two-object COFF report and x64 PE before SDK work.
 [Official LINKREPROFULLPATHRSP](https://learn.microsoft.com/en-us/cpp/build/reference/link-repro-full-path-rsp?view=msvc-170).
+The old frozen run 52702081165 failed before SDK build and must not be rerun.
+The [new rights evidence design](docs/superpowers/specs/2026-12-30-native-rights-review-design.md)
+requires full normalized map/RSP facts and exact public original notices via
+`scripts/rights_review_material.py`, followed by an independently attested real
+toolchain rights record. It is not an export or approval endpoint. No new
+reserved ref, binary/draft delivery or package release before explicit scope approval.
+
 
 
 Fresh Windows-contained transport requires the original push/attempt=1 scope. A missing Docker named pipe may start only the existing local hosted Windows `docker` service, with a bounded wait and exact default local context; do not install a daemon, restart a wrong engine, change a runner guard, or bypass containment. [Observed infrastructure failure and procedure](docs/WINDOWS-CONTAINED-TRANSPORT.md#fresh-hosted-windows-service-availability).

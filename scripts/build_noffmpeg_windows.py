@@ -483,12 +483,14 @@ def msvc_link_input_preflight(r,linker):
         r.run('msvc_link_probe_compile_'+stem,[compiler,'/nologo','/c','/TC','/GS-','/Zl','/Fo'+str(obj),fixture/(stem+'.c')],cwd=fixture,seconds=30)
         require(locate(obj).read_bytes()[:2]==b'\x64\x86','MSVC_FIXTURE_COFF_MACHINE')
         objects.append(obj)
-    rsp=fixture/'inputs.rsp';pe=fixture/'probe.exe'
-    r.run('msvc_link_probe',[linker,'/NOLOGO','/NODEFAULTLIB','/ENTRY:fixture_entry','/SUBSYSTEM:CONSOLE','/MACHINE:X64','/OUT:'+str(pe),'/LINKREPROFULLPATHRSP:'+str(rsp),*objects],cwd=fixture,seconds=30)
+    rsp=fixture/'inputs.rsp';pe=fixture/'probe.exe';map_file=fixture/'probe.map'
+    r.run('msvc_link_probe',[linker,'/NOLOGO','/NODEFAULTLIB','/ENTRY:fixture_entry','/SUBSYSTEM:CONSOLE','/MACHINE:X64','/OUT:'+str(pe),'/MAP:'+str(map_file),'/LINKREPROFULLPATHRSP:'+str(rsp),*objects],cwd=fixture,seconds=30)
     raw=locate(pe).read_bytes()
     require(len(raw)>64 and raw[:2]==b'MZ' and raw[struct.unpack_from('<I',raw,60)[0]:][:6]==b'PE\x00\x00\x64\x86','MSVC_FIXTURE_PE_MACHINE')
     inputs=read_link_input_report(locate(rsp).read_bytes())
     require(len(inputs)==2 and {str(PureWindowsPath(x)).lower() for x in inputs}=={str(PureWindowsPath(x)).lower() for x in objects},'MSVC_FIXTURE_LINK_INPUT_SET')
+    require(locate(map_file).stat().st_size>0,'MSVC_FIXTURE_LINK_MAP_MISSING')
+    return fixture,rsp,map_file
 
 def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=False):
     evidence=root/'evidence';server_target=root/'server-cargo-target'

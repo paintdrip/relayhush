@@ -241,6 +241,7 @@ function Verify-NativeLocalBuild {
     $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     $url = 'ws://127.0.0.1:7880'
     $endpoint = "http://127.0.0.1:$port"
+    $expectedGateway = "ws://127.0.0.1:$port"
     $instance = $null
     try {
         $instance = Local-Server $port (Join-Path $tmp 'smoke.sqlite') $url $key $secret
@@ -250,8 +251,10 @@ function Verify-NativeLocalBuild {
             if ($Token) { $headers.Authorization = "Bearer $Token" }
             Invoke-RestMethod -Uri ($endpoint + $Path) -Method Post -ContentType 'application/json' -Headers $headers -Body (ConvertTo-Json -Compress $Body) -NoProxy -TimeoutSec 5
         }
-        $alice = (Post '/api/register' @{name='Assisted Alice'}).token
-        $bob = (Post '/api/register' @{name='Assisted Bob'}).token
+        $aliceAccount = Post '/api/register' @{name='Assisted Alice'}
+        $bobAccount = Post '/api/register' @{name='Assisted Bob'}
+        $alice = $aliceAccount.token
+        $bob = $bobAccount.token
         $space = (Post '/api/spaces' @{name='Assisted room'} $alice).id
         $base = "/api/spaces/$space"
         $status = 0
@@ -264,8 +267,13 @@ function Verify-NativeLocalBuild {
         $one = Post "$base/call/token" @{lease=$a.lease;mode='sfu'} $alice
         $two = Post "$base/call/token" @{lease=$b.lease;mode='sfu'} $bob
         $subjects = @()
-        foreach ($tokenResponse in @($one,$two)) {
-            if ($tokenResponse.url -ne $url) { throw 'Unexpected token endpoint' }
+        $expected = @(
+            @{response=$one; lease=$a.lease; user=$aliceAccount.user_id},
+            @{response=$two; lease=$b.lease; user=$bobAccount.user_id}
+        )
+        foreach ($item in $expected) {
+            $tokenResponse = $item.response
+            if ($tokenResponse.url -cne $expectedGateway) { throw 'Unexpected or private upstream exposed as member token endpoint' }
             $parts = $tokenResponse.token.Split('.')
             if ($parts.Length -ne 3) { throw 'Invalid JWT format' }
             $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
@@ -278,6 +286,9 @@ function Verify-NativeLocalBuild {
             if ($claims.iss -ne $key -or $claims.video.room -ne "space-$space" -or !$claims.video.roomJoin -or $claims.video.canPublishData) {
                 throw 'Unexpected authenticated room grants'
             }
+            $leaseHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([string]$item.lease))).ToLowerInvariant().Substring(0,32)
+            $expectedSubject = "user-$($item.user).$leaseHash"
+            if ($claims.sub -cne $expectedSubject) { throw 'Signed SFU identity does not bind the exact current user and lease' }
             $subjects += $claims.sub
         }
         if ($subjects[0] -eq $subjects[1]) { throw 'Participant identities must differ' }
