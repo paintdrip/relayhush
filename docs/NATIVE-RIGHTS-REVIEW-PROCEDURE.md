@@ -29,8 +29,13 @@ The corrected source-bound review records preserve actual ordered COFF member na
 ## 1. Identify the run and source evidence
 
 The previously authorized, now failed and immutable r2 lane is
-`media-native-rights-final-20261230-r2`, Windows Server 2022, first push/first
-attempt only, 180-minute bound, repository contents read. The new lane exports
+`media-native-rights-final-20261230-r2`; retain its actual failed evidence and
+never rerun it. The prepared **source-only** next contract reserves the unused
+name `media-native-rights-final-20261230-r3`, Windows Server 2022, first
+creation/first attempt only, at most 180 minutes, repository contents read.
+This source change is not permission to create the branch or run it. Obtain a
+new exact owner authorization for the verified candidate commit/tree, scope,
+retention, destination and pinned recipient fingerprint first. The new lane exports
 only typed initial JSON and the complete source/text directory if the equivalent
 same-host projection was successfully reconstructed. It never uploads native
 executables/libraries/objects/shader binaries/MSI before rights review.
@@ -145,7 +150,9 @@ guarantee from hashes alone.
 
 Only a reviewer who has enough evidence and whose source record is separately
 authorized by the repository owner can submit to the exact new
-`media-native-rights-reference-20261230-r2` ref. No ref is auto-created.
+`media-native-rights-reference-20261230-r3` ref, only after actual independent
+reference/source/runtime review permits it. The r2 record namespace is not
+reused. No ref is auto-created.
 The signer checks one-time owner push and attests the record via GitHub OIDC.
 
 Under `tools/native-notices/native-reference-rendezvous/`:
@@ -194,7 +201,8 @@ failures. If the required scope is not proven, withhold the record.
 ## 4. Final review and package
 
 The second independent record on
-`media-native-rights-review-20261230-r2` must bind the post-reference actual
+`media-native-rights-review-20261230-r3` (after independently demonstrated
+final clearance, never the older r2 name) must bind the post-reference actual
 inventory digest, exact same SDK/PE, reviewed independent Cargo model and
 component dispositions, all required policy decisions, actual original notice
 hashes, exact complete package-stage manifest and installer-toolchain proofs.

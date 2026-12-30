@@ -26,7 +26,7 @@ class FinalContractTests(unittest.TestCase):
         self.event={'ref':FINAL_REF,'before':'0'*40,'after':self.commit,'created':True,'deleted':False,'forced':False,'repository':{'full_name':REPOSITORY}}
     def test_exact_authorized_creation_only(self):
         validate_push_scope(self.env,self.event,self.commit,self.commit,'win32')
-        for key,value in [('GITHUB_REF','refs/heads/main'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_REPOSITORY','other/repo'),('GITHUB_SHA','2'*40),('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_EVENT_NAME','workflow_dispatch')]:
+        for key,value in [('GITHUB_REF','refs/heads/main'),('GITHUB_REF','refs/heads/media-native-rights-final-20261230-r2'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_REPOSITORY','other/repo'),('GITHUB_SHA','2'*40),('RUNNER_ENVIRONMENT','self-hosted'),('GITHUB_EVENT_NAME','workflow_dispatch')]:
             with self.assertRaises(FinalError):validate_push_scope(dict(self.env,**{key:value}),self.event,self.commit,self.commit,'win32')
         for key,value in [('created',False),('forced',True),('deleted',True),('before','2'*40),('after','2'*40),('ref','refs/heads/main'),('repository',{'full_name':'other/repo'})]:
             with self.assertRaises(FinalError):validate_push_scope(self.env,dict(self.event,**{key:value}),self.commit,self.commit,'win32')

@@ -35,9 +35,10 @@ requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
 reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
-media-native-rights-final-20261230-r2 (separate source/text review output);
-independent media-native-rights-reference-20261230-r2 and media-native-rights-review-20261230-r2
-record refs must never be auto-created by the builder. The approved r2 run
+media-native-rights-final-20261230-r3 (source-only contract, not authorization);
+independent media-native-rights-reference-20261230-r3 and media-native-rights-review-20261230-r3
+record refs must never be auto-created by the builder. The previous `media-native-rights-final-20261230-r2` and its review lane names
+remain consumed/reserved; never create/rerun them on the new source. The approved r2 run
 [52809401417](https://github.com/paintdrip/relayhush/actions/runs/52809401417/job/163466958891)
 is immutable and failed after the exact Cargo-path fix: the archive list uses
 GN-qualified names, while the old bundle proof incorrectly searched basenames.
