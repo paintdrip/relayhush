@@ -3,7 +3,7 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from urllib.parse import urlsplit
@@ -292,12 +292,97 @@ def relayhush_rlib(trace,cargo_target,*,package_id=WRTC_PACKAGE):
     require(finished==1 and len(paths)==1,'exactly one successful webrtc-sys release artifact required')
     return paths[0]
 
-def prove_bundled_codec_member(sdk,rlib,sdk_members,bundle_members,sdk_object,bundle_object):
-    require(sdk.is_file() and rlib.is_file() and BUNDLE_ALIAS.fullmatch(rlib.stem),'invalid SDK/bundle artifact')
+def exact_bundle_sources():
+    expected={'codec_vendor.obj':'pc/codec_vendor.cc'}
+    expected.update({row[0]:row[2] for row in G722_PROTOCOL_DATA.values()})
+    expected.update({row[0]:row[1] for row in G722_PROTOCOL_UNDEFINED.values()})
+    return expected
+
+
+def canonical_gn_object_path(value,member):
+    # The exact GN output's repository-relative path is the only allowed
+    # qualified archive name. Normalize only Windows path separators.
+    require(isinstance(value,str),'invalid GN object path type')
+    relative=value.replace('\\','/')
+    path=PurePosixPath(relative)
+    require(path.as_posix()==relative and not path.is_absolute() and len(path.parts)>=2 and path.parts[0]=='obj' and path.name==member and
+            all(part not in ('.','..') and re.fullmatch(r'[A-Za-z0-9_.+@-]{1,160}',part) for part in path.parts),'noncanonical exact GN object path')
+    return relative
+
+
+def exact_gn_object_files(source_root,gn_out):
+    # Independently identify the *output* path, not just the previously
+    # inspected source basename. A second same-name COFF, a redirected file,
+    # or a compile rule from another source is not an allowed candidate.
+    root=source_root.resolve();out=gn_out.resolve();expected=exact_bundle_sources()
+    require(root.is_dir() and out.is_dir() and out.is_relative_to(root) and root==source_root.absolute() and out==gn_out.absolute(),'GN object source/out root invalid or redirected')
+    rows={member:[] for member in expected};member_case={member.casefold():member for member in expected}
+    for ninja in out.rglob('*.ninja'):
+        require(ninja.is_file() and ninja.resolve()==ninja,'GN object rule file missing or redirected')
+        for line in read(ninja).splitlines():
+            if not line.startswith('build ') or '.obj:' not in line.lower():continue
+            match=re.match(r'^build\s+(\S+\.obj):\s+\S+\s+(\S+)',line,re.I)
+            if not match:continue
+            name=match.group(1).replace('\\','/').rsplit('/',1)[-1]
+            member=member_case.get(name.casefold())
+            if member is None:continue
+            relative=canonical_gn_object_path(match.group(1),member)
+            source=(out/match.group(2).replace('$:',':')).resolve();pinned=root/expected[member]
+            require(pinned.is_file() and pinned.resolve()==pinned and source==pinned,'GN object compile rule source not exact pinned name: '+member)
+            path=out/PurePosixPath(relative)
+            require(path.is_file() and path.resolve()==path and path.is_relative_to(out),'GN compiled object missing or redirected: '+member)
+            rows[member].append((relative,path))
+    require(all(len(items)==1 for items in rows.values()),'GN compiled object output absent or ambiguous')
+    return {member:items[0] for member,items in rows.items()}
+
+
+def exact_archive_member_names(sdk_members,bundle_members,member,gn_relative):
+    require(member in exact_bundle_sources(),'unrecognized source-bound bundle member')
+    relative=canonical_gn_object_path(gn_relative,member)
+    selected=[]
     for members in (sdk_members,bundle_members):
-        require(members.splitlines().count('codec_vendor.obj')==1,'codec_vendor.obj absent or ambiguous in actual archive')
-    require(bool(sdk_object) and sdk_object==bundle_object,'linked Rust bundle codec_vendor bytes differ from checked SDK object')
-    return rlib.stem,hashlib.sha256(sdk_object).hexdigest()
+        # Windows MAP reports basenames. Search the entire table for any
+        # case-insensitive basename match so ambiguity is never hidden by a
+        # different directory, spelling or path separator.
+        candidates=[raw for raw in members.splitlines() if raw.replace('\\','/').rsplit('/',1)[-1].casefold()==member.casefold()]
+        require(len(candidates)==1,'source-bound object absent or ambiguous in actual archive: '+member)
+        raw=candidates[0]
+        require(raw.replace('\\','/') in (member,relative),'unreviewed qualified archive member identity: '+member)
+        selected.append(raw)
+    return tuple(selected)
+
+
+def prove_source_bound_bundle_member(sdk_members,bundle_members,member,sdk_object,bundle_object,*,gn_relative,gn_object):
+    exact_archive_member_names(sdk_members,bundle_members,member,gn_relative)
+    require(bool(gn_object) and sdk_object==gn_object==bundle_object,'SDK, exact GN output and Rust bundle object bytes differ: '+member)
+    return hashlib.sha256(gn_object).hexdigest()
+
+
+def prove_bundled_codec_member(sdk,rlib,sdk_members,bundle_members,sdk_object,bundle_object,*,gn_relative,gn_object):
+    require(sdk.is_file() and rlib.is_file() and sdk.resolve()==sdk and rlib.resolve()==rlib and BUNDLE_ALIAS.fullmatch(rlib.stem),'invalid SDK/bundle artifact')
+    return rlib.stem,prove_source_bound_bundle_member(sdk_members,bundle_members,'codec_vendor.obj',sdk_object,bundle_object,gn_relative=gn_relative,gn_object=gn_object)
+
+
+def prove_all_source_bound_bundle_members(ar,sdk,rlib,sdk_members,bundle_members,source_root,gn_out):
+    # Source SHA checks and compilation origins are re-observed independently
+    # before the exact member bytes are extracted by full-name LLVM matching.
+    verify_codec_list_provenance(source_root,gn_out)
+    verify_g722_protocol_provenance(source_root,gn_out)
+    objects=exact_gn_object_files(source_root,gn_out);digests={}
+    require(sdk.is_file() and rlib.is_file() and sdk.resolve()==sdk and rlib.resolve()==rlib and BUNDLE_ALIAS.fullmatch(rlib.stem),'invalid SDK/bundle artifact')
+    for member,(relative,path) in sorted(objects.items()):
+        original_name,bundled_name=exact_archive_member_names(sdk_members,bundle_members,member,relative)
+        gn_object=path.read_bytes()
+        original=run_tool_bytes(ar,'pP',sdk,original_name)
+        bundled=run_tool_bytes(ar,'pP',rlib,bundled_name)
+        digest=prove_source_bound_bundle_member(sdk_members,bundle_members,member,original,bundled,gn_relative=relative,gn_object=gn_object)
+        digests[member]=digest
+        print('NOFFMPEG_SOURCE_BOUND_BUNDLE_MEMBER '+json.dumps({'member':member,'origin':exact_bundle_sources()[member],
+             'gn_object':relative,'sdk_member':original_name.replace('\\','/'),'bundle_member':bundled_name.replace('\\','/'),
+             'sdk_ordinal':sdk_members.splitlines().index(original_name),'bundle_ordinal':bundle_members.splitlines().index(bundled_name),
+             'sdk_raw_name_sha256':hashlib.sha256(original_name.encode()).hexdigest(),'bundle_raw_name_sha256':hashlib.sha256(bundled_name.encode()).hexdigest(),
+             'sha256':digest,'bytes':len(gn_object)},sort_keys=True),flush=True)
+    return rlib.stem,digests
 
 def verify_g722_protocol_provenance(source_root,gn_out):
     root=source_root.resolve();out=gn_out.resolve()
@@ -350,12 +435,9 @@ def observed_g722_undefined(text):
     require(len(rows)<=1,'G.722 metadata undefined reference ambiguous')
     return rows
 
-def prove_metadata_bundle_member(sdk_members,bundle_members,member,sdk_object,bundle_object):
+def prove_metadata_bundle_member(sdk_members,bundle_members,member,sdk_object,bundle_object,*,gn_relative,gn_object):
     require(member in G722_PROTOCOL_MEMBERS,'unrecognized G.722 protocol metadata bundle member')
-    for members in (sdk_members,bundle_members):
-        require(members.splitlines().count(member)==1,'G.722 protocol metadata object absent or ambiguous in actual archive: '+member)
-    require(bool(sdk_object) and sdk_object==bundle_object,'linked Rust bundle metadata object differs from checked SDK: '+member)
-    return hashlib.sha256(sdk_object).hexdigest()
+    return prove_source_bound_bundle_member(sdk_members,bundle_members,member,sdk_object,bundle_object,gn_relative=gn_relative,gn_object=gn_object)
 
 def validate_reviewed_set(reviewed):
     if reviewed:require(frozenset(reviewed)==frozenset(CODEC_LIST_DEMANGLED),'partial or unrecognized codec-list classification')
@@ -509,12 +591,10 @@ def main():
         package_id=staged_webrtc_package_id(read(a.cargo_metadata),a.staged_project) if a.staged_project else WRTC_PACKAGE
         rlib=relayhush_rlib(read(a.cargo_artifacts),a.cargo_target,package_id=package_id)
         bundle_members=run_tool(ar,'t',rlib)
-        alias,object_sha=prove_bundled_codec_member(lib,rlib,sdk_members,bundle_members,run_tool_bytes(ar,'p',lib,'codec_vendor.obj'),run_tool_bytes(ar,'p',rlib,'codec_vendor.obj'))
-        g722_members={}
-        for member in sorted(G722_PROTOCOL_MEMBERS):
-            digest=prove_metadata_bundle_member(sdk_members,bundle_members,member,run_tool_bytes(ar,'p',lib,member),run_tool_bytes(ar,'p',rlib,member))
-            g722_members[member]=digest
-            print('NOFFMPEG_G722_PROTOCOL_BUNDLE_PROVEN member='+member+' sha256='+digest)
+        alias,digests=prove_all_source_bound_bundle_members(ar,lib,rlib,sdk_members,bundle_members,a.source_root.resolve(),a.gn_out.resolve())
+        object_sha=digests['codec_vendor.obj']
+        g722_members={member:digests[member] for member in sorted(G722_PROTOCOL_MEMBERS)}
+        for member,digest in g722_members.items():print('NOFFMPEG_G722_PROTOCOL_BUNDLE_PROVEN member='+member+' sha256='+digest)
         map_text=read(a.map)
         local_reviewed=False
         if LOCAL_CODEC_MAP_SYMBOL in map_text:

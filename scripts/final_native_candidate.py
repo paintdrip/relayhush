@@ -239,7 +239,7 @@ def independent_diagnostic(project,staged,stage_provenance,root,end,*,reference=
     # credentials, executable, DLL, SDK archive or private decision proof body.
     lines=log.read_text(encoding='utf-8-sig').splitlines()
     for line in lines:
-        if line.startswith(('NATIVE_REVIEW_GRAPH_SUMMARY ','NATIVE_REVIEW_HEADINGS ','NATIVE_REVIEW_NOTICE ','NATIVE_REVIEW_GN_LABEL ','NATIVE_REVIEW_GN_SOURCE ','NATIVE_REVIEW_EVIDENCE_HASHES ','NATIVE_DISTRIBUTION_DIAGNOSTIC ')):print(line,flush=True)
+        if line.startswith(('NATIVE_REVIEW_NATIVE_GRAPH_STAGE ','NATIVE_REVIEW_GRAPH_SUMMARY ','NATIVE_REVIEW_HEADINGS ','NATIVE_REVIEW_NOTICE ','NATIVE_REVIEW_GN_LABEL ','NATIVE_REVIEW_GN_SOURCE ','NATIVE_REVIEW_EVIDENCE_HASHES ','NATIVE_DISTRIBUTION_DIAGNOSTIC ')):print(line,flush=True)
     require(any(line.startswith('NATIVE_DISTRIBUTION_DIAGNOSTIC ') for line in lines),'FINAL_INDEPENDENT_DIAGNOSTIC_NOT_OBSERVED')
     return regular(inventory/'candidate-inventory.json')
 

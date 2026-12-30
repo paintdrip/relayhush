@@ -37,7 +37,19 @@ toolchain rights record. It is not an export or approval endpoint. No new
 reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
 media-native-rights-final-20261230-r2 (separate source/text review output);
 independent media-native-rights-reference-20261230-r2 and media-native-rights-review-20261230-r2
-record refs must never be auto-created by the builder. Actual ordinary projection
+record refs must never be auto-created by the builder. The approved r2 run
+[52809401417](https://github.com/paintdrip/relayhush/actions/runs/52809401417/job/163466958891)
+is immutable and failed after the exact Cargo-path fix: the archive list uses
+GN-qualified names, while the old bundle proof incorrectly searched basenames.
+Actual factual JSON was successfully uploaded (no complete text/rights/installer).
+Strictly bind exact GN object output and original+bundled COFF names/ordinals and
+byte hashes using LLVM `pP`; no generic basename exception. All 2,966 archive rows
+were previously redacted; the full independent projection must prove ordered
+qualified COFF members against exact GN output bytes and explicit source/generated
+inputs, with zero unresolved rows before review. Protect exact repeated GN and
+native notice/source closure; [archive recovery plan](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md).
+Its ordinary PR-only actual custom SDK diagnostic must never build a member package,
+produce native artifacts, create review/frozen refs or assert approval. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
 all retained input rows in a separate inexpensive job before the stock SDK

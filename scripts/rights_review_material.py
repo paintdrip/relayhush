@@ -502,6 +502,11 @@ def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
     require(inventory['checkout']==candidate['commit'] and inventory['executables']==candidate['executables'] and
             inventory['evidence']['sdk/lib/webrtc.lib']==candidate['sdk_archive'],'RIGHTS_INITIAL_CANDIDATE_CHANGED')
     read_actual_candidate(root,candidate)
+    import native_archive_projection as archive_projection
+    archive=archive_projection.validate(archive_projection.project(root))
+    require(archive['complete'] and archive==public['archive'],'RIGHTS_COMPLETE_NATIVE_ARCHIVE_SOURCE_BINDING_CHANGED_OR_INCOMPLETE')
+    import verify_noffmpeg as screen
+    require(set(public.get('codec_bundle_proof',{}).get('source_bound_members',{}))==set(screen.exact_bundle_sources()),'RIGHTS_EXACT_SOURCE_BOUND_BUNDLE_PROOF_INCOMPLETE')
     roots_doc=root/'evidence/rights-private-roots.json'
     roots={name:Path(value) for name,value in json.loads(read_regular_text(roots_doc,64*1024)).items()}
     validate_roots(roots)

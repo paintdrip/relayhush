@@ -543,6 +543,100 @@ def git_source_index(src,sources):
     return rows,additional,blockers
 
 
+def independently_repeat_gn(root,src,gn):
+    # `gn desc` re-evaluates toolchain/depot discovery. The r2 independent
+    # invocation exited 1 in an ambient clean environment. Re-observe the
+    # exact pinned builder context (same VS and depot checkout), then repeat
+    # the exact command; equality to the sealed original JSON is STILL required.
+    import build_noffmpeg_windows as builder
+    depot=root/'depot';require(depot.is_dir() and depot.resolve()==depot and checkout_identity(depot,{})==builder.DEPOT_SHA,'independent GN depot source identity differs')
+    vs=Path(regular(root/'evidence','vs_install.stdout').read_text(encoding='utf-8-sig').strip()).resolve()
+    where=regular(Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer','vswhere.exe')
+    discovered=Path(command_bytes([where,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath']).decode('utf-8-sig').strip()).resolve()
+    require(vs.is_dir() and vs==discovered,'independent GN exact VS2022 context differs')
+    builder.msvc_release_tools(vs)
+    env=builder.gn_build_environment(builder.clean_env(os.environ),depot,vs)
+    return subprocess.check_output([str(gn),'desc','--format=json',str(src/'out-rh-nf'),'*'],cwd=src,env=env,stderr=subprocess.PIPE,timeout=240)
+
+def collect_native_graph(source,root,out,scratch,gn_json,reference,actual,evidence,*,emit=False,delta=None):
+    """Same actual GN query, original notice and full source/adjacent closure on the held SDK.
+
+    This is also the ordinary archive-only diagnostic entry. Output is private;
+    stage markers carry only fixed phase names, exception classes and hashes.
+    No review disposition or runtime/package approval is produced here.
+    """
+    evidence_dir=root/'evidence';sdk=root/'custom-sdk';wrapper=root/'sdk';src=wrapper/'webrtc-sys/libwebrtc/src';blockers=actual['hard_blockers']
+    phase="checkout-clean"
+    try:
+        dirty=command_bytes(['git','-C',source,'status','--porcelain','--untracked-files=no']).decode().strip()
+        require(not dirty,'tracked project source is dirty; exact checkout required')
+        phase='source-pins'
+        require(sha_file(regular(src,'DEPS'))=='dcf605b64a79a0ea7808b13bd9373a57d3bb441cb00436292ab865485a5ffdd3','WebRTC DEPS changed')
+        phase='sdk-exact-copy'
+        for sdk_name,source_name in [('lib/webrtc.lib','out-rh-nf/obj/webrtc.lib'),('args.gn','out-rh-nf/args.gn'),('webrtc.ninja','out-rh-nf/obj/webrtc.ninja'),('desktop_capture.ninja','out-rh-nf/obj/modules/desktop_capture/desktop_capture.ninja'),('LICENSE.md','out-rh-nf/LICENSE.md')]:
+            require(file_record(regular(sdk,sdk_name))==file_record(regular(src,source_name)),'SDK copy differs from exact freshly built source output: '+sdk_name)
+        phase='gn-tool-pin'
+        gn_choices=['buildtools/win/gn/gn.exe','buildtools/win/gn.exe'];gn=next((regular(src,x) for x in gn_choices if (src/x).is_file()),None)
+        require(gn is not None and sha_file(gn)=='154197d2da4217a7b1f607b5ec81981dc7e7a2b2257a7d6eba75fe1fb8075b07','unreviewed actual GN executable')
+        phase='gn-input-path'
+        gn_json=verified_gn_path(evidence_dir,gn_json)
+        gn_sealed=file_record(gn_json)
+        phase='gn-independent-query'
+        gn_actual=independently_repeat_gn(root,src,gn)
+        phase='gn-query-bound'
+        require(0<len(gn_actual)<=64*1024*1024,'independent GN query exceeds review bound')
+        phase='gn-json-equivalence'
+        require(json.loads(gn_actual,object_pairs_hook=no_duplicates)==read_json(gn_json),'supplied GN JSON does not match independently repeated actual GN query')
+        verified_gn_path(evidence_dir,gn_json,gn_sealed)
+        phase='gn-closure-reference'
+        actual['actual_graphs']={}
+        for name,expected in reference['observed_graphs'].items():
+            path=regular(evidence_dir,name);text=path.read_text(encoding='utf-8-sig');count=len(re.findall(r'^ *//',text,re.M));actual['actual_graphs'][name]={'sha256':sha_file(path),'targets':count}
+            if actual['actual_graphs'][name]!=expected:blockers.append('production GN graph differs from observed exact reference: '+name)
+        phase='native-original-notices'
+        actual['native_notices'],hard,actual['generated_notice_headings']=scan_native(reference,src,wrapper,sdk,scratch);blockers.extend(hard)
+        if emit:
+            print('NATIVE_REVIEW_GRAPH_SUMMARY',json.dumps(actual['actual_graphs'],sort_keys=True),flush=True)
+            print('NATIVE_REVIEW_HEADINGS',json.dumps(actual['generated_notice_headings']),flush=True)
+            for row in actual['native_notices']:print('NATIVE_REVIEW_NOTICE',json.dumps({k:v for k,v in row.items() if k in {'component','path','source','source_path','revision','sha256','size'}},sort_keys=True),flush=True)
+        phase='gn-active-json-source-closure'
+        data=read_json(gn_json);labels,sources,components=gn_inventory(data)
+        require(len(labels)==actual['actual_graphs']['gn_default_deps.stdout']['targets']+1,'GN JSON/text target count differs')
+        raw_targets={line.strip().split()[0] for line in regular(evidence_dir,'gn_default_deps.stdout').read_text(encoding='utf-8-sig').splitlines() if line.strip().startswith('//')}
+        require(raw_targets==labels-{'//:default'},'GN JSON and actual production target names differ')
+        require(not any(UNREVIEWED_CODEC_LIB.search(label) for label in labels) and not UNREVIEWED_CODEC_LIB.search(regular(evidence_dir,'archive_members.stdout').read_text(encoding='utf-8-sig')),'unexpected unreviewed AAC/HEVC/H264 codec library references')
+        if emit:
+            require(len(labels)<5000 and len(sources)<20000,'unexpectedly excessive source evidence; keep private')
+            for label in sorted(labels):print('NATIVE_REVIEW_GN_LABEL',json.dumps(label),flush=True)
+        if delta:require('g722' not in components and not any(re.search(r'(?i)g722',x) for x in labels|sources),'actual native G.722 target/source still present')
+        extra=components-headings(reference)
+        if extra:blockers.append('unclassified active GN third_party targets (including generator-skipped/build-only candidates): '+', '.join(sorted(extra)))
+        # Source files, additional ancestor notices and generated output all remain private diagnostic evidence.
+        phase='gn-source-and-adjacent-inventory'
+        source_rows,additional,issues=git_source_index(src,sources);blockers.extend(issues)
+        actual['active_third_party_targets']=sorted(components);actual['gn_source_count']=len(source_rows)
+        target_rows={label:{'type':data[label].get('type','unknown'),'deps':sorted(gn_label(dep) for dep in data[label].get('deps',[])),'sources':sorted(gn_source(path) for path in data[label].get('sources',[]))} for label in sorted(labels)}
+        source_index={'labels':sorted(labels),'targets':target_rows,'sources':source_rows,'candidate_adjacent_notices':additional,'source_roots':sorted({x.get('repo_root','GENERATED') for x in source_rows})}
+        phase='gn-source-index'
+        write_json(out/'gn-target-source-inventory.json',source_index);actual['gn_target_source_inventory_sha256']=sha_file(out/'gn-target-source-inventory.json')
+        exact_source_paths={x['checkout']+'/'+x['path'] if x['checkout'] else x['path'] for row in reference['components'].values() for x in row['files'] if x['root']=='webrtc'}
+        additional_only=sorted(set(additional)-exact_source_paths)
+        actual['additional_notice_review_required']=additional_only
+        # All actual source-adjacent legal bytes must be preserved, not silently dropped.
+        phase='source-adjacent-notices'
+        for name in additional_only:
+            row=additional[name];raw=regular(src,name).read_bytes();actual['native_notices'].append({'component':'source-adjacent','source_path':name,'revision':row['revision'],**copy_bytes(scratch,'third-party/native/source-adjacent/'+name,raw)})
+        actual['review_decisions'].append('gn-target-source-and-adjacent-notices-completeness')
+        verified_gn_path(evidence_dir,gn_json,gn_sealed)
+        evidence['gn-json']=gn_sealed
+        actual['native_graph_diagnostic']={'status':'complete','phase':'complete'}
+        print('NATIVE_REVIEW_NATIVE_GRAPH_STAGE '+json.dumps(actual['native_graph_diagnostic'],sort_keys=True),flush=True)
+    except (OSError,ValueError,subprocess.SubprocessError,KeyError) as exc:
+        blockers.append(str(exc))
+        actual['native_graph_diagnostic']={'status':'blocked','phase':phase,'error_class':type(exc).__name__,'private_reason_sha256':sha_bytes(str(exc).encode())}
+        print('NATIVE_REVIEW_NATIVE_GRAPH_STAGE '+json.dumps(actual['native_graph_diagnostic'],sort_keys=True),flush=True)
+
+
 def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source_project=None,stage_provenance=None,native_reference_review=None,native_reference_review_sha256=None,native_reference_review_record_commit=None,prior_inventory=None):
     """Private isolated collector: no source modification or binary package creation."""
     require(not out.exists() and not out.is_relative_to(project) and not out.is_relative_to(root) and not out.is_relative_to(source_project.resolve() if source_project else project),'fresh external diagnostic directory required')
@@ -592,56 +686,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         delta=read_json(native_reference_review);prior=read_json(prior_inventory)
         reference=independent_native_reference(reference,delta,prior,delta_sha=native_reference_review_sha256,prior_sha=sha_file(prior_inventory),record_commit=native_reference_review_record_commit,source_commit=actual['checkout'],run_id=actual['hosted_run']['run_id'],run_attempt=actual['hosted_run']['run_attempt'],patch_sha=sha_file(regular(source,'tools/native-sdk/patches/no-g722-builtins.patch')))
         actual['native_reference_review']={'sha256':native_reference_review_sha256,'record_commit':native_reference_review_record_commit,'initial_inventory_sha256':sha_file(prior_inventory)};evidence['independent-native-reference-review']=file_record(native_reference_review);evidence['initial-candidate-inventory']=file_record(prior_inventory)
-    try:
-        dirty=command_bytes(['git','-C',source,'status','--porcelain','--untracked-files=no']).decode().strip()
-        require(not dirty,'tracked project source is dirty; exact checkout required')
-        require(sha_file(regular(src,'DEPS'))=='dcf605b64a79a0ea7808b13bd9373a57d3bb441cb00436292ab865485a5ffdd3','WebRTC DEPS changed')
-        for sdk_name,source_name in [('lib/webrtc.lib','out-rh-nf/obj/webrtc.lib'),('args.gn','out-rh-nf/args.gn'),('webrtc.ninja','out-rh-nf/obj/webrtc.ninja'),('desktop_capture.ninja','out-rh-nf/obj/modules/desktop_capture/desktop_capture.ninja'),('LICENSE.md','out-rh-nf/LICENSE.md')]:
-            require(file_record(regular(sdk,sdk_name))==file_record(regular(src,source_name)),'SDK copy differs from exact freshly built source output: '+sdk_name)
-        gn_choices=['buildtools/win/gn/gn.exe','buildtools/win/gn.exe'];gn=next((regular(src,x) for x in gn_choices if (src/x).is_file()),None)
-        require(gn is not None and sha_file(gn)=='154197d2da4217a7b1f607b5ec81981dc7e7a2b2257a7d6eba75fe1fb8075b07','unreviewed actual GN executable')
-        gn_json=verified_gn_path(evidence_dir,gn_json)
-        gn_sealed=file_record(gn_json)
-        gn_actual=command_bytes([gn,'desc','--format=json',src/'out-rh-nf','*'],cwd=src)
-        require(0<len(gn_actual)<=64*1024*1024,'independent GN query exceeds review bound')
-        require(json.loads(gn_actual,object_pairs_hook=no_duplicates)==read_json(gn_json),'supplied GN JSON does not match independently repeated actual GN query')
-        verified_gn_path(evidence_dir,gn_json,gn_sealed)
-        actual['actual_graphs']={}
-        for name,expected in reference['observed_graphs'].items():
-            path=regular(evidence_dir,name);text=path.read_text(encoding='utf-8-sig');count=len(re.findall(r'^ *//',text,re.M));actual['actual_graphs'][name]={'sha256':sha_file(path),'targets':count}
-            if actual['actual_graphs'][name]!=expected:blockers.append('production GN graph differs from observed exact reference: '+name)
-        actual['native_notices'],hard,actual['generated_notice_headings']=scan_native(reference,src,wrapper,sdk,scratch);blockers.extend(hard)
-        if emit:
-            print('NATIVE_REVIEW_GRAPH_SUMMARY',json.dumps(actual['actual_graphs'],sort_keys=True),flush=True)
-            print('NATIVE_REVIEW_HEADINGS',json.dumps(actual['generated_notice_headings']),flush=True)
-            for row in actual['native_notices']:print('NATIVE_REVIEW_NOTICE',json.dumps({k:v for k,v in row.items() if k in {'component','path','source','source_path','revision','sha256','size'}},sort_keys=True),flush=True)
-        data=read_json(gn_json);labels,sources,components=gn_inventory(data)
-        require(len(labels)==actual['actual_graphs']['gn_default_deps.stdout']['targets']+1,'GN JSON/text target count differs')
-        raw_targets={line.strip().split()[0] for line in regular(evidence_dir,'gn_default_deps.stdout').read_text(encoding='utf-8-sig').splitlines() if line.strip().startswith('//')}
-        require(raw_targets==labels-{'//:default'},'GN JSON and actual production target names differ')
-        require(not any(UNREVIEWED_CODEC_LIB.search(label) for label in labels) and not UNREVIEWED_CODEC_LIB.search(regular(evidence_dir,'archive_members.stdout').read_text(encoding='utf-8-sig')),'unexpected unreviewed AAC/HEVC/H264 codec library references')
-        if emit:
-            require(len(labels)<5000 and len(sources)<20000,'unexpectedly excessive source evidence; keep private')
-            for label in sorted(labels):print('NATIVE_REVIEW_GN_LABEL',json.dumps(label),flush=True)
-        if delta:require('g722' not in components and not any(re.search(r'(?i)g722',x) for x in labels|sources),'actual native G.722 target/source still present')
-        extra=components-headings(reference)
-        if extra:blockers.append('unclassified active GN third_party targets (including generator-skipped/build-only candidates): '+', '.join(sorted(extra)))
-        # Source files, additional ancestor notices and generated output all remain private diagnostic evidence.
-        source_rows,additional,issues=git_source_index(src,sources);blockers.extend(issues)
-        actual['active_third_party_targets']=sorted(components);actual['gn_source_count']=len(source_rows)
-        target_rows={label:{'type':data[label].get('type','unknown'),'deps':sorted(gn_label(dep) for dep in data[label].get('deps',[])),'sources':sorted(gn_source(path) for path in data[label].get('sources',[]))} for label in sorted(labels)}
-        source_index={'labels':sorted(labels),'targets':target_rows,'sources':source_rows,'candidate_adjacent_notices':additional,'source_roots':sorted({x.get('repo_root','GENERATED') for x in source_rows})}
-        write_json(out/'gn-target-source-inventory.json',source_index);actual['gn_target_source_inventory_sha256']=sha_file(out/'gn-target-source-inventory.json')
-        exact_source_paths={x['checkout']+'/'+x['path'] if x['checkout'] else x['path'] for row in reference['components'].values() for x in row['files'] if x['root']=='webrtc'}
-        additional_only=sorted(set(additional)-exact_source_paths)
-        actual['additional_notice_review_required']=additional_only
-        # All actual source-adjacent legal bytes must be preserved, not silently dropped.
-        for name in additional_only:
-            row=additional[name];raw=regular(src,name).read_bytes();actual['native_notices'].append({'component':'source-adjacent','source_path':name,'revision':row['revision'],**copy_bytes(scratch,'third-party/native/source-adjacent/'+name,raw)})
-        actual['review_decisions'].append('gn-target-source-and-adjacent-notices-completeness')
-        verified_gn_path(evidence_dir,gn_json,gn_sealed)
-        evidence['gn-json']=gn_sealed
-    except (OSError,ValueError,subprocess.SubprocessError,KeyError) as exc:blockers.append(str(exc))
+    collect_native_graph(source,root,out,scratch,gn_json,reference,actual,evidence,emit=emit,delta=delta)
     # True Windows host and actual rustc commit; query-only host models never approved.
     try:
         rust_version=command_bytes(['rustc','-Vv']).decode();actual['host']=re.search(r'^host: (.+)$',rust_version,re.M).group(1)
