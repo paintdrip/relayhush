@@ -1,5 +1,6 @@
 name: GPUI two real native voice clients
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
@@ -123,7 +124,7 @@ jobs:
         env:
           GUI_RENDERER: gpui
           GUI_DEVICE_MODE: system-default
-          GUI_CAPTURE_SHOWCASE: 1
+          GUI_CAPTURE_SHOWCASE: ${{ github.event_name != 'push' && '1' || '0' }}
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
       - name: Independently choose actual non-default named devices then call and rejoin
@@ -150,7 +151,7 @@ jobs:
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
       - name: Retain only the actual connected synthetic GPUI raster from successful default call test
-        if: always() && !cancelled() && steps.default_voice.outcome == 'success'
+        if: always() && !cancelled() && github.event_name != 'push' && steps.default_voice.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gpui-voice-connected-fixture-png

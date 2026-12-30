@@ -419,7 +419,7 @@ def proof_path(name):
 def proof_text(raw,name):
     require(0<len(raw)<=MAX_PROOF and b'\x00' not in raw and not raw.startswith((b'MZ',b'PK\x03\x04',b'!<arch>',b'\x7fELF')),'BINARY_OR_OVERSIZED_PROOF_REFUSED')
     value=raw.decode('utf-8')
-    require(not re.search(r'(?i)-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|Bearer [a-z0-9_.-]{20,}',value),'SENSITIVE_REVIEW_PROOF_REFUSED')
+    require(not re.search(r'(?i)-----BEGIN [A-Z ]*PRIVATE KEY|AGE-SECRET-KEY-(?:PQ-)?1|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|Bearer [a-z0-9_.-]{20,}',value),'SENSITIVE_REVIEW_PROOF_REFUSED')
     if name.endswith('.json'):json.loads(value,object_pairs_hook=duplicate_free)
     return raw
 

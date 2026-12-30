@@ -121,8 +121,18 @@ fresh launch/restart/uninstall checks must pass. Only exact reviewed package
 hashes/sizes may be reported; no draft or release asset is transmitted by
 these steps.
 
-Separate user authorization is still required for a restricted transfer of
-those exact asset bytes. Two physical Windows hosts/devices/networks and the
-agreed independent privacy acceptance must be recorded before stable public
-publication. A failed, expired or missing evidence window permits no retry
-of the reserved ref and no reclassification of the package.
+The owner approved preparing a conditional, one-day encrypted handoff. A
+new exact source/run and single Dot-cloud recipient must still be separately
+authorized before creating the final ref. The final authenticated source
+review record must include the exact additional
+`proofs/restricted-member-transfer-authorization.json` if delivery is approved,
+with recipient and SHA-256, full candidate identity, two exact asset names,
+one-day retention, owner-private Dot-cloud-only destination and
+`public_release: false`. After actual reviewed local MSI/portable smoke, the
+held builder may export only the two age v1.4.0 post-quantum ciphertexts and
+the exact hash/size manifest. No plaintext native file, private identity or
+unverified bytes may leave the job. See the [separate contract](superpowers/specs/2026-12-30-restricted-member-transfer.md).
+Two physical Windows hosts/devices/networks and the agreed independent privacy
+acceptance must be recorded before stable public publication. A failed,
+expired or missing evidence window permits no retry of the reserved ref and
+no reclassification of the package.

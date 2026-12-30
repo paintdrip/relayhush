@@ -36,6 +36,7 @@ GPUI_SHOWCASE_PNG = {
     'docs/gpui-screens/conversation-ru.png': '3a2b968a33c4ef9d73c1f44873981e354fd52b1f5618bbef0caf20c5c499f002',
     'docs/gpui-screens/join-ru.png': 'd20704aa300f0e456404960fe43930e9549b3b196a4908e9a57437d4cf3bb78c',
     'docs/gpui-screens/settings-light-en.png': '696f739dc4bb8719e9f2a4437c06a5fc3e724fda2f0c423a5547a8759b88dabd',
+    'docs/gpui-screens/voice-connected-ru.png': '7180968f62167815bb7e04d25058731bbae84e3feb90b335f196754caab99513',
 }
 GPUI_FIXTURE_CS = '50ab5786c5f0a2866d8794bb139c6400fe5d0d950d55661da78e295707b39e92'
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.lib', '.a', '.so', '.dylib', '.obj', '.o',

@@ -52,15 +52,15 @@ def main():
            'scratch':Path(e.get('TEMP',str(temp))).resolve()}
     if temp!=roots['scratch']:roots['runner-temp']=temp
     for role in ('desktop','server'):
-        raw=private_input_facts(audit/(role+'.map'),rights.MAX_TOOL_TEXT,role,'map')
+        raw=private_input_facts(audit/(role+'.map'),rights.MAX_LINK_MAP_TEXT,role,'map')
         rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
-        mapped=rights.normalize_tool_text(raw,roots)
+        mapped=rights.normalize_tool_text(raw,roots,linked_map=True)
         rows=rights.rsp_rows(rsp,roots,rights.observe_local)
         observed=builder.link_input_records(builder.read_link_input_report(rsp),installed,
-                                            rights.text(raw,rights.MAX_TOOL_TEXT,utf16=True),
+                                            rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True),
                                             desktop=role=='desktop')
         rights.bind_installed_inputs(rows,observed)
-        builder.require(len(rights.text(raw,rights.MAX_TOOL_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()),
+        builder.require(len(rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()),
                         'FULL_LINK_PROJECTION_MAP_ROWS')
         print('FULL_GPUI_ACTUAL_HELD_LINK_PROJECTION_PASS role='+role+' map_lines='+str(len(mapped.decode().splitlines()))+
               ' inputs='+str(len(rows))+' ephemeral='+str(sum(y['status']=='ephemeral-input-not-retained' for y in rows))+

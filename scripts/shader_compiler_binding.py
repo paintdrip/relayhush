@@ -116,12 +116,16 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
     target=target.resolve();exe=exe.resolve()
     held=json.loads(held_path.read_text(encoding='utf-8-sig'))
     shaders.recheck(target,exe,held,file_record(exe))
+    print('SHADER_BINDING_STAGE_HELD_PE_RECHECK',flush=True)
     cargo_home=Path(e.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve()
     renderer='gpui_renderer_d3d11-0.3.0';finder='find-msvc-tools-0.1.18'
     original=archive(cargo_home,renderer);discovery=archive(cargo_home,finder)
+    print('SHADER_BINDING_STAGE_PINNED_ARCHIVES',flush=True)
     hlsl,hlsl_pin=source_file(cargo_home,renderer,'src/shaders.hlsl',original)
     _,build_pin=source_file(cargo_home,renderer,'build.rs',original)
+    print('SHADER_BINDING_STAGE_PINNED_SOURCE',flush=True)
     rlib=discovery_rlib(trace,target)
+    print('SHADER_BINDING_STAGE_DISCOVERY_ARTIFACT',flush=True)
     sdk_root=(Path(e['ProgramFiles(x86)'])/'Windows Kits/10').resolve()
     require(sdk_root.is_dir(),'SHADER_BINDING_WINDOWS_SDK')
     e['RUSTUP_TOOLCHAIN']=builder.RUST
@@ -134,6 +138,7 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
         run(['rustc','--edition=2021',str(source),'--extern','find_msvc_tools='+str(rlib),
              '-L','dependency='+str(rlib.parent),'-o',str(helper)],e,private,timeout=60)
         lines=run([str(helper)],e,private).decode('utf-8').splitlines()
+        print('SHADER_BINDING_STAGE_REAL_SDK_DISCOVERY',flush=True)
         require(len(lines)==2 and re.fullmatch(r'10\.\d+\.\d+\.\d+',lines[0]),'SHADER_BINDING_SDK_VERSION')
         fxc=Path(lines[1]).resolve();require(fxc.name.lower()=='fxc.exe' and fxc.is_relative_to(sdk_root),'SHADER_BINDING_SDK_COMPILER_OUTSIDE_ROOT')
         pin=file_record(fxc)
@@ -147,6 +152,7 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
             run(shader_command(fxc,hlsl,output,release),e,private)
             require(shaders.dxbc(output.read_bytes()),'SHADER_BINDING_DXBC_FORMAT')
             reproduced.append({'source_object':name,**file_record(output)})
+        print('SHADER_BINDING_STAGE_16_OBJECTS_COMPILED',flush=True)
         compare_output_rows(held['objects'],reproduced)
         require(file_record(fxc)==pin and file_record(hlsl)==hlsl_pin,'SHADER_BINDING_SOURCE_OR_COMPILER_CHANGED')
         dll=fxc.with_name('d3dcompiler_47.dll')
@@ -171,5 +177,7 @@ if __name__=='__main__':
     a.add_argument('--release',action='store_true')
     x=a.parse_args()
     try:reproduce(x.target,x.exe,x.trace,x.held,x.output,x.release)
-    except (ShaderBindingError,ValueError,OSError,KeyError,subprocess.SubprocessError,tarfile.TarError):
-        raise SystemExit('SHADER_COMPILER_BINDING_BLOCKED')
+    except (ShaderBindingError,ValueError,OSError,KeyError,subprocess.SubprocessError,tarfile.TarError) as exc:
+        # Our fixed source labels only, never raw compiler/path/environment.
+        label=str(exc) if isinstance(exc,ShaderBindingError) and re.fullmatch(r'SHADER_BINDING_[A-Z0-9_]+',str(exc)) else type(exc).__name__
+        raise SystemExit('SHADER_COMPILER_BINDING_BLOCKED '+label) from None

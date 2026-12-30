@@ -36,6 +36,11 @@
 
 These are capabilities of the development GPUI client; see [verification and limitations](#verification-and-release-readiness) for what has actually passed.
 
+[![Actual GPUI connected voice participant view, dark Gruvbox, RU](docs/gpui-screens/voice-connected-ru.png)](docs/gpui-screens/README.md)
+
+<sub>Real connected Lobby fixture: Morgan sees Jules after both native clients have received each other's audio. Virtual devices in an isolated Linux test, not physical Windows evidence.</sub>
+
+
 <table>
   <tr>
     <td width="60%"><a href="docs/gpui-screens/settings-light-en.png"><img alt="Real light-mode GPUI settings with English interface and microphone shortcuts" src="docs/gpui-screens/settings-light-en.png"></a></td>

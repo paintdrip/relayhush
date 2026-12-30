@@ -75,3 +75,13 @@ the microphone; the room view creates no consent. Ordinary two-client evidence
 requires the actual active-room heading in both native windows after verified
 duplex. The pre-fix b6c201d capture showed a contradictory central “join”
 prompt; it was rejected during visual review, not added to the gallery.
+
+
+The current main CI's member call entry is the ordinary GPUI workflow (default
+and deliberately selected named devices, loss/new consent/rejoin, relay DM and
+private avatars), not the legacy egui fallback. The explicit legacy diagnostic
+remains available under its original branch/entry; its d87e run 52718222688
+failed OCR recognition of the legacy B Leave control in both modes. Keep this
+historical failure visible, and do not substitute a fallback renderer for the
+actual GPUI member gate. Main's product voice run captures no screenshot;
+the ordinary PR fixture retains only the reviewed synthetic raster.

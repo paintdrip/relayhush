@@ -17,6 +17,7 @@ import stat
 import build_noffmpeg_windows as builder
 import final_native_candidate as final
 import final_native_review_rendezvous as rendezvous
+import restricted_member_transfer as transfer
 
 PUBLIC_FILES={'relayhush-0.2.0-windows-x64-client.msi','relayhush-0.2.0-windows-x64-client.zip'}
 PROOFS=('review.json','expected-graph.json','proofs/installer-toolchain-review.json','proofs/approved-native-installer.json')
@@ -126,6 +127,14 @@ def main():
         'receipt_sha256':sha(evidence/'member-release-receipt.json'),
         'status':'exact-local-member-packages-only-not-distributed'},sort_keys=True),flush=True)
     print('MEMBER_WINDOWS_MSI_AND_PORTABLE_EXACT_LOCAL_PASS (no upload, release, or physical claim)',flush=True)
+    encrypted=transfer.prepare_restricted_transfer(root=root,record=rec,support=support,assets=assets,
+                receipt=evidence/'member-release-receipt.json',summary=summary,env=env)
+    if encrypted is not None:
+        require(member_asset_records(export)==assets,'member assets changed after restricted preparation')
+        final.require_same_bytes(rec['candidate_executables'],desktop,server)
+        require(bool(os.environ.get('GITHUB_OUTPUT')),'requisite explicit GitHub output unavailable')
+        with Path(os.environ['GITHUB_OUTPUT']).open('a',encoding='utf-8',newline='\n') as output:
+            output.write('encrypted_assets_ready=true\n')
 
 if __name__=='__main__':
     try:main()

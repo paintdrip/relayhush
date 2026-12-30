@@ -199,7 +199,7 @@ jobs:
     uses: ./.github/workflows/local-cues-pulse.yml
   verify-native-call-ui:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/native-gui-voice-lab.yml
+    uses: ./.github/workflows/gpui-voice-lab.yml
   verify-opt-in-credential:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/remembered-credential-lab.yml

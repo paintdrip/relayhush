@@ -2,7 +2,7 @@
 
 ## In development: GPUI member workbench (not released)
 
-- Updated the public product README and four actual GPUI showcase windows
+- Corrected the connected voice-room state and added the real participant-view screenshot after verified default-device duplex. Updated the public product README and four actual GPUI showcase windows
   from [0c27637's verified private workbench](docs/gpui-screens/README.md);
   no generated/mock image, old egui presentation or fictitious download.
 - [e0ffbfa real default/named GUI rejoin](https://github.com/paintdrip/relayhush/actions/runs/52709754071)

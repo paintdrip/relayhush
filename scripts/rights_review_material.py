@@ -16,6 +16,12 @@ import build_noffmpeg_windows as builder
 ROOT_IDS = {'msvc','windows-sdk','clang','rust-toolchain','desktop-target',
             'server-target','sdk','build','source','staged-source','cargo-home','scratch','runner-temp'}
 MAX_TOOL_TEXT = 128 * 1024 * 1024
+# Actual ordinary VS2022 held GPUI debug map was 146,353,693 bytes
+# (52718229828). Allow complete observed map rows, never truncate/filter.
+# Only the two exact map evidence entries can use this separate cap.
+MAX_LINK_MAP_TEXT = 256 * 1024 * 1024
+LINK_MAP_FILES = {'maps/desktop.txt','maps/server.txt'}
+
 MAX_LEGAL_TEXT = 4 * 1024 * 1024
 MAX_TOTAL_TEXT = 512 * 1024 * 1024
 HEX = re.compile(r'[a-f0-9]{64}')
@@ -79,9 +85,10 @@ def validate_roots(roots):
     return dict(sorted(normalized.items(),key=lambda row:len(str(row[1])),reverse=True))
 
 
-def normalize_tool_text(raw, roots, *, gn_paths=False):
+def normalize_tool_text(raw, roots, *, gn_paths=False, linked_map=False):
     """Replace only known exact root prefixes, preserving every observed line."""
-    value=text(raw,MAX_TOOL_TEXT,utf16=True)
+    require(not (gn_paths and linked_map),'RIGHTS_CONFLICTING_TEXT_SCOPE')
+    value=text(raw,MAX_LINK_MAP_TEXT if linked_map else MAX_TOOL_TEXT,utf16=True)
     for name,root in validate_roots(roots).items():
         for variant in (str(root),root.as_posix()):
             value=re.sub(re.escape(variant)+r'[\\/]',lambda _:'@'+name+'/',value,flags=re.IGNORECASE)
@@ -219,6 +226,14 @@ def read_regular_text(path, limit, pin=None):
     return raw
 
 
+def bundle_text_limit(name,kind):
+    if name in LINK_MAP_FILES:
+        require(kind=='complete-normalized-link-map','RIGHTS_LINK_MAP_KIND_MISMATCH')
+        return MAX_LINK_MAP_TEXT
+    require(kind!='complete-normalized-link-map','RIGHTS_LINK_MAP_PATH_MISMATCH')
+    return MAX_TOOL_TEXT
+
+
 class PrivateTextBundle:
     """Fixed fresh local directory, verified text only, manifest written last."""
     def __init__(self, path):
@@ -235,7 +250,7 @@ class PrivateTextBundle:
                 name not in self.files and name!='manifest.json','RIGHTS_OUTPUT_PATH')
         require(relative.suffix.lower() not in {'.exe','.dll','.lib','.a','.obj','.o','.rlib','.rmeta','.pdb','.msi','.sys','.bin','.zip','.7z','.rar','.tar','.tgz','.gz','.xz','.cso'},
                 'RIGHTS_OUTPUT_BINARY_SUFFIX')
-        text(raw,MAX_TOOL_TEXT)
+        text(raw,bundle_text_limit(name,kind))
         self.total+=len(raw)
         require(self.total<=MAX_TOTAL_TEXT,'RIGHTS_OUTPUT_TOTAL_LIMIT')
         dest=self.path/relative
@@ -268,10 +283,10 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
     observed=inventory['native_toolchain_observed']['link_inputs']
     for role,map_name in [('desktop','relayhush-desktop.map'),('server','server.map')]:
         pin=checked_record(records[map_name])
-        raw=read_regular_text(evidence/map_name,MAX_TOOL_TEXT,pin)
-        projected=normalize_tool_text(raw,roots)
+        raw=read_regular_text(evidence/map_name,MAX_LINK_MAP_TEXT,pin)
+        projected=normalize_tool_text(raw,roots,linked_map=True)
         # Compare actual source and normalized line count, not a filtered map.
-        require(len(text(raw,MAX_TOOL_TEXT,utf16=True).splitlines())==len(projected.decode().splitlines()),
+        require(len(text(raw,MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(projected.decode().splitlines()),
                 'RIGHTS_MAP_ROW_COUNT_CHANGED')
         bundle.add('maps/'+role+'.txt',projected,pin,'complete-normalized-link-map')
         pin=checked_record(observed[role]['raw_rsp'])
@@ -358,8 +373,9 @@ def verify_bundle(path, expected_candidate, expected_inventory):
         pin=files[rel]
         require(set(pin)=={'file','original','kind'},'RIGHTS_BUNDLE_ROW_SCHEMA')
         checked_record(pin['original'])
-        body=read_regular_text(child,MAX_TOOL_TEXT,pin['file'])
-        text(body,MAX_TOOL_TEXT)
+        limit=bundle_text_limit(rel,pin['kind'])
+        body=read_regular_text(child,limit,pin['file'])
+        text(body,limit)
         if pin['kind']=='exact-original-public-legal-text':verify_legal_text(body,pin['original'])
         total+=len(body);seen.add(rel)
     require(seen==set(files) and total==value['bytes'] and total<=MAX_TOTAL_TEXT,

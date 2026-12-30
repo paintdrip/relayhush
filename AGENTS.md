@@ -33,6 +33,18 @@ independent media-native-rights-reference-20261230 and media-native-rights-revie
 record refs must never be auto-created by the builder. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization.
 
+The owner expressly authorized **preparing** a restricted encrypted transfer
+on 2026-12-30 12:17 MSK, conditional on clearance. This is not authorization
+to create the new final ref, generate its dedicated key or publish a release.
+The [restricted age PQ contract](docs/superpowers/specs/2026-12-30-restricted-member-transfer.md)
+uses exact owner-authorized single recipient SHA, current source/run, verified
+runtime/rights/stage, real local MSI/portable smoke and exact original/encoded
+hashes. The only post-approval artifact is two specific age v1.4.0 ciphertexts
+and hash/size manifest, one-day retention. Private identity remains only on
+the authorized Dot cloud. Actual independent physical acceptance still
+precedes any public release.
+
+
 
 
 Fresh Windows-contained transport requires the original push/attempt=1 scope. A missing Docker named pipe may start only the existing local hosted Windows `docker` service, with a bounded wait and exact default local context; do not install a daemon, restart a wrong engine, change a runner guard, or bypass containment. [Observed infrastructure failure and procedure](docs/WINDOWS-CONTAINED-TRANSPORT.md#fresh-hosted-windows-service-availability).

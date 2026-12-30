@@ -48,21 +48,26 @@ class RendezvousContractTests(unittest.TestCase):
             with self.assertRaises(RendezvousError):relative('../private.txt')
             with self.assertRaises(RendezvousError):relative('C:/private.txt')
             wrong=root/'wrong.json';write_json(wrong,dict(value,extra='MZ'));self.assertRaises(RendezvousError,validate_public_json,wrong)
-    def test_new_ref_only_source_text_export_and_read_only_job(self):
+    def test_new_ref_source_text_then_separately_authorized_encrypted_transfer_read_only_job(self):
         root=Path(__file__).resolve().parents[1]
         workflow=(root/'.github/workflows/native-media-final.yml').read_text(encoding='utf-8')
         self.assertIn('branches: [media-native-rights-final-20261230]',workflow)
         self.assertNotIn('branches: [media-native-final-20261228]',workflow)
         self.assertIn('contents: read',workflow)
         self.assertNotIn('contents: write',workflow)
-        self.assertEqual(workflow.count('uses: actions/upload-artifact@'),2)
-        self.assertEqual(workflow.count("if-no-files-found: error"),2)
+        self.assertEqual(workflow.count('uses: actions/upload-artifact@'),3)
+        self.assertEqual(workflow.count("if-no-files-found: error"),3)
         self.assertIn('/public-review/review-evidence.json',workflow)
         self.assertIn('/rights-review-material/**',workflow)
         self.assertIn('--validate-material',workflow)
         self.assertIn("steps.build.outputs.material_ready == 'true'",workflow)
         self.assertNotIn('member-local-assets/**',workflow)
         self.assertNotIn('custom-sdk/**',workflow)
+        self.assertIn("steps.package.outputs.encrypted_assets_ready == 'true'",workflow)
+        self.assertIn('native-member-restricted-age-ciphertext',workflow)
+        self.assertNotIn('member-local-assets/',workflow)
+        with self.assertRaises(RendezvousError):
+            proof_text(b'AGE-SECRET-KEY-PQ-1DELIBERATELY-NOT-A-KEY','proofs/transfer.txt')
 
     def test_independent_proof_allowlist_and_digests(self):
         with tempfile.TemporaryDirectory() as name:

@@ -89,3 +89,14 @@ time for review; do not ask for another one-shot ref until the complete export,
 review intake, and scoped post-clearance transfer have been exercised/authorized.
 
 [Exact independent-review procedure and record schema locations](../../NATIVE-RIGHTS-REVIEW-PROCEDURE.md).
+
+
+The later owner-approved conditional [restricted member transfer design](2026-12-30-restricted-member-transfer.md)
+is independent of the two pre-approval source/text artifacts. It does not
+change any original native rights/runtime/installer or physical acceptance
+gate. The actual ordinary Windows 2022 debug desktop map measured
+146,353,693 bytes in 52718229828, above the old generic 128 MiB text cap.
+Only the exact complete desktop/server map entries have a separate finite
+256 MiB cap; every original line, spelling, source path classification, raw
+pin, and 512 MiB total bundle bound remain checked; no filtered map substitutes
+for it.

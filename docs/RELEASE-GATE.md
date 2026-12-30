@@ -83,3 +83,17 @@ Status: development alpha. Do not mark the project finished or stable solely on 
 
 ## Alpha.3: source media preview, plus separately scoped text-only portable ZIP
 The final publish job re-runs the application-mediated duplex TURN/DM and joined SFU audio/video paths, three-party and selected Windows capture evidence, global Windows hotkeys, an independent measurement of the four original local audio cues, real native appearance changes across restarts, the extracted source-package Windows build, native/default builds and the narrow text-only distribution audit. The release runs the same provenance verifier before publishing, on its draft downloads and once more on the public downloads. The result is a prerelease, never an assertion of physical/game/WAN or unsigned self-update acceptance. [Current results and practical first-call steps](ALPHA-3-REPORT-RU.md).
+
+
+### Conditional restricted member transfer
+
+Owner approval on 2026-12-30 12:17 MSK permits preparation of the conditional
+one-day age v1.4.0 post-quantum encrypted transfer source contract only.
+A separately authorized exact frozen source and single verified owner Dot
+recipient must precede the new run. The same-host independently cleared
+runtime, rights and actual installer/portable checks must all pass, and the
+authenticated final review must bind the additional exact recipient proof.
+Only the two fixed ciphertext names and hash/size manifest leave the job after
+all checks. Public Actions readers may obtain the ciphertext, never plaintext
+or the identity. No physical or public release admission follows merely from
+encrypted transfer; see the [source contract](superpowers/specs/2026-12-30-restricted-member-transfer.md).

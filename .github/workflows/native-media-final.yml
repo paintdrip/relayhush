@@ -42,6 +42,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_shader_compiler_binding.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_restricted_member_transfer.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
       - name: Build exact frozen native application and private independent diagnostic
         id: build
@@ -96,6 +98,7 @@ jobs:
           python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --await-review
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and build exact held member MSI and portable package on same Windows host
+        id: package
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,11 +113,26 @@ jobs:
           if ($memberExit -ne 0) { exit $memberExit }
           if (!($memberResult -match '^MEMBER_WINDOWS_MSI_AND_PORTABLE_EXACT_LOCAL_PASS(?:\s|$)')) { throw 'Exact member package success evidence missing' }
           if (!(Test-Path -LiteralPath (Join-Path $root 'evidence/member-release-receipt.json') -PathType Leaf)) { throw 'Exact member package proof missing' }
-      # This job only builds and verifies the exact authorized candidate on its
-      # ephemeral hosted runner. No SDK, DLL, EXE, installer, ZIP, caches,
-      # screenshot, private proof or native archive is uploaded or published.
-      # Only the initial typed factual JSON and independently reconstructed
-      # source/text review-material are eligible for pre-approval export on
-      # this separately authorized *new* exact ref. No action may emit any
-      # executable, SDK, library, shader object, MSI, ZIP payload or secret.
-      # Missing independent rights/runtime evidence must remain blocked.
+      - name: Refuse delivery without the separate exact owner-approved recipient
+        if: success() && steps.package.outputs.encrypted_assets_ready != 'true'
+        shell: pwsh
+        run: throw 'No exact conditional encrypted member transfer authorization or verified ciphertext'
+      - name: Retain ONLY authorized post-quantum ciphertext and exact hash manifest
+        if: success() && steps.package.outputs.encrypted_assets_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-member-restricted-age-ciphertext
+          path: |
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.msi.age
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/relayhush-0.2.0-windows-x64-client.zip.age
+            ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/member-restricted-transfer/transfer-manifest.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      # Read-only same hosted candidate. Before independent rights and runtime
+      # approval: only the two specifically authorized factual source/text
+      # artifacts. After exact reviewed MSI/portable smoke and owner-recipient
+      # proof: exactly two encrypted member assets and the hash/size manifest.
+      # Never upload plaintext SDK, DLL, EXE, MSI, ZIP, caches, audio, private
+      # identity, or other payload. No release write or physical claim.

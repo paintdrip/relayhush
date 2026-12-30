@@ -127,7 +127,12 @@ class GpuiGui(Gui):
         self.press('Настройки');self.press('Микрофон и звук')
         for fixture in ('Juniper','Cobalt'):
             self.press(fixture,part=True);self.node(fixture,part=True,selected=True)
-        self.press('Назад');self.node('Включить микрофон')
+        # Audio's actual Back returns to Settings, not the selected voice
+        # room. Return from the second real pane before testing its state.
+        self.press('Назад')
+        self.press('Назад')
+        self.node('Включить микрофон')
+        self.node('На связи с голосовым каналом',role_type='heading')
 
     def unmute(self):
         self.press('Включить микрофон');self.node('Выключить микрофон');self.verify_named_capture(True)

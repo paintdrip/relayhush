@@ -23,7 +23,7 @@ class Display(unittest.TestCase):
     def test_release_requires_duplex_real_control_gui_and_private_windows_user_paths(self):
         workflows=Path(__file__).resolve().parents[1]/'.github'/'workflows'
         s=(workflows/'ci.yml').read_text(); deps=s.split('  publish-alpha:',1)[1].split('needs: [',1)[1].split(']',1)[0].split(', ')
-        for gate,wf in [('verify-native-call-ui','native-gui-voice-lab.yml'),('verify-opt-in-credential','remembered-credential-lab.yml'),('verify-avatar-picker','avatar-picker-select-lab.yml')]:
+        for gate,wf in [('verify-native-call-ui','gpui-voice-lab.yml'),('verify-opt-in-credential','remembered-credential-lab.yml'),('verify-avatar-picker','avatar-picker-select-lab.yml')]:
             self.assertIn(gate,deps);self.assertIn('workflow_call:',(workflows/wf).read_text());self.assertIn('uses: ./.github/workflows/'+wf,s.split('  '+gate+':',1)[1].split('  verify-',1)[0]);
     def test_real_device_sections_must_be_single_source_and_ordered_before_scoping(self):
         real={'in':[(310,230)],'out':[(316,356)]}

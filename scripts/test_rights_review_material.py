@@ -1,6 +1,7 @@
 import tempfile
 from pathlib import Path, PureWindowsPath
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 from io import StringIO
 from probe_full_link_projection import private_input_facts
@@ -22,6 +23,20 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+
+    def test_only_exact_link_map_path_uses_measured_larger_text_cap(self):
+        import rights_review_material as rights
+        raw=b'0001 entry here\n'*2
+        with patch.object(rights,'MAX_TOOL_TEXT',16),patch.object(rights,'MAX_LINK_MAP_TEXT',64):
+            self.assertEqual(rights.normalize_tool_text(raw,ROOTS,linked_map=True),raw)
+            with self.assertRaises(ReviewMaterialError):
+                rights.normalize_tool_text(raw,ROOTS)
+            self.assertEqual(rights.bundle_text_limit('maps/desktop.txt','complete-normalized-link-map'),64)
+            for name,kind in [('maps/desktop.txt','wrong'),('other.txt','complete-normalized-link-map')]:
+                with self.assertRaises(ReviewMaterialError):rights.bundle_text_limit(name,kind)
+        self.assertGreater(rights.MAX_LINK_MAP_TEXT,146353693)
+        self.assertEqual(rights.MAX_TOOL_TEXT,128*1024*1024)
+
 
     def test_actual_input_diagnostic_exposes_only_fixed_labels_and_facts(self):
         with tempfile.TemporaryDirectory() as td:
