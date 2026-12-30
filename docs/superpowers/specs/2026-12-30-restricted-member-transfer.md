@@ -25,7 +25,11 @@ owner-approved source-only proof
 `proofs/restricted-member-transfer-authorization.json`. Its exact public
 recipient and SHA-256, full candidate identity (repository, commit, tree,
 run/attempt, Cargo lock and features), exact two member asset names, one-day
-retention, destination and conditional authorization must match. The existing
+retention, destination and conditional authorization must match. The source also pre-binds the SHA-256 of the single authorized Dot-cloud
+public recipient (not key material) in `scripts/restricted_member_transfer.py`.
+Signer and held builder refuse any different recipient even if its own proof
+self-hash agrees. The exact source commit/tree and that fingerprint still
+require separate user approval before final ref creation. The existing
 OIDC source-ref proof and owner-only first-creation restrictions still apply.
 This proof is permission to transfer **only** the exact MSI and portable ZIP
 built from the independently approved runtime/notice/package stage and that

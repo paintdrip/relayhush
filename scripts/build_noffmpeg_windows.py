@@ -384,20 +384,71 @@ def run_candidate_opus_loopback(r,project,cargo,opts):
     print('NOFFMPEG_CANDIDATE_ACTUAL_OPUS_RTP_NOT_RUN_NO_VERIFIED_WINDOWS_NETWORK_ISOLATION',flush=True)
 
 LINK_RSP_RUNTIME=re.compile(r'(?i)^(?:libcmt(?:d)?|libcpmt(?:d)?|libvcruntime(?:d)?|libucrt(?:d)?|msvcrt(?:d)?|msvcprt(?:d)?|vcruntime\w*|ucrt\w*|clang_rt[.\w-]*|oldnames|legacy_stdio_definitions|legacy_stdio_wide_specifiers)(?:\.lib)?$')
-def read_link_input_report(raw):
-    # Official /LINKREPROFULLPATHRSP writes one quoted absolute input file
-    # per line. No command execution, no relative paths, no copied libraries.
+def link_input_report_text(raw):
     require(0<len(raw)<=16*1024*1024,'FINAL_LINK_INPUT_REPORT_SIZE')
-    text=raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig',errors='strict')
-    lines=text.splitlines();require(0<len(lines)<=20000,'FINAL_LINK_INPUT_REPORT_COUNT')
-    paths=[]
-    for line in lines:
-        match=re.fullmatch(r'\s*"([^"\r\n]+)"\s*',line)
+    try:
+        return raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig',errors='strict')
+    except UnicodeError:
+        raise BuildError('FINAL_LINK_INPUT_REPORT_ENCODING') from None
+
+
+def canonical_local_link_input(line):
+    # The documented report is one absolute input file per line. A complete
+    # quoted or bare drive path represents the same single observed input;
+    # reject command switches, multiple paths, UNC, other device namespaces,
+    # dot segments and any ambiguous/malformed component. Never execute it.
+    original=line
+    line=line.strip()
+    require(bool(line),'FINAL_LINK_INPUT_REPORT_EMPTY_LINE')
+    if line.startswith('"') or line.endswith('"'):
+        match=re.fullmatch(r'"([^"\r\n]+)"',line)
         require(bool(match),'FINAL_LINK_INPUT_REPORT_FORMAT')
-        item=PureWindowsPath(match.group(1))
-        require(item.is_absolute() and not str(item).startswith(('\\\\','//')) and re.fullmatch(r'[A-Za-z]:',item.drive) is not None,'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
-        paths.append(str(item))
-    return paths
+        line=match.group(1)
+    else:
+        require(original==line,'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT')
+    require('"' not in line and all(ord(c)>=32 for c in line),'FINAL_LINK_INPUT_REPORT_FORMAT')
+    # Win32's extended local-drive spelling is not an UNC path. Only this
+    # exact prefix may be canonicalized; the known root, retained regular
+    # local object and every input SHA are checked independently afterward.
+    if re.match(r'^\\\\\?\\[A-Za-z]:\\',line):
+        line=line[4:]
+    require(re.fullmatch(r'[A-Za-z]:[\\/].+',line) is not None and
+            not re.search(r'[<>:"|?*\x00-\x1f]',line[2:]),'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
+    parts=re.split(r'[\\/]',line[3:])
+    require(bool(parts) and all(part not in ('','.','..') and not part.endswith(('.', ' ')) for part in parts),
+            'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT')
+    item=PureWindowsPath(line)
+    require(item.is_absolute() and re.fullmatch(r'[A-Za-z]:',item.drive) is not None,
+            'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE')
+    return str(item)
+
+
+def link_input_report_shapes(raw):
+    """Count fixed structural classes only; never output any path or token."""
+    try:lines=link_input_report_text(raw).splitlines()
+    except BuildError as exc:return {'encoding_status':str(exc)}
+    out={'line_count':len(lines),'quoted_local':0,'bare_local':0,'extended_local':0,
+         'blank':0,'invalid_format':0,'not_local_absolute':0,'ambiguous_component':0}
+    if not 0<len(lines)<=20000:return out
+    for line in lines:
+        trimmed=line.strip()
+        try:
+            canonical_local_link_input(line)
+            if re.match(r'^"?(?:\\\\\?\\)[A-Za-z]:\\',trimmed):out['extended_local']+=1
+            elif trimmed.startswith('"'):out['quoted_local']+=1
+            else:out['bare_local']+=1
+        except BuildError as exc:
+            label={'FINAL_LINK_INPUT_REPORT_EMPTY_LINE':'blank','FINAL_LINK_INPUT_REPORT_FORMAT':'invalid_format',
+                   'FINAL_LINK_INPUT_NOT_LOCAL_ABSOLUTE':'not_local_absolute',
+                   'FINAL_LINK_INPUT_AMBIGUOUS_COMPONENT':'ambiguous_component'}.get(str(exc),'invalid_format')
+            out[label]+=1
+    return out
+
+
+def read_link_input_report(raw):
+    lines=link_input_report_text(raw).splitlines()
+    require(0<len(lines)<=20000,'FINAL_LINK_INPUT_REPORT_COUNT')
+    return [canonical_local_link_input(line) for line in lines]
 
 def link_map_runtime_aliases(text):
     rows=set()
@@ -500,7 +551,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
         r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
-        if capture_inputs:link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
+        if capture_inputs:link_args+=['-C','save-temps=yes','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
         trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features','--features','sfu-gateway']+opts+link_args,cwd=project,seconds=20*60)
         shutil.copy2(trace,evidence/'server_artifacts.jsonl')
         server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
@@ -654,7 +705,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             review.staged_webrtc_package_id(review.read(metadata),project)
             shutil.copy2(metadata,root/'evidence/desktop_cargo_metadata.json')
         desktop_link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)]
-        if final_mode:desktop_link_args+=['-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
+        if final_mode:desktop_link_args+=['-C','save-temps=yes','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
         desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+desktop_link_args,cwd=project,seconds=25*60);locate(exe);locate(map_path)
         shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)

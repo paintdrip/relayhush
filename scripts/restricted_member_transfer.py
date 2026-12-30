@@ -24,6 +24,12 @@ WINDOWS_ARCHIVE='https://github.com/FiloSottile/age/releases/download/v1.4.0/age
 WINDOWS_ARCHIVE_SHA='127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f'
 LINUX_ARCHIVE_SHA='63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'
 AUTH_PROOF='proofs/restricted-member-transfer-authorization.json'
+# SHA-256 of exactly one separately owner-authorized Dot-cloud public
+# recipient, created locally with v1.4.0 PQ by owner-approved preparation.
+# No identity or public recipient string enters the frozen source. A different recipient
+# requires a new exact source, independent authorization and one-shot scope.
+EXPECTED_RECIPIENT_SHA256='a085be0f0e845b581239e4fee7b48a9a2c9b8804e36912a48c873063172fc563'
+
 ASSETS={'relayhush-0.2.0-windows-x64-client.msi','relayhush-0.2.0-windows-x64-client.zip'}
 OUTPUTS={name+'.age' for name in ASSETS}|{'transfer-manifest.json'}
 ALPHABET='qpzry9x8gf2tvdw0s3jn54khce6mua7l'
@@ -74,7 +80,8 @@ def validate_authorization(value,candidate):
             type(value['retention_days']) is int and value['retention_days']==1 and
             value['assets']==sorted(ASSETS) and value['public_release'] is False,
             'TRANSFER_OWNER_SCOPE_REFUSED')
-    require(validate_recipient(value['recipient'])==value['recipient_sha256'],'TRANSFER_RECIPIENT_FINGERPRINT_MISMATCH')
+    require(validate_recipient(value['recipient'])==value['recipient_sha256']==EXPECTED_RECIPIENT_SHA256,
+            'TRANSFER_RECIPIENT_FINGERPRINT_MISMATCH')
     return value
 
 

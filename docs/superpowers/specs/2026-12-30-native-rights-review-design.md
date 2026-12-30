@@ -100,3 +100,30 @@ Only the exact complete desktop/server map entries have a separate finite
 256 MiB cap; every original line, spelling, source path classification, raw
 pin, and 512 MiB total bundle bound remain checked; no filtered map substitutes
 for it.
+
+
+The independent reviewer requires even transient compiler-created link inputs
+to be tied to the actual held build. The pinned Rust compiler supports
+[`-C save-temps=yes`](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps)
+and its [exact link implementation](https://github.com/rust-lang/rust/blob/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/compiler/rustc_codegen_ssa/src/back/link.rs)
+retains its link temporary directory when that option is enabled. Both ordinary
+and protected final-bin links request it explicitly. Every complete ordered
+RSP row must now be retained and hashed. Missing temporary objects, ambiguous
+or unknown paths and failed actual metadata are blockers, never waived.
+
+
+On 8c01444 [run 52721132570 / job 163166929340](https://github.com/paintdrip/relayhush/actions/runs/52721132570/job/163166929340)
+the official age preflight, actual held Windows member UI and 16 original PE
+shader bytes passed. The full desktop map fit the new 256 MiB dedicated cap and
+normalized; the exact RSP (111,014 bytes) failed syntax validation. The parser
+now reports only allowlisted structural counts and accepts a single canonical
+local drive path per line, with or without the report's quotes and exact
+extended local-drive spelling; if an input is ambiguous, unsupported,
+unknown-root or missing, review still fails. Shader reproduction reached the
+pinned archives, exact HLSL/build source and actual discovery rlib, then failed
+on a sanitized Windows environment key (plain dict keys uppercase, unlike
+`os.environ`). Case-insensitive exact single-key lookup and the same Cargo
+package-root shader compiler working directory address the demonstrated
+stage; [Cargo build scripts documentation](https://doc.rust-lang.org/cargo/reference/build-scripts.html)
+defines that working directory. Reverification on an actual hosted Windows
+compiler remains mandatory, with no shader-byte comparison relaxed.

@@ -542,6 +542,12 @@ def signer_validate(project,expected):
     require(head==hex40(expected),'REVIEW_SIGNER_CHECKOUT_MISMATCH')
     directory=(project/REVIEW_DIR).resolve();value=validate_review_record(read_json(directory/RECORD,MAX_RECORD))
     review_files_local(directory,value)
+    # Optional transfer approval is still separate from legal review. If
+    # supplied, ensure the owner proof matches the pre-bound exact source pin
+    # before attesting any final record. No private identity can be submitted.
+    import restricted_member_transfer as transfer
+    if transfer.AUTH_PROOF in value['files']:
+        require(transfer.load_bound_authorization(value,directory) is not None,'REVIEW_TRANSFER_OWNER_PROOF_MISSING')
     print('REVIEW_SOURCE_RECORD_SCHEMA_PASSED sha256='+sha(directory/RECORD)+'; attestation authenticates source-only record, not automatic legal approval',flush=True)
 
 def reference_proof_path(name):

@@ -5,6 +5,24 @@ import unittest
 from build_noffmpeg_windows import *
 
 class BuildPreparationTests(unittest.TestCase):
+
+    def test_local_link_input_canonical_variants_never_accept_multifile_or_device(self):
+        import build_noffmpeg_windows as b
+        expected=r'C:\Program Files\SDK\library.lib'
+        for line in ['"'+expected+'"',expected,r'\\?\C:\Program Files\SDK\library.lib']:
+            self.assertEqual(b.read_link_input_report((line+'\r\n').encode()),[expected])
+        for line in [r'\\host\share\bad.lib',r'\\?\UNC\host\share\bad.lib',
+                     r'C:\local\first.obj D:\other\second.obj',r'/DEFAULTLIB:something.lib',
+                     r'C:\local\..\bad.lib',r'C:\local\bad*.lib','"C:\\bad.lib" "D:\\other.lib"',
+                     r'C:\local\trailing.\bad.lib',expected+' ', ' '+expected,'']:
+            with self.assertRaises(b.BuildError):
+                b.read_link_input_report((line+'\n').encode())
+        counts=b.link_input_report_shapes(('"' + expected + '"\n'+expected+'\n/DEFAULTLIB:do-not-print.lib\n').encode())
+        self.assertEqual(counts['quoted_local'],1)
+        self.assertEqual(counts['bare_local'],1)
+        self.assertEqual(counts['not_local_absolute'],1)
+        self.assertNotIn('do-not-print',str(counts))
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

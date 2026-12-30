@@ -37,8 +37,11 @@ Use `maps/desktop.txt`, `maps/server.txt`, and their complete
 `*-inputs.json` rows. Each retained RSP input contains its relative
 identity, size and SHA-256. Reconcile linked library/object members to the
 actual selected installed libraries, separately for both roles. If a necessary
-input is missing or ambiguous, do not claim it was reviewed. A missing ephemeral
-first-party rustc object is explicitly marked as such, never silently replaced.
+input is missing or ambiguous, do not claim it was reviewed. The exact bin
+link uses Rust's documented [save-temps=yes](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps)
+to retain real rustc-generated temporary objects. A missing transient input
+blocks the review projection altogether; no synthetic object or absent hash
+can replace it.
 
 Review `gn/full-target-source-index.json`, actual argument/Ninja text,
 archive membership and symbol observations, and original source legal texts
@@ -126,7 +129,7 @@ new exact source/run and single Dot-cloud recipient must still be separately
 authorized before creating the final ref. The final authenticated source
 review record must include the exact additional
 `proofs/restricted-member-transfer-authorization.json` if delivery is approved,
-with recipient and SHA-256, full candidate identity, two exact asset names,
+with recipient and SHA-256 matching the exact immutable source pin, full candidate identity, two exact asset names,
 one-day retention, owner-private Dot-cloud-only destination and
 `public_release: false`. After actual reviewed local MSI/portable smoke, the
 held builder may export only the two age v1.4.0 post-quantum ciphertexts and

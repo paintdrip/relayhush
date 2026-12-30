@@ -116,8 +116,10 @@ def rsp_rows(raw, roots, observe):
     normalized=validate_roots(roots)
     try:
         paths=builder.read_link_input_report(raw)
-    except (builder.BuildError,UnicodeError,ValueError):
-        raise ReviewMaterialError('RIGHTS_RSP_FORMAT_REFUSED') from None
+    except (builder.BuildError,UnicodeError,ValueError) as exc:
+        # Fixed parser category only, no path or untrusted response text.
+        label=str(exc) if isinstance(exc,builder.BuildError) and re.fullmatch(r'FINAL_LINK_INPUT_[A-Z_]+',str(exc)) else type(exc).__name__
+        raise ReviewMaterialError('RIGHTS_RSP_FORMAT_REFUSED_'+label) from None
     rows=[]
     for path in paths:
         p=PureWindowsPath(path)
@@ -126,13 +128,12 @@ def rsp_rows(raw, roots, observe):
         name,base=root
         relative=normalized_relative(p.relative_to(base))
         result=observe(p,name)
-        if result is None:
-            # Only rustc transient output may disappear after linking; a library
-            # or retained build/source input that disappears is not reviewable.
-            require(name in {'scratch','runner-temp'} and p.suffix.lower() in {'.obj','.o','.res'},'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
-            row={'root':name,'relative_path':relative,'status':'ephemeral-input-not-retained','file':None}
-        else:
-            row={'root':name,'relative_path':relative,'status':'retained-and-hashed','file':checked_record(result)}
+        # Independent rights review requires *every* actual input, including
+        # rustc-generated temporary COFFs, to be retained and hashed. The exact
+        # final rustc bin link uses -C save-temps=yes; no missing ephemeral
+        # object is a reviewable substitute for its original bytes.
+        require(result is not None,'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
+        row={'root':name,'relative_path':relative,'status':'retained-and-hashed','file':checked_record(result)}
         rows.append(row)
     require(len(rows)==len(paths),'RIGHTS_RSP_ROW_COUNT')
     return rows

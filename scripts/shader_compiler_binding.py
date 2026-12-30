@@ -40,6 +40,14 @@ def require(ok, label):
     if not ok:raise ShaderBindingError(label)
 
 
+def windows_env_value(env,name):
+    # os.environ is case-insensitive on Windows, but builder.clean_env
+    # returns a plain dict (actual hosted keys are uppercase).
+    matches=[value for key,value in env.items() if key.casefold()==name.casefold()]
+    require(len(matches)==1 and bool(matches[0]),'SHADER_BINDING_REQUIRED_WINDOWS_ENV')
+    return matches[0]
+
+
 def file_record(path):
     require(path.is_file() and path.resolve()==path and not path.is_symlink(),'SHADER_BINDING_INPUT_REDIRECTED')
     with path.open('rb') as f:
@@ -126,7 +134,7 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
     print('SHADER_BINDING_STAGE_PINNED_SOURCE',flush=True)
     rlib=discovery_rlib(trace,target)
     print('SHADER_BINDING_STAGE_DISCOVERY_ARTIFACT',flush=True)
-    sdk_root=(Path(e['ProgramFiles(x86)'])/'Windows Kits/10').resolve()
+    sdk_root=(Path(windows_env_value(e,'ProgramFiles(x86)'))/'Windows Kits/10').resolve()
     require(sdk_root.is_dir(),'SHADER_BINDING_WINDOWS_SDK')
     e['RUSTUP_TOOLCHAIN']=builder.RUST
     with tempfile.TemporaryDirectory(prefix='rh-shader-discovery-',dir=dest.parent) as temp:
@@ -149,7 +157,7 @@ def reproduce(target,exe,trace,held_path,dest,release,env=None):
         reproduced=[]
         for name in sorted(shaders.NAMES):
             output=private/name
-            run(shader_command(fxc,hlsl,output,release),e,private)
+            run(shader_command(fxc,hlsl,output,release),e,hlsl.parents[1])
             require(shaders.dxbc(output.read_bytes()),'SHADER_BINDING_DXBC_FORMAT')
             reproduced.append({'source_object':name,**file_record(output)})
         print('SHADER_BINDING_STAGE_16_OBJECTS_COMPILED',flush=True)

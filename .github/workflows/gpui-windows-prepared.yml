@@ -170,10 +170,10 @@ jobs:
             $desktopRsp=Join-Path $audit 'desktop_link_inputs.rsp'
             $serverMap=Join-Path $audit 'server.map'
             $serverRsp=Join-Path $audit 'server_link_inputs.rsp'
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:RUSTFLAGS
-            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C save-temps=yes -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
           } else {

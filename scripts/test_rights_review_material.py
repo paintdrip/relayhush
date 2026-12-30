@@ -75,20 +75,24 @@ class RightsProjectionTests(unittest.TestCase):
             with self.assertRaises(ReviewMaterialError):
                 normalize_tool_text(raw, ROOTS)
 
-    def test_rsp_in_order_all_inputs_hash_or_explicit_missing(self):
+    def test_rsp_in_order_all_inputs_including_rustc_temporary_must_be_hashed(self):
         raw = ('"' + LIB + '"\r\n"' + OBJ + '"\r\n"' + TEMP + '"\r\n').encode('utf-16')
         calls = []
         def observe(path, root):
             calls.append((path, root))
-            return None if root == 'scratch' else PIN
+            return PIN
         rows = rsp_rows(raw, ROOTS, observe)
         self.assertEqual([x['root'] for x in rows], ['msvc','desktop-target','scratch'])
         self.assertEqual([x['relative_path'] for x in rows], ['lib/x64/libcmt.lib','release/deps/client.obj','rustc-123/symbols.o'])
         self.assertEqual(rows[0]['file'], PIN)
-        self.assertEqual(rows[2]['status'], 'ephemeral-input-not-retained')
+        self.assertEqual(rows[2]['status'], 'retained-and-hashed')
+        self.assertEqual(rows[2]['file'], PIN)
         self.assertEqual(len(calls), 3)
         with self.assertRaises(ReviewMaterialError):
             rsp_rows(('"' + LIB + '"\n').encode(), ROOTS, lambda *_:None)
+        with self.assertRaises(ReviewMaterialError):
+            rsp_rows(('"' + TEMP + '"\n').encode(), ROOTS, lambda *_:None)
+
 
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:

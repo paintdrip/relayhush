@@ -32,12 +32,20 @@ media-native-rights-final-20261230 (separate source/text review output);
 independent media-native-rights-reference-20261230 and media-native-rights-review-20261230
 record refs must never be auto-created by the builder. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization.
+Retain the actual final Rust link's temporary files using
+[`-C save-temps=yes`](https://doc.rust-lang.org/rustc/codegen-options/index.html#save-temps);
+all ordered LINKREPROFULLPATHRSP inputs including generated COFFs must have
+retained original byte hashes. Only a single quoted/bare canonical local drive
+path (including exact extended-local-drive spelling) is syntactically permitted;
+UNC, device namespaces, unknown or ambiguous roots, commands and missing inputs
+are refused. No raw path or error body is exported.
+
 
 The owner expressly authorized **preparing** a restricted encrypted transfer
 on 2026-12-30 12:17 MSK, conditional on clearance. This is not authorization
 to create the new final ref, generate its dedicated key or publish a release.
 The [restricted age PQ contract](docs/superpowers/specs/2026-12-30-restricted-member-transfer.md)
-uses exact owner-authorized single recipient SHA, current source/run, verified
+uses the exact owner-authorized single recipient SHA pre-bound in the immutable source, current source/run, verified
 runtime/rights/stage, real local MSI/portable smoke and exact original/encoded
 hashes. The only post-approval artifact is two specific age v1.4.0 ciphertexts
 and hash/size manifest, one-day retention. Private identity remains only on
