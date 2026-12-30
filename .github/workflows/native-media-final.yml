@@ -1,7 +1,7 @@
 name: Private exact native media final candidate
 on:
   push:
-    branches: [media-native-rights-final-20261230-r2]
+    branches: [media-native-rights-final-20261230-r3]
 permissions:
   contents: read
   actions: read

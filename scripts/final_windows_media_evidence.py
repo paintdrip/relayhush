@@ -16,7 +16,7 @@ from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Requ
 import zipfile
 
 REPO = 'paintdrip/relayhush'
-FINAL_REF = 'refs/heads/media-native-rights-final-20261230-r2'
+FINAL_REF = 'refs/heads/media-native-rights-final-20261230-r3'
 SFU_URL = 'https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_windows_amd64.zip'
 SFU_SHA = 'e97e314cde8907ed0a99aebca43f569f9e1ddb0a04e995c37bd04c4acf202734'
 SFU_ZIP_BYTES = 21302160
