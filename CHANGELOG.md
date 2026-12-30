@@ -2,6 +2,25 @@
 
 ## In development: GPUI member workbench (not released)
 
+- Updated the public product README and four actual GPUI showcase windows
+  from [0c27637's verified private workbench](docs/gpui-screens/README.md);
+  no generated/mock image, old egui presentation or fictitious download.
+- [e0ffbfa real default/named GUI rejoin](https://github.com/paintdrip/relayhush/actions/runs/52709754071)
+  and [the full unchanged numeric/speech/voice-stream matrix](https://github.com/paintdrip/relayhush/actions/runs/52709754177)
+  passed. The bounded SFU drain completes multiple healthy old removals in a
+  single explicit rejoin; failing/remnant obligations still deny admission.
+  Older failed carriers remain recorded, and physical/WAN remains separate.
+- Repeated [three-peer gateway replay/eviction](https://github.com/paintdrip/relayhush/actions/runs/52709747457),
+  [actual contained Windows transport](https://github.com/paintdrip/relayhush/actions/runs/52709747440),
+  [historical text notice scope](https://github.com/paintdrip/relayhush/actions/runs/52709754112)
+  and [the source helper](https://github.com/paintdrip/relayhush/actions/runs/52711703155)
+  passed. The explicit text-only build cannot initialize native SFU; the native
+  server requires its normal gateway feature.
+- Prepared an unactivated, separately permission-gated source/text rights review
+  contract with complete map/RSP and original legal text material, independent
+  shader/compiler reproduction and exact attested toolchain intake. Neither
+  the new reserved refs nor native release assets exist. [Design](docs/superpowers/specs/2026-12-30-native-rights-review-design.md).
+
 - Server-side SFU privacy remediation after independent audit: unique lease
   identity, explicit authorization at the public signaling gateway on
   connect/reconnect, durable transport revocation and exact participant-only

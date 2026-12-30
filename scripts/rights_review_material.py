@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import build_noffmpeg_windows as builder
 
 ROOT_IDS = {'msvc','windows-sdk','clang','rust-toolchain','desktop-target',
-            'server-target','sdk','build','source','staged-source','cargo-home','scratch'}
+            'server-target','sdk','build','source','staged-source','cargo-home','scratch','runner-temp'}
 MAX_TOOL_TEXT = 128 * 1024 * 1024
 MAX_LEGAL_TEXT = 4 * 1024 * 1024
 MAX_TOTAL_TEXT = 512 * 1024 * 1024
@@ -122,7 +122,7 @@ def rsp_rows(raw, roots, observe):
         if result is None:
             # Only rustc transient output may disappear after linking; a library
             # or retained build/source input that disappears is not reviewable.
-            require(name=='scratch' and p.suffix.lower() in {'.obj','.o','.res'},'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
+            require(name in {'scratch','runner-temp'} and p.suffix.lower() in {'.obj','.o','.res'},'RIGHTS_REQUIRED_LINK_INPUT_MISSING')
             row={'root':name,'relative_path':relative,'status':'ephemeral-input-not-retained','file':None}
         else:
             row={'root':name,'relative_path':relative,'status':'retained-and-hashed','file':checked_record(result)}
@@ -231,7 +231,7 @@ class PrivateTextBundle:
     def add(self, name, raw, original, kind):
         relative=PurePosixPath(name)
         require(relative.as_posix()==name and not relative.is_absolute() and
-                relative.parts and all(PART.fullmatch(x) and x not in ('.','..') for x in relative.parts) and
+                relative.parts and all(PART.fullmatch(x) and not x.startswith('.') and x not in ('.','..') for x in relative.parts) and
                 name not in self.files and name!='manifest.json','RIGHTS_OUTPUT_PATH')
         require(relative.suffix.lower() not in {'.exe','.dll','.lib','.a','.obj','.o','.rlib','.rmeta','.pdb','.msi','.sys','.bin','.zip','.7z','.rar','.tar','.tgz','.gz','.xz','.cso'},
                 'RIGHTS_OUTPUT_BINARY_SUFFIX')
@@ -301,7 +301,7 @@ def exact_legal_source(bundle, name, path, sha, size=None):
 def safe_source_relative(name):
     relative=PurePosixPath(name)
     require(relative.as_posix()==name and not relative.is_absolute() and
-            relative.parts and all(PART.fullmatch(x) and x not in ('.','..') for x in relative.parts),
+            relative.parts and all(PART.fullmatch(x) and not x.startswith('.') and x not in ('.','..') for x in relative.parts),
             'RIGHTS_NOTICE_RELATIVE_PATH')
     return relative
 
@@ -372,3 +372,167 @@ def add_gn_source_index(bundle, review_dir, inventory, roots):
     pin=file_record_bytes(raw)
     require(pin['sha256']==inventory['gn_target_source_inventory_sha256'],'RIGHTS_GN_FULL_SOURCE_INDEX_CHANGED')
     bundle.add('gn/full-target-source-index.json',normalize_tool_text(raw,roots,gn_paths=True),pin,'complete-normalized-gn-target-source-index')
+
+
+def candidate_from_public(public):
+    c=public['candidate']
+    return {'commit':c['commit'],'tree':c['tree'],'run_id':c['run_id'],'attempt':c['attempt'],
+            'executables':public['candidate_executables'],'sdk_archive':public['raw_evidence_records']['sdk/lib/webrtc.lib']}
+
+
+def read_actual_candidate(root, candidate):
+    for relative,name in [('cargo-target/'+builder.TARGET+'/release/relayhush-desktop.exe','relayhush-desktop.exe'),
+                          ('server-cargo-target/'+builder.TARGET+'/release/relayhush-server.exe','relayhush-server.exe')]:
+        require(observe_local(root/relative,'build')==candidate['executables'][name],
+                'RIGHTS_HELD_EXE_CHANGED')
+    require(observe_local(root/'custom-sdk/lib/webrtc.lib','sdk')==candidate['sdk_archive'],
+            'RIGHTS_HELD_SDK_CHANGED')
+
+
+def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
+    """Same-runner private projection only. The caller separately authorizes export."""
+    import shader_compiler_binding as shader_source
+    require(root.resolve()==root and inventory_path.resolve()==inventory_path and
+            inventory_path==root.parent/(root.name+'-private-review')/'candidate-inventory.json',
+            'RIGHTS_INITIAL_INVENTORY_PATH')
+    actual_raw=read_regular_text(inventory_path,MAX_TOOL_TEXT)
+    initial=file_record_bytes(actual_raw)
+    require(initial['sha256']==public['inventory_sha256'],'RIGHTS_INITIAL_INVENTORY_SHA')
+    inventory=json.loads(actual_raw)
+    candidate=candidate_from_public(public)
+    require(inventory['checkout']==candidate['commit'] and inventory['executables']==candidate['executables'] and
+            inventory['evidence']['sdk/lib/webrtc.lib']==candidate['sdk_archive'],'RIGHTS_INITIAL_CANDIDATE_CHANGED')
+    read_actual_candidate(root,candidate)
+    roots_doc=root/'evidence/rights-private-roots.json'
+    roots={name:Path(value) for name,value in json.loads(read_regular_text(roots_doc,64*1024)).items()}
+    validate_roots(roots)
+    import os
+    temp=Path(os.environ['RUNNER_TEMP']).resolve()
+    expected_source=Path(os.environ['GITHUB_WORKSPACE']).resolve()
+    observed=inventory['native_toolchain_observed']
+    require(roots['build']==root and roots['desktop-target']==root/'cargo-target' and
+            roots['server-target']==root/'server-cargo-target' and roots['sdk']==root/'custom-sdk' and
+            roots['source']==expected_source and roots['staged-source']==root.parent/(root.name+'-source-stage')/'prepared/source' and
+            roots['clang']==root/'sdk/webrtc-sys/libwebrtc/src/third_party/llvm-build/Release+Asserts' and
+            roots['windows-sdk']==(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve() and
+            roots['msvc'].name==observed['msvc_linker']['version'] and
+            roots['scratch']==Path(os.environ.get('TEMP',str(temp))).resolve() and
+            roots.get('runner-temp',temp)==temp and
+            roots['cargo-home']==Path(os.environ.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve() and
+            all(path.resolve()==path and path.is_dir() for path in roots.values()),'RIGHTS_PRIVATE_ROOT_BINDING')
+    dest=root/'rights-review-material' if out is None else out
+    require(dest.parent==root and dest.name in {'rights-review-material','rights-review-material-recheck'},'RIGHTS_OUTPUT_SCOPE')
+    bundle=PrivateTextBundle(dest)
+    evidence=root/'evidence'
+    add_link_and_source_text(bundle,evidence,root/'custom-sdk',inventory,roots)
+    add_gn_source_index(bundle,inventory_path.parent,inventory,roots)
+    add_original_notice_text(bundle,inventory_path.parent,inventory)
+    binding=evidence/'gpui-shader-compiler-binding.json'
+    raw=read_regular_text(binding,MAX_TOOL_TEXT,inventory['evidence']['gpui-shader-compiler-binding.json'])
+    receipt=json.loads(raw)
+    require(receipt['status']=='exact-16-renderer-objects-reproduced-not-rights-approval' and
+            receipt['executable']==candidate['executables']['relayhush-desktop.exe'] and
+            receipt['profile']=='release','RIGHTS_SHADER_COMPILER_RECEIPT')
+    bundle.add('renderer/compiler-binding.json',raw,file_record_bytes(raw),'exact-source-and-compiler-byte-relationship')
+    identity='gpui_renderer_d3d11-0.3.0'
+    source_archive=shader_source.archive(roots['cargo-home'],identity)
+    require(receipt['renderer_archive_sha256']==shader_source.PINS[identity],'RIGHTS_RENDERER_ARCHIVE_BINDING')
+    for name,pin in receipt['source_files'].items():
+        require(name in {'build.rs','src/shaders.hlsl'},'RIGHTS_RENDERER_SOURCE_SET')
+        path,actual_pin=shader_source.source_file(roots['cargo-home'],identity,name,source_archive)
+        require(actual_pin==pin,'RIGHTS_RENDERER_SOURCE_HASH')
+        raw=read_regular_text(path,MAX_LEGAL_TEXT,pin)
+        bundle.add('renderer/original/'+name,raw,pin,'exact-public-renderer-source-text')
+    require(set(receipt['source_files'])=={'build.rs','src/shaders.hlsl'},'RIGHTS_RENDERER_SOURCE_SET')
+    read_actual_candidate(root,candidate)
+    bundle.finish(candidate,initial)
+    return verify_bundle(dest,candidate,initial)
+
+
+def observed_tool_identities(observed, shader):
+    require(shader['status']=='exact-16-renderer-objects-reproduced-not-rights-approval' and shader['profile']=='release',
+            'RIGHTS_SHADER_COMPILER_ACTUAL_RELEASE_REQUIRED')
+    return {
+        'msvc':{**observed['msvc_linker'],'dumpbin_sha256':observed['msvc_dumpbin_sha256']},
+        'windows_sdk':{'libraries':{role:[row for row in value['selected_installed_libraries'] if row['root']=='windows-sdk']
+                                    for role,value in observed['link_inputs'].items()},'shader_compiler':shader['compiler']},
+        'clang':{'sha256':observed['clang_sha256']},
+        'ninja':{'sha256':observed['ninja_sha256']},
+        'gn':{'sha256':observed['gn_sha256']},
+        'rustc':{'commit':observed['rustc_commit']}
+    }
+
+
+def bind_toolchain_review(review, public, manifest_pin, observed, shader):
+    """Call only after a separately attested source record is authenticated."""
+    fields={'schema','status','candidate','initial_inventory_sha256','review_material_manifest_sha256',
+            'reviewer','review_record','msvc','windows_sdk','clang','ninja','gn','rustc',
+            'static_runtime_objects','toolchain_notices','terms_assessment'}
+    require(isinstance(review,dict) and set(review)==fields and review['schema']==1 and
+            review['status']=='independently-reviewed-toolchain-rights' and
+            review['candidate']==candidate_from_public(public) and
+            review['initial_inventory_sha256']==public['inventory_sha256'] and
+            review['review_material_manifest_sha256']==checked_record(manifest_pin)['sha256'] and
+            isinstance(review['reviewer'],str) and bool(review['reviewer']) and
+            isinstance(review['review_record'],str) and bool(review['review_record']),
+            'RIGHTS_SEPARATE_TOOLCHAIN_REVIEW_IDENTITY')
+    for key,value in observed_tool_identities(observed,shader).items():
+        require(review[key]==value,'RIGHTS_REVIEWED_TOOLCHAIN_IDENTITY_CHANGED')
+    bind_runtime_members(observed['link_inputs'],review['static_runtime_objects'])
+    expected={'msvc':'msvc','windows_sdk':'windows-sdk','clang_runtime':'clang','rust_runtime':'rust-toolchain','gpui_shader_output':'windows-sdk'}
+    assessment=review['terms_assessment']
+    require(set(assessment)==set(expected),'RIGHTS_INCOMPLETE_TERMS_ASSESSMENT')
+    for name,row in assessment.items():
+        require(set(row)=={'official_sources','decision'} and isinstance(row['official_sources'],list) and
+                0<len(row['official_sources'])<=10 and isinstance(row['decision'],str) and
+                0<len(row['decision'])<=4000 and not SENSITIVE.search(row['decision']),
+                'RIGHTS_TERMS_ASSESSMENT_SCHEMA')
+        for url in row['official_sources']:valid_terms_source(url,expected[name])
+    notices=review['toolchain_notices']
+    require(isinstance(notices,list) and 0<len(notices)<=100,'RIGHTS_ACTUAL_TOOLCHAIN_NOTICE_DECISION_MISSING')
+    names=set()
+    for row in notices:
+        require(set(row)=={'path','source','sha256','size','include','reason','root'} and
+                type(row['include']) is bool and isinstance(row['reason'],str) and 0<len(row['reason'])<=4000 and
+                not SENSITIVE.search(row['reason']),'RIGHTS_TOOLCHAIN_NOTICE_DECISION_SCHEMA')
+        rel=safe_source_relative(row['path'])
+        require(rel.suffix in {'.txt','.md','.json'} and row['path'] not in names,'RIGHTS_TOOLCHAIN_NOTICE_PATH')
+        checked_record({'sha256':row['sha256'],'size':row['size']})
+        valid_terms_source(row['source'],row['root']);names.add(row['path'])
+    return names
+
+
+def install_authenticated_toolchain_review(root, private_review, public, manifest_pin, inventory_path):
+    """Copy only attested exact text and verify its relationship to live bytes.
+
+    Authentication of private_review is the existing keyless reference
+    rendezvous responsibility. This module has no network or signer path.
+    """
+    actual_raw=read_regular_text(inventory_path,MAX_TOOL_TEXT)
+    require(file_record_bytes(actual_raw)['sha256']==public['inventory_sha256'],'RIGHTS_PRIOR_INVENTORY_CHANGED')
+    inventory=json.loads(actual_raw)
+    observed=inventory['native_toolchain_observed']
+    shader=json.loads(read_regular_text(root/'evidence/gpui-shader-compiler-binding.json',MAX_TOOL_TEXT,
+                                       inventory['evidence']['gpui-shader-compiler-binding.json']))
+    raw=read_regular_text(private_review/'native_toolchain_provenance.json',MAX_LEGAL_TEXT)
+    review=json.loads(raw)
+    names=bind_toolchain_review(review,public,manifest_pin,observed,shader)
+    actual_files={p.relative_to(private_review/'toolchain-notices').as_posix()
+                  for p in (private_review/'toolchain-notices').rglob('*') if p.is_file()}
+    require(names==actual_files,'RIGHTS_ATTESTED_TOOLCHAIN_FILE_SET')
+    read_actual_candidate(root,candidate_from_public(public))
+    staging=root/'evidence/toolchain-notices'
+    result=root/'evidence/native_toolchain_provenance.json'
+    require(not staging.exists() and not result.exists(),'RIGHTS_TOOLCHAIN_RECORD_ALREADY_PRESENT')
+    # Validate all originals before creating any collector-consumed input.
+    material={}
+    for row in review['toolchain_notices']:
+        name=row['path'];relative=safe_source_relative(name);pin={'sha256':row['sha256'],'size':row['size']}
+        material[name]=verify_legal_text(read_regular_text(private_review/'toolchain-notices'/relative,MAX_LEGAL_TEXT,pin),pin)
+    staging.mkdir()
+    for name,data in material.items():
+        path=staging/safe_source_relative(name);path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open('xb') as f:f.write(data)
+    with result.open('xb') as f:f.write(raw)
+    read_actual_candidate(root,candidate_from_public(public))
+    return file_record_bytes(raw)

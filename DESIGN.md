@@ -84,6 +84,22 @@ keyboard focus and existing reduced-motion behavior.
   visible text/shape labels, existing state-aware loading skeleton/reduced
   motion, no additional animation or hidden gestures.
 
+## Product README and showcase
+
+The public README is a Read/Persuade surface, distinct from the in-game
+Operate workbench. A short native-Rust/private-group lead, one clear current
+download state, a genuine large screenshot and two supporting real theme/
+compact images lead into features, requirements and self-hosting. Use the
+existing original wordmark/Gruvbox palette, accessible descriptive alt text,
+no badge wall, no invented installer, no fake marketing renders or metrics.
+Keep technical failure history and full test details linked in the ledger.
+The [latest actual screenshots](docs/gpui-screens/README.md) are exact
+visually reviewed fixture pixels, never the older egui interface. The
+[Impeccable design guidance](https://github.com/pbakaus/impeccable) and
+[UI/UX Pro Max guidelines](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/main/.claude/skills/ui-ux-pro-max/SKILL.md)
+inform the restrained hierarchy, real content, consistent grouping and
+accessibility. The repository's chosen Gruvbox direction remains authoritative.
+
 ## Verification method
 Independent contrast assertions across light/dark foreground, secondary,
 action and selected surfaces. Actual Xvfb native text client with fictional

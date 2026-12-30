@@ -7,6 +7,14 @@ case "${GUI_SCENARIO:-sfu}" in
   dm-relay|avatars) [[ "${GUI_RENDERER:-egui}" == gpui && "$GUI_DEVICE_MODE" == system-default ]] || exit 2 ;;
   *) exit 2 ;;
 esac
+showcase=''
+if [[ "${GUI_CAPTURE_SHOWCASE:-0}" == 1 ]]; then
+  [[ "${GUI_RENDERER:-egui}" == gpui && "$GUI_DEVICE_MODE" == system-default && "${GUI_SCENARIO:-sfu}" == sfu ]] || exit 2
+  showcase="$RUNNER_TEMP/gpui-voice-showcase"
+  [[ ! -e "$showcase" ]] || exit 2
+elif [[ "${GUI_CAPTURE_SHOWCASE:-0}" != 0 ]]; then
+  exit 2
+fi
 host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
 runner_user="$(id -un)"
 # Only root sets up a new isolated network namespace. The actual lab,
@@ -27,8 +35,9 @@ timeout --signal=TERM --kill-after=20s 600s \
       exec runuser -u "$1" -- "${launcher[@]}" /usr/bin/python3 "$(dirname "$2")/run_gpui_dm_voice.py" \
         --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --scenario "${9}"
     fi
+    capture=(); if [[ -n "${10}" ]]; then capture=(--showcase-dir "${10}"); fi
     exec runuser -u "$1" -- "${launcher[@]}" /usr/bin/python3 "$2" \
-      --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --device-policy "$7" --renderer "$8"
+      --archive "$3" --desktop-json "$4" --host-netns-inode "$5" --control-json "$6" --device-policy "$7" --renderer "$8" "${capture[@]}"
   ' -- "$runner_user" "$GITHUB_WORKSPACE/scripts/run_native_gui_voice_lab.py" \
     "$RUNNER_TEMP/relayhush-lab-server.tar.gz" "$RUNNER_TEMP/relayhush-desktop-build.jsonl" "$host_netns_inode" \
-    "$RUNNER_TEMP/relayhush-control-build.jsonl" "$GUI_DEVICE_MODE" "${GUI_RENDERER:-egui}" "${GUI_SCENARIO:-sfu}"
+    "$RUNNER_TEMP/relayhush-control-build.jsonl" "$GUI_DEVICE_MODE" "${GUI_RENDERER:-egui}" "${GUI_SCENARIO:-sfu}" "$showcase"

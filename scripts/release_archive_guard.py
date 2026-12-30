@@ -32,10 +32,10 @@ SOURCE_SUFFIXES = {'.rs', '.toml', '.md', '.py', '.yml', '.yaml', '.json', '.ps1
                    '.csv', '.lock', '.svg', '.sh', '.txt', '.html'}
 # Already inspected real private-fixture pixels from the GPUI acceptance ledger.
 GPUI_SHOWCASE_PNG = {
-    'docs/gpui-screens/conversation-narrow-ru.png': 'a4a9f6a74080babdb7bebb052d235309bf2b9fd9d26f1261bef1b046ae5c72f0',
-    'docs/gpui-screens/conversation-ru.png': 'f6be2501f59cbb09d22cdeea64786010ff2d97adaaaf775412149aad8093d94c',
-    'docs/gpui-screens/join-ru.png': 'b0b8ffcfd3eed244e5913f92ad74ff8c206abe0a86ec358386e8fc5603f814dc',
-    'docs/gpui-screens/settings-light-en.png': '135c8b7466f6cb378f3b31abd2b3299c30eb20370dadbc7d53ffee1625bd4991',
+    'docs/gpui-screens/conversation-narrow-ru.png': 'ff2b4bacea3ecc3720f18a0c2dd19634416915a65a8d8f8f6b3aff742d192b01',
+    'docs/gpui-screens/conversation-ru.png': '3a2b968a33c4ef9d73c1f44873981e354fd52b1f5618bbef0caf20c5c499f002',
+    'docs/gpui-screens/join-ru.png': 'd20704aa300f0e456404960fe43930e9549b3b196a4908e9a57437d4cf3bb78c',
+    'docs/gpui-screens/settings-light-en.png': '696f739dc4bb8719e9f2a4437c06a5fc3e724fda2f0c423a5547a8759b88dabd',
 }
 GPUI_FIXTURE_CS = '50ab5786c5f0a2866d8794bb139c6400fe5d0d950d55661da78e295707b39e92'
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.lib', '.a', '.so', '.dylib', '.obj', '.o',

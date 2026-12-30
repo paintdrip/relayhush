@@ -19,7 +19,7 @@ DEPOT_SHA='f16280dcfa3b87960a46ddd57f019f0f6a66c683'
 AUDIT_SHA='3446e4fe0f0c2202c38475dd146b11f84e83769b'
 SDK_URL='https://github.com/livekit/rust-sdks.git'
 DEPOT_URL='https://chromium.googlesource.com/chromium/tools/depot_tools.git'
-FINAL_REF='refs/heads/media-native-final-20261228'
+FINAL_REF='refs/heads/media-native-rights-final-20261230'
 FINAL_FEATURE_ARGS='stable-client,voice-vp8-only'
 RUST='1.101.0'; RUST_COMMIT='4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25'; TARGET='x86_64-pc-windows-msvc'
 PATCHES=('add_licenses','add_deps','ssl_verify_callback_with_native_handle','external_audio_source')
@@ -666,6 +666,9 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
         dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES')
         if final_mode:
             r.run('gpui_linked_shaders',[sys.executable,'-B',shader_check,'--target',target,'--exe',exe,'--report',root/'evidence/gpui-linked-shaders.json'],cwd=project,seconds=90)
+            r.run('gpui_shader_compiler_binding',[sys.executable,'-B',source_project/'scripts/shader_compiler_binding.py',
+                '--target',target,'--exe',exe,'--trace',root/'evidence/desktop_artifacts.jsonl',
+                '--held',root/'evidence/gpui-linked-shaders.json','--output',root/'evidence/gpui-shader-compiler-binding.json','--release'],cwd=project,seconds=180)
         print('NOFFMPEG_PE_OBSERVED unscreened exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
         print('NOFFMPEG_PE_IMPORT_NAMES '+','.join(dlls[:120]),flush=True)
         map_count,map_rows=review.forbidden_map_findings(review.read(map_path))
@@ -687,6 +690,13 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             held_inputs={'desktop':observe_link_inputs(root,'desktop',input_roots,map_path),'server':observe_link_inputs(root,'server',input_roots,root/'evidence/server.map')}
             observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
             (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
+            # Path aliases are private build inputs, never part of the public
+            # artifact. The complete review projection rehashes each RSP file.
+            review_roots={**input_roots,'desktop-target':target.resolve(),'server-target':(root/'server-cargo-target').resolve(),
+                'sdk':artifact.resolve(),'build':root.resolve(),'source':source_project.resolve(),'staged-source':project.resolve(),
+                'cargo-home':Path(r.env.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),'scratch':Path(r.env.get('TEMP',str(temp))).resolve()}
+            if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
+            (root/'evidence/rights-private-roots.json').write_text(json.dumps({k:str(v) for k,v in sorted(review_roots.items())},sort_keys=True)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
         media_args=cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts
         # Compile all sources/tests, but execute only the reviewed local

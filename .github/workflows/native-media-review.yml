@@ -1,7 +1,7 @@
 name: Attest exact independent native review source record
 on:
   push:
-    branches: [media-native-review-20261228]
+    branches: [media-native-rights-review-20261230]
 permissions:
   contents: read
   id-token: write

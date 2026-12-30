@@ -1,7 +1,7 @@
 name: Attest exact independent native reference delta source record
 on:
   push:
-    branches: [media-native-reference-review-20261228]
+    branches: [media-native-rights-reference-20261230]
 permissions:
   contents: read
   id-token: write

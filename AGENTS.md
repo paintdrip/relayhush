@@ -27,7 +27,11 @@ The [new rights evidence design](docs/superpowers/specs/2026-12-30-native-rights
 requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
-reserved ref, binary/draft delivery or package release before explicit scope approval.
+reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
+media-native-rights-final-20261230 (separate source/text review output);
+independent media-native-rights-reference-20261230 and media-native-rights-review-20261230
+record refs must never be auto-created by the builder. Actual ordinary projection
+and independent shader reproduction precede a new exact authorization.
 
 
 

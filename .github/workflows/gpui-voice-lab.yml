@@ -118,10 +118,12 @@ jobs:
           cargo build -p relayhush-server --locked --message-format=json-render-diagnostics \
             > "$RUNNER_TEMP/relayhush-control-build.jsonl"
       - name: Fresh native users call and rejoin with their existing system device defaults
+        id: default_voice
         if: always() && !cancelled() && steps.compiled.outcome == 'success'
         env:
           GUI_RENDERER: gpui
           GUI_DEVICE_MODE: system-default
+          GUI_CAPTURE_SHOWCASE: 1
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
       - name: Independently choose actual non-default named devices then call and rejoin
@@ -147,4 +149,14 @@ jobs:
           GUI_SCENARIO: avatars
         shell: bash
         run: bash scripts/run_isolated_native_gui_voice.sh
-      # No artifact upload: native WebRTC distribution remains blocked pending LGPL review.
+      - name: Retain only the actual connected synthetic GPUI raster from successful default call test
+        if: always() && !cancelled() && steps.default_voice.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-voice-connected-fixture-png
+          path: ${{ runner.temp }}/gpui-voice-showcase/voice-connected.png
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+      # Exact own synthetic fixture PNG only; never upload SDK, native binary,
+      # audio/PCM, credentials, real desktops, or any media from callers.

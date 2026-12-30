@@ -18,6 +18,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 import build_noffmpeg_windows as builder
 import final_gpui_contract as gpui_contract
 import final_native_review_rendezvous as rendezvous
+import rights_review_material as rights
 from final_windows_media_evidence import run_exact_contained_media
 
 REPOSITORY='paintdrip/relayhush'
@@ -287,6 +288,32 @@ def public_review_output(project,root,source,inventory,stage):
         with Path(os.environ['GITHUB_OUTPUT']).open('a',encoding='utf-8',newline='\n') as output:output.write('public_evidence_ready=true\n')
     print('FINAL_PUBLIC_FACTUAL_EVIDENCE_READY sha256='+digest+' bytes='+str(path.stat().st_size)+'; only one JSON file, no native binary or approval',flush=True)
 
+def material_output(root,inventory):
+    public=rendezvous.validate_public_json(root/'public-review/review-evidence.json')
+    pin=rights.prepare_held_text_bundle(root,inventory,public)
+    write_json(root/'evidence/public_review_material_export.json',pin)
+    with Path(os.environ['GITHUB_OUTPUT']).open('a',encoding='utf-8',newline='\n') as output:
+        output.write('material_ready=true\n')
+    print('FINAL_COMPLETE_SOURCE_TEXT_REVIEW_MATERIAL_READY sha256='+pin['sha256']+'; source/text only, not rights approval',flush=True)
+
+
+def validate_material(root):
+    public=rendezvous.validate_public_json(root/'public-review/review-evidence.json')
+    inventory=regular(root.parent/(root.name+'-private-review')/'candidate-inventory.json')
+    expected=json.loads(regular(root/'evidence/public_review_material_export.json').read_text(encoding='utf-8-sig'))
+    candidate=rights.candidate_from_public(public)
+    initial=file_record(inventory)
+    require(rights.verify_bundle(root/'rights-review-material',candidate,initial)==expected,'FINAL_COMPLETE_MATERIAL_HASH_CHANGED')
+    # Fresh independent projection from actual held raw inputs before upload.
+    recheck=root/'rights-review-material-recheck'
+    import shutil
+    fresh=rights.prepare_held_text_bundle(root,inventory,public,out=recheck)
+    require(fresh==expected,'FINAL_COMPLETE_MATERIAL_RECONSTRUCTION_MISMATCH')
+    shutil.rmtree(recheck)
+    print('FINAL_SOURCE_TEXT_MATERIAL_RECONSTRUCTED_SAME_INPUTS no_binary',flush=True)
+    return expected
+
+
 def await_review(project,root,source):
     evidence=root/'evidence';public=root/'public-review/review-evidence.json';export=json.loads(regular(evidence/'public_review_export.json').read_text(encoding='utf-8-sig'))
     require(file_record(public)==export,'FINAL_PUBLIC_REVIEW_EVIDENCE_CHANGED')
@@ -300,6 +327,9 @@ def await_review(project,root,source):
     require_same_bytes(value['candidate_executables'],desktop,server)
     inventory=regular(root.parent/(root.name+'-private-review')/'candidate-inventory.json')
     require(sha(inventory)==value['inventory_sha256'],'FINAL_INITIAL_INVENTORY_CHANGED')
+    material_pin=json.loads(regular(evidence/'public_review_material_export.json').read_text(encoding='utf-8-sig'))
+    require(rights.verify_bundle(root/'rights-review-material',rights.candidate_from_public(value),file_record(inventory))==material_pin,
+            'FINAL_COMPLETE_REVIEW_MATERIAL_CHANGED')
     dispositions=None
     updated=None
     if value['hard_blocker_count']:
@@ -307,8 +337,9 @@ def await_review(project,root,source):
         # reviewed old noG722 reference against actual same-runner artifacts.
         # It cannot override any unrelated runtime, source, CRT or rights gate.
         require(bool(value['native_reference']),'FINAL_NATIVE_REFERENCE_FACTS_INCOMPLETE')
-        deadline=min(end-16*60,time.monotonic()+12*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
-        reference=rendezvous.wait_for_reference_review(project,public,root/'independent-native-reference-source',deadline)
+        deadline=min(end-35*60,time.monotonic()+40*60);require(deadline>time.monotonic(),'FINAL_REFERENCE_WINDOW_UNAVAILABLE')
+        reference=rendezvous.wait_for_reference_review(project,public,root/'independent-native-reference-source',deadline,material_pin['sha256'])
+        rights.install_authenticated_toolchain_review(root,reference['toolchain_root'],value,material_pin,inventory)
         require_same_bytes(value['candidate_executables'],desktop,server)
         inventory=independent_diagnostic(project,staged,stage_provenance,root,end-12*60,reference=reference,prior_inventory=inventory)
         require_same_bytes(value['candidate_executables'],desktop,server)
@@ -343,6 +374,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--expected-project-sha',required=True)
     parser.add_argument('--await-review',action='store_true',help='bounded same-host read-only authenticated review-record wait; no publication')
+    parser.add_argument('--validate-material',action='store_true',help='reconstruct exact source/text bundle; no upload')
     args=parser.parse_args()
     root=None
     try:
@@ -351,6 +383,8 @@ def main():
         project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
         source=exact_checkout(project,args.expected_project_sha)
         root=project.parent/('rh-nf-'+os.environ['GITHUB_RUN_ID'])
+        if args.validate_material:
+            validate_material(root);return 0
         if args.await_review:
             return await_review(project,root,source)
         require(not root.exists(),'FINAL_PRIVATE_BUILD_ROOT_EXISTED')
@@ -395,6 +429,10 @@ def main():
         print('FINAL_PRIVATE_INVENTORY_SHA256 '+sha(inventory)+' hard_blockers='+str(len(observed.get('hard_blockers',[]))),flush=True)
         stage=prepare_private_stage(project,staged,stage_provenance,root,inventory,end)
         public_review_output(project,root,source,inventory,stage)
+        try:
+            material_output(root,inventory)
+        except (rights.ReviewMaterialError,OSError,ValueError,TypeError,KeyError):
+            print('FINAL_COMPLETE_SOURCE_TEXT_MATERIAL_BLOCKED; bounded initial facts only, no approval or binary',flush=True)
         # Separate workflow step uploads only the one verified factual JSON.
         # The next same-host step independently blocks or verifies the review.
         return 0

@@ -21,12 +21,15 @@ class RendezvousContractTests(unittest.TestCase):
         p.update(raw_evidence_records={'sdk/lib/webrtc.lib':pin},native_reference={'base_reference_sha256':'b'*64,'generated_license_sha256':'c'*64,'gn_target_source_inventory_sha256':'d'*64,'native_notices_canonical_sha256':'e'*64},graphs={'gn_webrtc_deps.stdout':{'sha256':'f'*64,'targets':100},'gn_default_deps.stdout':{'sha256':'1'*64,'targets':200}},native_notice_headings=['webrtc','opus','libvpx'])
         delta={'schema':1,'status':'independently-reviewed-native-reference-delta','reviewer':'independent reviewer','review_record':'review-id','source_commit':p['candidate']['commit'],'run_id':p['candidate']['run_id'],'run_attempt':p['candidate']['attempt'],'initial_inventory_sha256':p['inventory_sha256'],'removed_components':['g722'],'no_g722_patch_sha256':builder.G722_PATCH_SHA,'graphs':p['graphs'],'generated_notice_headings':p['native_notice_headings'],'sdk_archive':pin,'executables':p['candidate_executables'],**p['native_reference']}
         self.assertEqual(validate_reference_delta(delta,p),delta)
-        outer={'schema':1,'status':'independent-native-reference-delta-submitted','candidate':p['candidate'],'public_evidence_sha256':'2'*64,'initial_inventory_sha256':p['inventory_sha256'],'candidate_executables':p['candidate_executables'],'sdk_archive':pin,'files':{'native-reference-review.json':pin,'component-dispositions.json':pin}}
-        self.assertEqual(validate_reference_record(outer,p,'2'*64),outer)
+        outer={'schema':2,'status':'independent-native-reference-and-toolchain-submitted','candidate':p['candidate'],'public_evidence_sha256':'2'*64,'review_material_manifest_sha256':'3'*64,'initial_inventory_sha256':p['inventory_sha256'],'candidate_executables':p['candidate_executables'],'sdk_archive':pin,'files':{'native-reference-review.json':pin,'component-dispositions.json':pin,'native_toolchain_provenance.json':pin,'toolchain-notices/llvm.txt':pin}}
+        self.assertEqual(validate_reference_record(outer,p,'2'*64,'3'*64),outer)
+        with self.assertRaises(RendezvousError):validate_reference_record(outer,p,'2'*64,'4'*64)
+        with self.assertRaises(RendezvousError):validate_reference_record(dict(outer,files={k:v for k,v in outer['files'].items() if k!='native_toolchain_provenance.json'}),p,'2'*64,'3'*64)
+        with self.assertRaises(RendezvousError):validate_reference_record(dict(outer,files=dict(outer['files'],**{'toolchain-notices/runtime.lib':pin})),p,'2'*64,'3'*64)
         for key,value in [('removed_components',['g722','opus']),('graphs',{}),('generated_notice_headings',['webrtc','g722']),('source_commit','3'*40),('sdk_archive',{'size':11,'sha256':'a'*64}),('initial_inventory_sha256','4'*64),('generated_license_sha256','5'*64),('waive_runtime',True)]:
             with self.assertRaises((RendezvousError,KeyError)):validate_reference_delta(dict(delta,**{key:value}),p)
-        with self.assertRaises(RendezvousError):validate_reference_record(outer,p,'3'*64)
-        with self.assertRaises(RendezvousError):validate_reference_record(dict(outer,files=dict(outer['files'],**{'review.json':pin})),p,'2'*64)
+        with self.assertRaises(RendezvousError):validate_reference_record(outer,p,'3'*64,'3'*64)
+        with self.assertRaises(RendezvousError):validate_reference_record(dict(outer,files=dict(outer['files'],**{'review.json':pin})),p,'2'*64,'3'*64)
     def test_proof_bytes_never_allow_binary_or_sensitive_content(self):
         for raw in (b'MZfake',b'PK\x03\x04fake',b'\x00',b'-----BEGIN PRIVATE KEY-----',b'github_pat_'+b'a'*24):
             with self.assertRaises((RendezvousError,ValueError)):proof_text(raw,'proofs/evidence.txt')
@@ -45,6 +48,22 @@ class RendezvousContractTests(unittest.TestCase):
             with self.assertRaises(RendezvousError):relative('../private.txt')
             with self.assertRaises(RendezvousError):relative('C:/private.txt')
             wrong=root/'wrong.json';write_json(wrong,dict(value,extra='MZ'));self.assertRaises(RendezvousError,validate_public_json,wrong)
+    def test_new_ref_only_source_text_export_and_read_only_job(self):
+        root=Path(__file__).resolve().parents[1]
+        workflow=(root/'.github/workflows/native-media-final.yml').read_text(encoding='utf-8')
+        self.assertIn('branches: [media-native-rights-final-20261230]',workflow)
+        self.assertNotIn('branches: [media-native-final-20261228]',workflow)
+        self.assertIn('contents: read',workflow)
+        self.assertNotIn('contents: write',workflow)
+        self.assertEqual(workflow.count('uses: actions/upload-artifact@'),2)
+        self.assertEqual(workflow.count("if-no-files-found: error"),2)
+        self.assertIn('/public-review/review-evidence.json',workflow)
+        self.assertIn('/rights-review-material/**',workflow)
+        self.assertIn('--validate-material',workflow)
+        self.assertIn("steps.build.outputs.material_ready == 'true'",workflow)
+        self.assertNotIn('member-local-assets/**',workflow)
+        self.assertNotIn('custom-sdk/**',workflow)
+
     def test_independent_proof_allowlist_and_digests(self):
         with tempfile.TemporaryDirectory() as name:
             folder=Path(name).resolve();value={'files':{}}

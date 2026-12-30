@@ -842,8 +842,66 @@ def wait_revoked(call,accounts):
 
 
 
-def run(archive, desktop_json, control_json, host_inode, device_policy='named', renderer='egui'):
+def showcase_sensitive(text):
+    return bool(re.search(r'(?i)https?://|127\.0\.0\.1|Bearer|eyJ[a-z0-9._-]{12,}|[A-Za-z0-9_-]{32,}',text))
+
+
+def capture_connected_showcase(gui, dest, desktop_json):
+    """Only real owned native fixture pixels after positive duplex evidence.
+
+    The caller invokes this after the second independent receive check and
+    before mute/loss; it never creates consent, logs OCR or exports media.
+    """
+    from release_archive_guard import check_png
+    if (dest != desktop_json.resolve().parent/'gpui-voice-showcase' or dest.exists()
+            or gui.role!='a' or gui.proc.poll() is not None
+            or gui.command('xdotool','getwindowpid',gui.window)!=str(gui.proc.pid)):
+        raise LabError('FAIL_GPUI_SHOWCASE_SCOPE')
+    gui.node('Lobby');gui.node('Выключить микрофон');gui.node('Завершить звонок')
+    width,height=gui.dimensions()
+    if (width,height)!=(1180,760) or width*height>2200000:
+        raise LabError('FAIL_GPUI_SHOWCASE_GEOMETRY')
+    # Only invented Morgan/Jules and the private Lobby. No clipboard,
+    # sign-in or invitation dialog pixels are permitted.
+    observed=' '.join(row.get('text','') for row in gui.words())
+    if showcase_sensitive(observed):
+        raise LabError('FAIL_GPUI_SHOWCASE_POSSIBLE_SECRET')
+    gui.node('Выключить микрофон');gui.node('Завершить звонок')
+    raw=gui.root/'private-connected-frame.png'
+    try:
+        # Own window only, no root/desktop screenshot or foreign display.
+        gui.command('import','-window',gui.window,str(raw))
+        if gui.command('identify','-format','%wx%h',str(raw))!=f'{width}x{height}':
+            raise LabError('FAIL_GPUI_SHOWCASE_FRAME_SIZE')
+        count=gui.command('identify','-format','%k',str(raw))
+        if not count.isdigit() or int(count)<24:
+            raise LabError('FAIL_GPUI_SHOWCASE_NOT_PAINTED')
+        # Inspect the exact captured pixels again; never log OCR text.
+        captured=gui.command('tesseract',str(raw),'stdout','--psm','11')
+        if showcase_sensitive(captured) or not re.search(r'(?i)Lobby|NightCrew|Morgan|Jules',captured):
+            raise LabError('FAIL_GPUI_SHOWCASE_CAPTURE_CONTENT_NOT_CONFIRMED')
+        # Strip container metadata only; PNG24 is a lossless RGB raster,
+        # no resize/crop, generated visuals, editing or compositing.
+        clean=gui.root/'private-connected-raster.png'
+        try:
+            gui.command('convert',str(raw),'-strip','-define','png:exclude-chunks=all','PNG24:'+str(clean))
+            gui.command('compare','-metric','AE',str(raw),str(clean),'null:')
+            data=clean.read_bytes();check_png(data,'voice-connected.png')
+            if gui.command('identify','-format','%wx%h',str(clean))!=f'{width}x{height}':
+                raise LabError('FAIL_GPUI_SHOWCASE_RECODE_SIZE')
+            gui.node('Выключить микрофон');gui.node('Завершить звонок')
+            dest.mkdir(mode=0o700)
+            with (dest/'voice-connected.png').open('xb') as f:f.write(data)
+            print('GPUI_VOICE_SHOWCASE_REAL_OWNED_DUPLEX_WINDOW_PASS width=1180 height=760 sha256='+hashlib.sha256(data).hexdigest(),flush=True)
+        finally:clean.unlink(missing_ok=True)
+    finally:raw.unlink(missing_ok=True)
+
+
+def run(archive, desktop_json, control_json, host_inode, device_policy='named', renderer='egui', showcase_dir=None):
     expected_virtual_defaults(device_policy)
+    if showcase_dir is not None and (renderer!='gpui' or device_policy!='system-default' or
+            showcase_dir!=desktop_json.resolve().parent/'gpui-voice-showcase' or showcase_dir.exists()):
+        raise LabError('FAIL_GPUI_SHOWCASE_SCOPE')
     sfu.require_isolation(host_inode,'testnet')
     if renderer=='gpui':
         from gpui_fixture_controls import GpuiGui,start_private_accessibility
@@ -936,6 +994,16 @@ def run(archive, desktop_json, control_json, host_inode, device_policy='named', 
                 pcm = lab.capture(root,envs,processes)
                 pair_gate.verify('AFTER_IDLE_DUPLEX',pcm)
                 print('GUI_FOOTPRINT_DUPLEX_CONFIRMED '+json.dumps(measured,sort_keys=True),flush=True)
+                if showcase_dir is not None:
+                    try:
+                        capture_connected_showcase(a,showcase_dir,desktop_json)
+                    except (LabError,ValueError,OSError,subprocess.SubprocessError) as err:
+                        # Keep all original voice/rejoin checks running. A separate
+                        # artifact step will fail if the requested raster is absent.
+                        if showcase_dir.is_dir() and not showcase_dir.is_symlink():
+                            (showcase_dir/'voice-connected.png').unlink(missing_ok=True)
+                            showcase_dir.rmdir()
+                        print('GPUI_VOICE_SHOWCASE_BLOCKED '+type(err).__name__,flush=True)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
@@ -1015,9 +1083,10 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--device-policy',choices=('named','system-default'),required=True)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
+    parser.add_argument('--showcase-dir',type=Path)
     args=parser.parse_args()
     try:
-        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode,args.device_policy,args.renderer)
+        run(args.archive,args.desktop_json,args.control_json,args.host_netns_inode,args.device_policy,args.renderer,args.showcase_dir)
     except LabError as err:
         print(str(err),flush=True)
         return 1

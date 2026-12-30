@@ -22,12 +22,12 @@ import verify_noffmpeg as screen
 import build_noffmpeg_windows as builder
 
 REPO='paintdrip/relayhush';REPO_ID='1511597455';OWNER_ID='108071652';OWNER='paintdrip'
-REVIEW_REF='refs/heads/media-native-review-20261228'
+REVIEW_REF='refs/heads/media-native-rights-review-20261230'
 REVIEW_BRANCH=REVIEW_REF.rsplit('/',1)[1]
 REVIEW_DIR='tools/native-notices/review-rendezvous'
 REVIEW_WORKFLOW='.github/workflows/native-media-review.yml'
 REVIEW_SCRIPT='scripts/check_native_review_record.py'
-REFERENCE_REF='refs/heads/media-native-reference-review-20261228'
+REFERENCE_REF='refs/heads/media-native-rights-reference-20261230'
 REFERENCE_WORKFLOW='.github/workflows/native-media-reference-review.yml'
 REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REFERENCE_RECORD='reference-review-record.json'
@@ -544,15 +544,20 @@ def signer_validate(project,expected):
     review_files_local(directory,value)
     print('REVIEW_SOURCE_RECORD_SCHEMA_PASSED sha256='+sha(directory/RECORD)+'; attestation authenticates source-only record, not automatic legal approval',flush=True)
 
-def validate_reference_record(value,public,public_digest):
-    required={'schema','status','candidate','public_evidence_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'}
-    require(isinstance(value,dict) and set(value)==required and value['schema']==1 and value['status']=='independent-native-reference-delta-submitted','REFERENCE_DELTA_RECORD_SCHEMA')
-    require(value['candidate']==public['candidate'] and value['public_evidence_sha256']==public_digest and value['initial_inventory_sha256']==public['inventory_sha256'] and value['candidate_executables']==public['candidate_executables'] and value['sdk_archive']==public['raw_evidence_records'].get('sdk/lib/webrtc.lib'),'REFERENCE_DELTA_CANDIDATE_MISMATCH')
+def reference_proof_path(name):
+    if name in {'native-reference-review.json','component-dispositions.json','native_toolchain_provenance.json'}:return name
+    relative(name);require(name.startswith('toolchain-notices/') and PurePosixPath(name).suffix in {'.json','.txt','.md'},'UNREVIEWED_REFERENCE_PROOF_FILE_TYPE')
+    return name
+
+def validate_reference_record(value,public,public_digest,material_digest):
+    required={'schema','status','candidate','public_evidence_sha256','review_material_manifest_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'}
+    require(isinstance(value,dict) and set(value)==required and value['schema']==2 and value['status']=='independent-native-reference-and-toolchain-submitted','REFERENCE_DELTA_RECORD_SCHEMA')
+    require(value['candidate']==public['candidate'] and value['public_evidence_sha256']==public_digest and value['review_material_manifest_sha256']==material_digest and value['initial_inventory_sha256']==public['inventory_sha256'] and value['candidate_executables']==public['candidate_executables'] and value['sdk_archive']==public['raw_evidence_records'].get('sdk/lib/webrtc.lib'),'REFERENCE_DELTA_CANDIDATE_MISMATCH')
     require(set(value['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'},'REFERENCE_DELTA_EXACT_PE_SET')
     for row in value['candidate_executables'].values():record(row)
-    record(value['sdk_archive']);hex64(value['initial_inventory_sha256']);hex64(value['public_evidence_sha256'])
-    require(set(value['files'])=={'native-reference-review.json','component-dispositions.json'},'REFERENCE_DELTA_FILE_SET')
-    for row in value['files'].values():record(row);require(row['size']<=MAX_PROOF,'REFERENCE_DELTA_FILE_SIZE')
+    record(value['sdk_archive']);hex64(value['initial_inventory_sha256']);hex64(value['public_evidence_sha256']);hex64(value['review_material_manifest_sha256'])
+    require({'native-reference-review.json','component-dispositions.json','native_toolchain_provenance.json'}<=set(value['files']) and 4<=len(value['files'])<=MAX_PROOFS,'REFERENCE_DELTA_FILE_SET')
+    for name,row in value['files'].items():reference_proof_path(name);record(row);require(row['size']<=MAX_PROOF,'REFERENCE_DELTA_FILE_SIZE')
     return value
 
 def validate_reference_delta(delta,public):
@@ -565,7 +570,7 @@ def validate_reference_delta(delta,public):
     require('g722' not in [x.lower() for x in delta['generated_notice_headings']] and bool(delta['reviewer']) and bool(delta['review_record']),'NATIVE_REFERENCE_DELTA_REVIEW_MISSING')
     return delta
 
-def wait_for_reference_review(project,public_path,private_root,deadline):
+def wait_for_reference_review(project,public_path,private_root,deadline,material_digest):
     public=validate_public_json(public_path);digest=sha(public_path)
     require(not private_root.exists() and public['native_reference'] and set(public['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'} and 'sdk/lib/webrtc.lib' in public['raw_evidence_records'],'REFERENCE_DELTA_RUN_PREREQUISITES')
     private_root.mkdir();observed=None
@@ -580,19 +585,21 @@ def wait_for_reference_review(project,public_path,private_root,deadline):
                     for name in (REFERENCE_WORKFLOW,REVIEW_SCRIPT):
                         require(github_file(commit,name,MAX_RECORD)==regular(project/Path(name)).read_bytes(),'REFERENCE_SIGNER_SOURCE_CHANGED')
                     raw=proof_text(github_file(commit,REFERENCE_DIR+'/'+REFERENCE_RECORD,MAX_RECORD),REFERENCE_RECORD)
-                    value=validate_reference_record(json.loads(raw.decode(),object_pairs_hook=duplicate_free),public,digest)
+                    value=validate_reference_record(json.loads(raw.decode(),object_pairs_hook=duplicate_free),public,digest,material_digest)
                     record_path=private_root/REFERENCE_RECORD;record_path.write_bytes(raw)
                     verify_attestation(project,record_path,commit,run_id,ref=REFERENCE_REF,workflow=REFERENCE_WORKFLOW)
                     require(ref_commit(REFERENCE_REF)==commit,'REFERENCE_DELTA_REF_MUTATED_AFTER_ATTESTATION')
                     for name,expected in value['files'].items():
                         raw=proof_text(github_file(commit,REFERENCE_DIR+'/'+name,MAX_PROOF),name)
                         require({'size':len(raw),'sha256':sha_bytes(raw)}==expected,'REFERENCE_DELTA_PROOF_HASH_MISMATCH')
-                        (private_root/name).write_bytes(raw)
+                        output=private_root/Path(reference_proof_path(name))
+                        output.parent.mkdir(parents=True,exist_ok=True)
+                        with output.open('xb') as f:f.write(raw)
                     delta_path=private_root/'native-reference-review.json'
                     validate_reference_delta(read_json(delta_path,MAX_PROOF),public)
                     require(ref_commit(REFERENCE_REF)==commit,'REFERENCE_DELTA_REF_MUTATED_DURING_DOWNLOAD')
                     print('FINAL_NATIVE_REFERENCE_RECORD_KEYLESS_VERIFIED commit='+commit+' run_id='+str(run_id)+' delta_sha256='+sha(delta_path)+'; factual pin replacement only, not package approval',flush=True)
-                    return {'commit':commit,'run_id':run_id,'delta':delta_path,'dispositions':regular(private_root/'component-dispositions.json')}
+                    return {'commit':commit,'run_id':run_id,'delta':delta_path,'dispositions':regular(private_root/'component-dispositions.json'),'toolchain_root':private_root}
         except (URLError,TimeoutError,ConnectionError):pass
         time.sleep(max(0,min(20,deadline-time.monotonic())))
     raise RendezvousError('REFERENCE_DELTA_TIMEOUT_NO_REVIEW')

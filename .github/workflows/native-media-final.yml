@@ -1,7 +1,7 @@
 name: Private exact native media final candidate
 on:
   push:
-    branches: [media-native-final-20261228]
+    branches: [media-native-rights-final-20261230]
 permissions:
   contents: read
   actions: read
@@ -38,6 +38,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_rights_review_material.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_shader_compiler_binding.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           ./scripts/preflight_windows_noffmpeg.ps1 -MinimumGiB 60
       - name: Build exact frozen native application and private independent diagnostic
         id: build
@@ -62,9 +66,29 @@ jobs:
           if-no-files-found: error
           overwrite: false
           include-hidden-files: false
+      - name: Recompute and validate complete source/text evidence from exact held inputs
+        if: steps.build.outputs.material_ready == 'true'
+        shell: pwsh
+        run: |
+          python -B scripts/final_native_candidate.py --expected-project-sha "$env:EXPECTED_PROJECT_SHA" --validate-material
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Export only separately authorized complete public source and text evidence
+        if: steps.build.outputs.material_ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-rights-complete-source-text
+          path: ${{ github.workspace }}/../rh-nf-${{ github.run_id }}/rights-review-material/**
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+          include-hidden-files: false
+      - name: Deny final review without complete source/text material
+        if: steps.build.outputs.public_evidence_ready == 'true' && steps.build.outputs.material_ready != 'true'
+        shell: pwsh
+        run: throw 'Complete exact source/text rights evidence unavailable; bounded facts only'
       - name: Bounded keyless source-only review rendezvous
         id: review
-        if: steps.build.outputs.public_evidence_ready == 'true'
+        if: steps.build.outputs.material_ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -89,5 +113,8 @@ jobs:
       # This job only builds and verifies the exact authorized candidate on its
       # ephemeral hosted runner. No SDK, DLL, EXE, installer, ZIP, caches,
       # screenshot, private proof or native archive is uploaded or published.
-      # The single typed factual JSON is the only pre-approval export.
+      # Only the initial typed factual JSON and independently reconstructed
+      # source/text review-material are eligible for pre-approval export on
+      # this separately authorized *new* exact ref. No action may emit any
+      # executable, SDK, library, shader object, MSI, ZIP payload or secret.
       # Missing independent rights/runtime evidence must remain blocked.

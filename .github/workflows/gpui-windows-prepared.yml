@@ -142,11 +142,31 @@ jobs:
           # The verified stock native SDK is /MT, as is the independently prepared final SDK.
           # Match the desktop CRT rather than suppress duplicate-library/mismatch diagnostics.
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
-          cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl"
-          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-          Remove-Item Env:RUSTFLAGS
-          cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-server --no-default-features --features sfu-gateway --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/server-artifacts.jsonl"
-          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          if ('${{ matrix.os }}' -eq 'windows-2022') {
+            # Same actual user-entry debug build; collect private linker source
+            # facts only. Select the same exact VS2022 linker as the protected
+            # build, never weaken an archive or map guard.
+            $vswhere=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs=& $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $version=(Get-Content (Join-Path $vs 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt') -Raw).Trim()
+            $link=Join-Path $vs "VC/Tools/MSVC/$version/bin/Hostx64/x64/link.exe"
+            if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw 'Exact VS2022 link.exe missing' }
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$link
+            $audit="$env:RUNNER_TEMP/gpui-closed-source-audit"
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C "link-arg=/MAP:$audit/desktop.map" -C "link-arg=/LINKREPROFULLPATHRSP:$audit/desktop_link_inputs.rsp" 1> "$audit/desktop-artifacts.jsonl"
+            if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+            Remove-Item Env:RUSTFLAGS
+            cargo rustc --locked --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C "link-arg=/MAP:$audit/server.map" -C "link-arg=/LINKREPROFULLPATHRSP:$audit/server_link_inputs.rsp" 1> "$audit/server-artifacts.jsonl"
+            if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+            Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+          } else {
+            cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl"
+            if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+            Remove-Item Env:RUSTFLAGS
+            cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-server --no-default-features --features sfu-gateway --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/server-artifacts.jsonl"
+            if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          }
       - name: Verify the two actual complete compiler artifact scopes against the observed member source
         shell: pwsh
         run: |
@@ -181,6 +201,19 @@ jobs:
           python -B scripts/gpui_embedded_shaders.py --target "$env:RUNNER_TEMP/real-member-target" --exe $options.Executable --report "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --check-existing-sha256 $options.ExpectedDesktopSha256 --check-existing-size $heldDesktopSize
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/native-notices/gpui_candidate_sources.py verify-source --source "$env:GITHUB_WORKSPACE" --outer "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage" --commit "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Independently project complete actual held desktop/server linker facts (no exported material)
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          python -B scripts/probe_full_link_projection.py --target "$env:RUNNER_TEMP/real-member-target" --audit "$env:RUNNER_TEMP/gpui-closed-source-audit" --stage "$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source" --source "$env:GITHUB_WORKSPACE" --sdk "$env:LK_CUSTOM_WEBRTC"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Independently reproduce exact held GPUI shaders with the pinned Windows SDK discovery (VS2022 host)
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          $target="$env:RUNNER_TEMP/real-member-target"
+          python -B scripts/shader_compiler_binding.py --target $target --exe "$target/x86_64-pc-windows-msvc/debug/relayhush-desktop.exe" --trace "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl" --held "$env:RUNNER_TEMP/gpui-held-pe-shaders.json" --output "$env:RUNNER_TEMP/gpui-shader-compiler-binding.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.
       # Never upload this EXE/DLL/PDB/SDK, even on failure. No physical-device/WAN claims.

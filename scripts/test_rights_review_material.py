@@ -3,7 +3,7 @@ from pathlib import Path, PureWindowsPath
 import unittest
 from rights_review_material import (
     ReviewMaterialError, normalize_tool_text, rsp_rows, verify_legal_text,
-    bind_runtime_members, file_record_bytes, bind_installed_inputs, PrivateTextBundle, verify_bundle
+    bind_runtime_members, file_record_bytes, bind_installed_inputs, PrivateTextBundle, verify_bundle, bind_toolchain_review, observed_tool_identities
 )
 
 ROOTS = {
@@ -96,6 +96,35 @@ class RightsProjectionTests(unittest.TestCase):
         bind_installed_inputs([row],observed)
         for actual in [[],[dict(row,file={'size':17,'sha256':'b'*64})]]:
             with self.assertRaises(ReviewMaterialError):bind_installed_inputs(actual,observed)
+
+    def test_independent_toolchain_record_binds_candidate_material_and_observed_compiler(self):
+        c={'commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1'}
+        exes={'relayhush-desktop.exe':PIN,'relayhush-server.exe':PIN}
+        public={'candidate':c,'candidate_executables':exes,'raw_evidence_records':{'sdk/lib/webrtc.lib':PIN},'inventory_sha256':'b'*64}
+        observed={'msvc_linker':{'version':'14.44.35207','sha256':'1'*64},'msvc_dumpbin_sha256':'2'*64,
+                  'clang_sha256':'3'*64,'ninja_sha256':'4'*64,'gn_sha256':'5'*64,'rustc_commit':'6'*40,
+                  'link_inputs':{role:{'selected_installed_libraries':[],'map_runtime_alias_bindings':[]} for role in ('desktop','server')}}
+        shader={'status':'exact-16-renderer-objects-reproduced-not-rights-approval','profile':'release','compiler':{'sdk_version':'10.0.26100.0'}}
+        terms={'msvc':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',
+               'windows_sdk':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',
+               'clang_runtime':'https://llvm.org/docs/DeveloperPolicy.html',
+               'rust_runtime':'https://doc.rust-lang.org/',
+               'gpui_shader_output':'https://learn.microsoft.com/en-us/windows/win32/direct3dtools/fxc'}
+        review={'schema':1,'status':'independently-reviewed-toolchain-rights','candidate':dict(c,executables=exes,sdk_archive=PIN),
+                'initial_inventory_sha256':public['inventory_sha256'],'review_material_manifest_sha256':PIN['sha256'],
+                'reviewer':'fixture only','review_record':'fixture only',**observed_tool_identities(observed,shader),
+                'static_runtime_objects':{'desktop':[],'server':[]},
+                'terms_assessment':{key:{'official_sources':[url],'decision':'fixture only'} for key,url in terms.items()},
+                'toolchain_notices':[{'path':'llvm.txt','source':terms['clang_runtime'],'include':True,'reason':'fixture only','root':'clang',**PIN}]}
+        self.assertEqual(bind_toolchain_review(review,public,PIN,observed,shader), {'llvm.txt'})
+        for change in [
+            {'review_material_manifest_sha256':'c'*64},
+            {'candidate':dict(review['candidate'],run_id='124')},
+            {'msvc':dict(review['msvc'],sha256='f'*64)},
+            {'terms_assessment':{}},
+            {'toolchain_notices':[]}
+        ]:
+            with self.assertRaises(ReviewMaterialError):bind_toolchain_review(dict(review,**change),public,PIN,observed,shader)
 
     def test_runtime_members_exact_not_superset_or_substitution(self):
         selected = {'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}

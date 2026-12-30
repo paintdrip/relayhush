@@ -3,9 +3,9 @@
 import argparse,hashlib,json,os,re,subprocess
 from pathlib import Path,PurePosixPath
 
-REPO='paintdrip/relayhush';OWNER='paintdrip';REF='refs/heads/media-native-review-20261228'
-CANDIDATE_REF='refs/heads/media-native-final-20261228'
-REFERENCE_REF='refs/heads/media-native-reference-review-20261228'
+REPO='paintdrip/relayhush';OWNER='paintdrip';REF='refs/heads/media-native-rights-review-20261230'
+CANDIDATE_REF='refs/heads/media-native-rights-final-20261230'
+REFERENCE_REF='refs/heads/media-native-rights-reference-20261230'
 REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REVIEW_DIR='tools/native-notices/review-rendezvous'
 CORE={'review.json','expected-graph.json','component-dispositions.json','proofs/installer-toolchain-review.json','proofs/approved-native-installer.json'}
@@ -38,18 +38,31 @@ def text(path):
 
 def validate_reference(directory):
     raw=text(directory/'reference-review-record.json');q=json.loads(raw,object_pairs_hook=pairs)
-    require(set(q)=={'schema','status','candidate','public_evidence_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'} and q['schema']==1 and q['status']=='independent-native-reference-delta-submitted')
+    require(set(q)=={'schema','status','candidate','public_evidence_sha256','review_material_manifest_sha256','initial_inventory_sha256','candidate_executables','sdk_archive','files'} and q['schema']==2 and q['status']=='independent-native-reference-and-toolchain-submitted')
     c=q['candidate'];require(set(c)=={'repository','ref','commit','tree','run_id','attempt','cargo_lock_sha256','product_version','feature_args'})
     require(c['repository']==REPO and c['ref']==CANDIDATE_REF and c['attempt']=='1' and c['product_version']=='0.2.0' and c['feature_args']=='stable-client,voice-vp8-only' and re.fullmatch(r'\d{1,20}',c['run_id']))
     for k in ('commit','tree'):hexstr(c[k],40)
-    for digest in (c['cargo_lock_sha256'],q['public_evidence_sha256'],q['initial_inventory_sha256']):hexstr(digest,64)
+    for digest in (c['cargo_lock_sha256'],q['public_evidence_sha256'],q['review_material_manifest_sha256'],q['initial_inventory_sha256']):hexstr(digest,64)
     require(set(q['candidate_executables'])=={'relayhush-desktop.exe','relayhush-server.exe'})
     for row in q['candidate_executables'].values():record(row)
     record(q['sdk_archive']);files=q['files']
-    require(set(files)=={'native-reference-review.json','component-dispositions.json'})
+    core={'native-reference-review.json','component-dispositions.json','native_toolchain_provenance.json'}
+    require(core<=set(files) and 4<=len(files)<=120)
     require({path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}==set(files)|{'reference-review-record.json'})
     for name,row in files.items():
+        relative(name);require(name in core or name.startswith('toolchain-notices/') and PurePosixPath(name).suffix in {'.json','.txt','.md'})
         record(row);data=text(directory/name);require(row=={'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+    toolchain=json.loads(text(directory/'native_toolchain_provenance.json'),object_pairs_hook=pairs)
+    require(toolchain['schema']==1 and toolchain['status']=='independently-reviewed-toolchain-rights'
+            and toolchain['candidate']=={'commit':c['commit'],'tree':c['tree'],'run_id':c['run_id'],'attempt':c['attempt'],
+                                         'executables':q['candidate_executables'],'sdk_archive':q['sdk_archive']}
+            and toolchain['initial_inventory_sha256']==q['initial_inventory_sha256']
+            and toolchain['review_material_manifest_sha256']==q['review_material_manifest_sha256']
+            and bool(toolchain['reviewer']) and bool(toolchain['review_record']))
+    names=set()
+    for row in toolchain['toolchain_notices']:
+        name='toolchain-notices/'+relative(row['path']);require(name not in names and name in files and files[name]=={'size':row['size'],'sha256':row['sha256']});names.add(name)
+    require(names and names==set(files)-core)
     delta=json.loads(text(directory/'native-reference-review.json'),object_pairs_hook=pairs)
     keys={'schema','status','reviewer','review_record','source_commit','run_id','run_attempt','initial_inventory_sha256','base_reference_sha256','removed_components','no_g722_patch_sha256','graphs','generated_notice_headings','generated_license_sha256','gn_target_source_inventory_sha256','native_notices_canonical_sha256','sdk_archive','executables'}
     require(set(delta)==keys and delta['schema']==1 and delta['status']=='independently-reviewed-native-reference-delta' and delta['removed_components']==['g722'])

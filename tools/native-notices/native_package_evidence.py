@@ -572,7 +572,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         # A distinct distribution-review build records server and machine compiler artifacts.
         'server.map','server_headers.stdout','server_dependents.stdout','server_imports.stdout','desktop_artifacts.jsonl','server_artifacts.jsonl','package_runtime_acceptance.json','native_toolchain_provenance.json'}
     if proof:required_evidence.add('desktop_cargo_metadata.json')
-    if features==FINAL_FEATURES:required_evidence.add('gpui-linked-shaders.json')
+    if features==FINAL_FEATURES:required_evidence.update({'gpui-linked-shaders.json','gpui-shader-compiler-binding.json'})
     for name in sorted(required_evidence):
         try:evidence[name]=file_record(regular(evidence_dir,name))
         except (OSError,ValueError) as exc:blockers.append(str(exc))
@@ -689,6 +689,12 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
             doc=regular(evidence_dir,'gpui-linked-shaders.json')
             recheck(root/'cargo-target',pe,read_json(doc),actual['executables']['relayhush-desktop.exe'])
             require(file_record(doc)==evidence['gpui-linked-shaders.json'],'sealed renderer receipt changed during same-PE recheck')
+            binding=regular(evidence_dir,'gpui-shader-compiler-binding.json');reproduced=read_json(binding)
+            require(reproduced['status']=='exact-16-renderer-objects-reproduced-not-rights-approval' and reproduced['profile']=='release'
+                    and reproduced['executable']==actual['executables']['relayhush-desktop.exe']
+                    and reproduced['held_shader_receipt']==evidence['gpui-linked-shaders.json']
+                    and reproduced['objects']==read_json(doc)['objects'] and file_record(binding)==evidence['gpui-shader-compiler-binding.json'],
+                    'exact pinned Windows shader compiler reproduction missing or changed')
         except (OSError,ValueError,KeyError) as exc:blockers.append('exact GPUI renderer source objects/PE: '+str(exc))
     try:
         require('native voice compiled: true | OS: windows' in regular(evidence_dir,'desktop_self_check.stdout').read_text(encoding='utf-8-sig'),'actual native desktop self-check missing')
@@ -724,7 +730,7 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         require({'msvc','windows_sdk','clang','ninja','gn','rustc','static_runtime_objects','toolchain_notices'}<=set(toolchain) and all(toolchain[k] for k in ('msvc','windows_sdk','clang','ninja','gn','rustc','static_runtime_objects','toolchain_notices')),'incomplete exact actual MSVC/LLVM/static runtime identification')
         observed=actual['runtime_map_object_aliases'];declared=toolchain['static_runtime_objects'];require(isinstance(declared,dict) and set(declared)=={'desktop','server'},'runtime object provenance requires separate desktop/server records')
         for role,rows in declared.items():
-            actual_aliases={(r['library_alias'],r['member']) for r in observed[role]};reviewed_aliases={(r['library_alias'],r['member']) for r in rows};require(actual_aliases<=reviewed_aliases and all(HEX.fullmatch(r.get('library_sha256','')) and r.get('selected_library_identity') and r.get('official_terms_source') for r in rows),'actual runtime map aliases not reconciled to selected library bytes and terms: '+role)
+            actual_aliases={(r['library_alias'].lower().removesuffix('.lib'),r['member']) for r in observed[role]};reviewed_aliases={(r['library_alias'].lower().removesuffix('.lib'),r['member']) for r in rows};require(actual_aliases==reviewed_aliases and all(HEX.fullmatch(r.get('library_sha256','')) and r.get('selected_library_identity') and r.get('official_terms_source') for r in rows),'actual runtime map aliases not reconciled to selected library bytes and terms: '+role)
         actual['native_toolchain_provenance']=toolchain;actual['native_toolchain_notices']=[]
         for row in toolchain['toolchain_notices']:
             require(isinstance(row.get('source'),str) and row['source'].startswith('https://') and isinstance(row.get('include'),bool) and HEX.fullmatch(row.get('sha256','')),'invalid actual runtime notice record')
