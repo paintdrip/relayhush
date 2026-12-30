@@ -10,6 +10,7 @@ on:
       - 'scripts/final_native_review_rendezvous.py'
       - 'scripts/final_native_candidate.py'
       - 'scripts/verify_windows_powershell_child.ps1'
+      - 'scripts/windows_ps51_system_modules.ps1'
 permissions:
   contents: read
 jobs:

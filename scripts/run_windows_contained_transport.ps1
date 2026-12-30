@@ -5,6 +5,7 @@ if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMEN
 if($OrdinaryStockDiagnostic){
     if($env:GITHUB_EVENT_NAME -ne 'pull_request' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_HEAD_REF -cne 'native-runtime-evidence-recovery-20261231' -or $env:GITHUB_BASE_REF -cne 'main' -or !$EvidencePath -or ![IO.Path]::GetFullPath($EvidencePath).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Exact ordinary stock containment scope required'}
 } elseif($env:GITHUB_EVENT_NAME -ne 'push'){throw 'Exact hosted push scope required'}
+. ([IO.Path]::Combine($PSScriptRoot,'windows_ps51_system_modules.ps1'))
 # Only the already installed local Windows engine on this scoped hosted runner.
 # A previous fresh runner had docker.exe but its named pipe was unavailable.
 $localPipe = 'npipe:////./pipe/docker_engine'

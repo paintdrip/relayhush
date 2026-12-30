@@ -61,10 +61,14 @@ def powershell_probe(project,temp,base,*,fixed):
     with tempfile.TemporaryDirectory(prefix='rh-inert-powershell-',dir=temp) as d:
         path=Path(d).resolve()/'probe.txt';raw=b'Relayhush inert Windows PowerShell SHA prerequisite\n';path.write_bytes(raw)
         argv=[contained.windows_powershell(env),'-NoProfile','-NonInteractive','-File',contained.regular(project/'scripts/verify_windows_powershell_child.ps1'),'-ProbeFile',path,'-ExpectedSha256',hashlib.sha256(raw).hexdigest()]
+        if not fixed:argv+=['-LegacyAmbient']
         result=subprocess.run(argv,cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
-        status=result.returncode==0 and result.stdout.decode('utf-8-sig',errors='strict').splitlines().count(MARKER)==1
+        lines=result.stdout.decode('utf-8-sig',errors='strict').splitlines();status=result.returncode==0 and lines.count(MARKER)==1
         error_text=result.stderr.decode('utf-16-le' if b'\0' in result.stderr else 'utf-8-sig',errors='replace')
-        return status,{'exit':result.returncode,'stderr_sha256':hashlib.sha256(result.stderr).hexdigest(),'command_not_found':'CommandNotFoundException' in error_text,'stdout_sha256':hashlib.sha256(result.stdout).hexdigest()}
+        known={'Get-FileHash','ConvertFrom-Json','ConvertTo-Json','Add-Type','Write-Output','Start-Sleep','Select-Object','Get-Item','Resolve-Path','Test-Path','Get-Service','Start-Service','Wait-Process','New-Item','Remove-Item','Copy-Item','Get-Content','Where-Object','ForEach-Object','Get-Command','Import-Module'}
+        failed=re.search(r"The term '([A-Za-z-]+)' is not recognized",error_text)
+        phases=[line for line in lines if line in {'RH_PS_STAGE explicit-system-import','RH_PS_STAGE inert-Get-FileHash'} or line.startswith('RH_PS_CMD ') and line[10:] in known]
+        return status,{'exit':result.returncode,'stderr_sha256':hashlib.sha256(result.stderr).hexdigest(),'command_not_found':'CommandNotFoundException' in error_text,'known_missing_command':failed[1] if failed and failed[1] in known else None,'phases':phases,'stdout_sha256':hashlib.sha256(result.stdout).hexdigest()}
 
 def early_final_prerequisites(project,end):
     env=builder.clean_env(os.environ);temp=Path(os.environ['RUNNER_TEMP']).resolve();ok,facts=powershell_probe(project,temp,env,fixed=True)

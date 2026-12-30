@@ -65,7 +65,8 @@ proved actual full custom desktop/server PE and codec/linked-input screens but
 failed contained Windows media pre-invocation (`Get-FileHash` cross-edition
 PSModulePath) and oversized verified GN input before public projection. Keep
 public JSON cap 16MiB; only independently sealed GN input max64MiB. Early
-Windows PowerShell child and exact pinned Rust COPYRIGHT original preflight,
+Windows PowerShell child restricted to its canonical system-only module path and exact system manifests
+(after reset-only actual ordinary failure), plus exact pinned Rust COPYRIGHT original preflight,
 ordinary actual same held stock containment and full text projection are source
 verification, never final media or rights approval. Preserve all exact r3 logs,
 no rerun. [Recovery evidence and official references](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Actual ordinary projection

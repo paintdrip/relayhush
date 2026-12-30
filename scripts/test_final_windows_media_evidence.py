@@ -21,10 +21,11 @@ def specimen():
 class EvidenceTests(unittest.TestCase):
     def checked(self,row):
         return m.validate_evidence(row,'a'*64,'b'*64,'c'*64)
-    def test_windows_powershell_child_only_removes_cross_edition_module_path(self):
+    def test_windows_powershell_child_uses_only_exact_system_module_path(self):
         base={'PSModulePath':'PowerShell7 modules','psmodulepath':'case variant','PATH':'system paths','SystemRoot':'C:/Windows','GITHUB_RUN_ID':'123','RELAYHUSH_BIND':'unwanted'}
         result=m.windows_powershell_env(base)
-        self.assertEqual(result,{'PATH':'system paths','SystemRoot':'C:/Windows','GITHUB_RUN_ID':'123','RELAYHUSH_BIND':'unwanted'})
+        self.assertEqual(result,{'PATH':'system paths','SystemRoot':'C:/Windows','GITHUB_RUN_ID':'123','RELAYHUSH_BIND':'unwanted','PSModulePath':r'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'})
+        with self.assertRaises(m.MediaEvidenceError):m.windows_powershell_env({'PATH':'system paths'})
         self.assertIn('PSModulePath',base)
     def test_host_accepts_known_json_numeric_representations_only(self):
         script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")

@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import stat
@@ -117,10 +117,14 @@ def fetch_sfu(directory, deadline):
     return exe,sha(exe)
 
 def windows_powershell_env(base):
-    # Windows PowerShell launched indirectly from pwsh through Python does not
-    # receive the direct-launch edition-specific PSModulePath correction.
-    # Remove only this inherited variable (case-insensitive on Windows).
-    return {key:value for key,value in base.items() if key.upper()!='PSMODULEPATH'}
+    # Never inherit PS7, machine/user third-party or arbitrary module paths.
+    # The ordinary reset-only child also failed; this child needs only its fixed
+    # Windows PowerShell 5.1 system manifests, explicitly imported in source.
+    roots=[value for key,value in base.items() if key.upper()=='SYSTEMROOT']
+    require(len(roots)==1 and PureWindowsPath(roots[0]).is_absolute(),'EXACT_WINDOWS_POWERSHELL_SYSTEMROOT')
+    result={key:value for key,value in base.items() if key.upper()!='PSMODULEPATH'}
+    result['PSModulePath']=str(PureWindowsPath(roots[0])/'System32/WindowsPowerShell/v1.0/Modules')
+    return result
 
 
 def windows_powershell(env):
@@ -183,6 +187,7 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
                 and desktop.is_relative_to(root) and server.is_relative_to(root),'EXACT_MEDIA_HELD_BINARIES_SCOPE')
         dsha=held_hash(pins,desktop);ssha=held_hash(pins,server)
         script=regular(project/'scripts/run_windows_contained_transport.ps1')
+        regular(project/'scripts/windows_ps51_system_modules.ps1')
         source=script.read_text(encoding='utf-8-sig')
         require(all(marker in source for marker in ('ExpectedDesktopSha256','ExpectedServerSha256',
                 'ExpectedLiveKitSha256','EvidencePath','server-full',IMAGE_MANIFEST,IMAGE_CONFIG,PASS)),
