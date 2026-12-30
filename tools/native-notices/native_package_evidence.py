@@ -223,6 +223,31 @@ def scan_native(reference,src,wrapper,sdk,out):
     return notices,hard,found
 
 
+def ordinary_reference_diagnostics(reference,actual,source_index):
+    """Classify (do not clear) exactly the historical r2 no-G.722 reference deltas.
+
+    Those same observed bytes from the failed run are diagnostic identities,
+    not rights approval. A changed graph, incomplete source/notice construction,
+    or even one unexplained blocker prevents an ordinary green result.
+    """
+    r2_graphs={'gn_default_deps.stdout':{'sha256':'625420d0997c03265dd547b8a0e7e3aed03a69f4ed1a7a9036bfb2f52587c6e7','targets':1237},'gn_webrtc_deps.stdout':{'sha256':'15e8561642f6096894eab639160d98b3fe96fd166f5165657b7c7ecb05877738','targets':1236}}
+    generated=[(x.get('sha256'),x.get('size')) for x in actual.get('native_notices',[]) if x.get('component')=='webrtc' and x.get('source')=='generated-by-pinned-upstream-build']
+    labels=source_index.get('labels',[]);paths=[x['path'] for x in source_index.get('sources',[])]
+    found=actual.get('generated_notice_headings',[]);active=actual.get('active_third_party_targets',[])
+    exact_delta=(actual.get('actual_graphs')==r2_graphs and set(reference['observed_graphs'])==set(r2_graphs) and all(0<row['targets']<reference['observed_graphs'][key]['targets'] for key,row in r2_graphs.items()) and len(found)==len(set(found)) and set(found)==headings(reference)-{'g722'} and 'g722' in headings(reference) and generated==[('02b3ab82192277d4f05725e6173badea7928c5f669a0b84d16d1557bee52cd10',104358)] and bool(active) and set(active)<=headings(reference)-{'g722'} and bool(labels) and bool(paths) and not any(re.search(r'(?i)g722',x) for x in labels+paths))
+    # Known exact signs from scan_native/collect_native_graph; the collector's
+    # independent rendered-notice mismatch, checkout/index/adjacency failures
+    # and additional active components remain unexplained, hence blocking.
+    categories={'production GN graph differs from observed exact reference: '+key:'legacy-graph:'+key for key in r2_graphs}
+    categories.update({'generated SDK notice component set changed; review actual new graph (no silent allowance)':'legacy-component-set','generated LICENSE actual bytes changed versus observed pinned run':'legacy-generated-license'})
+    blockers=actual['hard_blockers'];expected=[];unexpected=[]
+    for reason in blockers:
+        category=categories.get(reason) if exact_delta else None
+        if category and category not in expected:expected.append(category)
+        else:unexpected.append(sha_bytes(reason.encode()))
+    return {'only_expected_reference_deltas':exact_delta and set(expected)==set(categories.values()) and not unexpected,'exact_r2_delta_facts':exact_delta,'expected':sorted(expected),'unexpected':unexpected}
+
+
 def compiler_artifact_inventory(path):
     extern=set();workspace=set();artifacts=[]
     for line in path.read_text(encoding='utf-8-sig').splitlines():

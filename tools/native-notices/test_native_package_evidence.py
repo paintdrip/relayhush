@@ -16,15 +16,33 @@ class EvidenceTests(unittest.TestCase):
 
     def test_verified_gn_path_bound_to_exact_regular_file_and_digest(self):
         with tempfile.TemporaryDirectory() as td:
-            evidence=Path(td)/'evidence';evidence.mkdir();gn=evidence/'gn-default.json';gn.write_text('{"//:default":{}}')
+            # Windows runner TEMP may be an 8.3 alias; the production caller
+            # supplies a canonical absolute root. Preserve rejection of alias paths.
+            root=Path(td).resolve();evidence=root/'evidence';evidence.mkdir();gn=evidence/'gn-default.json';gn.write_text('{"//:default":{}}')
             record=gate.file_record(gn)
             self.assertEqual(gate.verified_gn_path(evidence,gn,record),gn)
             self.assertEqual(gate.gn_repeat_args(evidence,gn,{'gn-json':record}),['--gn-json',gn])
             with self.assertRaisesRegex(ValueError,'closure not verified'):gate.gn_repeat_args(evidence,gn,{})
-            alternate=Path(td)/'substitute.json';alternate.write_bytes(gn.read_bytes())
+            alternate=root/'substitute.json';alternate.write_bytes(gn.read_bytes())
             with self.assertRaisesRegex(ValueError,'exact build evidence path'):gate.verified_gn_path(evidence,alternate,record)
             gn.write_text('{"//:default":{"deps":[]}}')
             with self.assertRaisesRegex(ValueError,'changed after independent'):gate.verified_gn_path(evidence,gn,record)
+    def test_ordinary_diagnostic_classifies_exclusively_exact_r2_reference_deltas(self):
+        ref=gate.read_json(gate.REFERENCE)
+        blockers=['production GN graph differs from observed exact reference: '+k for k in sorted(ref['observed_graphs'])]+['generated SDK notice component set changed; review actual new graph (no silent allowance)','generated LICENSE actual bytes changed versus observed pinned run']
+        actual={'hard_blockers':blockers[:], 'actual_graphs':{'gn_default_deps.stdout':{'sha256':'625420d0997c03265dd547b8a0e7e3aed03a69f4ed1a7a9036bfb2f52587c6e7','targets':1237},'gn_webrtc_deps.stdout':{'sha256':'15e8561642f6096894eab639160d98b3fe96fd166f5165657b7c7ecb05877738','targets':1236}},'generated_notice_headings':sorted(gate.headings(ref)-{'g722'}),'active_third_party_targets':['libvpx','opus'],'native_notices':[{'component':'webrtc','source':'generated-by-pinned-upstream-build','sha256':'02b3ab82192277d4f05725e6173badea7928c5f669a0b84d16d1557bee52cd10','size':104358}]}
+        source_index={'labels':['//:default','//third_party/libvpx:libvpx'],'sources':[{'path':'third_party/libvpx/source.cc'}]}
+        result=gate.ordinary_reference_diagnostics(ref,actual,source_index)
+        self.assertTrue(result['only_expected_reference_deltas']);self.assertEqual(len(result['expected']),4);self.assertEqual(result['unexpected'],[])
+        self.assertEqual(actual['hard_blockers'],blockers) # never waive actual final blockers
+        for extra in ('unclassified active GN third_party targets (including generator-skipped/build-only candidates): zzz','native generated LICENSE differs from independently mapped original legal contents','missing/nonregular: private_path.cc'):
+            with self.subTest(extra=extra):
+                result=gate.ordinary_reference_diagnostics(ref,{**actual,'hard_blockers':blockers+[extra]},source_index)
+                self.assertFalse(result['only_expected_reference_deltas']);self.assertEqual(result['unexpected'],[gate.sha_bytes(extra.encode())])
+        for invalid in ({**actual,'hard_blockers':blockers[:-1]},{**actual,'hard_blockers':blockers+[blockers[0]]},{**actual,'actual_graphs':{}},{**actual,'generated_notice_headings':actual['generated_notice_headings']+['foo']},{**actual,'native_notices':[]},{**actual,'active_third_party_targets':['g722']}):
+            with self.subTest(invalid=invalid):self.assertFalse(gate.ordinary_reference_diagnostics(ref,invalid,source_index)['only_expected_reference_deltas'])
+        for invalid in ({**source_index,'labels':['//modules/audio_coding/codecs/g722:codec']},{**source_index,'sources':[{'path':'third_party/g722/codec.c'}]},{'labels':[],'sources':[]}):
+            self.assertFalse(gate.ordinary_reference_diagnostics(ref,actual,invalid)['only_expected_reference_deltas'])
     def test_emission_checks_host_before_creating_output(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as td,patch.dict(gate.os.environ,{},clear=True):

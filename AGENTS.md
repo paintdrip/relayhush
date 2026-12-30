@@ -49,7 +49,10 @@ qualified COFF members against exact GN output bytes and explicit source/generat
 inputs, with zero unresolved rows before review. Protect exact repeated GN and
 native notice/source closure; [archive recovery plan](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md).
 Its ordinary PR-only actual custom SDK diagnostic must never build a member package,
-produce native artifacts, create review/frozen refs or assert approval. Actual ordinary projection
+produce native artifacts, create review/frozen refs or assert approval. Its success also requires exactly the
+four independently diagnosed historical G.722 reference deltas, exact r2
+observed graph/license hashes and no unknown source/notice/closure blocker;
+never clear those old-reference blockers in the final inventory. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
 all retained input rows in a separate inexpensive job before the stock SDK

@@ -37,12 +37,16 @@ def main():
         print('RH_CUSTOM_GN_LEGACY_CONTEXT_DIAGNOSTIC '+json.dumps({'exit':old.returncode,'status':'same-actual-graph' if old_equal else 'different-or-failed','stdout_size':len(old.stdout),'stdout_sha256':archive_projection.sha_bytes(old.stdout),'stderr_size':len(old.stderr),'stderr_sha256':archive_projection.sha_bytes(old.stderr)},sort_keys=True),flush=True)
     except (OSError,ValueError,subprocess.SubprocessError,builder.BuildError) as exc:print('RH_CUSTOM_GN_LEGACY_CONTEXT_DIAGNOSTIC '+json.dumps({'status':'blocked','error_class':type(exc).__name__},sort_keys=True),flush=True)
     records={};actual={'hard_blockers':[],'review_decisions':[]}
-    collector.collect_native_graph(source,root,private,notices,root/'evidence/gn-default.json',collector.read_json(collector.REFERENCE),actual,records,emit=False)
-    print('RH_CUSTOM_GN_COLLECTOR_RESULT '+json.dumps({'diagnostic':actual.get('native_graph_diagnostic'),'graphs':actual.get('actual_graphs',{}),'source_count':actual.get('gn_source_count',0),'source_index_sha256':actual.get('gn_target_source_inventory_sha256'),'notice_count':len(actual.get('native_notices',[])),'notice_headings':actual.get('generated_notice_headings',[]),'native_notices_sha256':archive_projection.sha_bytes(json.dumps(actual.get('native_notices',[]),sort_keys=True,separators=(',',':')).encode()),'hard_blocker_count':len(actual['hard_blockers']),'private_blocker_hashes':[archive_projection.sha_bytes(x.encode()) for x in actual['hard_blockers']]},sort_keys=True),flush=True)
+    reference=collector.read_json(collector.REFERENCE)
+    collector.collect_native_graph(source,root,private,notices,root/'evidence/gn-default.json',reference,actual,records,emit=False)
+    index=private/'gn-target-source-inventory.json'
+    source_index=collector.read_json(index) if index.is_file() else {}
+    classification=collector.ordinary_reference_diagnostics(reference,actual,source_index)
+    print('RH_CUSTOM_GN_COLLECTOR_RESULT '+json.dumps({'diagnostic':actual.get('native_graph_diagnostic'),'graphs':actual.get('actual_graphs',{}),'source_count':actual.get('gn_source_count',0),'source_index_sha256':actual.get('gn_target_source_inventory_sha256'),'notice_count':len(actual.get('native_notices',[])),'notice_headings':actual.get('generated_notice_headings',[]),'native_notices_sha256':archive_projection.sha_bytes(json.dumps(actual.get('native_notices',[]),sort_keys=True,separators=(',',':')).encode()),'hard_blocker_count':len(actual['hard_blockers']),'blocker_classification':classification,'private_blocker_hashes':[archive_projection.sha_bytes(x.encode()) for x in actual['hard_blockers']]},sort_keys=True),flush=True)
     # The independent old expected-reference differences remain blockers for
     # final rights. This ordinary diagnostic only proves complete factual
     # archive, repeated graph and source/notice construction; no waiver.
-    complete=archive['complete'] and actual.get('native_graph_diagnostic',{}).get('status')=='complete' and len(actual.get('actual_graphs',{}))==2 and actual.get('gn_source_count',0)>0 and bool(actual.get('gn_target_source_inventory_sha256')) and bool(actual.get('native_notices'))
+    complete=archive['complete'] and actual.get('native_graph_diagnostic',{}).get('status')=='complete' and len(actual.get('actual_graphs',{}))==2 and actual.get('gn_source_count',0)>0 and bool(actual.get('gn_target_source_inventory_sha256')) and bool(actual.get('native_notices')) and classification['only_expected_reference_deltas']
     if complete:print('RH_CUSTOM_ARCHIVE_GRAPH_DIAGNOSTIC_COMPLETE factual_only no_runtime_or_rights_approval',flush=True);return 0
     return 1
 
