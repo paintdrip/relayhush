@@ -252,6 +252,7 @@ try {
       }
       ClickOwn $back 'ControlType.Button'
     }
+    . (Join-Path $PSScriptRoot 'windows_portable_terms_ui.ps1')
     function Test-OrdinaryUpdateFamilies {
       # Same exact prepared PE; neither test copy nor marker leaves this runner or enters packaging.
       # Only the test's own RON UI preference is seeded. Checking is off before process startup.
@@ -271,9 +272,22 @@ try {
         foreach($family in @('portable','msi')){
           if((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedDesktopSha256){throw 'Update fixture app differs from original'}
           [IO.File]::WriteAllText((Join-Path $bin 'relayhush-installation.txt'),("relayhush-windows-x64-"+$family+"-v1`n"),[Text.Encoding]::ASCII)
+          $receipt=Join-Path $private 'Relayhush/windows-binary-terms-2026-12-30-1.txt'
+          if($family -ceq 'portable'){
+            if(Test-Path -LiteralPath $receipt){throw 'Fresh portable fixture already assented'}
+            $declined=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru
+            try {
+              Invoke-PortableTerms $declined 'No'
+              if(!$declined.WaitForExit(10000) -or $declined.ExitCode -ne 0 -or (Test-Path -LiteralPath $receipt)){throw 'Declining portable terms started or persisted acceptance'}
+            }finally{if(!$declined.HasExited){$declined.Kill();$declined.WaitForExit()}}
+          }
           $p=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru -NoNewWindow
           try{
+            if($family -ceq 'portable'){
+              Invoke-PortableTerms $p 'Yes'
+            }
             $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
+            if($family -ceq 'portable' -and !(Test-Path -LiteralPath $receipt -PathType Leaf)){throw 'Missing affirmative local receipt'}
             $null=FindOwn 'Другие способы входа' 'ControlType.Button'
             ClickOwn 'Настройки' 'ControlType.Button';Invoke-OwnedButton 'Обновления'
             $null=FindOwn 'Можно проверить, вышла ли новая версия.' ''
@@ -291,7 +305,17 @@ try {
             $null=FindOwn 'Можно проверить, вышла ли новая версия.' ''
             if(![RelayGpuiWindow]::Close($h,$p.Id) -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Fixture member app did not close normally'}
           } finally {if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}
+          if($family -ceq 'portable'){
+            $pin=(Get-FileHash -LiteralPath $receipt).Hash
+            $p=Start-Process -FilePath $copy -WorkingDirectory $bin -PassThru
+            try{
+              $owned=Get-OwnedRoot $p;$h=$owned.hw;$element=$owned.ui
+              $null=FindOwn 'Другие способы входа' 'ControlType.Button'
+              if(![RelayGpuiWindow]::Close($h,$p.Id) -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0 -or (Get-FileHash -LiteralPath $receipt).Hash -cne $pin){throw 'Portable consent restart failed'}
+            }finally{if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}
+          }
         }
+        Write-Output 'WINDOWS_GPUI_REAL_PORTABLE_BOUND_TERMS_DECLINE_ACCEPT_RESTART no_network_or_real_user'
       } finally {$env:APPDATA=$before;$env:LOCALAPPDATA=$beforeLocal}
       'WINDOWS_GPUI_REAL_STABLE_PORTABLE_AND_MSI_CHANNELS explicit_check_not_pressed no_offer_download_or_install_test'
     }

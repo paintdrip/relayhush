@@ -191,6 +191,7 @@ class RightsProjectionTests(unittest.TestCase):
         public={'candidate':c,'candidate_executables':exes,'raw_evidence_records':{'sdk/lib/webrtc.lib':PIN},'inventory_sha256':'b'*64}
         observed={'msvc_linker':{'version':'14.44.35207','sha256':'1'*64},'msvc_dumpbin_sha256':'2'*64,
                   'clang_sha256':'3'*64,'ninja_sha256':'4'*64,'gn_sha256':'5'*64,'rustc_commit':'6'*40,
+                  'msvc_installation':{'edition':'Enterprise','installation_version':'17.14.123.4','product_display_version':'17.14.1','compiler_default_version':'14.44.35207','installed_lists':[]},
                   'link_inputs':{role:{'selected_installed_libraries':[],'map_runtime_alias_bindings':[]} for role in ('desktop','server')}}
         shader={'status':'exact-16-renderer-objects-reproduced-not-rights-approval','profile':'release','compiler':{'sdk_version':'10.0.26100.0'}}
         terms={'msvc':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution',

@@ -13,6 +13,7 @@ class HeldGpui(unittest.TestCase):
             'WINDOWS_GPUI_SHORTCUTS_PERSISTED_AFTER_RESTART no_call_or_global_in_game_claim',
             'WINDOWS_GPUI_PERSISTED_DISABLED_CUES_REENABLED_BY_REAL_SETTINGS no_physical_audio_claim',
             'WINDOWS_GPUI_REAL_STABLE_PORTABLE_AND_MSI_CHANNELS explicit_check_not_pressed no_offer_download_or_install_test',
+            'WINDOWS_GPUI_REAL_PORTABLE_BOUND_TERMS_DECLINE_ACCEPT_RESTART no_network_or_real_user',
             'WINDOWS_GPUI_PAINTED_PALETTES_AND_RESTART_PASS dark_hits=77 light_hits=75 restart_hits=74',
             'WINDOWS_GPUI_REAL_WINDOW_OPEN_CLOSE_PASS (not real hardware media)',
             'WINDOWS_GPUI_EXACT_HELD_DESKTOP_SERVER_PASS desktop='+self.app+' server='+self.server]

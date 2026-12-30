@@ -110,6 +110,8 @@ the same held PE's 16 object hashes, and the independently reconstructed exact
 Windows SDK compiler relation are in `renderer/`. No compiled shader,
 renderer library, compiler or DLL is distributed in this artifact.
 
+Inspect the typed actual VS edition/default compiler version and local REDIST/OTHER-DIST list identity in `toolchain/msvc-installation.json` and the initial summary; compare exact original relative library paths/version with the official applicable terms. Missing installed list, when observed, is not permission. The same-host builder independently reobserves the installed identity before and after each review.
+
 Review applicable actual MSVC/Windows SDK REDIST terms, LLVM/runtime terms and
 Rust notices/exception, and source component license/patent grants. Use the
 official links in the [design](superpowers/specs/2026-12-30-native-rights-review-design.md);
@@ -181,7 +183,7 @@ A final review cannot waive a runtime or source blocker. Read actual
 `tools/native-notices/native_package_evidence.py` and
 `scripts/build_verified_member_packages.py`. The first candidate ZIP,
 MSI and portable outputs remain on the same runner. The MSI inspection and
-fresh launch/restart/uninstall checks must pass. Only exact reviewed package
+fresh launch/restart/uninstall checks must pass. In particular inspect the exact tracked [binary-only terms guide](WINDOWS-NATIVE-PREVIEW.md), canonical text and actual native MSI built-in launch condition, explicit Agree & Install and default Cancel. The separate standard-user portable must refuse a decline without a receipt and persist only acceptance; no restriction on MIT source or unmarked development binaries. Normal GPUI preferences and user profile data must survive restart/uninstall. This is separate from rights entitlement. Only exact reviewed package
 hashes/sizes may be reported; no draft or release asset is transmitted by
 these steps.
 

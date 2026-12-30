@@ -234,6 +234,7 @@ def archive_proof_facts(binding):
     membership=binding['archive_membership']
     return {**alias_identity(binding['alias']),'root':binding['input']['root'],
             'library':{'sha256':binding['input']['sha256'],'size':binding['input']['size']},
+            'installed_relative_path':binding['input']['relative_path'],
             'archive_membership':{k:v for k,v in membership.items() if k!='duplicate_groups'},
             'duplicate_groups':[{'map_member_sha256':hashlib.sha256(group['map_member'].encode('ascii')).hexdigest(),
                 'resolution':group['resolution'],'object_candidates':[candidate['object'] for candidate in group['candidates']],

@@ -898,7 +898,10 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
             held_inputs={'desktop':observe_link_inputs(r,root,'desktop',input_roots,review_roots,map_path,ar),
                          'server':observe_link_inputs(r,root,'server',input_roots,review_roots,root/'evidence/server.map',ar)}
-            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
+            import msvc_license_identity as legal
+            installed_legal=legal.observe(vswhere,vs,msvc_link.parents[3],r.env)
+            print('MSVC_INSTALLED_LICENSE_IDENTITY '+json.dumps(installed_legal,sort_keys=True)+' factual_only',flush=True)
+            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'msvc_installation':installed_legal,'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
             (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             (root/'evidence/rights-private-roots.json').write_text(json.dumps({k:str(v) for k,v in sorted(review_roots.items())},sort_keys=True)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)

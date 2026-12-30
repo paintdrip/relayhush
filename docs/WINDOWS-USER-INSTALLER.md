@@ -5,9 +5,9 @@
 ## Target user experience, only after the actual native gates pass
 
 1. Download one versioned `relayhush-<version>-windows-x64-client.msi` from the official release. It must state its exact reviewed native capabilities and verification status; the current branch provides no such download.
-2. Double-click and accept the current-user setup. Select **Open Relayhush** on the final screen if desired, or open Relayhush from Start. No Rust, C++ tools, PowerShell, external redistributables, administrator password, service, autorun, firewall rule or runtime download. A publisher signature should be checked when published; do not bypass SmartScreen/endpoint protection or instruct users to disable it.
+2. Double-click, read the [Windows binary terms](WINDOWS-NATIVE-PREVIEW.md), and explicitly choose Agree & Install for the current-user setup. Select **Open Relayhush** on the final screen if desired, or open Relayhush from Start. No Rust, C++ tools, PowerShell, external redistributables, administrator password, service, autorun, firewall rule or runtime download. A publisher signature should be checked when published; do not bypass SmartScreen/endpoint protection or instruct users to disable it.
 3. Enter the private server/invite from your administrator. The MSI contains no server or private/public service credentials, starts no service, and does not place a call automatically.
-4. Install a newer version to upgrade. Use Windows Settings → Apps → Installed apps → Relayhush → Uninstall to remove. Quit the client first; Windows Installer's standard files-in-use/Restart Manager handles file locks. Existing eframe non-secret settings (separate roaming app data), any server DB and unowned files are not included in the MSI removal manifest. The installer removes only its authored files, current-user registration and shortcut; it removes product directories only if empty. No migration/deletion of a portable server DB. Back up your private server separately.
+4. Install a newer version to upgrade. Use Windows Settings → Apps → Installed apps → Relayhush → Uninstall to remove. Quit the client first; Windows Installer's standard files-in-use/Restart Manager handles file locks. Existing GPUI non-secret settings (separate roaming app data), any server DB and unowned files are not included in the MSI removal manifest. The installer removes only its authored files, current-user registration and shortcut; it removes product directories only if empty. No migration/deletion of a portable server DB. Back up your private server separately.
 
 Per-user app files are in `%LOCALAPPDATA%\Relayhush Program`, not the roaming application-settings directory. The lifecycle fixture has a deliberately different name, directory, product/upgrade family, EXE and data root. A numeric MSI `major.minor.build` version must increase monotonically; package versions are not inferred from a prerelease suffix. Keep the approved release-number mapping, versioned filename and native Cargo version together in release evidence; older versions are rejected and equal versions must not be republished. `MajorUpgrade` is transactionally scheduled after InstallInitialize.
 
@@ -65,6 +65,28 @@ python tools/windows-installer/package.py --mode native --format portable --payl
 ```
 
 Exact root allowlist: `relayhush-desktop.exe`, `LICENSE`, `WINDOWS-NATIVE-PREVIEW.md`, `native-components.json`, `sbom-desktop.cdx.json`, `BUILD-INFO.json`, `CANDIDATE-PACKAGE-MANIFEST.json`, `PACKAGE-MANIFEST.json`, `relayhush-installation.txt`; actual independently reviewed notice paths under `third-party/{rust,rust-toolchain,native}/`. Marker is `relayhush-windows-x64-portable-v1\n`, exactly ASCII trailing LF. ZIP is fully re-read and every member's size and SHA-256 verified after creation. Marker is a scope discriminator, not provenance or permission to launch. Product IDs: stable UpgradeCode `{ac98289c-74c5-430d-9423-e55d033b0913}`, 0.2.0 ProductCode `{c13d2f84-951a-5473-ab63-a9ced515d518}`. Native client release remains blocked.
+
+### Binary-only assent, verified separately
+
+The canonical narrow Microsoft binary-only terms text travels inside the
+crates-only source stage, matches the packaged guide and the native MSI
+welcome exactly. First-party MIT and each OSS component's original terms
+remain unchanged. The installer uses only the built-in Windows Installer
+launch conditions, secure property and standard first-party controls:
+[LaunchConditions](https://learn.microsoft.com/en-us/windows/win32/msi/launchconditions-action),
+[WiX Publish](https://docs.firegiant.com/wix3/xsd/wix/publish/). Native
+new install without affirmative assent (including silent) is refused;
+uninstall remains possible. Portable Windows stable family accepts once
+on first launch using the ordinary Win32 dialog; decline exits before GPUI
+and saves no receipt; affirmative receipt stores the exact revision locally.
+An ordinary hosted test checks actual consenting/refusing UI and restart on
+the held diagnostic executable. Another actual ordinary test uses a distinctly
+named own inert MSI, no SDK and no export, to exercise the exact built-in
+terms table, silent refusal, explicit **synthetic fixture-only** acceptance and
+uninstall. Final independent package acceptance checks all these facts with
+the actual verified native files, actual standard-user portable profile
+and its GPUI preferences, never legacy app.ron. These checks do not prove
+Microsoft license applicability or grant rights.
 
 ## Observed final lifecycle fixture (both hosted x64 images)
 

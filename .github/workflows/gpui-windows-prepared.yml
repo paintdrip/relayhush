@@ -35,6 +35,15 @@ on:
       - 'scripts/check_gpui_member_source_route.py'
       - 'scripts/probe_full_link_projection.py'
       - 'scripts/probe_msvc_link_input.py'
+      - 'scripts/msvc_license_identity.py'
+      - 'scripts/test_msvc_license_identity.py'
+      - 'scripts/probe_windows_terms_msi.ps1'
+      - 'scripts/windows_portable_terms_ui.ps1'
+      - 'tools/windows-installer/package.py'
+      - 'scripts/inspect_member_msi.py'
+      - 'crates/desktop/src/portable_terms.rs'
+      - 'crates/desktop/src/windows_binary_terms.txt'
+      - 'docs/WINDOWS-NATIVE-PREVIEW.md'
       - 'scripts/msvc_verbose_link.py'
       - 'scripts/msvc_archive_identity.py'
       - 'scripts/test_msvc_archive_identity.py'
@@ -80,6 +89,9 @@ jobs:
         run: |
           python -B scripts/probe_msvc_link_input.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual inert MSI terms table, silent refusal, explicit synthetic assent and uninstall
+        shell: pwsh
+        run: ./scripts/probe_windows_terms_msi.ps1
   ordinary-prepared-app:
     needs: link-input-rehearsal
     if: github.repository == 'paintdrip/relayhush'

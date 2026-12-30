@@ -521,7 +521,13 @@ def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
             all(path.resolve()==path and path.is_dir() for path in roots.values()),'RIGHTS_PRIVATE_ROOT_BINDING')
     dest=root/'rights-review-material' if out is None else out
     require(dest.parent==root and dest.name in {'rights-review-material','rights-review-material-recheck'},'RIGHTS_OUTPUT_SCOPE')
+    import msvc_license_identity as legal
+    vswhere=Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe'
+    installation=legal.observe(vswhere,roots['msvc'].parents[3],roots['msvc'],builder.clean_env(os.environ))
+    require(installation==observed['msvc_installation']==public['toolchain']['msvc_installation'],'RIGHTS_INSTALLED_LICENSE_IDENTITY_CHANGED')
     bundle=PrivateTextBundle(dest)
+    legal_identity=canonical(installation)
+    bundle.add('toolchain/msvc-installation.json',legal_identity,file_record_bytes(legal_identity),'installed-vs-identity-and-redist-observation')
     evidence=root/'evidence'
     add_link_and_source_text(bundle,evidence,root/'custom-sdk',inventory,roots)
     add_gn_source_index(bundle,inventory_path.parent,inventory,roots)
@@ -552,7 +558,7 @@ def observed_tool_identities(observed, shader):
     require(shader['status']=='exact-16-renderer-objects-reproduced-not-rights-approval' and shader['profile']=='release',
             'RIGHTS_SHADER_COMPILER_ACTUAL_RELEASE_REQUIRED')
     return {
-        'msvc':{**observed['msvc_linker'],'dumpbin_sha256':observed['msvc_dumpbin_sha256']},
+        'msvc':{**observed['msvc_linker'],'dumpbin_sha256':observed['msvc_dumpbin_sha256'],'installation':observed['msvc_installation']},
         'windows_sdk':{'libraries':{role:[row for row in value['selected_installed_libraries'] if row['root']=='windows-sdk']
                                     for role,value in observed['link_inputs'].items()},'shader_compiler':shader['compiler']},
         'clang':{'sha256':observed['clang_sha256']},

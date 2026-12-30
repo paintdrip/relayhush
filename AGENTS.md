@@ -84,6 +84,37 @@ PowerShell pipeline completion does not prove a GUI process has exited.
 The same held EXE hashes and independent FXC reproduction remain mandatory.
 
 
+Windows member packaging must contain exact tracked
+[Windows native setup and binary terms](docs/WINDOWS-NATIVE-PREVIEW.md).
+The unchanged first-party MIT license and separate OSS terms are not replaced.
+The single terms text in `crates/desktop/src/windows_binary_terms.txt`
+travels with the exact crates-only source stage; guide and installer compare
+the same text. Only a marked Windows stable portable binary prompts before
+ordinary GPUI startup (Win32
+[MessageBoxW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-messageboxw),
+No is the default); local exact text receipt persists only upon affirmative
+agreement. Markerless developer builds and the MSI family already accepting
+during setup do not prompt. Native MSI uses a first-party visible Agree &
+Install choice and standard built-in
+[LaunchConditions](https://learn.microsoft.com/en-us/windows/win32/msi/launchconditions-action)
+in execute only, with a default-off secure public assent property. Silent
+installation without explicit agreement fails; uninstall remains possible.
+The ordinary hosted diagnostic compiles a separately identified inert MSI to
+verify actual table/choice and refusal/accept/removal; no binary exported.
+The real hosted GPUI test requires decline without a receipt, affirmative
+ordinary startup and persisted next startup. Final same-byte package smoke
+uses the actual `%APPDATA%/Relayhush/gpui-preferences-v1.json`, not legacy
+egui app.ron. The dedicated portable user's APPDATA/LOCALAPPDATA must bind
+the verified actual profile.
+The installer terms source is part of independent exact review, not a
+license guarantee. Installed VS edition/default compiler version and exact
+local REDIST/OTHER-DIST list identity are collected with
+[vswhere](https://github.com/microsoft/vswhere/wiki) and no private absolute
+paths, product keys or raw proprietary agreement contents. The same-host
+source/text projection reobserves that identity; the independent reviewer
+applies official edition-specific terms to the actual exact SDK/MSVC sources
+and every possible mapped archive object.
+
 The owner expressly authorized **preparing** a restricted encrypted transfer
 on 2026-12-30 12:17 MSK, conditional on clearance. The authorized
 cloud-only dedicated recipient preparation and inert round-trip are complete;

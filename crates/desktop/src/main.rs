@@ -12,6 +12,8 @@ use relayhush_desktop::{
 use std::time::{Duration, Instant};
 #[cfg(feature = "gpui-shell")]
 mod gpui_shell;
+#[cfg(any(test, all(windows, feature = "stable-client")))]
+mod portable_terms;
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
 mod icons;
 #[cfg(feature = "isolated-media-evidence")]
@@ -2361,6 +2363,10 @@ fn main() -> eframe::Result<()> {
                 "Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK."
             );
         }
+        return Ok(());
+    }
+    #[cfg(all(windows, feature = "stable-client"))]
+    if !portable_terms::allow_startup() {
         return Ok(());
     }
     #[cfg(feature = "gpui-shell")]

@@ -201,7 +201,8 @@ def prepare_restricted_transfer(*,root,record,support,assets,receipt,summary,env
             all(proof.get('source',{}).get(k)==candidate[k] for k in ('commit','tree','cargo_lock_sha256','product_version','feature_args')) and
             proof.get('msi_inspection')==file_record(evidence/'member-msi-inspection.json') and
             proof.get('smoke')==file_record(evidence/'member-install-smoke.json') and
-            rendezvous.read_json(evidence/'member-install-smoke.json').get('status')=='actual-member-launch-restart-uninstall-passed',
+            rendezvous.read_json(evidence/'member-install-smoke.json').get('status')=='actual-member-launch-restart-uninstall-passed' and
+            rendezvous.read_json(evidence/'member-install-smoke.json').get('binary_terms')=='MSI refused without assent; portable actual decline, affirmative acceptance and persisted restart',
             'TRANSFER_MEMBER_RECEIPT_NOT_EXACT')
     validate_asset_set(native_assets,assets)
     env=clean_tool_env(env)

@@ -190,12 +190,29 @@ def ident(prefix, key):
     return prefix + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
 
 
-def render_wix(payload, names, version, mode, fail_upgrade=False):
+BINARY_TERMS_GUIDE = Path(__file__).resolve().parents[2] / 'docs' / 'WINDOWS-NATIVE-PREVIEW.md'
+
+def binary_terms():
+    guide=BINARY_TERMS_GUIDE.read_text(encoding='utf-8')
+    start='<!-- binary-terms:start -->'
+    end='<!-- binary-terms:end -->'
+    require(guide.count(start)==guide.count(end)==1,'missing or ambiguous binary agreement')
+    terms=guide.split(start,1)[1].split(end,1)[0].strip()
+    canonical=(BINARY_TERMS_GUIDE.parents[1]/'crates/desktop/src/windows_binary_terms.txt').read_text(encoding='ascii').strip()
+    require(terms==canonical,'guide and native portable agreement differ')
+    require(terms.startswith('Windows binary terms 2026-12-30/1\n') and
+            0<len(terms)<2200 and 'MIT' in terms and terms.isascii(),
+            'unreviewed or missing exact binary terms')
+    return terms
+
+def render_wix(payload, names, version, mode, fail_upgrade=False, *, terms_fixture=False):
     require(re.fullmatch(r'(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,4})', version), 'use a numeric MSI product version major.minor.build')
     major, minor, build = map(int, version.split('.'))
     require(major <= 255 and minor <= 255 and build <= 65535, 'MSI version out of range')
     require(mode in IDENTITIES, 'unknown installer stage')
     require(not fail_upgrade or mode == 'fixture', 'intentional rollback failure allowed only in isolated fixture')
+    require(not terms_fixture or (mode=='fixture' and not fail_upgrade),'terms fixture must remain distinct and inert')
+    needs_terms=mode=='native' or terms_fixture
     name, exe, upgrade = IDENTITIES[mode]
     require(exe in names, 'client executable missing')
     ns = uuid.UUID(upgrade)
@@ -250,6 +267,15 @@ def render_wix(payload, names, version, mode, fail_upgrade=False):
     for cid in component_ids + ['shortcutComponent']:
         add(feat, 'ComponentRef', Id=cid)
     add(prod, 'Property', Id='ARPNOMODIFY', Value='1')
+    if needs_terms:
+        # No additional custom action or external code. UI passes its explicit
+        # public secure choice; a silent install must supply it intentionally.
+        add(prod,'Property',Id='MEMBER_BINARY_TERMS',Value='0',Secure='yes')
+        add(prod,'Condition','Installed OR MEMBER_BINARY_TERMS = "1"',
+            Message='Read the Windows binary terms and explicitly accept before installing.')
+        add(add(prod,'InstallUISequence'),'LaunchConditions',Suppress='yes')
+        add(add(prod,'InstallExecuteSequence'),'LaunchConditions','1')
+
     add(prod, 'Property', Id='DefaultUIFont', Value='MemberFont')
     add(prod, 'Property', Id='ErrorDialog', Value='MemberError')
     add(prod, 'EnsureTable', Id='ListBox')
@@ -260,11 +286,11 @@ def render_wix(payload, names, version, mode, fail_upgrade=False):
         add(prod, 'CustomAction', Id='FixtureAbort', Error='Intentional fixture-only rollback test failure.')
         sequence = add(prod, 'InstallExecuteSequence')
         add(sequence, 'Custom', 'NOT Installed', Action='FixtureAbort', After='InstallFiles')
-    member_ui(prod, add, name)
+    member_ui(prod, add, name, needs_terms)
     return ET.tostring(wix, encoding='unicode')
 
 
-def member_ui(prod, add, name):
+def member_ui(prod, add, name, needs_terms):
     """Original, text-only Relayhush dialogs using Windows Installer controls.
 
     No WixUIExtension, images, bound UI assets, foreign custom actions or copied
@@ -288,10 +314,19 @@ def member_ui(prod, add, name):
         text(d,'Heading',18,17,324,27,'{\\MemberTitle}'+copy)
         text(d,'Detail',18,53,324,86,body)
     title=name+' Setup'
-    welcome=dialog('MemberWelcome',title)
-    heading(welcome,'Install '+name,'Install the desktop client for your Windows account. The application uses your existing private server. No service is installed and no administrator access is requested. Close any running client before continuing.')
-    button(welcome,'Install','Install',198,default=True)
-    button(welcome,'Cancel','Cancel',278,cancel=True,event='SpawnDialog',value='MemberCancel')
+    if needs_terms:
+        welcome=dialog('MemberWelcome',title,height=268)
+        text(welcome,'Heading',18,12,324,26,'{\\MemberTitle}Install '+name)
+        text(welcome,'Detail',18,43,324,188,binary_terms())
+        agree=add(welcome,'Control',Id='Install',Type='PushButton',X='158',Y='236',Width='112',Height='18',Text='Agree & Install')
+        add(agree,'Publish','1',Property='MEMBER_BINARY_TERMS',Value='1',Order='1')
+        add(agree,'Publish','1',Event='EndDialog',Value='Return',Order='2')
+        button(welcome,'Cancel','Cancel',278,236,default=True,cancel=True,event='SpawnDialog',value='MemberCancel')
+    else:
+        welcome=dialog('MemberWelcome',title)
+        heading(welcome,'Install '+name,'Install the desktop client for your Windows account. The application uses your existing private server. No service is installed and no administrator access is requested. Close any running client before continuing.')
+        button(welcome,'Install','Install',198,default=True)
+        button(welcome,'Cancel','Cancel',278,cancel=True,event='SpawnDialog',value='MemberCancel')
     already=dialog('MemberAlreadyInstalled',title)
     heading(already,'This version is already installed','Use Windows Settings to uninstall, or start a newer setup file to update. This installer will not overwrite an identical installed version.')
     button(already,'Close','Close',278,default=True,cancel=True,value='Exit')

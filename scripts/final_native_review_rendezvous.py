@@ -382,6 +382,9 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
         observed=read_json(evidence/'native_toolchain_observed.json')
         toolchain={'status':token(observed['status']),'msvc_linker':{'version':token(observed['msvc_linker']['version']),'sha256':hex64(observed['msvc_linker']['sha256'])},'rustc_commit':hex40(observed['rustc_commit']),'desktop_features':feature(observed['desktop_features']),'desktop_rustflags':brief(observed['desktop_rustflags']),'server_rustflags':brief(observed['server_rustflags']),'target':token(observed['target']),'inspectors':{token(k):hex64(v) for k,v in observed['inspector_sha256'].items()}}
         for field in ('msvc_dumpbin_sha256','clang_sha256','ninja_sha256','gn_sha256'):toolchain[field]=hex64(observed[field])
+        if 'msvc_installation' in observed:
+            import msvc_license_identity as legal
+            toolchain['msvc_installation']=legal.checked(observed['msvc_installation'])
         if 'link_inputs' in observed:toolchain['link_inputs']=observed_link_inputs(observed['link_inputs'])
     runtime={}
     if (evidence/'package_runtime_acceptance.json').is_file():

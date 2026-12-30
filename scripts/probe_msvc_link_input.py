@@ -9,6 +9,7 @@ import tempfile
 import build_noffmpeg_windows as builder
 import rights_review_material as rights
 import msvc_verbose_link as verbose
+import msvc_license_identity as legal
 
 
 def main():
@@ -20,7 +21,9 @@ def main():
         r=builder.Runner(root,temp,builder.clean_env(e))
         vswhere=builder.locate(Path(e['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
         vs_out=r.run('fixture_vs_install',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],seconds=30)
-        linker,_=builder.msvc_release_tools(Path(vs_out.read_text(encoding='utf-8-sig').strip()))
+        vs=Path(vs_out.read_text(encoding='utf-8-sig').strip()).resolve()
+        linker,_=builder.msvc_release_tools(vs)
+        print('MSVC_INSTALLED_LICENSE_IDENTITY '+json.dumps(legal.observe(vswhere,vs,linker.parents[3],r.env),sort_keys=True)+' factual_only',flush=True)
         fixture,rsp,map_file=builder.msvc_link_input_preflight(r,linker)
         roots={'build':fixture}
         raw=map_file.read_bytes()
