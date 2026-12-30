@@ -56,9 +56,17 @@ it is an additional complete searched-library observation, not an assertion
 that all searches linked code. Preserve its exact original pin and every
 ordered, retained and hashed search path separately from RSP. Every actual
 runtime MAP member must bind a unique exact observed searched library
-without conflicting RSP path and uniquely appear in the actual original
-archive's [pinned llvm-ar member index](https://llvm.org/docs/CommandGuide/llvm-ar.html).
-The complete ordered index identity hashes and matched names are rechecked
+without conflicting RSP path and appear in the actual original archive's
+[pinned llvm-ar member index](https://llvm.org/docs/CommandGuide/llvm-ar.html).
+For duplicate member basenames within that same uniquely bound original
+archive, preserve every exact candidate object SHA/size/ordinal; use the
+[official COFF second linker member symbol directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#second-linker-member)
+and actual MAP symbols to identify archive member offsets where possible,
+distinguish byte-identical candidates, and explicitly retain any unresolved
+distinct same-archive candidates. The independent rights reviewer must
+cover all those actual candidate objects under applicable terms, not assume
+their rights or claim unique linked identity. The complete ordered index
+identity hashes, candidate bytes and symbol directory facts are rechecked
 with the same original library hash for independent review. The
 [actual tiny proof](https://github.com/paintdrip/relayhush/actions/runs/52739972740/job/163230447618)
 establishes this relationship for libcmt, libucrt and libvcruntime, not

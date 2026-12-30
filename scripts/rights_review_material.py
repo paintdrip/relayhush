@@ -368,10 +368,13 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
             require(membership['index']==index,'RIGHTS_RUNTIME_ARCHIVE_INDEX_CHANGED')
             member_pin=checked_record(membership['raw_listing'])
             listing=read_regular_text(evidence/(role+'_runtime_archive_'+str(index)+'.txt'),32*1024*1024,member_pin)
-            proof=verbose.archive_member_projection(listing,item['members'])
+            actual_receipt=verbose.exact_archive_member_receipt(listing,item['members'],item['path'],
+                {'sha256':inp['sha256'],'size':inp['size']},item['alias'],map_text)
+            proof=verbose.archive_member_projection(listing,item['members'],duplicate_groups=actual_receipt['duplicate_groups'])
             require(proof['receipt']['member_count']==membership['member_count'] and
-                    proof['receipt']['matched_member_count']==membership['matched_member_count']==len(item['members']),
-                    'RIGHTS_RUNTIME_ARCHIVE_MEMBER_COUNT_CHANGED')
+                    proof['receipt']['matched_member_count']==membership['matched_member_count']==len(item['members']) and
+                    proof['receipt']['duplicate_groups']==membership['duplicate_groups'],
+                    'RIGHTS_RUNTIME_ARCHIVE_MEMBER_COUNT_OR_DUPLICATE_IDENTITY_CHANGED')
             bundle.add('maps/'+role+'-runtime-archive-'+str(index)+'.json',
                 canonical({'alias':item['alias'],'library':inp,**proof}),member_pin,'complete-ordered-runtime-member-identities')
     for name in ('args.gn','webrtc.ninja','desktop_capture.ninja'):
@@ -559,11 +562,45 @@ def observed_tool_identities(observed, shader):
     }
 
 
+def bind_duplicate_runtime_members(observed,reviewed):
+    """Explicit independent rights scope over every real same-archive candidate.
+
+    A duplicate basename is not a second archive/library origin, but distinct
+    object bytes are never silently identified as one or declared licensed.
+    The independent reviewer must explicitly cover ALL observed candidates.
+    """
+    require(isinstance(reviewed,list),'RIGHTS_DUPLICATE_RUNTIME_REVIEW_SCHEMA')
+    expected={}
+    for role,record in observed.items():
+        for binding in record['map_runtime_alias_bindings']:
+            inp=binding['input']
+            for group in binding.get('archive_membership',{}).get('duplicate_groups',[]):
+                key=(role,binding['alias'],group['map_member'])
+                require(key not in expected,'RIGHTS_DUPLICATE_RUNTIME_GROUP_REPEATED')
+                expected[key]=({'role':role,'library_alias':binding['alias'],'member':group['map_member'],
+                    'selected_library_identity':inp['root']+'/'+inp['relative_path'],
+                    'library_sha256':inp['sha256'],'library_size':inp['size'],
+                    'duplicate_group_sha256':hashlib.sha256(canonical(group)).hexdigest(),
+                    'candidate_objects':[{'archive_index':row['archive_index'],**row['object']} for row in group['candidates']],
+                    'scope':'all-exact-archive-candidates-reviewed-under-applicable-terms'},inp['root'])
+    seen=set()
+    for row in reviewed:
+        require(isinstance(row,dict),'RIGHTS_DUPLICATE_RUNTIME_REVIEW_ROW')
+        key=(row.get('role'),row.get('library_alias'),row.get('member'))
+        require(key in expected and key not in seen,'RIGHTS_DUPLICATE_RUNTIME_REVIEW_SET')
+        factual,root=expected[key]
+        require(set(row)==set(factual)|{'official_terms_source'} and
+                {name:row[name] for name in factual}==factual,'RIGHTS_DUPLICATE_RUNTIME_CANDIDATE_SCOPE_CHANGED')
+        valid_terms_source(row['official_terms_source'],root)
+        seen.add(key)
+    require(seen==set(expected),'RIGHTS_DUPLICATE_RUNTIME_CANDIDATE_COVERAGE_INCOMPLETE')
+
+
 def bind_toolchain_review(review, public, manifest_pin, observed, shader):
     """Call only after a separately attested source record is authenticated."""
     fields={'schema','status','candidate','initial_inventory_sha256','review_material_manifest_sha256',
             'reviewer','review_record','msvc','windows_sdk','clang','ninja','gn','rustc',
-            'static_runtime_objects','toolchain_notices','terms_assessment'}
+            'static_runtime_objects','duplicate_runtime_archive_members','toolchain_notices','terms_assessment'}
     require(isinstance(review,dict) and set(review)==fields and review['schema']==1 and
             review['status']=='independently-reviewed-toolchain-rights' and
             review['candidate']==candidate_from_public(public) and
@@ -575,6 +612,7 @@ def bind_toolchain_review(review, public, manifest_pin, observed, shader):
     for key,value in observed_tool_identities(observed,shader).items():
         require(review[key]==value,'RIGHTS_REVIEWED_TOOLCHAIN_IDENTITY_CHANGED')
     bind_runtime_members(observed['link_inputs'],review['static_runtime_objects'])
+    bind_duplicate_runtime_members(observed['link_inputs'],review['duplicate_runtime_archive_members'])
     expected={'msvc':'msvc','windows_sdk':'windows-sdk','clang_runtime':'clang','rust_runtime':'rust-toolchain','gpui_shader_output':'windows-sdk'}
     assessment=review['terms_assessment']
     require(set(assessment)==set(expected),'RIGHTS_INCOMPLETE_TERMS_ASSESSMENT')

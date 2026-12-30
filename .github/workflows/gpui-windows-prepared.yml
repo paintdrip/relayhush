@@ -36,6 +36,8 @@ on:
       - 'scripts/probe_full_link_projection.py'
       - 'scripts/probe_msvc_link_input.py'
       - 'scripts/msvc_verbose_link.py'
+      - 'scripts/msvc_archive_identity.py'
+      - 'scripts/test_msvc_archive_identity.py'
       - 'scripts/build_noffmpeg_windows.py'
       - 'scripts/test_build_noffmpeg_windows.py'
       - 'scripts/rights_review_material.py'

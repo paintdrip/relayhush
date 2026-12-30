@@ -62,16 +62,25 @@ stdout from the exact final-bin Cargo compiler JSON), `maps/<role>-search-inputs
 set is an observation, **not** a claim every searched library contributed
 code. Each actual runtime MAP alias has exactly one observed search path
 and no conflicting RSP path, matches the original library hash/size, and
-each actual mapped object occurs uniquely in the pinned
+each actual mapped object appears in the pinned
 [llvm-ar](https://llvm.org/docs/CommandGuide/llvm-ar.html) original archive
-member listing. The projection preserves every ordered member original-name
-and normalized-basename hash and exposes actual matched map member names;
-it does not disclose unrelated raw vendor build paths or objects. The
-manifest binds the full original listing, search and RSP hashes, and the
-builder independently reconstructs them from held inputs and the exact
-Cargo trace before and after independent review. No missing or ambiguous
-runtime member, search path, conflicting RSP identity or archive can be
-accepted. Independently determine applicable rights, not merely provenance.
+member listing. If a basename is duplicated within that same exact selected
+archive, the [COFF second linker member directory](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#second-linker-member)
+and actual MAP symbol names bind the exact offsets where possible. Every
+candidate object keeps its original SHA/size, archive ordinal, original
+name hashes and the exact second-directory hash. Distinguish identical
+object bytes, actual MAP/directory membership and explicitly unresolved
+distinct same-archive objects. Do not equate name duplication with unique
+object selection or assume the rights. The projection preserves every
+ordered member identity and exposes actual matched map names (including
+separate possible-candidate rows); it does not disclose unrelated raw
+vendor paths, symbol names or objects. The manifest binds original listing,
+search and RSP hashes, and the builder reconstructs the facts from held
+inputs and the exact Cargo trace before and after independent review.
+Missing input, ambiguous library search origin, conflicting RSP identity
+or absent mapped object remain blocked. An unresolved distinct candidate
+group can proceed only with independent explicit rights assessment of all
+its actual original same-archive candidate bytes.
 
 Review `gn/full-target-source-index.json`, actual argument/Ninja text,
 archive membership and symbol observations, and original source legal texts
@@ -128,6 +137,16 @@ Under `tools/native-notices/native-reference-rendezvous/`:
   library/member binding (library root/relative path, SHA/size, official
   terms source), separate official source/decision for MSVC, Windows SDK,
   LLVM, Rust and shader output, and exact public toolchain notice records.
+  Required `duplicate_runtime_archive_members` is a list (empty only
+  when no mapped duplicate exists). For each actual role/alias/map-member
+  group, specify the same selected library identity, SHA/size, SHA-256 of
+  the exact canonical observed duplicate group, all actual candidate
+  archive indexes and object SHA/size, and
+  `scope: all-exact-archive-candidates-reviewed-under-applicable-terms`
+  with an applicable official terms source. Use that scope only after the
+  independent reviewer actually determines rights cover every exact
+  candidate, including any unresolved distinct candidate. This is a
+  separate factual/rights attestation, not automatic license inference.
 - `toolchain-notices/<reviewed relative .txt/.md/.json>`: only necessary
   actual exact public texts enumerated by the preceding manifest; no installer
   material, executable, library or vendor secret.

@@ -78,9 +78,8 @@ def main():
                         len(body.splitlines())==len(normalized_search.decode().splitlines()),
                         'FULL_LINK_PROJECTION_MAP_OR_SEARCH_ROWS')
         for row in observed['map_runtime_alias_bindings']:
-            print('FULL_GPUI_ACTUAL_RUNTIME_ARCHIVE_PROOF role='+role+' '+json.dumps({**verbose.alias_identity(row['alias']),
-                'root':row['input']['root'],'library':{'sha256':row['input']['sha256'],'size':row['input']['size']},
-                'archive_membership':row['archive_membership']},sort_keys=True)+' no_export',flush=True)
+            print('FULL_GPUI_ACTUAL_RUNTIME_ARCHIVE_PROOF role='+role+' '+json.dumps(
+                verbose.archive_proof_facts(row),sort_keys=True)+' no_export',flush=True)
         print('FULL_GPUI_ACTUAL_HELD_LINK_PROJECTION_PASS role='+role+' map_lines='+str(len(mapped.decode().splitlines()))+
               ' rsp='+str(len(proof['rsp_rows']))+' search='+str(len(proof['search_rows']))+
               ' retained='+str(observed['input_path_count'])+' missing=0'+

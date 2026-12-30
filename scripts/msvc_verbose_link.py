@@ -6,7 +6,7 @@ validated normalized source/text projection is prepared.
 """
 import hashlib
 import json
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 import re
 
 import build_noffmpeg_windows as builder
@@ -157,42 +157,88 @@ def archive_member_names(raw):
     return names
 
 
-def archive_member_receipt(raw,mapped_members):
-    # llvm-ar t from the pinned inspector enumerates the real exact installed
-    # archive. Map member basenames must occur once, not merely resemble a
-    # directory/file or a guessed runtime library. Keep full original-list pin.
+def archive_member_receipt(raw,mapped_members,*,duplicate_groups=()):
+    # Every mapped basename must occur in the real exact installed archive.
+    # A duplicate requires complete original object-byte and actual archive
+    # dictionary evidence, not an arbitrary first matching basename.
+    names=archive_member_names(raw)
+    positions={}
+    for index,name in enumerate(names):
+        positions.setdefault(PureWindowsPath(name).name.casefold(),[]).append(index)
+    require(mapped_members and len(mapped_members)==len(set(mapped_members)),
+            'VERBOSE_RUNTIME_MAP_MEMBER_SET')
+    groups={row['map_member']:row for row in duplicate_groups}
+    require(len(groups)==len(duplicate_groups),'VERBOSE_RUNTIME_DUPLICATE_GROUP_REPEATED')
+    expected_groups=set()
+    for member in mapped_members:
+        found=positions.get(member.casefold(),[])
+        require(found,'VERBOSE_RUNTIME_MAP_MEMBER_NOT_UNIQUE_OR_ABSENT count=0 member_sha256='+hashlib.sha256(member.encode('ascii')).hexdigest())
+        if len(found)>1:
+            expected_groups.add(member)
+            require(member in groups,'VERBOSE_RUNTIME_MAP_MEMBER_NOT_UNIQUE_OR_ABSENT count='+str(len(found))+
+                    ' member_sha256='+hashlib.sha256(member.encode('ascii')).hexdigest())
+            candidates=groups[member]['candidates']
+            require([row['archive_index'] for row in candidates]==found and
+                    all(row['original_name_sha256']==hashlib.sha256(names[row['archive_index']].encode('utf-8')).hexdigest() and
+                        row['object']['size']>0 and re.fullmatch(r'[a-f0-9]{64}',row['object']['sha256']) for row in candidates),
+                    'VERBOSE_RUNTIME_DUPLICATE_GROUP_CANDIDATES_CHANGED')
+    require(expected_groups==set(groups),'VERBOSE_RUNTIME_DUPLICATE_GROUP_SET_CHANGED')
+    return {'member_count':len(names),'matched_member_count':len(mapped_members),
+            'raw_listing_sha256':hashlib.sha256(raw).hexdigest(),
+            'raw_listing_size':len(raw),'duplicate_groups':list(duplicate_groups)}
+
+
+def exact_archive_member_receipt(raw,mapped_members,archive_path,library_pin,alias,map_text):
+    import msvc_archive_identity as identity
     names=archive_member_names(raw)
     counts={}
     for name in names:
-        base=PureWindowsPath(name).name.casefold()
-        counts[base]=counts.get(base,0)+1
-    require(mapped_members and len(mapped_members)==len(set(mapped_members)),
-            'VERBOSE_RUNTIME_MAP_MEMBER_SET')
-    for member in mapped_members:
-        count=counts.get(member.casefold(),0)
-        require(count==1,'VERBOSE_RUNTIME_MAP_MEMBER_NOT_UNIQUE_OR_ABSENT count='+str(count)+
-                ' member_sha256='+hashlib.sha256(member.encode('ascii')).hexdigest())
-    return {'member_count':len(names),'matched_member_count':len(mapped_members),
-            'raw_listing_sha256':hashlib.sha256(raw).hexdigest(),
-            'raw_listing_size':len(raw)}
+        key=PureWindowsPath(name).name.casefold();counts[key]=counts.get(key,0)+1
+    duplicates=[member for member in mapped_members if counts.get(member.casefold(),0)>1]
+    groups=[]
+    if duplicates:
+        path=Path(archive_path)
+        require(path.is_file() and path.resolve()==path and not path.is_symlink() and
+                0<path.stat().st_size<=identity.MAX_ARCHIVE,'VERBOSE_DUPLICATE_ARCHIVE_ORIGINAL_REFUSED')
+        archive=path.read_bytes()
+        require(identity.pin(archive)==library_pin,'VERBOSE_DUPLICATE_ARCHIVE_BYTES_CHANGED')
+        try:
+            groups=[identity.duplicate_group(archive,names,alias,member,map_text) for member in duplicates]
+        except identity.ArchiveIdentityError as exc:
+            raise VerboseLinkError('VERBOSE_DUPLICATE_ARCHIVE_IDENTITY '+str(exc)) from None
+    return archive_member_receipt(raw,mapped_members,duplicate_groups=groups)
 
 
-def archive_member_projection(raw,mapped_members):
+def archive_member_projection(raw,mapped_members,*,duplicate_groups=()):
     """Complete ordered member identity hashes, no raw vendor build paths."""
-    receipt=archive_member_receipt(raw,mapped_members)
+    receipt=archive_member_receipt(raw,mapped_members,duplicate_groups=duplicate_groups)
     expected={name.casefold():name for name in mapped_members}
+    duplicate_names={group['map_member'] for group in duplicate_groups}
     rows=[]
-    for name in archive_member_names(raw):
+    for index,name in enumerate(archive_member_names(raw)):
         basename=PureWindowsPath(name).name.casefold()
-        row={'original_name_sha256':hashlib.sha256(name.encode('utf-8')).hexdigest(),
+        row={'archive_index':index,'original_name_sha256':hashlib.sha256(name.encode('utf-8')).hexdigest(),
              'basename_casefold_sha256':hashlib.sha256(basename.encode('utf-8')).hexdigest()}
-        if basename in expected:row['matched_map_member']=expected[basename]
+        if basename in expected:
+            if expected[basename] in duplicate_names:row['map_member_candidate']=expected[basename]
+            else:row['matched_map_member']=expected[basename]
         rows.append(row)
     require(len(rows)==receipt['member_count'] and
-            {x['matched_map_member'] for x in rows if 'matched_map_member' in x}==set(mapped_members),
+            {x.get('matched_map_member',x.get('map_member_candidate')) for x in rows
+             if 'matched_map_member' in x or 'map_member_candidate' in x}==set(mapped_members),
             'VERBOSE_RUNTIME_ARCHIVE_PROJECTION_CHANGED')
     return {'receipt':receipt,'ordered_member_identities':rows}
 
+
+def archive_proof_facts(binding):
+    membership=binding['archive_membership']
+    return {**alias_identity(binding['alias']),'root':binding['input']['root'],
+            'library':{'sha256':binding['input']['sha256'],'size':binding['input']['size']},
+            'archive_membership':{k:v for k,v in membership.items() if k!='duplicate_groups'},
+            'duplicate_groups':[{'map_member_sha256':hashlib.sha256(group['map_member'].encode('ascii')).hexdigest(),
+                'resolution':group['resolution'],'object_candidates':[candidate['object'] for candidate in group['candidates']],
+                'mapped_symbol_count':group['mapped_symbol_count'],'unresolved_map_symbol_count':group['unresolved_map_symbol_count']}
+                for group in membership['duplicate_groups']]}
 
 def prove_runtime_link(role,rsp_raw,map_text,verbose_text,installed,known,archive_reader,observe):
     """Exact same-link RSP + complete search + map + archived member witness.
@@ -231,10 +277,12 @@ def prove_runtime_link(role,rsp_raw,map_text,verbose_text,installed,known,archiv
                 identity['file']=={'sha256':inp['sha256'],'size':inp['size']},
                 'VERBOSE_RUNTIME_BINDING_LIBRARY_CHANGED')
         raw=archive_reader(index,item['path'])
-        receipt=archive_member_receipt(raw,item['members'])
+        receipt=exact_archive_member_receipt(raw,item['members'],item['path'],
+            {'sha256':inp['sha256'],'size':inp['size']},item['alias'],map_text)
         binding['archive_membership']={'index':index,
             'member_count':receipt['member_count'],'matched_member_count':receipt['matched_member_count'],
-            'raw_listing':{'sha256':receipt['raw_listing_sha256'],'size':receipt['raw_listing_size']}}
+            'raw_listing':{'sha256':receipt['raw_listing_sha256'],'size':receipt['raw_listing_size']},
+            'duplicate_groups':receipt['duplicate_groups']}
         archive_listings.append(raw)
     verbose_raw=verbose_text.encode('utf-8')
     result.update(raw_rsp=rights.file_record_bytes(rsp_raw),raw_verbose=rights.file_record_bytes(verbose_raw),

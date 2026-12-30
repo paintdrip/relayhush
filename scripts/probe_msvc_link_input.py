@@ -103,6 +103,26 @@ def main():
             version=r.run('fixture_runtime_ar_version',[ar,'--version'],cwd=rust_fixture,seconds=30)
             builder.llvm_inspector_version(version.read_text(encoding='utf-8-sig'))
             inspector_hash=builder.sha(ar)
+            # Known own archive fixture: two real COFF objects deliberately
+            # share a basename. The official archive dictionary must bind
+            # the two distinct own symbols to the exact original bytes.
+            duplicate_a=rust_fixture/'dup-a'/'duplicate.obj';duplicate_b=rust_fixture/'dup-b'/'duplicate.obj'
+            duplicate_a.parent.mkdir();duplicate_b.parent.mkdir()
+            duplicate_a.write_bytes(builder.coff_probe_object([('fixture_duplicate_a',1,2)]))
+            duplicate_b.write_bytes(builder.coff_probe_object([('fixture_duplicate_b',1,2)]))
+            duplicate_archive=rust_fixture/'duplicate-fixture.lib'
+            builder.inspection_run(r,'fixture_duplicate_archive',[ar,'qc','--format=coff',duplicate_archive,duplicate_a,duplicate_b],seconds=30)
+            duplicate_listing=builder.inspection_run(r,'fixture_duplicate_listing',[ar,'t',duplicate_archive],seconds=30)
+            duplicate_map=('0001:00000000 fixture_duplicate_a 0000000000000000 f duplicate-fixture:duplicate.obj\n'
+                           '0001:00000001 fixture_duplicate_b 0000000000000001 f duplicate-fixture:duplicate.obj')
+            duplicate_receipt=verbose.exact_archive_member_receipt(duplicate_listing.read_bytes(),['duplicate.obj'],
+                duplicate_archive,{'size':duplicate_archive.stat().st_size,'sha256':builder.sha(duplicate_archive)},
+                'duplicate-fixture',duplicate_map)
+            builder.require(len(duplicate_receipt['duplicate_groups'])==1 and
+                duplicate_receipt['duplicate_groups'][0]['resolution']=='map-symbol-directory-membership' and
+                len(duplicate_receipt['duplicate_groups'][0]['selected_archive_indices'])==2,
+                'MSVC_DUPLICATE_ARCHIVE_FIXTURE_IDENTITY')
+            print('MSVC_OWN_DUPLICATE_ARCHIVE_DICTIONARY_ACTUAL_PASS two_coff_members_both_original no_export',flush=True)
             def archive_reader(index,path):
                 return r.run('fixture_runtime_archive_members_'+str(index),[ar,'t',path],cwd=rust_fixture,seconds=60).read_bytes()
             proof=verbose.prove_runtime_link('desktop',rust_raw,actual_map_text,verbose_text,
@@ -110,9 +130,8 @@ def main():
             builder.require(builder.sha(ar)==inspector_hash,'MSVC_RUNTIME_FIXTURE_INSPECTOR_CHANGED')
             observed=proof['observed']
             for row in observed['map_runtime_alias_bindings']:
-                print('MSVC_RUST_RUNTIME_ARCHIVE_PROOF '+json.dumps({**verbose.alias_identity(row['alias']),
-                    'root':row['input']['root'],'library':{'sha256':row['input']['sha256'],'size':row['input']['size']},
-                    'archive_membership':row['archive_membership']},sort_keys=True)+' no_export',flush=True)
+                print('MSVC_RUST_RUNTIME_ARCHIVE_PROOF '+json.dumps(
+                    verbose.archive_proof_facts(row),sort_keys=True)+' no_export',flush=True)
             builder.require(len(actual_map_text.splitlines())==len(normalized_map.decode().splitlines()),
                             'MSVC_RUST_FIXTURE_MAP_COUNT')
             print('MSVC_RUST_FULL_INPUT_PREFLIGHT_PASS rsp='+str(len(proof['rsp_rows']))+

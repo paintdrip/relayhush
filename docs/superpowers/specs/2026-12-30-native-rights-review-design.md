@@ -343,3 +343,35 @@ ordinary filename and run an additional actual dependency-free offline
 tiny Cargo `compiler-message` JSON capture before the expensive build, so
 both direct Rust and final Cargo stdout extraction are exercised. No new
 physical, package, or full linkage pass is claimed from the earlier run.
+
+On [69edd5a / job 163250919189](https://github.com/paintdrip/relayhush/actions/runs/52745890315/job/163250919189)
+the genuinely held Windows release GUI and independent 16-name/15-stream
+FXC reproduction passed again. The full actual desktop map normalized and
+all 421 RSP rows parsed (413 ordinary, seven NatVis, one DEFAULTLIB).
+Its actual successful Cargo JSON trace contained 3,517 verbose lines,
+3,492 canonical search events / 390 unique paths with zero unparsed
+searches. Standard runtime searches were unique for libcmt, libcpmt,
+libucrt, libvcruntime and oldnames. The archive stage then refused a map
+object basename present twice in one exact selected original library.
+The observed hash of the MAP member name was
+`e87f883aea2e0405b281f383f0152a53b622bfd112184257942656e4714c627b`.
+Do not claim uniqueness or fail rights solely because one library contains
+multiple same-named original objects.
+
+Use the official [COFF archive format and second linker member](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#second-linker-member)
+on the exact original retained archive SHA/size: verify the independent
+ordered llvm-ar listing against the original member headers/long-name
+table; every duplicate candidate retains actual archive ordinal/header
+offset, object SHA/size and original member-name hashes. Match actual
+MAP public symbol tokens against the original second-linker-member symbol
+directory's exact object offsets, preserving symbol identity hashes and
+candidate matches. Distinguish byte-equivalent candidates, established
+MAP/directory membership for distinct bytes, or explicitly unresolved
+distinct candidates in the same unique archive. No candidate is omitted.
+Even where MAP symbol membership identifies a candidate, the independent
+rights record must explicitly cover every actual duplicate candidate under
+applicable same-archive terms. If those rights cannot be established, the
+release remains blocked. Only factual counts and hashes are logged/eligible
+for the complete normalized source-text proof; no object or archive bytes
+leave the runner. The own COFF duplicate-index fixture also rechecks
+actual pinned llvm-ar behavior before the complete hosted build.

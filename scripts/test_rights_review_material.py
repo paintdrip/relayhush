@@ -202,6 +202,7 @@ class RightsProjectionTests(unittest.TestCase):
                 'initial_inventory_sha256':public['inventory_sha256'],'review_material_manifest_sha256':PIN['sha256'],
                 'reviewer':'fixture only','review_record':'fixture only',**observed_tool_identities(observed,shader),
                 'static_runtime_objects':{'desktop':[],'server':[]},
+                'duplicate_runtime_archive_members':[],
                 'terms_assessment':{key:{'official_sources':[url],'decision':'fixture only'} for key,url in terms.items()},
                 'toolchain_notices':[{'path':'llvm.txt','source':terms['clang_runtime'],'include':True,'reason':'fixture only','root':'clang',**PIN}]}
         self.assertEqual(bind_toolchain_review(review,public,PIN,observed,shader), {'llvm.txt'})
@@ -213,6 +214,28 @@ class RightsProjectionTests(unittest.TestCase):
             {'toolchain_notices':[]}
         ]:
             with self.assertRaises(ReviewMaterialError):bind_toolchain_review(dict(review,**change),public,PIN,observed,shader)
+
+    def test_duplicate_rights_review_covers_all_exact_same_archive_candidates(self):
+        import hashlib
+        from rights_review_material import bind_duplicate_runtime_members,canonical
+        from test_msvc_archive_identity import duplicate_archive
+        import msvc_archive_identity as identity
+        group=identity.duplicate_group(duplicate_archive(b'one',b'two'),['duplicate.obj']*2,'libcmt','duplicate.obj',
+             '0001:00000000 unknown 0000000000000000 f libcmt:duplicate.obj')
+        lib={'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}
+        observed={'desktop':{'map_runtime_alias_bindings':[{'alias':'libcmt','input':lib,'members':['duplicate.obj'],
+                    'archive_membership':{'duplicate_groups':[group]}}]},'server':{'map_runtime_alias_bindings':[]}}
+        review={'role':'desktop','library_alias':'libcmt','member':'duplicate.obj',
+            'selected_library_identity':'msvc/lib/x64/libcmt.lib','library_sha256':PIN['sha256'],'library_size':PIN['size'],
+            'duplicate_group_sha256':hashlib.sha256(canonical(group)).hexdigest(),
+            'candidate_objects':[{'archive_index':x['archive_index'],**x['object']} for x in group['candidates']],
+            'scope':'all-exact-archive-candidates-reviewed-under-applicable-terms',
+            'official_terms_source':'https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution'}
+        bind_duplicate_runtime_members(observed,[review])
+        for bad in ([],[{**review,'candidate_objects':review['candidate_objects'][:1]}],
+                    [{**review,'duplicate_group_sha256':'b'*64}],
+                    [{**review,'scope':'assume-same-license'}]):
+            with self.assertRaises(ReviewMaterialError):bind_duplicate_runtime_members(observed,bad)
 
     def test_runtime_members_exact_not_superset_or_substitution(self):
         selected = {'root':'msvc','relative_path':'lib/x64/libcmt.lib','name':'libcmt.lib',**PIN}

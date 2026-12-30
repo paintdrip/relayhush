@@ -223,6 +223,45 @@ def observed_link_library(row):
     require(PurePosixPath(relative_path).name.lower()==name,'PUBLIC_LINK_LIBRARY_NAME_MISMATCH')
     return {'root':row['root'],'relative_path':relative_path,'name':name,'sha256':hex64(row['sha256']),'size':count(row['size'])}
 
+def observed_duplicate_group(group,members,archive_count):
+    fields={'map_member','resolution','candidates','second_linker_member_sha256','mapped_symbol_count',
+            'unparsed_map_rows','unresolved_map_symbol_count','symbol_directory_matches','selected_archive_indices'}
+    require(isinstance(group,dict) and set(group)==fields,'PUBLIC_DUPLICATE_RUNTIME_GROUP_SCHEMA')
+    member=token(group['map_member'],re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj'))
+    require(member in members,'PUBLIC_DUPLICATE_RUNTIME_MAP_MEMBER')
+    candidates=[]
+    for row in bounded(group['candidates'],128):
+        require(set(row)=={'archive_index','header_offset','original_name_sha256','archive_name_sha256','object'},
+                'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_SCHEMA')
+        index=count(row['archive_index']);offset=count(row['header_offset']);obj=record(row['object'])
+        require(index<archive_count and offset>=8 and obj['size']>0,'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_BOUNDS')
+        candidates.append({'archive_index':index,'header_offset':offset,
+            'original_name_sha256':hex64(row['original_name_sha256']),'archive_name_sha256':hex64(row['archive_name_sha256']),'object':obj})
+    by_index={x['archive_index']:(x['object']['size'],x['object']['sha256']) for x in candidates}
+    require(len(candidates)>1 and len(candidates)==len(by_index)==len({x['header_offset'] for x in candidates}) and
+            list(by_index)==sorted(by_index),'PUBLIC_DUPLICATE_RUNTIME_CANDIDATE_SET')
+    matches=[];resolved_indexes=set();unresolved=0
+    for row in bounded(group['symbol_directory_matches'],20000):
+        require(set(row)=={'symbol_sha256','candidate_archive_indices','outside_candidate_count'},'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_SCHEMA')
+        indices=[count(x) for x in bounded(row['candidate_archive_indices'],128)]
+        outside=count(row['outside_candidate_count'])
+        require(indices==sorted(set(indices)) and set(indices)<=set(by_index),'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_INDEX')
+        if indices and outside==0 and len({by_index[i] for i in indices})==1:resolved_indexes.update(indices)
+        else:unresolved+=1
+        matches.append({'symbol_sha256':hex64(row['symbol_sha256']),'candidate_archive_indices':indices,'outside_candidate_count':outside})
+    mapped=count(group['mapped_symbol_count']);unparsed=count(group['unparsed_map_rows'])
+    require(mapped==len(matches)==len({x['symbol_sha256'] for x in matches}) and
+            count(group['unresolved_map_symbol_count'])==unresolved,'PUBLIC_DUPLICATE_RUNTIME_SYMBOL_COUNTS')
+    if len(set(by_index.values()))==1:resolution='identical-object-bytes';selected=[]
+    elif mapped and not unparsed and not unresolved:resolution='map-symbol-directory-membership';selected=sorted(resolved_indexes)
+    else:resolution='distinct-same-archive-candidates-review-required';selected=[]
+    require(group['resolution']==resolution and group['selected_archive_indices']==selected,'PUBLIC_DUPLICATE_RUNTIME_RESOLUTION')
+    return {'map_member':member,'resolution':resolution,'candidates':candidates,
+        'second_linker_member_sha256':hex64(group['second_linker_member_sha256']),'mapped_symbol_count':mapped,
+        'unparsed_map_rows':unparsed,'unresolved_map_symbol_count':unresolved,
+        'symbol_directory_matches':matches,'selected_archive_indices':selected}
+
+
 def observed_link_inputs(value):
     require(set(value)=={'desktop','server'},'PUBLIC_LINK_INPUT_ROLE_SET')
     out={}
@@ -238,12 +277,15 @@ def observed_link_inputs(value):
             require(selected in libraries and selected['name'].removesuffix('.lib')==alias,'PUBLIC_LINK_RUNTIME_BINDING_MISMATCH')
             members=[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]
             proof=item['archive_membership']
-            require(isinstance(proof,dict) and set(proof)=={'index','member_count','matched_member_count','raw_listing'} and
+            require(isinstance(proof,dict) and set(proof)=={'index','member_count','matched_member_count','raw_listing','duplicate_groups'} and
                     count(proof['index'])==index and count(proof['matched_member_count'])==len(members)>0 and
                     count(proof['member_count'])>=len(members) and len(members)==len(set(members)),
                     'PUBLIC_RUNTIME_ARCHIVE_MEMBERSHIP_SCHEMA')
+            groups=[observed_duplicate_group(group,members,proof['member_count'])
+                    for group in bounded(proof['duplicate_groups'],20000)]
+            require(len(groups)==len({row['map_member'] for row in groups}),'PUBLIC_DUPLICATE_RUNTIME_GROUP_REPEATED')
             archive={'index':index,'member_count':proof['member_count'],'matched_member_count':len(members),
-                     'raw_listing':record(proof['raw_listing'])}
+                     'raw_listing':record(proof['raw_listing']),'duplicate_groups':groups}
             require(archive['raw_listing']['size']>0,'PUBLIC_RUNTIME_ARCHIVE_LISTING_EMPTY')
             bindings.append({'alias':alias,'input':selected,'members':members,'archive_membership':archive})
         rsp_count=count(row['rsp_input_path_count']);search_count=count(row['verbose_search_count'])
