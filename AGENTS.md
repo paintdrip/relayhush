@@ -1,6 +1,6 @@
 # Relayhush
 
-Disposable [same-input control](tools/same-input-apm/README.md) and [synthetic speech/echo comparison](tools/apm-speech-transfer/README.md). Preserve WebRTC’s distinct stock mono/stereo settings and capture/render ordering. An unqualified mirror or speech source cannot authorize a client change; no raw signal or binary may leave the job.
+[Qualified real sender, alternative processors and upstream reproduction](tools/apm-speech-alternatives/README.md). Disposable [same-input control](tools/same-input-apm/README.md) and [synthetic speech/echo comparison](tools/apm-speech-transfer/README.md). Preserve WebRTC’s distinct stock mono/stereo settings and capture/render ordering. An unqualified mirror or speech source cannot authorize a client change; no raw signal or binary may leave the job.
 
 Disposable capture-epoch lab: [fixed source, thresholds and numeric-only observations](tools/capture-epoch-lab/README.md). Never merge the diagnostic, weaken its gates, or publish a member with unproven processing behavior.
 

@@ -1,6 +1,6 @@
 > **The original no-WebRTC control is separate from the instrumented GUI scenarios. Never merge, distribute or release this branch.** No personal device. [Predeclared cases and limitations](docs/DISPOSABLE-DEVICE-PROCESSING.md).
 
-Disposable [same-input control](tools/same-input-apm/README.md) and [synthetic speech/echo comparison](tools/apm-speech-transfer/README.md). Preserve WebRTC’s distinct stock mono/stereo settings and capture/render ordering. An unqualified mirror or speech source cannot authorize a client change; no raw signal or binary may leave the job.
+[Qualified real sender, alternative processors and upstream reproduction](tools/apm-speech-alternatives/README.md). Disposable [same-input control](tools/same-input-apm/README.md) and [synthetic speech/echo comparison](tools/apm-speech-transfer/README.md). Preserve WebRTC’s distinct stock mono/stereo settings and capture/render ordering. An unqualified mirror or speech source cannot authorize a client change; no raw signal or binary may leave the job.
 
 Disposable [same-source microphone-level experiment and off-device calibration](tools/voice-level-policy-lab/README.md): preserve all AEC, consent, silence and original carrier gates. Do not merge or publish this branch.
 
