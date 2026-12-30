@@ -17,17 +17,16 @@ fn regular(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        return false;
-    }
+    let ordinary = meta.is_file() && !meta.file_type().is_symlink();
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return false;
-        }
+        ordinary && meta.file_attributes() & 0x400 == 0
     }
-    true
+    #[cfg(not(windows))]
+    {
+        ordinary
+    }
 }
 
 fn has_receipt(path: &Path) -> bool {
