@@ -186,7 +186,7 @@ pub struct VoiceUi {
     stream_action: Option<PendingStreamAction>,
 }
 impl VoiceUi {
-    pub fn new(ctx: egui::Context, prefs: SharedPreferences) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi, prefs: SharedPreferences) -> Self {
         CallCues::new().set_enabled(
             prefs
                 .lock()
@@ -1062,7 +1062,13 @@ impl VoiceUi {
         )
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_listen(&mut self, ctx: &egui::Context, sid: String, epoch: u64, on: bool) {
+    pub(super) fn shell_listen(
+        &mut self,
+        ctx: &crate::service_ui::ServiceUi,
+        sid: String,
+        epoch: u64,
+        on: bool,
+    ) {
         if self.shell_session() == Some(epoch)
             && self
                 .state
@@ -1115,7 +1121,7 @@ impl VoiceUi {
         (Some(view), frame)
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_tick(&mut self, ctx: &egui::Context) {
+    pub(super) fn shell_tick(&mut self, ctx: &crate::service_ui::ServiceUi) {
         self.sync_stream_action(ctx);
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
@@ -1147,7 +1153,7 @@ impl VoiceUi {
         )
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_process_list(&mut self, ctx: &egui::Context, epoch: u64) {
+    pub(super) fn shell_process_list(&mut self, ctx: &crate::service_ui::ServiceUi, epoch: u64) {
         if self.shell_session() == Some(epoch) && self.state.lock().is_ok_and(|s| s.sharing) {
             self.listed_process_epoch = Some(epoch);
             self.appaudio.shell_list(ctx);
@@ -1221,7 +1227,7 @@ impl VoiceUi {
         }
     }
     pub fn bar(&mut self, ui: &mut egui::Ui) {
-        self.sync_stream_action(ui.ctx());
+        self.sync_stream_action(&crate::service_ui::ServiceUi::from(ui.ctx()));
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
         }
@@ -1295,7 +1301,7 @@ impl VoiceUi {
             ui.colored_label(Palette::get(ui).danger, localized_error(&e));
         }
     }
-    fn sync_stream_action(&mut self, ctx: &egui::Context) {
+    fn sync_stream_action(&mut self, ctx: &crate::service_ui::ServiceUi) {
         let Some(action) = self.stream_action.take() else {
             return;
         };
@@ -1387,7 +1393,12 @@ impl VoiceUi {
             }
         }
     }
-    fn request_stream_audio_action(&mut self, ctx: &egui::Context, track: String, listen: bool) {
+    fn request_stream_audio_action(
+        &mut self,
+        ctx: &crate::service_ui::ServiceUi,
+        track: String,
+        listen: bool,
+    ) {
         self.sync_stream_action(ctx);
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (Some(guard), Some(epoch)) = (state.guard.clone(), state.session_epoch) else {
@@ -1476,7 +1487,7 @@ impl VoiceUi {
         scope: Option<&MixScope>,
         names: &BTreeMap<i64, String>,
     ) {
-        self.sync_stream_action(ui.ctx());
+        self.sync_stream_action(&crate::service_ui::ServiceUi::from(ui.ctx()));
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (Some(epoch), Some(scope)) = (state.session_epoch, scope) else {
             return;
@@ -1558,7 +1569,7 @@ impl VoiceUi {
                                 }
                                 if let (Some(listen), Some(track)) = (intent.listen, track) {
                                     self.request_stream_audio_action(
-                                        ui.ctx(),
+                                        &crate::service_ui::ServiceUi::from(ui.ctx()),
                                         track.track_sid.clone(),
                                         listen,
                                     );
@@ -1632,7 +1643,7 @@ impl VoiceUi {
         }
     }
     pub fn share_controls(&mut self, ui: &mut egui::Ui, platform: &PlatformUi) {
-        self.sync_stream_action(ui.ctx());
+        self.sync_stream_action(&crate::service_ui::ServiceUi::from(ui.ctx()));
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if self.feed.as_ref().is_some_and(|f| !f.active()) {
             self.stop_screen();
@@ -1782,7 +1793,11 @@ impl VoiceUi {
                     ui,
                     self.stream_audio_status(&s, &track.track_sid),
                 ) {
-                    self.request_stream_audio_action(ui.ctx(), track.track_sid.clone(), listen);
+                    self.request_stream_audio_action(
+                        &crate::service_ui::ServiceUi::from(ui.ctx()),
+                        track.track_sid.clone(),
+                        listen,
+                    );
                 }
             });
         }

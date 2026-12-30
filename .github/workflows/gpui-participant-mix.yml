@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'crates/desktop/src/service_ui.rs'
       - 'scripts/gui_capture_clock.py'
       - 'scripts/gui_tone_transfer_control.py'
       - 'scripts/test_gui_tone_transfer_control.py'

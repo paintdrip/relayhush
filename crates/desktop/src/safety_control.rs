@@ -30,7 +30,7 @@ struct StreamStopJob {
     guard: MuteHandle,
     stop: AppAudioListenStop,
     result: Arc<AtomicU8>,
-    ctx: eframe::egui::Context,
+    ctx: crate::service_ui::ServiceUi,
 }
 /// Replaceable single-slot work with a capacity-one wake. Saturation is NOT
 /// loss: when the wake is full the worker already has a notification, and it
@@ -190,7 +190,7 @@ impl SafetyControl {
     pub fn stop_receiving_app_audio(
         &self,
         guard: MuteHandle,
-        ctx: eframe::egui::Context,
+        ctx: crate::service_ui::ServiceUi,
     ) -> StreamStopReceipt {
         // Synchronous cancellation is only one monotonic atomic update. Native
         // exact-track cleanup and receipt occur off the rendering callback.

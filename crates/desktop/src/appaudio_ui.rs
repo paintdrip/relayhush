@@ -63,7 +63,7 @@ impl AppAudioUi {
             }
         }
     }
-    fn list(&mut self, ctx: &egui::Context) {
+    fn list(&mut self, ctx: &crate::service_ui::ServiceUi) {
         if self.pending || !cfg!(windows) {
             return;
         }
@@ -81,7 +81,7 @@ impl AppAudioUi {
         });
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_list(&mut self, ctx: &egui::Context) {
+    pub(super) fn shell_list(&mut self, ctx: &crate::service_ui::ServiceUi) {
         self.poll();
         self.list(ctx);
     }
@@ -148,7 +148,7 @@ impl AppAudioUi {
             )
             .clicked()
         {
-            self.list(ui.ctx());
+            self.list(&crate::service_ui::ServiceUi::from(ui.ctx()));
         }
         if self.pending {
             crate::motion::spinner(ui);

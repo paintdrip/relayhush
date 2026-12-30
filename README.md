@@ -27,6 +27,8 @@ Current release blocker: one group call lost the same test phrase at **both** li
 
 ## The GPUI member client
 
+The ordinary window now receives worker notifications directly. Fetching a message no longer runs a second, invisible UI frame, and a friend’s photo is kept only for the renderer that displays it. [Implementation and checks](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).
+
 Before joining a group, **Settings → Voice and audio** lets you set push-to-talk and the optional Windows HUD without opening a microphone. The HUD distinguishes muting your mic from turning off all call sound. [Controls and what was tested](docs/GLOBAL-HOTKEYS.md#game-hud-and-local-preferences).
 
 [![Private conversation in the real Russian, dark Gruvbox GPUI client](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
@@ -40,7 +42,9 @@ Before joining a group, **Settings → Voice and audio** lets you set push-to-ta
 
 The GPUI call-sound switch supports its own native accessibility action even below the visible settings rows; it does not play a preview or open the microphone. [How this is tested](docs/GPUI-VERIFICATION.md#the-call-sound-switch-and-assistive-technology).
 
-[Three fresh native group rooms passed all 19 speech turns](https://github.com/paintdrip/relayhush/actions/runs/52641022497/job/162902560271), including deliberately silent paths and 40% local gain. In the same check a sustained signal from a different speaker still dipped at two listeners. A [two-member call](https://github.com/paintdrip/relayhush/actions/runs/52641022501/job/162902560504) also lost its steady duplex check with default devices. [Exact conditions, controls and limits](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#the-original-two-member-sfu-window-and-three-independent-group-rooms). No stable voice download yet.
+**Last completed ordinary checks before the direct-wake change:** the [two-client suite](https://github.com/paintdrip/relayhush/actions/runs/52644930244/job/162915675774) passed on `3954e05`. The [three-member suite](https://github.com/paintdrip/relayhush/actions/runs/52644930257/job/162915676495) still failed: one clear source almost disappeared at both peers before a single mixer edit, and one listener did not match the first third of a different utterance after returning. Two passing fresh speech rooms do not cancel those results.
+
+On the preceding revision, [three fresh native group rooms passed all 19 speech turns](https://github.com/paintdrip/relayhush/actions/runs/52641022497/job/162902560271), including deliberately silent paths and 40% local gain. In the same check a sustained signal from a different speaker still dipped at two listeners. A [two-member call](https://github.com/paintdrip/relayhush/actions/runs/52641022501/job/162902560504) also lost its steady duplex check with default devices. [Exact conditions, controls and limits](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#the-original-two-member-sfu-window-and-three-independent-group-rooms). No stable voice download yet.
 
 **What is still blocked:** isolated clients have exchanged real Opus speech and changing VP8 frames, but group and direct call tests still record out-of-bounds levels or an unmatched start of speech after resuming. A known-file control also found a cold-start fault in the virtual audio observer; it does not clear those failures. An available update must verify the same staged file, not just its published hash ([update behavior](docs/UPDATER-UI.md)). A numbered release also needs an exact redistributable Windows package, two physical Windows clients with headsets on separate networks and independent privacy/licensing review. [GPUI test ledger](docs/GPUI-VERIFICATION.md) · [controlled audio results and fixture limits](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md) · [original local call cues and preference](docs/LOCAL-CALL-CUES.md) · [release gates](docs/ACCEPTANCE.md).
 

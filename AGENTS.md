@@ -1,5 +1,7 @@
 # Relayhush
 
+Normal GPUI worker completions use the capacity-one `service_ui::ServiceUi::Native` notification and are consumed by the window's existing actor. Never allocate or run an invisible egui frame to rearm them. Store exactly one renderer image per authorized avatar; the historical fallback keeps its own texture. [Implementation, local commands and scope](docs/GPUI-WORKBENCH.md#service-wakes-and-private-images).
+
 For the ordinary two-member SFU gate keep exactly the original two-second samples, consent expectations and A/B checking order. Report fixed-band aggregates only on failure, never a new capture or substituted verdict. [Procedure and evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#the-original-two-member-sfu-window-and-three-independent-group-rooms).
 
 For the latest [ordinary group and direct call evidence](docs/GPUI-GROUP-VOICE-DIAGNOSIS.md#exact-ordinary-call-failure-and-native-device-evidence), preserve both original receive/audio and consent gates. A sender’s OS spectral band is not the native echo reference. Use the SHA-pinned auxiliary synthetic-only diagnostic for comparisons, never link its observers in a member package. The [Russian member report](docs/V020-USER-REPORT-RU.md) leads with what can actually be downloaded and compares memory only under the stated method.

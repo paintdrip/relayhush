@@ -77,7 +77,7 @@ pub struct PlatformUi {
     notice: String,
 }
 impl PlatformUi {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi) -> Self {
         let (sender, receiver) = mpsc::sync_channel(2);
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let shared = state.clone();

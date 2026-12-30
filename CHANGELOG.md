@@ -2,6 +2,8 @@
 
 ## In development: GPUI member workbench (not released)
 
+- The ordinary GPUI client no longer runs an invisible egui frame for every worker wake or keeps an extra egui texture for an authorized avatar. The legacy fallback retains its own behavior. This skips redundant work; it is not a measured reduction in memory or a voice-release fix.
+
 - Two-member SFU verification identifies the original consent stage, receiver and per-second audio measures when an unchanged duplex or silence check fails. No new capture, retry, DSP change or release inference.
 
 - On platforms where GPUI cannot confirm clipboard ownership, an explicit **Copy again** restores the same one-use group invitation without reading the clipboard. The next friend can still get a distinct link. Windows continues to use its verifiable Unicode transfer and separate busy-clipboard retry.

@@ -82,7 +82,7 @@ pub struct PeerUi {
     mix_error: bool,
 }
 impl PeerUi {
-    pub fn new(prefs: SharedPreferences, ctx: egui::Context) -> Self {
+    pub fn new(prefs: SharedPreferences, ctx: crate::service_ui::ServiceUi) -> Self {
         let key_state = Arc::new(Mutex::new(None::<(PeerControl, Status, bool)>));
         let shared = Arc::downgrade(&key_state);
         let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -448,7 +448,7 @@ impl PeerUi {
     }
     pub fn tick(
         &mut self,
-        ctx: &egui::Context,
+        ctx: &crate::service_ui::ServiceUi,
         mixer: &mut ParticipantMixer,
         scope: Option<&MixScope>,
     ) {

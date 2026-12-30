@@ -273,7 +273,7 @@ struct Job {
 }
 type JobAction = dyn FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> Completion + Send + 'static;
 pub struct UpdateUi {
-    ctx: egui::Context,
+    ctx: crate::service_ui::ServiceUi,
     gate: OperationGate,
     job: Option<Job>,
     status: Status,
@@ -285,7 +285,7 @@ pub struct UpdateUi {
 }
 
 impl UpdateUi {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi) -> Self {
         Self {
             ctx,
             gate: OperationGate::default(),
@@ -514,7 +514,7 @@ impl UpdateUi {
         self.notice = sanitize_error(&message);
     }
 
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    pub fn tick(&mut self, ctx: &crate::service_ui::ServiceUi) {
         if !self.startup_done {
             self.startup_done = true;
             if self.startup_check && supported() {
@@ -1153,7 +1153,7 @@ mod tests {
 
     #[test]
     fn constructor_never_starts_network_and_opt_out_consumes_startup_check() {
-        let ctx = egui::Context::default();
+        let ctx = crate::service_ui::ServiceUi::from(&egui::Context::default());
         let mut updater = UpdateUi::new(ctx.clone());
         assert!(!updater.gate.busy());
         updater.set_startup_check(false);
@@ -1167,7 +1167,8 @@ mod tests {
 
     #[test]
     fn cancellation_reaches_the_check_worker_token() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let (resume, wait) = mpsc::channel();
         updater.launch(
             Operation::Check,
@@ -1200,7 +1201,8 @@ mod tests {
 
     #[test]
     fn cancelled_check_response_cannot_publish_new_state() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let ticket = updater.gate.begin(Operation::Check).unwrap();
         updater.gate.cancel();
         updater.complete(ticket, Completion::Checked(Ok(None)));
@@ -1211,7 +1213,8 @@ mod tests {
 
     #[test]
     fn delayed_response_does_not_override_active_status() {
-        let mut updater = UpdateUi::new(egui::Context::default());
+        let mut updater =
+            UpdateUi::new(crate::service_ui::ServiceUi::from(&egui::Context::default()));
         let old = updater.gate.begin(Operation::Check).unwrap();
         updater.gate.finish(old);
         let current = updater.gate.begin(Operation::Check).unwrap();

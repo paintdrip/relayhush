@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'crates/desktop/src/service_ui.rs'
       - 'scripts/gui_speech_witness.py'
       - 'scripts/test_gui_speech_witness.py'
       - '.github/workflows/gpui-voice-lab.yml'

@@ -55,7 +55,7 @@ pub(crate) struct Store {
     pending: Option<u64>,
 }
 impl Store {
-    pub(crate) fn spawn(ctx: eframe::egui::Context) -> Self {
+    pub(crate) fn spawn(ctx: crate::service_ui::ServiceUi) -> Self {
         let (send, jobs) = mpsc::sync_channel::<Job>(3);
         let (tx, receive) = mpsc::channel();
         let active = credentials::supported()

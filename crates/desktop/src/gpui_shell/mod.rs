@@ -1,5 +1,5 @@
 //! The native renderer of the new workbench. Its actions operate on the existing authenticated
-//! session. The compatibility context below is for existing device/wake services, never painting.
+//! session. Workers deliver bounded, renderer-independent events; this window is drawn only by GPUI.
 mod assets;
 mod input;
 mod invite_copy;
@@ -10,7 +10,7 @@ mod media_view;
 mod storage;
 mod style;
 mod surface;
-use crate::{App as Session, Request, Space, egui, update_ui::DownloadChoice};
+use crate::{App as Session, Request, Space, update_ui::DownloadChoice};
 use eframe::{App as _, Storage as _};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, KeyBinding, QuitMode, Render, SharedString,
@@ -169,7 +169,7 @@ struct Shell {
     mix_open: Option<i64>,
     #[cfg(feature = "voice")]
     drag: Option<(MixTarget, bool, u8)>,
-    compat: egui::Context,
+    service_ui: crate::service_ui::ServiceUi,
     store: Store,
     pane: Pane,
     profile_return: Pane,
@@ -197,16 +197,8 @@ struct Shell {
 }
 impl Shell {
     fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let compat = egui::Context::default();
-        let (wake, rx) = async_channel::bounded(1);
-        let session = Session::from_services(&compat, Some(&store));
-        // Existing workers call request_repaint. A non-rendering compatibility pass rearms
-        // that coalesced signal after each delivered wake; no eframe window is ever opened.
-        compat.set_request_repaint_callback(move |info| {
-            if info.delay.is_zero() {
-                let _ = wake.try_send(());
-            }
-        });
+        let (service_ui, rx) = crate::service_ui::ServiceUi::native();
+        let session = Session::from_services(&service_ui, Some(&store));
         let dark = session
             .prefs
             .lock()
@@ -281,7 +273,7 @@ impl Shell {
             #[cfg(feature = "voice")]
             drag: None,
             session,
-            compat,
+            service_ui,
             store,
             pane: Pane::Conversation,
             profile_return: Pane::Conversation,
@@ -411,10 +403,9 @@ impl Shell {
         self.store.flush();
     }
     fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.compat.run(egui::RawInput::default(), |_| {});
-        self.session.pulse(&self.compat);
+        self.session.pulse(&self.service_ui);
         #[cfg(feature = "voice")]
-        self.session.voice.shell_tick(&self.compat);
+        self.session.voice.shell_tick(&self.service_ui);
         self.store.flush();
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
@@ -563,7 +554,11 @@ impl Shell {
                 }
             }
             #[cfg(feature = "voice")]
-            Intent::Listen(sid, e, on) => self.session.voice.shell_listen(&self.compat, sid, e, on),
+            Intent::Listen(sid, e, on) => {
+                self.session
+                    .voice
+                    .shell_listen(&self.service_ui, sid, e, on)
+            }
             #[cfg(feature = "voice")]
             Intent::Watch(sid, e) => self.session.voice.shell_watch(sid, e),
             #[cfg(feature = "voice")]
@@ -572,7 +567,7 @@ impl Shell {
                 self.remote_preview.update(None, None);
             }
             #[cfg(feature = "voice")]
-            Intent::ProcessList(e) => self.session.voice.shell_process_list(&self.compat, e),
+            Intent::ProcessList(e) => self.session.voice.shell_process_list(&self.service_ui, e),
             #[cfg(feature = "voice")]
             Intent::ProcessStart(t, e) => self.session.voice.shell_process(t, e),
             #[cfg(feature = "voice")]
@@ -688,7 +683,7 @@ impl Shell {
                 }
             }
             #[cfg(windows)]
-            Intent::AvatarPicker => self.session.avatars.pick(&self.compat),
+            Intent::AvatarPicker => self.session.avatars.pick(&self.service_ui),
             Intent::AvatarApply(remove) => self.session.avatars.shell_apply(remove),
             Intent::CaptureKey(a) => {
                 // UI Automation activation is not a mouse click and may leave a

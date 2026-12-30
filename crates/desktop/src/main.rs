@@ -17,6 +17,7 @@ mod icons;
 #[cfg(feature = "isolated-media-evidence")]
 mod isolated_media_evidence;
 mod motion;
+mod service_ui;
 #[cfg(all(
     windows,
     feature = "windows-native-renderer",
@@ -160,9 +161,15 @@ struct App {
 impl App {
     #[cfg(any(not(feature = "gpui-shell"), all(test, target_os = "linux")))]
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::from_services(&cc.egui_ctx, cc.storage)
+        Self::from_services(
+            &crate::service_ui::ServiceUi::from(&cc.egui_ctx),
+            cc.storage,
+        )
     }
-    fn from_services(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+    fn from_services(
+        ctx: &crate::service_ui::ServiceUi,
+        storage: Option<&dyn eframe::Storage>,
+    ) -> Self {
         let prefs = Arc::new(Mutex::new(
             storage
                 .and_then(|storage| {
@@ -175,8 +182,10 @@ impl App {
         let worker = Worker::spawn(move || wake.request_repaint());
         let current = *prefs.lock().unwrap_or_else(|e| e.into_inner());
         set_language(current.language);
-        motion::set_reduced(ctx, current.reduce_motion);
-        theme::install(ctx, current.dark_theme);
+        if let Some(legacy) = ctx.legacy() {
+            motion::set_reduced(legacy, current.reduce_motion);
+            theme::install(legacy, current.dark_theme);
+        }
         let remembered_origin = if relayhush_platform::credentials::supported() {
             storage
                 .and_then(|s| s.get_string(session_store::KEY))
@@ -263,7 +272,7 @@ impl App {
         }
     }
     /// Advance the same authenticated session, media leases, and device gates for either renderer.
-    fn pulse(&mut self, ctx: &egui::Context) {
+    fn pulse(&mut self, ctx: &crate::service_ui::ServiceUi) {
         self.stored_result();
         let selected_language = self
             .prefs
@@ -1635,7 +1644,7 @@ impl eframe::App for App {
             }
             self.appearance_dirty = false;
         }
-        self.pulse(ctx);
+        self.pulse(&crate::service_ui::ServiceUi::from(ctx));
         if self.account.is_none() {
             self.signin_ui(ctx);
             return;

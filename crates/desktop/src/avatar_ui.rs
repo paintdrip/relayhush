@@ -121,10 +121,31 @@ fn native_avatar(data: &ColorImage) -> Option<Arc<gpui::RenderImage>> {
         img,
     )])))
 }
-struct Entry {
-    texture: Option<TextureHandle>,
+enum CachedAvatar {
+    Legacy(TextureHandle),
     #[cfg(feature = "gpui-shell")]
-    native: Option<Arc<gpui::RenderImage>>,
+    Native(Arc<gpui::RenderImage>),
+}
+impl CachedAvatar {
+    fn from_received(
+        ctx: &crate::service_ui::ServiceUi,
+        pixels: ColorImage,
+        generation: u64,
+        id: i64,
+    ) -> Option<Self> {
+        match ctx {
+            crate::service_ui::ServiceUi::Legacy(egui) => Some(Self::Legacy(egui.load_texture(
+                format!("avatar-{generation}-{id}"),
+                pixels,
+                TextureOptions::LINEAR,
+            ))),
+            #[cfg(feature = "gpui-shell")]
+            crate::service_ui::ServiceUi::Native(_) => native_avatar(&pixels).map(Self::Native),
+        }
+    }
+}
+struct Entry {
+    image: Option<CachedAvatar>,
     valid_until: Instant,
     retry_at: Instant,
     pending: bool,
@@ -292,7 +313,7 @@ pub struct AvatarUi {
     picking: bool,
 }
 impl AvatarUi {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(ctx: crate::service_ui::ServiceUi) -> Self {
         let (fetch, fetch_rx) = mpsc::sync_channel::<Fetch>(6);
         let (mutations, mutation_rx) = mpsc::sync_channel::<Mutation>(1);
         let (out, results) = mpsc::sync_channel::<Answer>(8);
@@ -387,7 +408,7 @@ impl AvatarUi {
         self.entries.clear();
     }
     /// True only for a definitive 401 from this still-current authentication generation.
-    pub fn tick(&mut self, ctx: &egui::Context) -> bool {
+    pub fn tick(&mut self, ctx: &crate::service_ui::ServiceUi) -> bool {
         while let Ok(answer) = self.results.try_recv() {
             let Some(session) = self.session.as_ref() else {
                 continue;
@@ -424,16 +445,8 @@ impl AvatarUi {
                         let now = Instant::now();
                         entry.valid_until = now + TTL;
                         entry.retry_at = entry.valid_until;
-                        #[cfg(feature = "gpui-shell")]
-                        {
-                            entry.native = image.as_ref().and_then(native_avatar);
-                        }
-                        entry.texture = image.map(|p| {
-                            ctx.load_texture(
-                                format!("avatar-{}-{id}", session.generation),
-                                p,
-                                TextureOptions::LINEAR,
-                            )
+                        entry.image = image.and_then(|pixels| {
+                            CachedAvatar::from_received(ctx, pixels, session.generation, id)
                         });
                     }
                 }
@@ -453,11 +466,7 @@ impl AvatarUi {
         // renewal. Drop all expired texture resources, even on a hidden page.
         for entry in self.entries.values_mut() {
             if !is_fresh(now, entry.valid_until) {
-                entry.texture = None;
-                #[cfg(feature = "gpui-shell")]
-                {
-                    entry.native = None;
-                }
+                entry.image = None;
             }
         }
         false
@@ -480,9 +489,7 @@ impl AvatarUi {
             return None;
         }
         let e = self.entries.entry(id).or_insert(Entry {
-            texture: None,
-            #[cfg(feature = "gpui-shell")]
-            native: None,
+            image: None,
             valid_until: now,
             retry_at: now,
             pending: false,
@@ -512,11 +519,14 @@ impl AvatarUi {
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_picture(&self, id: i64) -> Option<Arc<gpui::RenderImage>> {
-        self.entries
-            .get(&id)
-            .filter(|e| self.session.is_some() && is_fresh(Instant::now(), e.valid_until))?
-            .native
-            .clone()
+        let entry = self.entries.get(&id)?;
+        if self.session.is_none() || !is_fresh(Instant::now(), entry.valid_until) {
+            return None;
+        }
+        match entry.image.as_ref()? {
+            CachedAvatar::Native(img) => Some(img.clone()),
+            CachedAvatar::Legacy(_) => None,
+        }
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_details(&self) -> (Option<String>, bool, bool, Option<&'static str>) {
@@ -559,7 +569,7 @@ impl AvatarUi {
             return;
         };
         if is_fresh(now, e.valid_until)
-            && let Some(texture) = &e.texture
+            && let Some(CachedAvatar::Legacy(texture)) = &e.image
         {
             ui.add(
                 egui::Image::new((texture.id(), Vec2::splat(size)))
@@ -595,7 +605,7 @@ impl AvatarUi {
         }
     }
     #[cfg(windows)]
-    pub(super) fn pick(&mut self, ctx: &egui::Context) {
+    pub(super) fn pick(&mut self, ctx: &crate::service_ui::ServiceUi) {
         if self.changing || self.picking {
             return;
         }
@@ -649,7 +659,7 @@ impl AvatarUi {
             ui.label(tr("Drop a PNG here", "Перетащите PNG сюда"));
             #[cfg(windows)]
             if ui.button(tr("Choose file…", "Выбрать файл…")).clicked() {
-                self.pick(ui.ctx());
+                self.pick(&crate::service_ui::ServiceUi::from(ui.ctx()));
             }
             ui.collapsing(
                 tr("Or enter a file path", "Или указать путь к файлу"),
@@ -710,6 +720,24 @@ mod tests {
             .unwrap();
         assert!(decode_avatar(&tiny).is_none());
         assert!(decode_avatar(&vec![0; 128 * 1024 + 1]).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn one_authorized_avatar_creates_only_the_active_renderer_object() {
+        let c = egui::Color32::from_rgb(0x88, 0x33, 0x11);
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let pixels = ColorImage::new([128, 128], c);
+        let img = CachedAvatar::from_received(&ui, pixels.clone(), 7, 42).unwrap();
+        let CachedAvatar::Native(img) = img else {
+            panic!("legacy texture in native view")
+        };
+        assert_eq!(&img.as_bytes(0).unwrap()[..4], &[0x11, 0x33, 0x88, 255]);
+        let legacy = egui::Context::default();
+        let legacy_ui = crate::service_ui::ServiceUi::from(&legacy);
+        assert!(matches!(
+            CachedAvatar::from_received(&legacy_ui, pixels, 7, 42),
+            Some(CachedAvatar::Legacy(_))
+        ));
     }
     #[cfg(feature = "gpui-shell")]
     #[test]
