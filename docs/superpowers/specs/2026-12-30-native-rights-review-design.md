@@ -283,3 +283,32 @@ distinct observation from the original RSP. Ambiguous archive members,
 multiple search paths, missing input files or inconsistent map remain
 blocked. This diagnostic is not yet a replacement for the independent
 complete desktop/server evidence gate.
+
+On [07f18c8 / job 163230447618](https://github.com/paintdrip/relayhush/actions/runs/52739972740/job/163230447618),
+the actual tiny Rust/MSVC same-link proof retained and hashed all 28
+original RSP rows, all 149 complete ordered actual search rows (23 unique
+paths) and the normalized 3,197-line map. Every actual mapped standard
+runtime member was uniquely present in the exact original observed archive:
+
+| Archive | Exact map members | Actual index members | Original archive SHA-256 |
+| --- | ---: | ---: | --- |
+| MSVC libcmt.lib | 38 | 1,190 | `8fe40dd342b90b35d62b8f5d55b4e92df7785c122976618365cfe3b014cc857a` |
+| Windows SDK libucrt.lib | 110 | 784 | `c3a20426b5142bfd0848468a3b95c47440759f0391ef2764e5020672811803cb` |
+| MSVC libvcruntime.lib | 23 | 55 | `e4f8daf356d63592ff6d6f7ad90c8c9da4c1230273ad113a9a2b56afd6bfcb04` |
+
+The former RSP-only diagnostic deliberately remained red in that rehearsal.
+The proven exact common witness now joins RSP and separate search events,
+requires all original byte hashes, unique searched MAP runtime-library
+identity and exact member archive index for the tiny actual prerequisite,
+ordinary desktop/server and protected real desktop/server. The latter two
+request only final-bin link progress flags and retain original successful
+Cargo compiler JSON, raw RSP, complete same-link stdout, each original
+archive list and exact hashes in the private held evidence. Public factual
+JSON binds counts and original pins, and the independent source-text
+projection re-derives the exact search body from the held compiler trace
+and rehashes all observed ordered file rows. It projects the full ordered
+archive member name identity hashes plus actual mapped member names;
+no runtime object, compiled library or raw unrelated vendor build path is
+exported. Actual full desktop/server proof and independent rights decision
+are still required. This is a transitive link-input attribution fix, not
+an optimization or license waiver.

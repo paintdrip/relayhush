@@ -8,11 +8,12 @@ import subprocess
 import sys
 import build_noffmpeg_windows as builder
 import rights_review_material as rights
+import msvc_verbose_link as verbose
 
 
 def private_input_facts(path, limit, role, kind):
     """Fixed role/kind and metadata only; never path, body or upstream data."""
-    if role not in {'desktop','server'} or kind not in {'map','rsp'}:
+    if role not in {'desktop','server'} or kind not in {'map','rsp','trace'}:
         raise ValueError('FULL_LINK_PROJECTION_INPUT_LABEL')
     try:
         regular=path.is_file()
@@ -52,26 +53,44 @@ def main():
            'cargo-home':Path(e.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),
            'scratch':Path(e.get('TEMP',str(temp))).resolve()}
     if temp!=roots['scratch']:roots['runner-temp']=temp
+    ar,_=builder.inspector_paths(Path(e['ProgramFiles']))
+    version=subprocess.run([str(ar),'--version'],env=clean,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30,check=True)
+    builder.require(not version.stderr,'FULL_RUNTIME_INSPECTOR_DIAGNOSTIC')
+    builder.llvm_inspector_version(version.stdout.decode('utf-8-sig'))
+    inspector_hash=builder.sha(ar)
     for role in ('desktop','server'):
         raw=private_input_facts(audit/(role+'.map'),rights.MAX_LINK_MAP_TEXT,role,'map')
         rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
+        trace=private_input_facts(audit/(role+'_artifacts.jsonl'),verbose.MAX_DIAGNOSTIC,role,'trace')
+        body=verbose.rust_verbose_diagnostic(trace,cargo_target='relayhush-'+role)
         mapped=rights.normalize_tool_text(raw,roots,linked_map=True)
+        normalized_search=rights.normalize_tool_text(body.encode('utf-8'),roots)
         print('FULL_LINK_PROJECTION_RSP_SHAPE role='+role+' '+json.dumps(builder.link_input_report_shapes(rsp),sort_keys=True),flush=True)
-        rows=rights.rsp_rows(rsp,roots,rights.observe_local)
-        observed=builder.link_input_records(builder.read_link_input_report(rsp),installed,
-                                            rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True),
-                                            desktop=role=='desktop')
-        rights.bind_installed_inputs(rows,observed)
-        builder.require(len(rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()),
-                        'FULL_LINK_PROJECTION_MAP_ROWS')
+        print('FULL_LINK_PROJECTION_VERBOSE_SHAPE role='+role+' '+json.dumps(verbose.verbose_link_facts(body),sort_keys=True),flush=True)
+        def archive_reader(index,path):
+            child=subprocess.run([str(ar),'t',path],env=clean,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60,check=True)
+            builder.require(not child.stderr,'FULL_RUNTIME_ARCHIVE_INSPECTOR_DIAGNOSTIC')
+            return child.stdout
+        proof=verbose.prove_runtime_link(role,rsp,rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True),
+            body,installed,roots,archive_reader,rights.observe_local)
+        observed=proof['observed']
+        builder.require(len(rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()) and
+                        len(body.splitlines())==len(normalized_search.decode().splitlines()),
+                        'FULL_LINK_PROJECTION_MAP_OR_SEARCH_ROWS')
+        for row in observed['map_runtime_alias_bindings']:
+            print('FULL_GPUI_ACTUAL_RUNTIME_ARCHIVE_PROOF role='+role+' '+json.dumps({**verbose.alias_identity(row['alias']),
+                'root':row['input']['root'],'library':{'sha256':row['input']['sha256'],'size':row['input']['size']},
+                'archive_membership':row['archive_membership']},sort_keys=True)+' no_export',flush=True)
         print('FULL_GPUI_ACTUAL_HELD_LINK_PROJECTION_PASS role='+role+' map_lines='+str(len(mapped.decode().splitlines()))+
-              ' inputs='+str(len(rows))+' retained='+str(len(rows))+' missing=0'+
+              ' rsp='+str(len(proof['rsp_rows']))+' search='+str(len(proof['search_rows']))+
+              ' retained='+str(observed['input_path_count'])+' missing=0'+
               ' installed='+str(len(observed['selected_installed_libraries']))+' no_export',flush=True)
+    builder.require(builder.sha(ar)==inspector_hash,'FULL_RUNTIME_INSPECTOR_CHANGED')
 
 if __name__=='__main__':
     try:main()
-    except (builder.BuildError,rights.ReviewMaterialError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+    except (builder.BuildError,rights.ReviewMaterialError,verbose.VerboseLinkError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         # Only known fixed exception labels, never an upstream path or body.
-        if isinstance(exc,(builder.BuildError,rights.ReviewMaterialError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
+        if isinstance(exc,(builder.BuildError,rights.ReviewMaterialError,verbose.VerboseLinkError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
         else:print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+type(exc).__name__,flush=True)
         raise SystemExit(1)

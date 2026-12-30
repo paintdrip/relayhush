@@ -142,6 +142,31 @@ class BuildPreparationTests(unittest.TestCase):
         with self.assertRaises(v.VerboseLinkError):
             v.archive_member_receipt(raw+b'foo.obj\n',['foo.obj'])
 
+    def test_full_archive_member_projection_keeps_all_entries_and_map_match_only(self):
+        import msvc_verbose_link as v
+        raw=b'C:\\vendor\\foo.obj\nD:/vendor/another.obj\n'
+        projection=v.archive_member_projection(raw,['foo.obj'])
+        self.assertEqual(len(projection['ordered_member_identities']),2)
+        self.assertEqual(projection['ordered_member_identities'][0]['matched_map_member'],'foo.obj')
+        self.assertNotIn('matched_map_member',projection['ordered_member_identities'][1])
+        self.assertNotIn('vendor',str(projection))
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_projection(raw,['missing.obj'])
+
+    def test_cargo_verbose_capture_from_only_exact_final_bin(self):
+        import json
+        import msvc_verbose_link as v
+        compiler={'message':'linker stdout: Searching libraries\nFinished searching libraries',
+                  'level':'warning','code':{'code':'linker_messages'}}
+        row={'reason':'compiler-message','target':{'name':'relayhush-desktop','kind':['bin']},'message':compiler}
+        wrong={**row,'target':{'name':'another','kind':['bin']}}
+        raw=(json.dumps(wrong)+'\n'+json.dumps(row)+'\n').encode()
+        self.assertIn('Searching libraries',v.rust_verbose_diagnostic(raw,cargo_target='relayhush-desktop'))
+        with self.assertRaises(v.VerboseLinkError):
+            v.rust_verbose_diagnostic(raw,cargo_target='relayhush-server')
+        with self.assertRaises(v.VerboseLinkError):
+            v.rust_verbose_diagnostic(raw+json.dumps(row).encode()+b'\n',cargo_target='relayhush-desktop')
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

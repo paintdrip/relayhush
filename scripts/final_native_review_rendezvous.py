@@ -227,15 +227,34 @@ def observed_link_inputs(value):
     require(set(value)=={'desktop','server'},'PUBLIC_LINK_INPUT_ROLE_SET')
     out={}
     for role,row in value.items():
-        require(set(row)=={'selected_installed_libraries','map_runtime_alias_bindings','unclassified_library_input_count','input_path_count','raw_rsp'},'PUBLIC_LINK_INPUT_RECORD_SCHEMA')
+        fields={'selected_installed_libraries','map_runtime_alias_bindings','unclassified_library_input_count',
+                'input_path_count','raw_rsp','raw_verbose','rsp_input_path_count','verbose_search_count','verbose_search_unique_count'}
+        require(set(row)==fields,'PUBLIC_LINK_INPUT_RECORD_SCHEMA')
         libraries=[observed_link_library(x) for x in bounded(row['selected_installed_libraries'],2000)]
         bindings=[]
-        for item in bounded(row['map_runtime_alias_bindings'],2000):
-            require(set(item)=={'alias','input','members'},'PUBLIC_LINK_RUNTIME_BINDING_SCHEMA')
+        for index,item in enumerate(bounded(row['map_runtime_alias_bindings'],2000)):
+            require(set(item)=={'alias','input','members','archive_membership'},'PUBLIC_LINK_RUNTIME_BINDING_SCHEMA')
             alias=token(item['alias']);selected=observed_link_library(item['input'])
             require(selected in libraries and selected['name'].removesuffix('.lib')==alias,'PUBLIC_LINK_RUNTIME_BINDING_MISMATCH')
-            bindings.append({'alias':alias,'input':selected,'members':[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]})
-        out[role]={'selected_installed_libraries':libraries,'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':count(row['unclassified_library_input_count']),'input_path_count':count(row['input_path_count']),'raw_rsp':record(row['raw_rsp'])}
+            members=[token(x,re.compile(r'[A-Za-z0-9_.+-]{1,180}\.obj')) for x in bounded(item['members'],20000)]
+            proof=item['archive_membership']
+            require(isinstance(proof,dict) and set(proof)=={'index','member_count','matched_member_count','raw_listing'} and
+                    count(proof['index'])==index and count(proof['matched_member_count'])==len(members)>0 and
+                    count(proof['member_count'])>=len(members) and len(members)==len(set(members)),
+                    'PUBLIC_RUNTIME_ARCHIVE_MEMBERSHIP_SCHEMA')
+            archive={'index':index,'member_count':proof['member_count'],'matched_member_count':len(members),
+                     'raw_listing':record(proof['raw_listing'])}
+            require(archive['raw_listing']['size']>0,'PUBLIC_RUNTIME_ARCHIVE_LISTING_EMPTY')
+            bindings.append({'alias':alias,'input':selected,'members':members,'archive_membership':archive})
+        rsp_count=count(row['rsp_input_path_count']);search_count=count(row['verbose_search_count'])
+        unique_count=count(row['verbose_search_unique_count']);total=count(row['input_path_count'])
+        raw_rsp=record(row['raw_rsp']);raw_verbose=record(row['raw_verbose'])
+        require(rsp_count>0 and 0<unique_count<=search_count and total==rsp_count+search_count and
+                raw_rsp['size']>0 and raw_verbose['size']>0,'PUBLIC_LINK_SEARCH_COUNT_SCHEMA')
+        out[role]={'selected_installed_libraries':libraries,'map_runtime_alias_bindings':bindings,
+            'unclassified_library_input_count':count(row['unclassified_library_input_count']),
+            'input_path_count':total,'raw_rsp':raw_rsp,'raw_verbose':raw_verbose,'rsp_input_path_count':rsp_count,
+            'verbose_search_count':search_count,'verbose_search_unique_count':unique_count}
     return out
 
 def actual_map_runtime(path):

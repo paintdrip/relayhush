@@ -153,7 +153,7 @@ def project_link_input_rows(inputs,roots,observe):
 
 
 def bind_installed_inputs(rows, observed):
-    """Each independently observed installed library occurs in full RSP."""
+    """Every installed library matches the actual ordered RSP and search observations."""
     expected={(x['root'],x['relative_path']):{'size':x['size'],'sha256':x['sha256']}
               for x in observed['selected_installed_libraries']}
     require(len(expected)==len(observed['selected_installed_libraries']),'RIGHTS_DUPLICATE_INSTALLED_LIB')
@@ -165,6 +165,12 @@ def bind_installed_inputs(rows, observed):
                     'RIGHTS_INSTALLED_INPUT_HASH_MISMATCH')
             actual[key]=row['file']
     require(actual==expected and len(rows)==observed['input_path_count'],'RIGHTS_INSTALLED_RSP_SET_MISMATCH')
+    if 'raw_verbose' in observed:
+        search=[row for row in rows if row['input_kind']=='verbose-search-library']
+        require(len(search)==observed['verbose_search_count'] and
+                len(rows)-len(search)==observed['rsp_input_path_count'] and
+                len({(row['root'],row['relative_path'].casefold()) for row in search})==observed['verbose_search_unique_count'],
+                'RIGHTS_VERBOSE_SEARCH_ROW_COUNT_MISMATCH')
 
 
 def valid_terms_source(url, root):
@@ -293,21 +299,68 @@ def add_link_and_source_text(bundle, evidence, sdk, inventory, roots, observe=ob
     The caller must independently verify the inventory/held PE/SDK identity and
     pass the known private build/toolchain roots. No network or artifact upload.
     """
+    import msvc_verbose_link as verbose
     records=inventory['evidence']
     observed=inventory['native_toolchain_observed']['link_inputs']
     for role,map_name in [('desktop','relayhush-desktop.map'),('server','server.map')]:
+        role_observed=observed[role]
         pin=checked_record(records[map_name])
         raw=read_regular_text(evidence/map_name,MAX_LINK_MAP_TEXT,pin)
+        map_text=text(raw,MAX_LINK_MAP_TEXT,utf16=True)
         projected=normalize_tool_text(raw,roots,linked_map=True)
-        # Compare actual source and normalized line count, not a filtered map.
-        require(len(text(raw,MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(projected.decode().splitlines()),
+        require(len(map_text.splitlines())==len(projected.decode().splitlines()),
                 'RIGHTS_MAP_ROW_COUNT_CHANGED')
         bundle.add('maps/'+role+'.txt',projected,pin,'complete-normalized-link-map')
-        pin=checked_record(observed[role]['raw_rsp'])
+        # The original RSP and the complete actual same-link search are
+        # distinctly typed. Re-derive search stdout from the exact pinned
+        # Cargo trace, then verify every retained file in both observations.
+        pin=checked_record(role_observed['raw_rsp'])
         rsp=read_regular_text(evidence/(role+'_link_inputs.rsp'),16*1024*1024,pin)
-        rows=rsp_rows(rsp,roots,observe)
-        bind_installed_inputs(rows,observed[role])
+        raw_verbose_pin=checked_record(role_observed['raw_verbose'])
+        raw_verbose=read_regular_text(evidence/(role+'_link_search.txt'),MAX_TOOL_TEXT,raw_verbose_pin)
+        trace_name=role+'_artifacts.jsonl'
+        trace=read_regular_text(evidence/trace_name,verbose.MAX_DIAGNOSTIC,checked_record(records[trace_name]))
+        body=verbose.rust_verbose_diagnostic(trace,cargo_target='relayhush-'+role)
+        require(body.encode('utf-8')==raw_verbose,'RIGHTS_ORIGINAL_LINK_SEARCH_TRACE_CHANGED')
+        normalized_search=normalize_tool_text(raw_verbose,roots)
+        require(len(body.splitlines())==len(normalized_search.decode().splitlines()),
+                'RIGHTS_LINK_SEARCH_LINE_COUNT_CHANGED')
+        search=verbose.observed_loads(body)
+        require(search['libraries'] and search['unknown_search']==0 and search['unmatched_loaded']==0,
+                'RIGHTS_LINK_SEARCH_STRUCTURE_INCOMPLETE')
+        cache={}
+        def observe_once(path,root):
+            key=(path,root)
+            if key not in cache:cache[key]=observe(path,root)
+            return cache[key]
+        rows=rsp_rows(rsp,roots,observe_once)
+        search_rows=project_link_input_rows(
+            [{'kind':'verbose-search-library','path':p} for p in search['libraries']],roots,observe_once)
+        bind_installed_inputs(rows+search_rows,role_observed)
         bundle.add('maps/'+role+'-inputs.json',canonical(rows),pin,'complete-ordered-link-inputs')
+        bundle.add('maps/'+role+'-search.txt',normalized_search,raw_verbose_pin,'complete-normalized-link-search')
+        bundle.add('maps/'+role+'-search-inputs.json',canonical(search_rows),raw_verbose_pin,'complete-ordered-link-search-inputs')
+        candidates=verbose.runtime_search_candidates(body,map_text,builder.read_link_input_report(rsp),require_members=role=='desktop')
+        bindings=role_observed['map_runtime_alias_bindings']
+        require([x['alias'] for x in candidates]==[x['alias'] for x in bindings],
+                'RIGHTS_RUNTIME_ARCHIVE_ALIAS_SET_CHANGED')
+        for index,(item,binding) in enumerate(zip(candidates,bindings)):
+            identity=project_link_input_rows([{'kind':'verbose-search-library','path':item['path']}],roots,observe_once)[0]
+            inp=binding['input']
+            require(item['members']==binding['members'] and identity['root']==inp['root'] and
+                    identity['relative_path']==inp['relative_path'] and
+                    identity['file']=={'sha256':inp['sha256'],'size':inp['size']},
+                    'RIGHTS_RUNTIME_ARCHIVE_LIBRARY_CHANGED')
+            membership=binding['archive_membership']
+            require(membership['index']==index,'RIGHTS_RUNTIME_ARCHIVE_INDEX_CHANGED')
+            member_pin=checked_record(membership['raw_listing'])
+            listing=read_regular_text(evidence/(role+'_runtime_archive_'+str(index)+'.txt'),32*1024*1024,member_pin)
+            proof=verbose.archive_member_projection(listing,item['members'])
+            require(proof['receipt']['member_count']==membership['member_count'] and
+                    proof['receipt']['matched_member_count']==membership['matched_member_count']==len(item['members']),
+                    'RIGHTS_RUNTIME_ARCHIVE_MEMBER_COUNT_CHANGED')
+            bundle.add('maps/'+role+'-runtime-archive-'+str(index)+'.json',
+                canonical({'alias':item['alias'],'library':inp,**proof}),member_pin,'complete-ordered-runtime-member-identities')
     for name in ('args.gn','webrtc.ninja','desktop_capture.ninja'):
         pin=checked_record(records['sdk/'+name])
         raw=read_regular_text(sdk/name,MAX_TOOL_TEXT,pin)

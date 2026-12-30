@@ -126,7 +126,7 @@ def alias_identity(alias):
         'alias_sha256':hashlib.sha256(alias.encode('ascii')).hexdigest()}
 
 
-def runtime_search_candidates(text,map_text,rsp_paths):
+def runtime_search_candidates(text,map_text,rsp_paths,*,require_members=True):
     # Observed search is not proof of a load on its own. Match exact actual
     # map alias first, require unique physical path and reject any conflicting
     # original RSP file of that alias. Actual member proof is separate below.
@@ -134,7 +134,7 @@ def runtime_search_candidates(text,map_text,rsp_paths):
     require(observed['libraries'] and observed['unknown_search']==0 and observed['unmatched_loaded']==0,
             'VERBOSE_SEARCH_STRUCTURE_INCOMPLETE')
     mapped=builder.link_map_runtime_aliases(map_text)
-    require(mapped,'VERBOSE_MAP_RUNTIME_MEMBERS_ABSENT')
+    require(mapped or not require_members,'VERBOSE_MAP_RUNTIME_MEMBERS_ABSENT')
     rows=[]
     for alias in sorted({name for name,_ in mapped}):
         searched={PureWindowsPath(p) for p in observed['libraries'] if PureWindowsPath(p).stem.lower()==alias}
@@ -148,15 +148,20 @@ def runtime_search_candidates(text,map_text,rsp_paths):
     return rows
 
 
-def archive_member_receipt(raw,mapped_members):
-    # llvm-ar t from the pinned inspector enumerates the real exact installed
-    # archive. Map member basenames must occur once, not merely resemble a
-    # directory/file or a guessed runtime library. Keep full original-list pin.
+def archive_member_names(raw):
     require(isinstance(raw,bytes) and 0<len(raw)<=32*1024*1024,'VERBOSE_RUNTIME_ARCHIVE_INDEX_SIZE')
     try:names=raw.decode('utf-8-sig',errors='strict').splitlines()
     except UnicodeError:raise VerboseLinkError('VERBOSE_RUNTIME_ARCHIVE_INDEX_ENCODING') from None
     require(0<len(names)<=500000 and all(name and all(ord(c)>=32 for c in name) for name in names),
             'VERBOSE_RUNTIME_ARCHIVE_INDEX_FORMAT')
+    return names
+
+
+def archive_member_receipt(raw,mapped_members):
+    # llvm-ar t from the pinned inspector enumerates the real exact installed
+    # archive. Map member basenames must occur once, not merely resemble a
+    # directory/file or a guessed runtime library. Keep full original-list pin.
+    names=archive_member_names(raw)
     counts={}
     for name in names:
         base=PureWindowsPath(name).name.casefold()
@@ -170,3 +175,71 @@ def archive_member_receipt(raw,mapped_members):
     return {'member_count':len(names),'matched_member_count':len(mapped_members),
             'raw_listing_sha256':hashlib.sha256(raw).hexdigest(),
             'raw_listing_size':len(raw)}
+
+
+def archive_member_projection(raw,mapped_members):
+    """Complete ordered member identity hashes, no raw vendor build paths."""
+    receipt=archive_member_receipt(raw,mapped_members)
+    expected={name.casefold():name for name in mapped_members}
+    rows=[]
+    for name in archive_member_names(raw):
+        basename=PureWindowsPath(name).name.casefold()
+        row={'original_name_sha256':hashlib.sha256(name.encode('utf-8')).hexdigest(),
+             'basename_casefold_sha256':hashlib.sha256(basename.encode('utf-8')).hexdigest()}
+        if basename in expected:row['matched_map_member']=expected[basename]
+        rows.append(row)
+    require(len(rows)==receipt['member_count'] and
+            {x['matched_map_member'] for x in rows if 'matched_map_member' in x}==set(mapped_members),
+            'VERBOSE_RUNTIME_ARCHIVE_PROJECTION_CHANGED')
+    return {'receipt':receipt,'ordered_member_identities':rows}
+
+
+def prove_runtime_link(role,rsp_raw,map_text,verbose_text,installed,known,archive_reader,observe):
+    """Exact same-link RSP + complete search + map + archived member witness.
+
+    The caller supplies only the actual pinned archive inspector/filesystem on
+    its same isolated runner. No approval or output upload. Searched libraries
+    are observations, not claims that all searched archives contributed code.
+    """
+    import rights_review_material as rights
+    require(role in {'desktop','server'},'VERBOSE_ROLE')
+    original_input_paths=builder.read_link_input_report(rsp_raw)
+    search=observed_loads(verbose_text)
+    require(search['libraries'] and search['unknown_search']==0 and search['unmatched_loaded']==0,
+            'VERBOSE_SEARCH_STRUCTURE_INCOMPLETE')
+    # A single original-byte hash per exact observed path on this held host.
+    # The independent projection runs again, retaining every ordered event.
+    cache={}
+    def cached(path,root):
+        key=(path,root)
+        if key not in cache:cache[key]=observe(path,root)
+        return cache[key]
+    original_rows=rights.rsp_rows(rsp_raw,known,cached)
+    search_rows=rights.project_link_input_rows(
+        [{'kind':'verbose-search-library','path':p} for p in search['libraries']],known,cached)
+    candidates=runtime_search_candidates(verbose_text,map_text,original_input_paths,require_members=role=='desktop')
+    result=builder.link_input_records(original_input_paths+search['libraries'],installed,map_text,desktop=role=='desktop')
+    runtime_bindings=result['map_runtime_alias_bindings']
+    require([x['alias'] for x in candidates]==[x['alias'] for x in runtime_bindings],
+            'VERBOSE_RUNTIME_BINDING_ALIAS_SET_CHANGED')
+    archive_listings=[]
+    for index,(item,binding) in enumerate(zip(candidates,runtime_bindings)):
+        identity=rights.project_link_input_rows([{'kind':'verbose-search-library','path':item['path']}],known,cached)[0]
+        inp=binding['input']
+        require(item['members']==binding['members'] and identity['root']==inp['root'] and
+                identity['relative_path']==inp['relative_path'] and
+                identity['file']=={'sha256':inp['sha256'],'size':inp['size']},
+                'VERBOSE_RUNTIME_BINDING_LIBRARY_CHANGED')
+        raw=archive_reader(index,item['path'])
+        receipt=archive_member_receipt(raw,item['members'])
+        binding['archive_membership']={'index':index,
+            'member_count':receipt['member_count'],'matched_member_count':receipt['matched_member_count'],
+            'raw_listing':{'sha256':receipt['raw_listing_sha256'],'size':receipt['raw_listing_size']}}
+        archive_listings.append(raw)
+    verbose_raw=verbose_text.encode('utf-8')
+    result.update(raw_rsp=rights.file_record_bytes(rsp_raw),raw_verbose=rights.file_record_bytes(verbose_raw),
+                  rsp_input_path_count=len(original_rows),verbose_search_count=len(search_rows),
+                  verbose_search_unique_count=len({PureWindowsPath(p) for p in search['libraries']}))
+    rights.bind_installed_inputs(original_rows+search_rows,result)
+    return {'observed':result,'rsp_rows':original_rows,'search_rows':search_rows,
+            'verbose_raw':verbose_raw,'archive_listings':archive_listings}

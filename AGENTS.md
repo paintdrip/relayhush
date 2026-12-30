@@ -49,7 +49,20 @@ DEFAULTLIB is a searched library and enters the same exact installed-library
 and runtime-map attribution as ordinary library input
 ([MSVC official option](https://learn.microsoft.com/en-us/cpp/build/reference/defaultlib-specify-default-library?view=msvc-170)).
 All other switches, relative names, UNC, device namespaces, unknown or
-ambiguous roots and missing inputs are refused. No raw path or error body is exported.
+ambiguous roots and missing inputs are refused. The exact actual compiler
+also emits [MSVC `/VERBOSE:LIB`](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170)
+via the pinned Rust linker diagnostic lints in the final-bin Cargo JSON;
+it is an additional complete searched-library observation, not an assertion
+that all searches linked code. Preserve its exact original pin and every
+ordered, retained and hashed search path separately from RSP. Every actual
+runtime MAP member must bind a unique exact observed searched library
+without conflicting RSP path and uniquely appear in the actual original
+archive's [pinned llvm-ar member index](https://llvm.org/docs/CommandGuide/llvm-ar.html).
+The complete ordered index identity hashes and matched names are rechecked
+with the same original library hash for independent review. The
+[actual tiny proof](https://github.com/paintdrip/relayhush/actions/runs/52739972740/job/163230447618)
+establishes this relationship for libcmt, libucrt and libvcruntime, not
+yet for a full native candidate. No raw path or error body is exported.
 The release GUI subsystem's no-device self-check uses an exact owned child
 with both standard streams drained before checking its actual zero exit;
 PowerShell pipeline completion does not prove a GUI process has exited.

@@ -53,6 +53,26 @@ to retain real rustc-generated temporary objects. A missing transient input
 blocks the review projection altogether; no synthetic object or absent hash
 can replace it.
 
+The actual MSVC full-path RSP omitted transitive CRT libraries present in
+the actual map. Therefore also inspect `maps/<role>-search.txt` (the complete
+normalized successful [MSVC /VERBOSE:LIB](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170)
+stdout from the exact final-bin Cargo compiler JSON), `maps/<role>-search-inputs.json`
+(all ordered searched file identities and original hashes), and each
+`maps/<role>-runtime-archive-<index>.json` in the manifest. The searched
+set is an observation, **not** a claim every searched library contributed
+code. Each actual runtime MAP alias has exactly one observed search path
+and no conflicting RSP path, matches the original library hash/size, and
+each actual mapped object occurs uniquely in the pinned
+[llvm-ar](https://llvm.org/docs/CommandGuide/llvm-ar.html) original archive
+member listing. The projection preserves every ordered member original-name
+and normalized-basename hash and exposes actual matched map member names;
+it does not disclose unrelated raw vendor build paths or objects. The
+manifest binds the full original listing, search and RSP hashes, and the
+builder independently reconstructs them from held inputs and the exact
+Cargo trace before and after independent review. No missing or ambiguous
+runtime member, search path, conflicting RSP identity or archive can be
+accepted. Independently determine applicable rights, not merely provenance.
+
 Review `gn/full-target-source-index.json`, actual argument/Ninja text,
 archive membership and symbol observations, and original source legal texts
 under `original-notices/`. Identify every active native component and

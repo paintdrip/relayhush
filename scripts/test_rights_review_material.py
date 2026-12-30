@@ -121,6 +121,18 @@ class RightsProjectionTests(unittest.TestCase):
         with self.assertRaises(ReviewMaterialError):
             rsp_rows(b'"/DEFAULTLIB:E:\\outside\\alien.lib"\n',ROOTS,lambda *_:PIN)
 
+    def test_separate_actual_verbose_search_rows_are_counted_and_rehashed(self):
+        from rights_review_material import project_link_input_rows
+        original=rsp_rows(('"/DEFAULTLIB:'+LIB+'"\n').encode(),ROOTS,lambda *_:PIN)
+        search=project_link_input_rows([{'kind':'verbose-search-library','path':LIB},
+                                        {'kind':'verbose-search-library','path':LIB}],ROOTS,lambda *_:PIN)
+        observed={'input_path_count':3,'rsp_input_path_count':1,'verbose_search_count':2,
+                  'verbose_search_unique_count':1,'raw_verbose':PIN,
+                  'selected_installed_libraries':[{'root':'msvc','relative_path':'lib/x64/libcmt.lib',**PIN}]}
+        bind_installed_inputs(original+search,observed)
+        for changed in ({**observed,'verbose_search_count':3},{**observed,'verbose_search_unique_count':2}):
+            with self.assertRaises(ReviewMaterialError):bind_installed_inputs(original+search,changed)
+
     def test_rsp_unc_and_unknown_root_refused(self):
         for path in [r'E:\unclassified\lib.lib', r'\\host\share\lib.lib', r'D:\work\..\secret.lib']:
             with self.assertRaises(ReviewMaterialError):

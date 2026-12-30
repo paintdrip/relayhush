@@ -606,7 +606,8 @@ def link_input_records(paths,roots,map_text,*,desktop):
         relative=real.relative_to(root).as_posix()
         require(re.fullmatch(r'[A-Za-z0-9_.+/-]{1,320}',relative),'FINAL_LINK_SELECTED_LIBRARY_RELATIVE_PATH')
         key=(role,relative)
-        selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
+        if key not in selected:
+            selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
     require(selected,'FINAL_INSTALLED_LINK_LIBRARIES_NOT_IDENTIFIED')
     mapped=link_map_runtime_aliases(map_text);mapped_names={name for name,_ in mapped}
     if desktop:require(mapped_names & {'libcmt','libcpmt','libvcruntime','libucrt'},'FINAL_STATIC_DESKTOP_RUNTIME_OBJECTS_NOT_IDENTIFIED')
@@ -620,11 +621,34 @@ def link_input_records(paths,roots,map_text,*,desktop):
         bindings.append({'alias':alias,'input':libs[0],'members':[member for name,member in mapped if name==alias]})
     return {'selected_installed_libraries':list(sorted(selected.values(),key=lambda row:(row['root'],row['relative_path']))),'map_runtime_alias_bindings':bindings,'unclassified_library_input_count':unknown,'input_path_count':len(paths)}
 
-def observe_link_inputs(root,role,roots,map_path):
-    rsp=locate(root/'evidence'/(role+'_link_inputs.rsp'));data=read_link_input_report(rsp.read_bytes())
-    result=link_input_records(data,roots,review.read(map_path),desktop=role=='desktop')
-    result['raw_rsp']={'size':rsp.stat().st_size,'sha256':sha(rsp)}
-    print('NOFFMPEG_FINAL_ACTUAL_LINK_INPUTS role='+role+' rsp_sha256='+sha(rsp)+' installed_libraries='+str(len(result['selected_installed_libraries']))+' runtime_aliases='+str(len(result['map_runtime_alias_bindings'])),flush=True)
+def observe_link_inputs(r,root,role,roots,known,map_path,ar):
+    import msvc_verbose_link as verbose
+    import rights_review_material as rights
+    evidence=root/'evidence'
+    rsp=locate(evidence/(role+'_link_inputs.rsp'))
+    trace=locate(evidence/(role+'_artifacts.jsonl'))
+    require(trace.stat().st_size<=verbose.MAX_DIAGNOSTIC,'FINAL_LINK_COMPILER_TRACE_SIZE')
+    try:
+        body=verbose.rust_verbose_diagnostic(trace.read_bytes(),cargo_target='relayhush-'+role)
+        inspector_hash=sha(ar)
+        def archive_reader(index,path):
+            return r.run('final_runtime_archive_members_'+role+'_'+str(index),[ar,'t',path],seconds=60).read_bytes()
+        proof=verbose.prove_runtime_link(role,rsp.read_bytes(),review.read(map_path),body,
+            roots,known,archive_reader,rights.observe_local)
+        require(sha(ar)==inspector_hash,'FINAL_RUNTIME_MEMBER_INSPECTOR_CHANGED')
+    except (verbose.VerboseLinkError,rights.ReviewMaterialError,verbose.builder.BuildError) as exc:
+        raise BuildError('FINAL_LINK_RUNTIME_ORIGIN '+str(exc)) from None
+    result=proof['observed']
+    # Preserve the original exact compiler stdout body and all archive listing
+    # bytes in this held private evidence root. Only typed normalized text
+    # projections are later eligible for the independent source-text review.
+    with (evidence/(role+'_link_search.txt')).open('xb') as f:f.write(proof['verbose_raw'])
+    for index,raw in enumerate(proof['archive_listings']):
+        with (evidence/(role+'_runtime_archive_'+str(index)+'.txt')).open('xb') as f:f.write(raw)
+    print('NOFFMPEG_FINAL_ACTUAL_LINK_INPUTS role='+role+' rsp_sha256='+sha(rsp)+
+          ' rsp='+str(result['rsp_input_path_count'])+' search='+str(result['verbose_search_count'])+
+          ' installed_libraries='+str(len(result['selected_installed_libraries']))+
+          ' runtime_aliases='+str(len(result['map_runtime_alias_bindings']))+' no_export',flush=True)
     return result
 
 def msvc_release_tools(vs):
@@ -679,7 +703,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
         r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env['CARGO_TARGET_DIR']=str(server_target)
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
-        if capture_inputs:link_args+=['-C','save-temps=yes','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
+        if capture_inputs:link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
         trace=r.run('server_link',cargo+['rustc','-p','relayhush-server','--bin','relayhush-server','--no-default-features','--features','sfu-gateway']+opts+link_args,cwd=project,seconds=20*60)
         shutil.copy2(trace,evidence/'server_artifacts.jsonl')
         server_exe=locate(server_target/TARGET/'release/relayhush-server.exe')
@@ -833,7 +857,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             review.staged_webrtc_package_id(review.read(metadata),project)
             shutil.copy2(metadata,root/'evidence/desktop_cargo_metadata.json')
         desktop_link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)]
-        if final_mode:desktop_link_args+=['-C','save-temps=yes','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
+        if final_mode:desktop_link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
         desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+desktop_link_args,cwd=project,seconds=25*60);locate(exe);locate(map_path)
         shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
@@ -866,15 +890,16 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None):
             rust_root_info=r.run('final_rust_sysroot',['rustc','+'+RUST,'--print','sysroot'],cwd=project,seconds=30)
             rust_root=Path(review.read(rust_root_info).strip()).resolve()
             input_roots={'msvc':msvc_link.parents[3],'windows-sdk':(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),'clang':(src/'third_party/llvm-build/Release+Asserts').resolve(),'rust-toolchain':rust_root}
-            held_inputs={'desktop':observe_link_inputs(root,'desktop',input_roots,map_path),'server':observe_link_inputs(root,'server',input_roots,root/'evidence/server.map')}
-            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
-            (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             # Path aliases are private build inputs, never part of the public
             # artifact. The complete review projection rehashes each RSP file.
             review_roots={**input_roots,'desktop-target':target.resolve(),'server-target':(root/'server-cargo-target').resolve(),
                 'sdk':artifact.resolve(),'build':root.resolve(),'source':source_project.resolve(),'staged-source':project.resolve(),
                 'cargo-home':Path(r.env.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),'scratch':Path(r.env.get('TEMP',str(temp))).resolve()}
             if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
+            held_inputs={'desktop':observe_link_inputs(r,root,'desktop',input_roots,review_roots,map_path,ar),
+                         'server':observe_link_inputs(r,root,'server',input_roots,review_roots,root/'evidence/server.map',ar)}
+            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
+            (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             (root/'evidence/rights-private-roots.json').write_text(json.dumps({k:str(v) for k,v in sorted(review_roots.items())},sort_keys=True)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)
         media_args=cargo+['test','-p','relayhush-media','--features','sfu,vp8-only-screen']+opts
