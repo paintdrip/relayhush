@@ -52,7 +52,14 @@ Its ordinary PR-only actual custom SDK diagnostic must never build a member pack
 produce native artifacts, create review/frozen refs or assert approval. Its success also requires exactly the
 four independently diagnosed historical G.722 reference deltas, exact r2
 observed graph/license hashes and no unknown source/notice/closure blocker;
-never clear those old-reference blockers in the final inventory. Actual ordinary projection
+never clear those old-reference blockers in the final inventory. [Actual archive diagnostic](https://github.com/paintdrip/relayhush/actions/runs/52823988029/job/163516585196) proved all 2,966 qualified entries and
+all four exact SDK/GN/Rust objects; independent GN reached 6,349 indexed sources.
+The remaining red notice parser had historically hidden `libc++` (`+`), not a new
+dependency. The exact old/current native notice reconstruction now proves both
+known raw Windows hashes and only G.722 removal from official pinned sources.
+Retain complete libc++ LICENSE.TXT, CREDITS.TXT and wrapper README.chromium,
+classify actual use by GN/objects/MAP only. `python -B tools/native-notices/reproduce_native_notice_baseline.py --fetch-pinned-originals`
+is a bounded source-only check, never candidate approval. Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
 all retained input rows in a separate inexpensive job before the stock SDK

@@ -1,0 +1,38 @@
+name: Pinned public native notice source baseline (no SDK)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-notice-baseline-source-check.yml'
+      - 'tools/native-notices/native-source-notice-reference.json'
+      - 'tools/native-notices/native_package_evidence.py'
+      - 'tools/native-notices/reproduce_native_notice_baseline.py'
+      - 'tools/native-notices/test_reproduce_native_notice_baseline.py'
+      - 'tools/native-notices/test_native_package_evidence.py'
+permissions:
+  contents: read
+jobs:
+  source-notice-baseline:
+    if: github.repository == 'paintdrip/relayhush' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Native source, heading, public and rights projection regressions
+        shell: bash
+        run: |
+          python -B -m unittest discover -s tools/native-notices -p 'test_*.py'
+          python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
+          python -B -m unittest discover -s scripts -p 'test_rights_review_material.py'
+      - name: Reproduce exact old and current Windows notice SHA from immutable public original legal text
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python -B tools/native-notices/reproduce_native_notice_baseline.py --fetch-pinned-originals
+      # No SDK, compiler, package, native file, upload, review record or release.

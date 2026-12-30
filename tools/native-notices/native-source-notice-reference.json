@@ -195,6 +195,41 @@
       ],
       "terms": "BSD-style and AOM patent grant"
     },
+    "libc++": {
+      "files": [
+        {
+          "checkout": "third_party/libc++/src",
+          "generator_primary": true,
+          "path": "LICENSE.TXT",
+          "revision": "5abc7f839700f0f17338434e1c1c6a8c87c00c11",
+          "root": "webrtc",
+          "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git/+/5abc7f839700f0f17338434e1c1c6a8c87c00c11/LICENSE.TXT"
+        },
+        {
+          "checkout": "third_party/libc++/src",
+          "generator_primary": false,
+          "path": "CREDITS.TXT",
+          "revision": "5abc7f839700f0f17338434e1c1c6a8c87c00c11",
+          "root": "webrtc",
+          "sha256": "054e099bf5954c8821b880f5751d2fbf221bf43cf7c57ac1c2c5ff6263d6d9c3",
+          "source": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git",
+          "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git/+/5abc7f839700f0f17338434e1c1c6a8c87c00c11/CREDITS.TXT"
+        },
+        {
+          "checkout": "third_party",
+          "generator_primary": false,
+          "path": "libc++/README.chromium",
+          "revision": "7c92732938de0ef7e28f5da231994723f938f407",
+          "root": "webrtc",
+          "sha256": "94b83e180a70242bed69838b476eaee19e8c3b589d799a20a016869cc987a93c",
+          "source": "https://chromium.googlesource.com/chromium/src/third_party",
+          "url": "https://chromium.googlesource.com/chromium/src/third_party/+/7c92732938de0ef7e28f5da231994723f938f407/libc++/README.chromium"
+        }
+      ],
+      "terms": "Apache-2.0 WITH LLVM-exception; complete original legacy University of Illinois/NCSA and MIT terms, CREDITS and vendor metadata; actual relationship and candidate approval still independently required"
+    },
     "libjpeg_turbo": {
       "files": [
         {

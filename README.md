@@ -68,7 +68,7 @@ These are capabilities of the development GPUI client; see [verification and lim
 
 The planned member download is a single per-user Windows MSI with a matching standalone portable ZIP. Install or unpack, accept the third-party Windows binary terms once, open Relayhush, paste your group's invite, choose a name. The member should not need Rust, an SDK, server passwords or manual TURN configuration. [Windows setup and binary terms](docs/WINDOWS-NATIVE-PREVIEW.md) · [Installation design](docs/WINDOWS-USER-INSTALLER.md).
 
-**No approved v0.2.0 installer exists yet.** Don't download experimental media executables from CI or use the source-build wizard as an ordinary member installer. [Release status (RU)](docs/V020-USER-REPORT-RU.md). The exact native packaging runs stopped at strict Cargo/artifact-path and custom archive member-identity gates after linking the desktop; only factual JSON was delivered by r2, no native binary. [Verification and recovery](docs/NATIVE-RIGHTS-REVIEW-PROCEDURE.md).
+**No approved v0.2.0 installer exists yet.** [Native release verification and remaining checks](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Don't download experimental media executables from CI or use the source-build wizard as an ordinary member installer. [Release status (RU)](docs/V020-USER-REPORT-RU.md). The exact native packaging runs stopped at strict Cargo/artifact-path and custom archive member-identity gates after linking the desktop; only factual JSON was delivered by r2, no native binary. [Verification and recovery](docs/NATIVE-RIGHTS-REVIEW-PROCEDURE.md).
 
 ### System requirements
 

@@ -23,6 +23,18 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+    def test_libcxx_original_credits_projection_verified_byte_for_byte(self):
+        import rights_review_material as rights
+        raw=b'fixture original copyright and credits\n'
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();original=root/'CREDITS.TXT';original.write_bytes(raw);bundle=rights.PrivateTextBundle(root/'bundle')
+            name='third-party/native/libc++/webrtc/third_party/libc++/src/CREDITS.TXT';pin=rights.file_record_bytes(raw)
+            self.assertEqual(rights.safe_source_relative(name).as_posix(),name)
+            rights.exact_legal_source(bundle,name,original,pin['sha256'],pin['size'])
+            self.assertEqual((bundle.path/'original-notices'/Path(name)).read_bytes(),raw)
+            for bad in ('third-party/native/libc++/../CREDITS.TXT','C:/private/CREDITS.TXT','third-party/native/libc++/foo\\CREDITS.TXT'):
+                with self.assertRaises(ReviewMaterialError):rights.safe_source_relative(bad)
+            with self.assertRaises(ReviewMaterialError):rights.exact_legal_source(bundle,name,original,'f'*64,pin['size'])
 
     def test_only_exact_link_map_path_uses_measured_larger_text_cap(self):
         import rights_review_material as rights

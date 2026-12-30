@@ -97,7 +97,7 @@ def gn_repeat_args(evidence_dir,supplied,evidence):
 
 def headings(reference):return {name for name,c in reference['components'].items() if any(f['generator_primary'] for f in c['files'])}
 def notice_headings(text):
-    found=re.findall(r'^# ([A-Za-z0-9_.-]+)\s*$',text,re.M)
+    found=re.findall(r'^# ([A-Za-z0-9_.+-]+)[ \t]*$',text,re.M)
     require(found and len(found)==len(set(found)),'missing/duplicate generated notice headings');return found
 
 

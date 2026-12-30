@@ -30,8 +30,8 @@ class EvidenceTests(unittest.TestCase):
     def test_ordinary_diagnostic_classifies_exclusively_exact_r2_reference_deltas(self):
         ref=gate.read_json(gate.REFERENCE)
         blockers=['production GN graph differs from observed exact reference: '+k for k in sorted(ref['observed_graphs'])]+['generated SDK notice component set changed; review actual new graph (no silent allowance)','generated LICENSE actual bytes changed versus observed pinned run']
-        actual={'hard_blockers':blockers[:], 'actual_graphs':{'gn_default_deps.stdout':{'sha256':'625420d0997c03265dd547b8a0e7e3aed03a69f4ed1a7a9036bfb2f52587c6e7','targets':1237},'gn_webrtc_deps.stdout':{'sha256':'15e8561642f6096894eab639160d98b3fe96fd166f5165657b7c7ecb05877738','targets':1236}},'generated_notice_headings':sorted(gate.headings(ref)-{'g722'}),'active_third_party_targets':['libvpx','opus'],'native_notices':[{'component':'webrtc','source':'generated-by-pinned-upstream-build','sha256':'02b3ab82192277d4f05725e6173badea7928c5f669a0b84d16d1557bee52cd10','size':104358}]}
-        source_index={'labels':['//:default','//third_party/libvpx:libvpx'],'sources':[{'path':'third_party/libvpx/source.cc'}]}
+        actual={'hard_blockers':blockers[:], 'actual_graphs':{'gn_default_deps.stdout':{'sha256':'625420d0997c03265dd547b8a0e7e3aed03a69f4ed1a7a9036bfb2f52587c6e7','targets':1237},'gn_webrtc_deps.stdout':{'sha256':'15e8561642f6096894eab639160d98b3fe96fd166f5165657b7c7ecb05877738','targets':1236}},'generated_notice_headings':sorted(gate.headings(ref)-{'g722'}),'active_third_party_targets':['libvpx','opus','libc++'],'native_notices':[{'component':'webrtc','source':'generated-by-pinned-upstream-build','sha256':'02b3ab82192277d4f05725e6173badea7928c5f669a0b84d16d1557bee52cd10','size':104358}]}
+        source_index={'labels':['//:default','//third_party/libvpx:libvpx'],'sources':[{'path':'third_party/libvpx/source.cc'},{'path':'third_party/libc++/include/header'}]}
         result=gate.ordinary_reference_diagnostics(ref,actual,source_index)
         self.assertTrue(result['only_expected_reference_deltas']);self.assertEqual(len(result['expected']),4);self.assertEqual(result['unexpected'],[])
         self.assertEqual(actual['hard_blockers'],blockers) # never waive actual final blockers
@@ -39,7 +39,7 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 result=gate.ordinary_reference_diagnostics(ref,{**actual,'hard_blockers':blockers+[extra]},source_index)
                 self.assertFalse(result['only_expected_reference_deltas']);self.assertEqual(result['unexpected'],[gate.sha_bytes(extra.encode())])
-        for invalid in ({**actual,'hard_blockers':blockers[:-1]},{**actual,'hard_blockers':blockers+[blockers[0]]},{**actual,'actual_graphs':{}},{**actual,'generated_notice_headings':actual['generated_notice_headings']+['foo']},{**actual,'native_notices':[]},{**actual,'active_third_party_targets':['g722']}):
+        for invalid in ({**actual,'hard_blockers':blockers[:-1]},{**actual,'hard_blockers':blockers+[blockers[0]]},{**actual,'actual_graphs':{}},{**actual,'generated_notice_headings':actual['generated_notice_headings']+['foo']},{**actual,'native_notices':[]},{**actual,'active_third_party_targets':['g722']},{**actual,'active_third_party_targets':['libc++abi']},{**actual,'generated_notice_headings':actual['generated_notice_headings']+['libc++abi']}):
             with self.subTest(invalid=invalid):self.assertFalse(gate.ordinary_reference_diagnostics(ref,invalid,source_index)['only_expected_reference_deltas'])
         for invalid in ({**source_index,'labels':['//modules/audio_coding/codecs/g722:codec']},{**source_index,'sources':[{'path':'third_party/g722/codec.c'}]},{'labels':[],'sources':[]}):
             self.assertFalse(gate.ordinary_reference_diagnostics(ref,actual,invalid)['only_expected_reference_deltas'])
@@ -51,9 +51,11 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(out.exists())
     def test_reference_observed(self):
         ref=gate.read_json(gate.REFERENCE)
-        self.assertEqual(len(gate.headings(ref)),23)
+        self.assertEqual(len(gate.headings(ref)),24)
+        self.assertIn('libc++',gate.headings(ref))
+        self.assertEqual([(x['path'],x['sha256']) for x in ref['components']['libc++']['files']], [('LICENSE.TXT','539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b'),('CREDITS.TXT','054e099bf5954c8821b880f5751d2fbf221bf43cf7c57ac1c2c5ff6263d6d9c3'),('libc++/README.chromium','94b83e180a70242bed69838b476eaee19e8c3b589d799a20a016869cc987a93c')])
         self.assertIn('g722',gate.headings(ref))
-        self.assertEqual(sum(len(x['files']) for x in ref['components'].values()),45)
+        self.assertEqual(sum(len(x['files']) for x in ref['components'].values()),48)
         self.assertIn('UNRESOLVED',ref['components']['g722']['terms'])
     def test_generated_matches_actual_primary_not_heading_alone(self):
         raw=b'copyright & grant\r\n'
@@ -61,6 +63,20 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(gate.notice_headings(gate.render_generated({'webrtc':[raw],'component':[raw]})),['webrtc','component'])
         for invalid in ['# component\n# component\n','no headings','## not-heading\n']:
             with self.assertRaises(ValueError):gate.notice_headings(invalid)
+    def test_plus_heading_is_visible_and_unknown_plus_stays_blocking(self):
+        primary={'webrtc':[b'first\n'],'libc++':[b'libc license\n'],'libc++abi':[b'other component\n']}
+        self.assertEqual(gate.notice_headings(gate.render_generated(primary)),['webrtc','libc++','libc++abi'])
+        self.assertNotIn('libc++abi',gate.headings(gate.read_json(gate.REFERENCE)))
+        with self.assertRaises(ValueError):gate.notice_headings('# libc++\n# libc++\n')
+        self.assertEqual(gate.gn_inventory({'//:default':{'deps':['//third_party/libc++:headers'],'sources':[]},'//third_party/libc++:headers':{'deps':[],'sources':['//third_party/libc++/src/include/vector']}})[2],{'libc++'})
+        self.assertEqual(gate.safe_relative('third-party/native/libc++/webrtc/third_party/libc++/src/CREDITS.TXT').name,'CREDITS.TXT')
+    def test_exact_libcxx_disposition_scope_cannot_drop_or_invent_component(self):
+        actual={'generated_notice_headings':['webrtc','libc++'],'additional_notice_review_required':['third_party/libc++/src/NOTICE']}
+        names=['webrtc','libc++','livekit-build-wrapper','msvc-llvm-static-runtime','source-adjacent:third_party/libc++/src/NOTICE']
+        rows={name:{'relationship':'build-only','license':'fixture permissive terms only','obligations':'fixture only'} for name in names}
+        self.assertEqual(gate.public_component_dispositions(actual,rows),rows)
+        for invalid in ({k:v for k,v in rows.items() if k!='libc++'},{**rows,'libc++abi':rows['libc++']},{**rows,'libc++':{**rows['libc++'],'relationship':'unresolved-pending-actual-relationship-review'}}):
+            with self.assertRaises(ValueError):gate.public_component_dispositions(actual,invalid)
     def test_gn_never_infer_absent_by_heading(self):
         obj={'//:default':{'deps':['//third_party/libvpx:libvpx','//third_party/unreviewed:lib'],'sources':[]},'//third_party/libvpx:libvpx':{'deps':[],'sources':['//third_party/libvpx/codec.c']},'//third_party/unreviewed:lib':{'deps':[],'sources':['//third_party/unreviewed/src.cpp']}}
         labels,sources,components=gate.gn_inventory(obj)
@@ -123,8 +139,8 @@ class EvidenceTests(unittest.TestCase):
         delta={'schema':1,'status':'independently-reviewed-native-reference-delta','reviewer':'synthetic fixture only','review_record':'synthetic test ref, not approval','source_commit':source,'run_id':'123','run_attempt':'1','initial_inventory_sha256':'2'*64,'base_reference_sha256':gate.sha_file(gate.REFERENCE),'removed_components':['g722'],'no_g722_patch_sha256':gate.NO_G722_PATCH_SHA,'graphs':graphs,'generated_notice_headings':names,'generated_license_sha256':'1'*64,'gn_target_source_inventory_sha256':'f'*64,'native_notices_canonical_sha256':gate.canonical_json_sha(notes),'sdk_archive':sdk,'executables':exes}
         kwargs={'delta_sha':'3'*64,'prior_sha':'2'*64,'record_commit':'4'*40,'source_commit':source,'run_id':'123','run_attempt':'1','patch_sha':gate.NO_G722_PATCH_SHA}
         result=gate.independent_native_reference(base,delta,prior,**kwargs)
-        self.assertEqual(gate.headings(result),set(names));self.assertIn('g722',base['components']);self.assertEqual(result['components']['opus'],base['components']['opus'])
-        for field,value in [('removed_components',['g722','opus']),('generated_notice_headings',names+['new-codec']),('run_id','999'),('initial_inventory_sha256','8'*64),('sdk_archive',{'sha256':'8'*64,'size':9999}),('gn_target_source_inventory_sha256','8'*64),('executables',{'relayhush-desktop.exe':{'sha256':'8'*64,'size':999}}),('unexpected_bypass',True)]:
+        self.assertEqual(gate.headings(result),set(names));self.assertIn('g722',base['components']);self.assertEqual(result['components']['opus'],base['components']['opus']);self.assertEqual(result['components']['libc++'],base['components']['libc++'])
+        for field,value in [('removed_components',['g722','opus']),('generated_notice_headings',names+['new-codec']),('generated_notice_headings',names+['libc++abi']),('generated_notice_headings',[n for n in names if n!='libc++']),('run_id','999'),('initial_inventory_sha256','8'*64),('sdk_archive',{'sha256':'8'*64,'size':9999}),('gn_target_source_inventory_sha256','8'*64),('executables',{'relayhush-desktop.exe':{'sha256':'8'*64,'size':999}}),('unexpected_bypass',True)]:
             altered=copy.deepcopy(delta);altered[field]=value
             with self.subTest(field=field),self.assertRaises(ValueError):gate.independent_native_reference(base,altered,prior,**kwargs)
         with self.assertRaises(ValueError):gate.independent_native_reference(base,delta,prior,**{**kwargs,'patch_sha':'8'*64})
