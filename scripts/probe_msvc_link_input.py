@@ -50,6 +50,7 @@ def main():
             builder.require(binary.read(6)==b'PE\x00\x00\x64\x86','MSVC_RUST_FIXTURE_X64_PE')
         # Capture the successful *same-link* official Rust linker diagnostic.
         # It never leaves this disposable host; log only fixed aggregate facts.
+        verbose_text=None
         try:
             verbose_text=verbose.rust_verbose_diagnostic((root/'evidence/fixture_rust_link.stderr').read_bytes())
             print('MSVC_RUST_VERBOSE_LINK_PRIVATE_FACTS '+json.dumps(verbose.verbose_link_facts(verbose_text),sort_keys=True)+' no_export',flush=True)
@@ -79,7 +80,31 @@ def main():
             normalized_map=rights.normalize_tool_text(actual_map,known,linked_map=True)
             print('MSVC_RUST_COMPLETE_RETAINED_INPUT_ROWS inputs='+str(len(actual_rows))+
                   ' retained='+str(len(actual_rows))+' map_lines='+str(len(normalized_map.decode().splitlines()))+' no_export',flush=True)
-            observed=builder.link_input_records(actual_inputs,installed,rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True),desktop=True)
+            actual_map_text=rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True)
+            # Diagnostic of an independently identifiable transitive runtime.
+            # Do NOT make the original gate green before the same complete
+            # observations are connected to final desktop/server review.
+            try:
+                if verbose_text is None:raise verbose.VerboseLinkError('VERBOSE_RUST_CAPTURE_ABSENT')
+                search=verbose.observed_loads(verbose_text)
+                search_rows=rights.project_link_input_rows(
+                    [{'kind':'verbose-search-library','path':p} for p in search['libraries']],known,rights.observe_local)
+                print('MSVC_RUST_VERBOSE_SEARCH_RETAINED rows='+str(len(search_rows))+' no_export',flush=True)
+                candidates=verbose.runtime_search_candidates(verbose_text,actual_map_text,actual_inputs)
+                ar,_=builder.inspector_paths(Path(e['ProgramFiles']))
+                version=r.run('fixture_runtime_ar_version',[ar,'--version'],cwd=rust_fixture,seconds=30)
+                builder.llvm_inspector_version(version.read_text(encoding='utf-8-sig'))
+                for index,item in enumerate(candidates):
+                    path=Path(item['path'])
+                    identity=rights.project_link_input_rows([{'kind':'verbose-search-library','path':item['path']}],known,rights.observe_local)[0]
+                    members=r.run('fixture_runtime_archive_members_'+str(index),[ar,'t',path],cwd=rust_fixture,seconds=60)
+                    receipt=verbose.archive_member_receipt(members.read_bytes(),item['members'])
+                    print('MSVC_RUST_RUNTIME_ARCHIVE_PROOF '+json.dumps({**verbose.alias_identity(item['alias']),
+                         'root':identity['root'],'library':identity['file'],**receipt},sort_keys=True)+' no_export',flush=True)
+                print('MSVC_RUST_RUNTIME_SEARCH_MEMBER_PROBE_PASS aliases='+str(len(candidates))+' no_input_waiver_yet',flush=True)
+            except (verbose.VerboseLinkError,rights.ReviewMaterialError,builder.BuildError) as exc:
+                print('MSVC_RUST_RUNTIME_SEARCH_MEMBER_PROBE_BLOCKED '+str(exc)+' no_input_waiver',flush=True)
+            observed=builder.link_input_records(actual_inputs,installed,actual_map_text,desktop=True)
             rights.bind_installed_inputs(actual_rows,observed)
             builder.require(len(rights.text(actual_map,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(normalized_map.decode().splitlines()),
                             'MSVC_RUST_FIXTURE_MAP_COUNT')

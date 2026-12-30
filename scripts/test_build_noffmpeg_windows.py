@@ -116,6 +116,32 @@ class BuildPreparationTests(unittest.TestCase):
         bad=text.replace('libucrt.lib(foo.obj)','wrong.lib(foo.obj)')
         self.assertEqual(v.verbose_link_facts(bad)['unmatched_loaded'],1)
 
+    def test_runtime_search_map_binding_requires_unique_actual_searched_path(self):
+        import msvc_verbose_link as v
+        path=r'C:\SDK\libucrt.lib'
+        text='Searching '+path+':\nSearching '+path+':\nFinished searching libraries'
+        mapped='0001 00000000 public libucrt:foo.obj\n0001 00000001 other libucrt:bar.obj'
+        expected=v.runtime_search_candidates(text,mapped,[])
+        self.assertEqual(expected,[{'alias':'libucrt','path':path,'members':['bar.obj','foo.obj']}])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates(text+'\nSearching D:\\SDK\\libucrt.lib:',mapped,[])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates(text,mapped,[r'D:\SDK\libucrt.lib'])
+        with self.assertRaises(v.VerboseLinkError):
+            v.runtime_search_candidates('Searching C:\\SDK\\another.lib:',mapped,[])
+
+    def test_mapped_archive_members_must_be_unique_actual_member_names(self):
+        import msvc_verbose_link as v
+        raw=b'C:\\vendor\\foo.obj\nD:/vendor/bar.obj\nother.obj\n'
+        receipt=v.archive_member_receipt(raw,['bar.obj','foo.obj'])
+        self.assertEqual(receipt['member_count'],3)
+        self.assertEqual(receipt['matched_member_count'],2)
+        self.assertEqual(receipt['raw_listing_sha256'],__import__('hashlib').sha256(raw).hexdigest())
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_receipt(raw,['missing.obj'])
+        with self.assertRaises(v.VerboseLinkError):
+            v.archive_member_receipt(raw+b'foo.obj\n',['foo.obj'])
+
     def test_strict_host_scope(self):
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':'refs/heads/media-native-sdk-20261228','GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         scope(env,'win32')

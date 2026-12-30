@@ -113,13 +113,24 @@ def normalized_relative(p):
 
 def rsp_rows(raw, roots, observe):
     """All inputs, in order. Never output a raw path or the input bytes."""
-    normalized=validate_roots(roots)
     try:
         inputs=builder.read_link_input_rows(raw)
     except (builder.BuildError,UnicodeError,ValueError) as exc:
         # Fixed parser category only, no path or untrusted response text.
         label=str(exc) if isinstance(exc,builder.BuildError) and re.fullmatch(r'FINAL_LINK_INPUT_[A-Z_]+',str(exc)) else type(exc).__name__
         raise ReviewMaterialError('RIGHTS_RSP_FORMAT_REFUSED_'+label) from None
+    return project_link_input_rows(inputs,roots,observe)
+
+
+def project_link_input_rows(inputs,roots,observe):
+    # A verbose search receipt is a separate actual observation, not an
+    # invented original RSP line. Every typed source identity still hashes
+    # its actual retained file under an exact known root.
+    normalized=validate_roots(roots)
+    require(isinstance(inputs,list) and 0<len(inputs)<=2_000_000,'RIGHTS_LINK_INPUT_ROW_LIMIT')
+    require(all(isinstance(x,dict) and set(x)=={'kind','path'} and
+                x['kind'] in {'file','default-library','natvis-debugger-visualizer','verbose-search-library'}
+                for x in inputs),'RIGHTS_LINK_INPUT_KIND')
     rows=[]
     for index,item in enumerate(inputs,1):
         p=PureWindowsPath(item['path'])

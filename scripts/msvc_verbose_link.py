@@ -4,6 +4,7 @@ No upload, arbitrary library discovery, or independent approval. The linker
 report body and all path/member rows remain private unless a separately
 validated normalized source/text projection is prepared.
 """
+import hashlib
 import json
 from pathlib import PureWindowsPath
 import re
@@ -108,6 +109,64 @@ def verbose_link_facts(text):
         name=PureWindowsPath(row['path']).stem.lower()
         if name in builder.STANDARD_RUNTIME_ALIAS_NAMES:
             standard[name]=standard.get(name,0)+1
+    searched={}
+    distinct={PureWindowsPath(x) for x in observed['libraries']}
+    for path in distinct:
+        name=path.stem.lower()
+        if name in builder.STANDARD_RUNTIME_ALIAS_NAMES:
+            searched[name]=searched.get(name,0)+1
     return {'line_count':observed['line_count'],'libraries':len(observed['libraries']),
+            'unique_search_paths':len(distinct),'standard_runtime_searched_paths':searched,
             'loaded_events':len(observed['loads']),'unknown_search':observed['unknown_search'],
             'unmatched_loaded':observed['unmatched_loaded'],'standard_runtime_loaded':standard}
+
+
+def alias_identity(alias):
+    return {'alias':alias} if alias in builder.STANDARD_RUNTIME_ALIAS_NAMES else {
+        'alias_sha256':hashlib.sha256(alias.encode('ascii')).hexdigest()}
+
+
+def runtime_search_candidates(text,map_text,rsp_paths):
+    # Observed search is not proof of a load on its own. Match exact actual
+    # map alias first, require unique physical path and reject any conflicting
+    # original RSP file of that alias. Actual member proof is separate below.
+    observed=observed_loads(text)
+    require(observed['libraries'] and observed['unknown_search']==0 and observed['unmatched_loaded']==0,
+            'VERBOSE_SEARCH_STRUCTURE_INCOMPLETE')
+    mapped=builder.link_map_runtime_aliases(map_text)
+    require(mapped,'VERBOSE_MAP_RUNTIME_MEMBERS_ABSENT')
+    rows=[]
+    for alias in sorted({name for name,_ in mapped}):
+        searched={PureWindowsPath(p) for p in observed['libraries'] if PureWindowsPath(p).stem.lower()==alias}
+        original={PureWindowsPath(p) for p in rsp_paths
+                  if PureWindowsPath(p).suffix.lower()=='.lib' and PureWindowsPath(p).stem.lower()==alias}
+        require(len(searched)==1 and (not original or original==searched),
+                'VERBOSE_MAP_RUNTIME_PATH_NOT_UNIQUE_OR_CONFLICT '+json.dumps(
+                    {**alias_identity(alias),'search_candidates':len(searched),'rsp_candidates':len(original)},sort_keys=True))
+        rows.append({'alias':alias,'path':str(next(iter(searched))),
+                     'members':[member for name,member in mapped if name==alias]})
+    return rows
+
+
+def archive_member_receipt(raw,mapped_members):
+    # llvm-ar t from the pinned inspector enumerates the real exact installed
+    # archive. Map member basenames must occur once, not merely resemble a
+    # directory/file or a guessed runtime library. Keep full original-list pin.
+    require(isinstance(raw,bytes) and 0<len(raw)<=32*1024*1024,'VERBOSE_RUNTIME_ARCHIVE_INDEX_SIZE')
+    try:names=raw.decode('utf-8-sig',errors='strict').splitlines()
+    except UnicodeError:raise VerboseLinkError('VERBOSE_RUNTIME_ARCHIVE_INDEX_ENCODING') from None
+    require(0<len(names)<=500000 and all(name and all(ord(c)>=32 for c in name) for name in names),
+            'VERBOSE_RUNTIME_ARCHIVE_INDEX_FORMAT')
+    counts={}
+    for name in names:
+        base=PureWindowsPath(name).name.casefold()
+        counts[base]=counts.get(base,0)+1
+    require(mapped_members and len(mapped_members)==len(set(mapped_members)),
+            'VERBOSE_RUNTIME_MAP_MEMBER_SET')
+    for member in mapped_members:
+        count=counts.get(member.casefold(),0)
+        require(count==1,'VERBOSE_RUNTIME_MAP_MEMBER_NOT_UNIQUE_OR_ABSENT count='+str(count)+
+                ' member_sha256='+hashlib.sha256(member.encode('ascii')).hexdigest())
+    return {'member_count':len(names),'matched_member_count':len(mapped_members),
+            'raw_listing_sha256':hashlib.sha256(raw).hexdigest(),
+            'raw_listing_size':len(raw)}

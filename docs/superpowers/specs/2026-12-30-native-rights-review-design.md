@@ -267,3 +267,19 @@ without modifying inputs or relinking the held executable. The tiny
 experiment requests this progress output and emits fixed counts only;
 unobserved, ambiguous or incomplete search/library/member identities remain
 a blocker. No actual source/text package rights result yet.
+
+On [19a4577 / job 163227011316](https://github.com/paintdrip/relayhush/actions/runs/52738946110/job/163227011316),
+the exact successful Rust JSON capture contained 165 complete text lines,
+149 canonical actual library search events and no unparsed search. This
+observed MSVC release did not print Loaded-member events, so the project
+does not invent them. The program must correlate the actual full MAP linked
+runtime member names to a unique canonical library path among actual
+searches (no conflicting RSP path of the same basename), retain and hash
+the original library, and demonstrate every actual map member uniquely
+exists in its real archive listing from the pinned [llvm-ar](https://llvm.org/docs/CommandGuide/llvm-ar.html)
+inspector. Preserve the normalized complete verbose report, original raw
+pin, all observed ordered searched paths and original file records as a
+distinct observation from the original RSP. Ambiguous archive members,
+multiple search paths, missing input files or inconsistent map remain
+blocked. This diagnostic is not yet a replacement for the independent
+complete desktop/server evidence gate.
