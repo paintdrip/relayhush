@@ -1,7 +1,11 @@
 //! Fail-closed voice intent policy and optional native LiveKit transport.
 #[cfg(feature = "isolated-media-evidence")]
 pub mod diagnostic;
+#[cfg(feature = "sfu")]
+mod fixed_pcm;
 mod participant_mix;
+#[cfg(feature = "sfu")]
+mod pcm_delivery;
 #[cfg(any(feature = "sfu", test))]
 mod pending_health;
 mod screen_delivery;
@@ -331,6 +335,15 @@ impl AppAudioIntent {
     }
     pub fn stop(&mut self) {
         self.current = None;
+    }
+    /// A delayed end-of-source is not a request to stop a newer selection.
+    pub fn stop_if_current(&mut self, permit: AppAudioPermit) -> bool {
+        if self.accepts(permit) {
+            self.stop();
+            true
+        } else {
+            false
+        }
     }
     pub fn accepts(&self, permit: AppAudioPermit) -> bool {
         self.current == Some(permit)

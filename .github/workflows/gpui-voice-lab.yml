@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'crates/desktop/src/service_ui.rs'
+      - 'crates/media/src/fixed_pcm.rs'
+      - 'crates/media/src/pcm_delivery.rs'
+      - 'crates/desktop/src/voice_ui.rs'
+      - 'crates/media/src/sfu.rs'
       - 'scripts/gui_speech_witness.py'
       - 'scripts/test_gui_speech_witness.py'
       - '.github/workflows/gpui-voice-lab.yml'

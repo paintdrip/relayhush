@@ -2,7 +2,7 @@ name: Receiver stream cancellation and actual independent audio regression
 on:
   push:
     branches: [media-receiver-stream-stop-20261228, media-release-integration-20261228]
-    paths: ['crates/media/src/lib.rs','crates/media/src/sfu.rs','crates/desktop/src/safety_control.rs','crates/desktop/src/voice_ui.rs','crates/media/tests/participant_mix_media.rs','scripts/run_participant_mix_media_lab.py','.github/workflows/receiver-stream-stop-lab.yml']
+    paths: ['crates/media/src/lib.rs','crates/media/src/fixed_pcm.rs','crates/media/src/pcm_delivery.rs','crates/media/src/sfu.rs','crates/desktop/src/safety_control.rs','crates/desktop/src/voice_ui.rs','crates/media/tests/participant_mix_media.rs','scripts/run_participant_mix_media_lab.py','.github/workflows/receiver-stream-stop-lab.yml']
 permissions:
   contents: read
 jobs:

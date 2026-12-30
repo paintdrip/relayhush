@@ -106,14 +106,24 @@ pub(super) async fn run() {
                 std::fs::write(dir.join("stream-stopped"), b"ok").expect("withdrawal marker");
             }
             if dir.join("republish-stream").is_file() && stopped && !republished {
+                let former = permit;
                 permit = session
                     .mute_handle()
                     .request_app_audio()
                     .expect("fresh synthetic publisher consent");
                 session
+                    .stop_app_audio_with_permit(former)
+                    .await
+                    .expect("late close leaves new consent intact");
+                session
                     .start_app_audio_with_permit(permit)
                     .await
                     .expect("fixture source republication");
+                session
+                    .stop_app_audio_with_permit(former)
+                    .await
+                    .expect("late close leaves new publication intact");
+                assert!(session.push_app_audio_pcm(former, &pcm).await.is_err());
                 republished = true;
                 std::fs::write(dir.join("stream-republished"), b"ok")
                     .expect("republication marker");

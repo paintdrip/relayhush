@@ -92,3 +92,15 @@ fn app_audio_intent_is_independent_and_stale_pcm_frames_are_rejected() {
     assert!(!audio.accepts(old));
     assert!(audio.accepts(new));
 }
+
+#[test]
+fn finishing_an_old_process_never_retires_a_new_audio_choice() {
+    let mut intent = relayhush_media::AppAudioIntent::default();
+    let former = intent.request();
+    let current = intent.request();
+    assert!(!intent.stop_if_current(former));
+    assert!(intent.accepts(current));
+    assert!(intent.stop_if_current(current));
+    assert!(!intent.accepts(current));
+    assert!(!intent.stop_if_current(current));
+}

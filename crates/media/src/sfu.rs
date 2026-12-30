@@ -5,12 +5,12 @@ use crate::{
     ScreenPermit, ScreenPlan, ScreenProfile, UnmutePermit, VoiceGate, validate_credentials,
 };
 use crate::{ParticipantMix, validate_app_audio_pcm};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use livekit::{
     prelude::*,
     webrtc::{
         audio_frame::AudioFrame,
-        audio_source::{AudioSourceOptions, native::NativeAudioSource},
+        audio_source::native::NativeAudioSource,
         native::yuv_helper::{argb_to_i420, i420_to_argb},
         rtp_sender::VideoEncoderBackend,
         video_frame::{I420Buffer, VideoFrame, VideoRotation},
@@ -138,23 +138,25 @@ impl State {
     }
     fn stop_app_audio(&mut self) {
         self.revoke_app_audio();
-        self.clear_app_audio_buffer();
+        // Fixed external frames have no SDK queue to drain.
     }
     fn revoke_app_audio(&mut self) {
         self.signals.app_audio.cancel();
         self.app_audio_intent.stop();
         self.disable_app_audio();
     }
+    fn retire_app_audio(&mut self, permit: AppAudioPermit) {
+        self.signals.app_audio.cancel_if_current(permit.0);
+        self.app_audio_intent.stop_if_current(permit);
+        if self.app_audio.as_ref().is_some_and(|a| a.permit == permit) {
+            self.disable_app_audio();
+        }
+    }
     fn disable_app_audio(&mut self) {
         if let Some(app_audio) = &mut self.app_audio {
             app_audio.active = false;
             app_audio.track.mute();
             app_audio.track.disable();
-        }
-    }
-    fn clear_app_audio_buffer(&self) {
-        if let Some(app_audio) = &self.app_audio {
-            app_audio.source.clear_buffer();
         }
     }
     fn stop_screen(&mut self) {
@@ -175,9 +177,8 @@ impl State {
             track.mute();
             track.disable();
         }
-        if let Some((_, source, _)) = self.diagnostic_mic.take() {
-            source.clear_buffer();
-        }
+        // A diagnostic fixed-frame source also has no asynchronous SDK queue.
+        self.diagnostic_mic.take();
     }
     fn silence(&mut self, audio: Option<&PlatformAudio>) -> Result<(), MediaError> {
         self.disable_mic();
@@ -727,10 +728,9 @@ impl MuteHandle {
         state.revoke_app_audio();
         state.listening_app_audio = None;
         state.receiving_screen = None;
-        // Disable all sources and subscriptions before native queue/device cleanup.
+        // Disable all sources and subscriptions before native device cleanup.
         state.disable_mic();
         sync_subscriptions(&room, &state);
-        state.clear_app_audio_buffer();
         State::stop_recording(audio.as_deref())
     }
     pub fn request_screen_view(&self) -> ScreenPermit {
@@ -1072,7 +1072,7 @@ impl VoiceSession {
             let source = if let Some(audio) = self.audio.as_ref() {
                 audio.rtc_source()
             } else {
-                let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20);
+                let source = crate::fixed_pcm::source::<1>();
                 state.diagnostic_mic =
                     Some((permit, source.clone(), Arc::new(AtomicBool::new(false))));
                 RtcAudioSource::Native(source)
@@ -1668,7 +1668,7 @@ impl VoiceSession {
         }
         self.cleanup_app_audio().await?;
         // SDK supports NativeAudioSource alongside platform ADM. Do not apply voice NS/AGC to app output.
-        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 20);
+        let source = crate::fixed_pcm::source::<2>();
         let track = LocalAudioTrack::create_audio_track(
             "relayhush-app-audio",
             RtcAudioSource::Native(source.clone()),
@@ -1707,14 +1707,14 @@ impl VoiceSession {
         .await;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !matches!(result, Ok(Ok(_))) {
-            state.stop_app_audio();
+            state.retire_app_audio(permit);
             return Err(MediaError::PublishFailed);
         }
         if !self.is_connected()
             || !state.signals.app_audio.accepts(permit.0)
             || !state.app_audio_intent.accepts(permit)
         {
-            state.stop_app_audio();
+            state.retire_app_audio(permit);
             return Err(MediaError::AppAudioUnavailable);
         }
         if let Some(audio) = &mut state.app_audio {
@@ -1722,7 +1722,7 @@ impl VoiceSession {
         }
         track.unmute();
         if state.signals.revoked() || !state.signals.app_audio.accepts(permit.0) {
-            state.stop_app_audio();
+            state.retire_app_audio(permit);
             return Err(MediaError::AppAudioUnavailable);
         }
         Ok(permit)
@@ -1749,7 +1749,7 @@ impl VoiceSession {
                 .ok_or(MediaError::AppAudioUnavailable)?;
             if validate_app_audio_pcm(samples).is_err() {
                 drop(state);
-                let _ = self.mute_handle().stop_app_audio_now();
+                self.fail_app_audio_input(permit);
                 return Err(MediaError::InvalidAppAudioFrame);
             }
             if audio
@@ -1761,27 +1761,68 @@ impl VoiceSession {
             }
             (audio.source.clone(), PcmFlight(audio.in_flight.clone()))
         };
-        let _flight = flight;
-        if self.signals.revoked() || !self.signals.app_audio.accepts(permit.0) {
-            return Err(MediaError::AppAudioUnavailable);
+        let signals = self.signals.clone();
+        let data = samples.to_vec(); // Exactly 1,920 bytes, one in-flight frame per source.
+        let result = crate::pcm_delivery::deliver(
+            Duration::from_millis(200),
+            move || !signals.revoked() && signals.app_audio.accepts(permit.0),
+            move || {
+                let _flight = flight;
+                let frame = AudioFrame {
+                    data: std::borrow::Cow::Owned(data),
+                    sample_rate: 48_000,
+                    num_channels: 2,
+                    samples_per_channel: 480,
+                };
+                // The pinned zero-buffer mode delivers a complete frame directly.
+                // Unexpected asynchronous behavior is not a reason to resend it.
+                source
+                    .capture_frame(&frame)
+                    .now_or_never()
+                    .is_some_and(|r| r.is_ok())
+            },
+        )
+        .await;
+        match result {
+            crate::pcm_delivery::Receipt::Delivered
+                if !self.signals.revoked() && self.signals.app_audio.accepts(permit.0) =>
+            {
+                Ok(true)
+            }
+            crate::pcm_delivery::Receipt::Unavailable => {
+                self.fail_app_audio_input(permit);
+                Err(MediaError::AppAudioUnavailable)
+            }
+            _ => Err(MediaError::AppAudioUnavailable),
         }
-        let frame = AudioFrame {
-            data: std::borrow::Cow::Borrowed(samples),
-            sample_rate: 48_000,
-            num_channels: 2,
-            samples_per_channel: 480,
+    }
+
+    fn fail_app_audio_input(&self, permit: AppAudioPermit) {
+        // A late failure is not an instruction to cancel a newer user choice.
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retire_app_audio(permit);
+    }
+    /// Automatic completion belongs only to its original OS input and track.
+    /// Explicit Stop/Deafen still revoke the entire currently selected source.
+    pub async fn stop_app_audio_with_permit(
+        &mut self,
+        permit: AppAudioPermit,
+    ) -> Result<(), MediaError> {
+        let previous = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.retire_app_audio(permit);
+            if state.app_audio.as_ref().is_some_and(|a| a.permit == permit) {
+                state.app_audio.take()
+            } else {
+                None
+            }
         };
-        let result =
-            tokio::time::timeout(Duration::from_millis(200), source.capture_frame(&frame)).await;
-        if !matches!(result, Ok(Ok(()))) {
-            let _ = self.mute_handle().stop_app_audio_now();
-            return Err(MediaError::AppAudioUnavailable);
+        if let Some(previous) = previous {
+            bounded_unpublish(&self.room, previous.track.sid()).await?;
         }
-        if self.signals.revoked() || !self.signals.app_audio.accepts(permit.0) {
-            source.clear_buffer();
-            return Err(MediaError::AppAudioUnavailable);
-        }
-        Ok(true)
+        Ok(())
     }
     pub async fn stop_app_audio(&mut self) -> Result<(), MediaError> {
         let immediate = self.mute_handle().stop_app_audio_now();

@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'crates/desktop/src/service_ui.rs'
+      - 'crates/media/src/fixed_pcm.rs'
+      - 'crates/media/src/pcm_delivery.rs'
+      - 'crates/desktop/src/voice_ui.rs'
+      - 'crates/media/src/sfu.rs'
       - '.github/workflows/gpui-windows-prepared.yml'
       - 'scripts/smoke_gpui_windows.ps1'
       - 'scripts/prepare_gpui_member_sources.py'

@@ -1,11 +1,13 @@
 #![cfg(feature = "sfu")]
 //! Real SFU transport test with generated isolated PCM, not physical devices or performance.
-use futures_util::StreamExt;
+#[path = "../src/fixed_pcm.rs"]
+mod fixed_pcm;
+
+use futures_util::{FutureExt, StreamExt};
 use livekit::{
     prelude::*,
     webrtc::{
-        audio_frame::AudioFrame,
-        audio_source::{AudioSourceOptions, native::NativeAudioSource},
+        audio_frame::AudioFrame, audio_source::native::NativeAudioSource,
         audio_stream::native::NativeAudioStream,
     },
 };
@@ -14,7 +16,7 @@ use std::{f64::consts::TAU, time::Duration};
 const SAMPLE_RATE: u32 = 48_000;
 
 async fn publish(room: &Room, name: &str) -> (NativeAudioSource, LocalAudioTrack) {
-    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let source = fixed_pcm::source::<1>();
     let track = LocalAudioTrack::create_audio_track(name, RtcAudioSource::Native(source.clone()));
     room.local_participant()
         .publish_track(
@@ -246,7 +248,7 @@ async fn actual_duplex_pcm_over_sfu() {
 
 #[tokio::test]
 async fn native_pcm_source_reaches_native_track_sink() {
-    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let source = fixed_pcm::source::<1>();
     let local =
         LocalAudioTrack::create_audio_track("native-lab", RtcAudioSource::Native(source.clone()));
     let sink = NativeAudioStream::new(local.rtc_track(), SAMPLE_RATE as i32, 1);
@@ -329,8 +331,29 @@ async fn native_video_source_reaches_bounded_native_track_sink() {
 }
 
 #[tokio::test]
+async fn fixed_external_source_accepts_only_one_complete_10ms_frame_per_call() {
+    // Real SDK, supported direct source only. No output device or microphone.
+    let source = fixed_pcm::source::<2>();
+    assert_eq!((source.sample_rate(), source.num_channels()), (48_000, 2));
+    for per_channel in [240, 480, 960] {
+        let data = vec![0_i16; 2 * per_channel];
+        let frame = AudioFrame {
+            data: data.into(),
+            sample_rate: 48_000,
+            num_channels: 2,
+            samples_per_channel: per_channel as u32,
+        };
+        let observed = source
+            .capture_frame(&frame)
+            .now_or_never()
+            .expect("direct fixed-frame receipt must be synchronous");
+        assert_eq!(observed.is_ok(), per_channel == 480);
+    }
+}
+
+#[tokio::test]
 async fn native_app_audio_stereo_source_preserves_distinct_channels() {
-    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 2, 20);
+    let source = fixed_pcm::source::<2>();
     let track = LocalAudioTrack::create_audio_track(
         "native-stereo-app-lab",
         RtcAudioSource::Native(source.clone()),

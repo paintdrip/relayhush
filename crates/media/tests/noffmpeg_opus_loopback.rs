@@ -2,11 +2,14 @@
 //! Build-only native candidate: synthetic two-way Opus RTP between two fresh
 //! SDK peer connections on the same isolated hosted Windows machine.
 //! No external signaling, STUN/TURN server, platform ADM, or physical devices.
+#[path = "../src/fixed_pcm.rs"]
+mod fixed_pcm;
+
 use futures_util::StreamExt;
 use livekit::webrtc::{
     MediaType,
     audio_frame::AudioFrame,
-    audio_source::{AudioSourceOptions, native::NativeAudioSource},
+    audio_source::native::NativeAudioSource,
     audio_stream::native::NativeAudioStream,
     audio_track::RtcAudioTrack,
     ice_candidate::IceCandidate,
@@ -104,7 +107,7 @@ fn endpoint(factory: &PeerConnectionFactory, own: HashSet<Ipv4Addr>, name: &str)
     let pc = factory
         .create_peer_connection(cfg)
         .unwrap_or_else(|_| panic!("native peer creation"));
-    let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 100);
+    let source = fixed_pcm::source::<1>();
     let local = factory.create_audio_track(name, source.clone());
     let transceiver = pc
         .add_transceiver(

@@ -891,16 +891,13 @@ impl Drop for PeerSession {
 #[cfg(test)]
 mod track_state_tests {
     use super::*;
-    use livekit::webrtc::audio_source::{AudioSourceOptions, native::NativeAudioSource};
 
     #[tokio::test]
     async fn repeated_native_track_disable_verifies_state_not_change_return() {
         // No physical/default audio device: isolated un-fed synthetic native source.
         let factory = PeerConnectionFactory::default();
-        let track = factory.create_audio_track(
-            "relayhush-state-test",
-            NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 20),
-        );
+        let track =
+            factory.create_audio_track("relayhush-state-test", crate::fixed_pcm::source::<1>());
         assert!(set_track_enabled_checked(&track, false));
         assert!(!track.enabled());
         // Upstream returns false because already disabled. Desired safety state is still true.

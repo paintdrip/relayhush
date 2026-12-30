@@ -104,8 +104,12 @@ async fn production_participant_mix_peer() {
                 mark(dir, "a-stream-stopped");
             }
             if dir.join("republish-stream").is_file() && !resumed {
+                let former = permit;
                 permit = session.mute_handle().request_app_audio().unwrap();
+                session.stop_app_audio_with_permit(former).await.unwrap();
                 session.start_app_audio_with_permit(permit).await.unwrap();
+                session.stop_app_audio_with_permit(former).await.unwrap();
+                assert!(session.push_app_audio_pcm(former, &pcm).await.is_err());
                 resumed = true;
                 mark(dir, "a-stream-republished");
             }

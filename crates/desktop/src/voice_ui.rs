@@ -488,7 +488,9 @@ impl VoiceUi {
                                                 if let Some(frame)=source.next(){if source.status()!=AppAudioStatus::Running||s.push_app_audio_pcm(*permit,frame.samples()).await.is_err(){stop_app=true;break;}}else{break;}}}
                                         }
                                     }
-                                    if stop_app{app_audio.take();let _=s.mute_handle().stop_app_audio_now();let _=s.stop_app_audio().await;}
+                                    if stop_app && let Some((_, ended_permit, _)) = app_audio.take() {
+                                        let _ = s.stop_app_audio_with_permit(ended_permit).await;
+                                    }
                                     let mut clear_receiver = false;
                                     if let Some((r, generation, last)) = &mut receiver {
                                         if !watch_worker.current(*generation)
