@@ -15,7 +15,8 @@ class SelectedSources(unittest.TestCase):
     def test_only_exact_observed_native_graph_can_select_modified_renderer(self):
         wanted=selected.expected_graph()
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)/'notices';dest=root/'rust/gpui-0.3.0/embedded';dest.mkdir(parents=True)
+            # Windows runner TEMP can use an 8.3 alias; production requires canonical roots.
+            root=Path(d).resolve()/'notices';dest=root/'rust/gpui-0.3.0/embedded';dest.mkdir(parents=True)
             actual=selected.bind_graph(self.windows,self.raw,root)
             self.assertEqual(actual['host'],model.TARGET);self.assertEqual(actual['blockers'],[])
             self.assertEqual(wanted['host'],model.LINUX);self.assertEqual(wanted['blockers'],model.MODEL_BLOCKERS)
@@ -35,7 +36,7 @@ class SelectedSources(unittest.TestCase):
                      lambda v:v['workspace'][0].update(features=['unrelated'])):
             other=copy.deepcopy(self.windows);edit(other)
             with tempfile.TemporaryDirectory() as d,self.assertRaises(ValueError):
-                selected.bind_graph(other,self.raw,Path(d))
+                selected.bind_graph(other,self.raw,Path(d).resolve())
         with self.assertRaises(ValueError):selected.bind_graph(self.raw,self.raw,None)
         stale=copy.deepcopy(self.raw);stale['packages'][0]['license']='wish'
         with self.assertRaises(ValueError):selected.bind_graph(self.windows,stale,None)
