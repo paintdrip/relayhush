@@ -12,6 +12,7 @@ import stat
 from urllib.parse import urlsplit
 
 import build_noffmpeg_windows as builder
+import rust_notices
 
 ROOT_IDS = {'msvc','windows-sdk','clang','rust-toolchain','desktop-target',
             'server-target','sdk','build','source','staged-source','cargo-home','scratch','runner-temp'}
@@ -398,6 +399,15 @@ def add_link_and_source_text(bundle,evidence,sdk,inventory,roots,observe=observe
     add_native_source_text(bundle,evidence,sdk,inventory,roots)
 
 def exact_legal_source(bundle, name, path, sha, size=None):
+    # Only the two exact rustc originals, including the 15,119,285-byte
+    # COPYRIGHT.html, use their individual bound. All text guards still apply.
+    for filename, original in rust_notices.ORIGINALS.items():
+        if name == 'third-party/rust-toolchain/' + filename:
+            require({'size':size,'sha256':sha} == original, 'RIGHTS_RUSTC_COPYRIGHT_IDENTITY')
+            raw = read_regular_text(path, original['size'], original)
+            text(raw, original['size'])
+            bundle.add('original-notices/'+name,raw,original,'exact-original-public-legal-text')
+            return
     raw=read_regular_text(path,MAX_LEGAL_TEXT)
     pin=file_record_bytes(raw)
     require(pin['sha256']==sha and (size is None or pin['size']==size),'RIGHTS_ORIGINAL_NOTICE_CHANGED')
@@ -506,6 +516,8 @@ def prepare_held_text_bundle(root, inventory_path, public, *, out=None):
     initial=file_record_bytes(actual_raw)
     require(initial['sha256']==public['inventory_sha256'],'RIGHTS_INITIAL_INVENTORY_SHA')
     inventory=json.loads(actual_raw)
+    require('gn-json' in inventory['evidence'] and public['gn']['targets'] and public['gn']['sources'],
+            'RIGHTS_COMPLETE_GN_PROOF_REQUIRED')
     candidate=candidate_from_public(public)
     require(inventory['checkout']==candidate['commit'] and inventory['executables']==candidate['executables'] and
             inventory['evidence']['sdk/lib/webrtc.lib']==candidate['sdk_archive'],'RIGHTS_INITIAL_CANDIDATE_CHANGED')

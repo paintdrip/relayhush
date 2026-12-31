@@ -289,10 +289,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Independently project full actual held desktop/server linker facts and optional ordinary material rehearsal
         if: always() && !cancelled() && matrix.os == 'windows-2022' && steps.compiler_scope.outcome == 'success'
+        env:
+          RH_MATERIAL_REHEARSAL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'native-runtime-evidence-recovery-20261231' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' && github.actor == 'paintdrip' }}
         shell: pwsh
         run: |
           $linkProbeArgs=@('--target',"$env:RUNNER_TEMP/real-member-target",'--audit',"$env:RUNNER_TEMP/gpui-closed-source-audit",'--stage',"$env:RUNNER_TEMP/gpui-ordinary-input-source-stage/prepared/source",'--source',"$env:GITHUB_WORKSPACE",'--sdk',"$env:LK_CUSTOM_WEBRTC")
-          if ('${{ github.event_name }}' -eq 'pull_request' -and '${{ github.event.pull_request.head.ref }}' -eq 'native-runtime-evidence-recovery-20261231' -and '${{ github.event.pull_request.head.repo.full_name }}' -eq 'paintdrip/relayhush' -and '${{ github.actor }}' -eq 'paintdrip') {$linkProbeArgs+='--material-rehearsal'}
+          if ($env:RH_MATERIAL_REHEARSAL -eq 'true') {$linkProbeArgs+='--material-rehearsal'}
           python -B scripts/probe_full_link_projection.py @linkProbeArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Stock, digest-verified upstream SDK only for an ephemeral internal CI diagnostic.

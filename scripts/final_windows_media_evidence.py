@@ -34,6 +34,29 @@ EVIDENCE_KEYS = {'schema','desktop_sha256','server_sha256','livekit_sha256','ima
 class MediaEvidenceError(Exception):
     pass
 
+def media_failure_facts(stdout, stderr):
+    """Keep arbitrary child output on the runner, even on a failed join."""
+    known = {
+        'COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS',
+        'COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED',
+        'EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS', PASS,
+    }
+    known.update('EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED '+code for code in (
+        'ACCOUNT_SCOPE API_BUSY API_QUEUE API_REJECTED API_STALE API_TIMEOUT AUTHENTICATED_ROSTER '
+        'CLOSE DEVICE_BOUNDARY EVIDENCE_WRITE EXPLICIT_FIXTURE_REQUIRED FIXTURE_INVALID FIXTURE_MISSING '
+        'FIXTURE_READ LEASE LEASE_CLOSE LEASE_NOT_REVOKED LOCAL_REVOKE MARKER_TIMEOUT MARKER_WRITE '
+        'MEDIA_GRANT MIC_PERMIT MIC_PUBLISH MIC_PUSH NONLOCAL_ENDPOINT NO_UPLINK_PROOF_REQUIRED '
+        'REAL_DECODE_OR_RTP_TIMEOUT REMOTE_MIC REMOTE_REVOKE_NOT_SILENT REVOKED_SOURCE_ACCEPTED '
+        'RUNTIME SCREEN_GEOMETRY SCREEN_GEOMETRY_DECODE SCREEN_PUBLISH SCREEN_PUSH SCREEN_SUBSCRIBE '
+        'SFU_CONNECT').split())
+    with regular(stdout).open('rb') as stream:
+        stream.seek(max(0, stdout.stat().st_size-65536))
+        lines=stream.read(65536).decode('utf-8-sig',errors='replace').splitlines()
+    markers=[line for line in lines if line in known or re.fullmatch(
+        r'RH_CONTAINER_FAILURE line=[0-9]{1,4}|RH_CONTAINER_EXIT attach=-?[0-9]{1,10} inspect=-?[0-9]{1,10} status=-?[0-9]{1,10}|'
+        r'EXACT_DESKTOP_CONTAINER_LOADER_(?:BLOCKED exit|WIN32_ERROR code)=-?[0-9]{1,10}',line)]
+    return {'markers':markers[-16:],'stdout_sha256':sha(stdout),'stderr_sha256':sha(stderr)}
+
 def require(condition, label):
     if not condition: raise MediaEvidenceError(label)
 

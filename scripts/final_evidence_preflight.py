@@ -5,12 +5,28 @@ from pathlib import Path
 import re,subprocess,tempfile,time,sys
 import build_noffmpeg_windows as builder
 import final_windows_media_evidence as contained
+import rust_notices
 
 MARKER='WINDOWS_POWERSHELL_HOST_PRECHECK_PASS x64-5.1 system-modules actual-inert-sha256'
 class PreflightError(ValueError):pass
 
 def require(c,label):
     if not c:raise PreflightError(label)
+
+def run_ordinary_probe(operation, label):
+    """CLI boundary. No exception bodies, arguments, or paths in Actions logs."""
+    try:
+        operation()
+    except Exception as exc:
+        reason = str(exc)
+        facts = {'class':type(exc).__name__,
+                 'private_reason_sha256':hashlib.sha256(reason.encode('utf-8', 'replace')).hexdigest()}
+        if isinstance(exc, (PreflightError, builder.BuildError, ValueError)) and re.fullmatch(
+                r'(?:ORDINARY|PINNED_RUST|FULL_|RIGHTS_|PUBLIC_|EXACT_|RUST_)[A-Z0-9_]{1,110}', reason):
+            facts['code'] = reason
+        print(label + '_BLOCKED ' + json.dumps(facts, sort_keys=True), flush=True)
+        return 1
+    return 0
 
 ORDINARY_BRANCH='native-runtime-evidence-recovery-20261231'
 
@@ -35,18 +51,12 @@ def rust_install_args(*,with_docs):
     return args
 
 def rust_notice_files(sysroot):
-    root=Path(sysroot).resolve();docs=root/'share/doc/rust/html';rows={}
-    for name in ('COPYRIGHT-library.html','COPYRIGHT.html'):
-        path=docs/name
-        require(path.is_file() and path.resolve()==path and not path.is_symlink() and 0<path.stat().st_size<=4*1024*1024,'PINNED_RUST_COPYRIGHT_ORIGINAL_MISSING:'+name)
-        raw=path.read_bytes();require(b'\0' not in raw,'RUST_COPYRIGHT_ORIGINAL_NOT_TEXT');raw.decode('utf-8-sig')
-        rows[name]={'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
-    return rows
+    return {name:dict(rust_notices.ORIGINALS[name]) for name, _ in rust_notices.read_originals(sysroot)}
 
 def rust_version_and_root(env):
-    version=subprocess.check_output(['rustc','+'+builder.RUST,'-Vv'],env=env,timeout=30).decode('utf-8-sig')
+    version=subprocess.check_output(['rustc','+'+builder.RUST,'-Vv'],env=env,timeout=30,stderr=subprocess.PIPE).decode('utf-8-sig')
     require('commit-hash: '+builder.RUST_COMMIT in version and 'host: '+builder.TARGET in version,'PINNED_RUST_COMPILER_IDENTITY')
-    root=Path(subprocess.check_output(['rustc','+'+builder.RUST,'--print','sysroot'],env=env,timeout=30).decode('utf-8-sig').strip()).resolve()
+    root=Path(subprocess.check_output(['rustc','+'+builder.RUST,'--print','sysroot'],env=env,timeout=30,stderr=subprocess.PIPE).decode('utf-8-sig').strip()).resolve()
     return version,root
 
 def install_rust_notices(project,env,end):
@@ -66,9 +76,10 @@ def powershell_probe(project,temp,base,*,fixed):
         lines=result.stdout.decode('utf-8-sig',errors='strict').splitlines();status=result.returncode==0 and lines.count(MARKER)==1
         error_text=result.stderr.decode('utf-16-le' if b'\0' in result.stderr else 'utf-8-sig',errors='replace')
         known={'Get-FileHash','ConvertFrom-Json','ConvertTo-Json','Add-Type','Write-Output','Start-Sleep','Select-Object','Get-Item','Resolve-Path','Test-Path','Get-Service','Start-Service','Wait-Process','New-Item','Remove-Item','Copy-Item','Get-Content','Where-Object','ForEach-Object','Get-Command','Import-Module'}
-        failed=re.search(r"The term '([A-Za-z-]+)' is not recognized",error_text)
+        known.update({'Split-Path','Join-Path','Set-Content','Sort-Object','Compare-Object','Out-Null'})
+        missing = lines.count('RH_PS_MISSING Get-FileHash') == 1
         phases=[line for line in lines if line in {'RH_PS_STAGE explicit-system-import','RH_PS_STAGE inert-Get-FileHash'} or line.startswith('RH_PS_CMD ') and line[10:] in known]
-        return status,{'exit':result.returncode,'stderr_sha256':hashlib.sha256(result.stderr).hexdigest(),'command_not_found':'CommandNotFoundException' in error_text,'known_missing_command':failed[1] if failed and failed[1] in known else None,'phases':phases,'stdout_sha256':hashlib.sha256(result.stdout).hexdigest()}
+        return status,{'exit':result.returncode,'stderr_sha256':hashlib.sha256(result.stderr).hexdigest(),'command_not_found':'CommandNotFoundException' in error_text,'known_missing_command':'Get-FileHash' if missing else None,'phases':phases,'stdout_sha256':hashlib.sha256(result.stdout).hexdigest()}
 
 def early_final_prerequisites(project,end):
     env=builder.clean_env(os.environ);temp=Path(os.environ['RUNNER_TEMP']).resolve();ok,facts=powershell_probe(project,temp,env,fixed=True)

@@ -69,10 +69,23 @@ def read_verified_gn_input(evidence,records):
     """
     require('gn-json' in records,'PUBLIC_GN_INPUT_INDEPENDENT_PIN_MISSING')
     expected=record(records['gn-json']);path=regular(evidence/'gn-default.json')
-    require(0<expected['size']<=MAX_GN_INPUT and file_record(path)==expected,'PUBLIC_GN_INPUT_PIN_OR_SIZE')
-    value=read_json(path,MAX_GN_INPUT)
+    require(0<expected['size']<=MAX_GN_INPUT and path.stat().st_size==expected['size'],'PUBLIC_GN_INPUT_PIN_OR_SIZE')
+    with path.open('rb') as stream:raw=stream.read(expected['size']+1)
+    require(len(raw)==expected['size'] and sha_bytes(raw)==expected['sha256'],'PUBLIC_GN_INPUT_PIN_OR_SIZE')
+    value=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=duplicate_free)
     require(file_record(path)==expected,'PUBLIC_GN_INPUT_CHANGED')
     return value
+
+def verified_gn_rows(evidence,review_root,records,inventory):
+    graph=read_verified_gn_input(evidence,records)
+    path=regular(review_root/'gn-target-source-inventory.json')
+    digest=hex64(inventory.get('gn_target_source_inventory_sha256'))
+    with path.open('rb') as stream:raw=stream.read(MAX_JSON+1)
+    require(0<len(raw)<=MAX_JSON and sha_bytes(raw)==digest,'PUBLIC_GN_INDEX_PIN_OR_SIZE')
+    index=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=duplicate_free)
+    rows=gn_rows(graph,index)
+    require(rows['targets'] and rows['sources'],'PUBLIC_GN_EMPTY_GRAPH')
+    return rows
 
 
 def json_bytes(value):
@@ -397,9 +410,8 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
     graphs={relative(k):{'sha256':hex64(v['sha256']),'targets':count(v['targets'])} for k,v in sorted(actual.get('actual_graphs',{}).items())}
     print('PUBLIC_REVIEW_PROJECTION_STAGE gn',flush=True)
     graph_info={'targets':[],'sources':[],'adjacent':[]}
-    if (review_root/'gn-target-source-inventory.json').is_file():
-        if 'gn-json' in records:graph_info=gn_rows(read_verified_gn_input(evidence,records),read_json(review_root/'gn-target-source-inventory.json'))
-        else:print('PUBLIC_REVIEW_GN_SOURCE_FACTS_BLOCKED independent_pin_absent',flush=True)
+    if 'gn-json' in records or (review_root/'gn-target-source-inventory.json').is_file():
+        graph_info=verified_gn_rows(evidence,review_root,records,actual)
     print('PUBLIC_REVIEW_PROJECTION_STAGE toolchain',flush=True)
     toolchain={}
     if (evidence/'native_toolchain_observed.json').is_file():

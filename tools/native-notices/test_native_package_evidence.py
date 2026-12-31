@@ -45,7 +45,9 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(gate.ordinary_reference_diagnostics(ref,actual,invalid)['only_expected_reference_deltas'])
     def test_emission_checks_host_before_creating_output(self):
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as td,patch.dict(gate.os.environ,{},clear=True):
+        # Clearing the process environment drops empty Git configuration
+        # values on Windows even after patch.dict restores the mapping.
+        with tempfile.TemporaryDirectory() as td,patch.object(gate.os,'environ',{}):
             root=Path(td);out=root/'out'
             with self.assertRaisesRegex(ValueError,'hosted runner'):gate.collect(root/'source',root/'build',out,root/'missing.json',emit=True)
             self.assertFalse(out.exists())

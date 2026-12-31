@@ -19,6 +19,24 @@ def specimen():
                      dict(common,role='b',vp8_received_packets=12,decoded_changing_screen=True,remote_revoke_silent=True)]}
 
 class EvidenceTests(unittest.TestCase):
+    def test_media_failure_reports_only_fixed_phases_and_known_role_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            out, err = root/'out', root/'err'
+            out.write_bytes(b'COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS\r\n'
+                            b'RH_CONTAINER_FAILURE line=94\r\n'
+                            b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT\r\n'
+                            b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED UNLISTED_VALUE\r\n'
+                            b'RH_CONTAINER_FAILURE line=15 token=private\r\n'
+                            b'EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE [private]\r\n')
+            err.write_bytes(b'error: C:/private/fixture.exe\n')
+            facts = m.media_failure_facts(out, err)
+            self.assertEqual(facts['markers'], ['COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS',
+                                                'RH_CONTAINER_FAILURE line=94',
+                                                'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT'])
+            self.assertEqual(facts['stderr_sha256'], hashlib.sha256(err.read_bytes()).hexdigest())
+            self.assertNotIn('private', json.dumps(facts))
+
     def checked(self,row):
         return m.validate_evidence(row,'a'*64,'b'*64,'c'*64)
     def test_windows_powershell_child_uses_only_exact_system_module_path(self):

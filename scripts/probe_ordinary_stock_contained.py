@@ -26,4 +26,4 @@ def main():
     report=contained.regular(target/'evidence/final-windows-contained-media.json')
     print('RH_ORDINARY_STOCK_CONTAINED_PASS evidence_sha256='+contained.sha(report)+' no_package_no_export_no_custom_rights',flush=True)
 
-if __name__=='__main__':main()
+if __name__=='__main__':raise SystemExit(prereq.run_ordinary_probe(main,'RH_ORDINARY_STOCK_CONTAINED'))

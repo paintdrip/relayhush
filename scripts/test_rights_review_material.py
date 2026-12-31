@@ -23,6 +23,29 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+    def test_only_exact_rustc_copyright_may_exceed_regular_notice_size(self):
+        import rights_review_material as rights
+        raw = b'x' * (4 * 1024 * 1024 + 1)
+        name = 'third-party/rust-toolchain/COPYRIGHT.html'
+        pin = file_record_bytes(raw)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            path = root/'COPYRIGHT.html'
+            path.write_bytes(raw)
+            bundle = PrivateTextBundle(root/'bundle')
+            def project(dest, data):
+                rights.exact_legal_source(bundle, dest, path, data['sha256'], data['size'])
+            with self.assertRaises(ReviewMaterialError):project(name,pin)
+            with patch.object(rights.rust_notices, 'ORIGINALS', {'COPYRIGHT.html':pin}):
+                with self.assertRaises(ReviewMaterialError):project('third-party/native/COPYRIGHT.html',pin)
+                altered = raw[:-1]+b'y'
+                path.write_bytes(altered)
+                with self.assertRaises(ReviewMaterialError):project(name,file_record_bytes(altered))
+                with self.assertRaises(ReviewMaterialError):project(name,pin)
+                path.write_bytes(raw)
+                project(name,pin)
+                self.assertEqual((bundle.path/'original-notices'/name).read_bytes(),raw)
+
     def test_full_size_inert_native_source_text_projection_uses_production_normalizer(self):
         import rights_review_material as rights
         with tempfile.TemporaryDirectory() as td:

@@ -26,14 +26,52 @@ The authorized r2 run [52809401417](https://github.com/paintdrip/relayhush/actio
 
 The corrected source-bound review records preserve actual ordered COFF member names, normalized GN paths, raw name SHA, object byte size/hash, exact GN output equality, Ninja input/source identities, and selected Rust object byte identity for the same four source-pinned members. No general codec-name or path exemption; a genuine unresolved row still blocks complete review. [Ordinary recovery diagnostic](superpowers/plans/2026-12-30-native-archive-object-recovery.md) is not a new protected execution or rights clearance. New typed collector phase and reason-hash diagnostics aid independent verification without exporting private runner paths or raw error bodies.
 
+## r3 and ordinary recovery
+
+[r3](https://github.com/paintdrip/relayhush/actions/runs/52843031726/job/163581231925)
+on `db094896312dce14eb22d7c705d095178bb9fc90` is a terminal failure.
+All 2,966 custom archive members were resolved. The host failed to resolve
+`Get-FileHash` before the contained call. The independently sealed 17,963,072-byte
+GN input also exceeded the former reader limit. No artifact was uploaded.
+Only that input has a 64 MiB limit. Verify the bytes being parsed against its
+original size and SHA and bind the separate target/source index to the inventory.
+The public JSON remains limited to 16 MiB.
+
+The log records seven blockers and the private inventory digest. Two GN graph
+changes, the generated component set and the generated license match the four
+known G.722 removal deltas. The required toolchain review record was absent and
+the contained runtime check failed. The private seventh row was never exported.
+The old collector demonstrably used a wrong Rust path, but the log cannot
+establish which exception its Rust collection block recorded first. Require
+the exact independent review even after the host checks pass.
+
+The [second host probe](https://github.com/paintdrip/relayhush/actions/runs/52854013568)
+hashed the input and then rejected the built-in function during discovery.
+[Windows PowerShell module resolution](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath?view=powershell-5.1)
+and [command precedence](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_command_precedence?view=powershell-5.1)
+matter when Python is the intermediate process. Verify the effective command
+before using it. A WinPS 5.1 function must have the system Utility manifest
+and its exact script path. All other host commands remain cmdlets.
+
+The [Rust 1.101.0 build](https://github.com/rust-lang/rust/blob/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/src/bootstrap/src/core/build_steps/dist.rs#L624-L628)
+installs both COPYRIGHT files directly in `share/doc/rust`. The [official
+manifest](https://static.rust-lang.org/dist/channel-rust-1.101.0.toml) pins the
+Windows MSVC rustc archive. We checked both archives against this manifest.
+The 2,599,602-byte library and 15,119,285-byte full HTML files are in rustc.
+Neither is in rust-docs. [Exact original pins](../scripts/rust_notices.py)
+apply at preflight, after SDK compilation, during collection and to the
+original notice projection. The 4 MiB limit for all other legal texts stays
+in force. The fresh hosted probe compares these bytes before and after adding
+the pinned documentation component.
+
 ## 1. Identify the run and source evidence
 
 The previously authorized, now failed and immutable r2 lane is
 `media-native-rights-final-20261230-r2`; retain its actual failed evidence and
-never rerun it. The prepared **source-only** next contract reserves the unused
-name `media-native-rights-final-20261230-r3`, Windows Server 2022, first
-creation/first attempt only, at most 180 minutes, repository contents read.
-This source change is not permission to create the branch or run it. Obtain a
+never rerun it. The `media-native-rights-final-20261230-r3` lane and its two
+record names below are also consumed. Never create or move those refs.
+A future run requires new distinct names, Windows Server 2022, first creation
+and attempt only, at most 180 minutes and repository contents read. Obtain a
 new exact owner authorization for the verified candidate commit/tree, scope,
 retention, destination and pinned recipient fingerprint first. The new lane exports
 only typed initial JSON and the complete source/text directory if the equivalent
@@ -148,11 +186,10 @@ guarantee from hashes alone.
 
 ## 3. First independent source record
 
-Only a reviewer who has enough evidence and whose source record is separately
-authorized by the repository owner can submit to the exact new
-`media-native-rights-reference-20261230-r3` ref, only after actual independent
-reference/source/runtime review permits it. The r2 record namespace is not
-reused. No ref is auto-created.
+Only a reviewer with the actual independent reference, source and runtime
+evidence and separate owner authorization can submit the source record to
+a fresh reference branch. The historical `media-native-rights-reference-20261230-r3`
+name remains reserved. No ref is auto-created.
 The signer checks one-time owner push and attests the record via GitHub OIDC.
 
 Under `tools/native-notices/native-reference-rendezvous/`:
@@ -200,9 +237,9 @@ failures. If the required scope is not proven, withhold the record.
 
 ## 4. Final review and package
 
-The second independent record on
-`media-native-rights-review-20261230-r3` (after independently demonstrated
-final clearance, never the older r2 name) must bind the post-reference actual
+The second independent record requires a fresh review branch after independently
+demonstrated final clearance. The historical `media-native-rights-review-20261230-r3`
+name remains reserved. The record must bind the post-reference actual
 inventory digest, exact same SDK/PE, reviewed independent Cargo model and
 component dispositions, all required policy decisions, actual original notice
 hashes, exact complete package-stage manifest and installer-toolchain proofs.

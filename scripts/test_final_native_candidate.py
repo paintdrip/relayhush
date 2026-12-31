@@ -20,6 +20,23 @@ class TransferTimeBudget(unittest.TestCase):
         self.assertIn('timeout-minutes: 180',workflow)
 
 class FinalContractTests(unittest.TestCase):
+    def test_invalid_projection_stops_before_upload_and_never_escapes_as_a_traceback(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        from io import StringIO
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            inventory = root/'inventory.json'
+            inventory.write_text('{"checkout":"same","evidence":{"PRIVATE":null}}', encoding='ascii')
+            output = StringIO()
+            with patch.object(os, 'environ', {'GITHUB_RUN_ID':'1', 'GITHUB_RUN_ATTEMPT':'1',
+                                             'GITHUB_OUTPUT':str(root/'uploaded')}), redirect_stdout(output):
+                with self.assertRaisesRegex(FinalError, 'FINAL_PUBLIC_PROJECTION_FAILED'):
+                    public_review_output(root, root, {'commit':'same'}, inventory, None)
+            self.assertFalse((root/'uploaded').exists())
+            self.assertNotIn('PRIVATE', output.getvalue())
+            self.assertIn('private_reason_sha256', output.getvalue())
+
     def setUp(self):
         self.commit='1'*40
         self.env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':FINAL_REF,'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1','GITHUB_REPOSITORY':REPOSITORY,'GITHUB_SHA':self.commit,'GITHUB_RUN_ID':'123'}

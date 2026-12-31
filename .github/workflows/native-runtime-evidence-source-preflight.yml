@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/native-runtime-evidence-source-preflight.yml'
       - 'scripts/final_evidence_preflight.py'
+      - 'scripts/rust_notices.py'
       - 'scripts/probe_final_evidence_prerequisites.py'
       - 'scripts/final_windows_media_evidence.py'
       - 'scripts/final_native_review_rendezvous.py'
@@ -32,7 +33,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -B -m unittest discover -s scripts -p 'test_final_evidence_preflight.py'
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Reproduce actual pwsh Python child failure and pinned minimal Rust notice absence, then exact fix
+      - name: Reproduce cross-edition failure and verify rustc originals before and after adding rust-docs
         shell: pwsh
         run: |
           python -B scripts/probe_final_evidence_prerequisites.py

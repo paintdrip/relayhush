@@ -133,7 +133,11 @@ class Runner:
                 code=child.returncode
             if code not in ok:
                 category=error_category(stderr);category=category if category!='UNKNOWN' else error_category(stdout)
-                for message in safe_error_lines(stderr)+safe_error_lines(stdout):print('NOFFMPEG_DIAGNOSTIC '+message,flush=True)
+                if label=='final_windows_contained_media':
+                    from final_windows_media_evidence import media_failure_facts
+                    print('RH_CONTAINED_FAILURE '+json.dumps(media_failure_facts(stdout,stderr),sort_keys=True),flush=True)
+                else:
+                    for message in safe_error_lines(stderr)+safe_error_lines(stdout):print('NOFFMPEG_DIAGNOSTIC '+message,flush=True)
                 raise BuildError(f'PHASE_{label}_EXIT_{code}_{category}')
         finally:
             if child is not None and child.poll() is None:

@@ -34,8 +34,8 @@ The [new rights evidence design](docs/superpowers/specs/2026-12-30-native-rights
 requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
-reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
-media-native-rights-final-20261230-r3 (source-only contract, not authorization);
+reserved ref, binary/draft delivery or package release before explicit scope approval.
+The failed media-native-rights-final-20261230-r3 contract is consumed. Its
 independent media-native-rights-reference-20261230-r3 and media-native-rights-review-20261230-r3
 record refs must never be auto-created by the builder. The previous `media-native-rights-final-20261230-r2` and its review lane names
 remain consumed/reserved; never create/rerun them on the new source. The approved r2 run
@@ -66,7 +66,11 @@ failed contained Windows media pre-invocation (`Get-FileHash` cross-edition
 PSModulePath) and oversized verified GN input before public projection. Keep
 public JSON cap 16MiB; only independently sealed GN input max64MiB. Early
 Windows PowerShell child restricted to its canonical system-only module path and exact system manifests
-(after reset-only actual ordinary failure), plus exact pinned Rust COPYRIGHT original preflight,
+(after reset-only actual ordinary failure). Check effective command resolution
+before hashing. Only Get-FileHash may resolve as the exact system Utility.psm1
+function. The two compiler originals in `share/doc/rust` are part of rustc
+itself. Preserve [both pinned sizes and hashes](scripts/rust_notices.py)
+before SDK work and throughout collection and review. Preflight,
 ordinary actual same held stock containment and full text projection are source
 verification, never final media or rights approval. Preserve all exact r3 logs,
 no rerun. [Recovery evidence and official references](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Actual ordinary projection

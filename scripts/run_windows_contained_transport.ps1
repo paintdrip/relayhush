@@ -77,6 +77,11 @@ if($ImageFamily -eq 'server-full' -and ($image.Id -cne $configDigest -or $image.
 
 $body = @'
 $ErrorActionPreference = 'Stop'
+trap {
+    # No raw failure text, path, account, endpoint or credentials leave this process.
+    [Console]::WriteLine('RH_CONTAINER_FAILURE line=' + $_.InvocationInfo.ScriptLineNumber)
+    break
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if ($identity.Name -notmatch '(?i)(^|\\)ContainerUser$' -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Non-administrative ContainerUser required' }
@@ -176,7 +181,21 @@ try{
     }
     $pa=Start-Own (Join-Path $root 'desktop.exe') '--isolated-media-evidence a.json' @{RELAYHUSH_ISOLATED_MEDIA_EVIDENCE='1'};$processes+=@($pa.p)
     $pb=Start-Own (Join-Path $root 'desktop.exe') '--isolated-media-evidence b.json' @{RELAYHUSH_ISOLATED_MEDIA_EVIDENCE='1'};$processes+=@($pb.p)
-    $deadline=[DateTime]::UtcNow.AddSeconds(30);while(!(Test-Path (Join-Path $root 'a-joined')) -or !(Test-Path (Join-Path $root 'b-joined'))){if($pa.p.HasExited -or $pb.p.HasExited){throw 'EXACT_DESKTOP_JOIN_EXIT'};if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_JOIN_TIMEOUT'};Start-Sleep -Milliseconds 100}
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while(!(Test-Path (Join-Path $root 'a-joined')) -or !(Test-Path (Join-Path $root 'b-joined'))){
+        if($pa.p.HasExited -or $pb.p.HasExited){
+            foreach($proc in @($pa,$pb)){
+                if($proc.p.HasExited -and $proc.err.IsCompleted){
+                    foreach($line in ($proc.err.GetAwaiter().GetResult() -split '\r?\n')){
+                        if($line -cmatch '^EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]{1,48}$'){Write-Output $line}
+                    }
+                }
+            }
+            throw 'EXACT_DESKTOP_JOIN_EXIT'
+        }
+        if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_JOIN_TIMEOUT'}
+        Start-Sleep -Milliseconds 100
+    }
     New-Item -ItemType File -Path (Join-Path $root 'start') | Out-Null
     $deadline=[DateTime]::UtcNow.AddSeconds(75);while(!$pa.p.HasExited -or !$pb.p.HasExited){if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_MEDIA_DEADLINE'};Start-Sleep -Milliseconds 200}
     foreach($proc in @($pa,$pb)){
@@ -211,9 +230,14 @@ try {
     try{Set-Content -LiteralPath (Join-Path $inputs 'run.ps1') -Value $body -Encoding UTF8;Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $inputs 'desktop.exe');Copy-Item -LiteralPath $ServerExe -Destination (Join-Path $inputs 'server.exe');Copy-Item -LiteralPath $LiveKitExe -Destination (Join-Path $inputs 'livekit.exe');docker cp $inputs ($id+':C:\rh-input');if($LASTEXITCODE){throw 'Private exact EXE copy failed'}}finally{Remove-Item -LiteralPath $inputs -Recurse -Force}
     $out = @(docker start --attach $id)
     $rc=$LASTEXITCODE
+    foreach($line in $out){if($line -cmatch '^RH_CONTAINER_FAILURE line=[0-9]{1,4}$'){Write-Output $line}}
     $out | ForEach-Object { $_=$_.Trim(); if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code=[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
     $status = docker container inspect --format '{{.State.ExitCode}}' $id
-    if ($rc -ne 0 -or $LASTEXITCODE -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) { throw 'Exact contained transport gate failed: do not run media on the host' }
+    $inspect=$LASTEXITCODE
+    if ($rc -ne 0 -or $inspect -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) {
+        if ($status -cmatch '^-?[0-9]{1,10}$'){Write-Output "RH_CONTAINER_EXIT attach=$rc inspect=$inspect status=$status"}
+        throw 'Exact contained transport gate failed: do not run media on the host'
+    }
     $rows=@($out | ForEach-Object {$_.Trim()} | Where-Object {$_ -cmatch '^EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE \[.*\]$'})
     if($rows.Count -ne 1 -or $rows[0].Length -gt 8192){throw 'Missing unique bounded role evidence'}
     $roles=@(($rows[0].Substring('EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE '.Length)|ConvertFrom-Json))

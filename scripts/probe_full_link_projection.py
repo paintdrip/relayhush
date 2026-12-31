@@ -120,9 +120,5 @@ def main():
         rehearsal.project_actual_material(source,target,audit,sdk,roots,vswhere,installed['msvc'],clean,material/'evidence',material_records,material_links,material)
 
 if __name__=='__main__':
-    try:main()
-    except (builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
-        # Only known fixed exception labels, never an upstream path or body.
-        if isinstance(exc,(builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
-        else:print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+type(exc).__name__,flush=True)
-        raise SystemExit(1)
+    import final_evidence_preflight as prereq
+    raise SystemExit(prereq.run_ordinary_probe(main,'FULL_GPUI_LINK_PROJECTION'))

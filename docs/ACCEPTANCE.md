@@ -1,6 +1,9 @@
 # Acceptance and evidence
 
 ## Release gate
+
+The [r3 candidate](https://github.com/paintdrip/relayhush/actions/runs/52843031726) failed before the contained call and review export. Its custom SDK, PE, GPUI and auth/text observations are retained. The [PR #11 checks](NATIVE-RIGHTS-REVIEW-PROCEDURE.md#r3-and-ordinary-recovery) exercise the host and stock SDK separately. They grant no distribution rights. Physical Windows and WAN acceptance remain open.
+
 A compiling build, control-policy unit tests, same-host integration tests, and CI artifacts do not establish device, WAN, game-overlay or security readiness. Stable release blocked until every mandatory physical test has recorded dated evidence and a second-party audit of permissions and privacy. No automatic updates without verified signatures. If publishing an alpha, explicitly state functionality and limits.
 
 | Scenario | Current status | Acceptance |

@@ -300,7 +300,8 @@ def public_review_output(project,root,source,inventory,stage):
         # private field); fixed exception class + reason pin and safe code only.
         reason=str(exc);facts={'class':type(exc).__name__,'private_reason_sha256':hashlib.sha256(reason.encode()).hexdigest()}
         if re.fullmatch(r'[A-Z0-9_]{1,120}',reason):facts['code']=reason
-        print('PUBLIC_REVIEW_PROJECTION_BLOCKED '+json.dumps(facts,sort_keys=True),flush=True);raise
+        print('PUBLIC_REVIEW_PROJECTION_BLOCKED '+json.dumps(facts,sort_keys=True),flush=True)
+        raise FinalError('FINAL_PUBLIC_PROJECTION_FAILED') from None
     require(list(export_dir.iterdir())==[path],'FINAL_PUBLIC_REVIEW_EXTRA_FILE')
     write_json(root/'evidence/public_review_export.json',{'size':path.stat().st_size,'sha256':digest})
     if os.environ.get('GITHUB_OUTPUT'):
