@@ -264,7 +264,7 @@ def prove_runtime_link(role,rsp_raw,map_text,verbose_text,installed,known,archiv
     original_rows=rights.rsp_rows(rsp_raw,known,cached)
     search_rows=rights.project_link_input_rows(
         [{'kind':'verbose-search-library','path':p} for p in search['libraries']],known,cached)
-    candidates=runtime_search_candidates(verbose_text,map_text,original_input_paths,require_members=role=='desktop')
+    candidates=runtime_search_candidates(verbose_text,map_text,original_input_paths,require_members=True)
     result=builder.link_input_records(original_input_paths+search['libraries'],installed,map_text,desktop=role=='desktop')
     runtime_bindings=result['map_runtime_alias_bindings']
     require([x['alias'] for x in candidates]==[x['alias'] for x in runtime_bindings],

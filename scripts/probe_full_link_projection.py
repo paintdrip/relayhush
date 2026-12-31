@@ -31,6 +31,7 @@ def main():
     a=argparse.ArgumentParser(description=__doc__)
     for name in ('target','audit','stage','source','sdk'):
         a.add_argument('--'+name,required=True,type=Path)
+    a.add_argument('--material-rehearsal',action='store_true')
     x=a.parse_args()
     e=os.environ
     builder.require(sys.platform=='win32' and all(e.get(k)==v for k,v in
@@ -46,7 +47,13 @@ def main():
     vswhere=builder.locate(Path(e['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
     vs=subprocess.check_output([str(vswhere),'-latest','-products','*','-version','[17.0,18.0)','-requires',
              'Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],env=clean,timeout=30).decode('utf-8-sig').strip()
-    linker,_=builder.msvc_release_tools(Path(vs))
+    linker,dumpbin=builder.msvc_release_tools(Path(vs))
+    server=builder.locate(target/builder.TARGET/'release/relayhush-server.exe')
+    def report(mode):
+        return subprocess.check_output([str(dumpbin),mode,str(server)],env=clean,timeout=120,
+                                       stderr=subprocess.PIPE).decode('utf-8-sig')
+    builder.check_server_crt(report('/DEPENDENTS'),report('/IMPORTS'))
+    print('FULL_GPUI_SERVER_STATIC_CRT_IMPORT_SCREEN_PASS',flush=True)
     rust=Path(subprocess.check_output(['rustc','--print','sysroot'],env=clean,timeout=30).decode().strip()).resolve()
     installed={'msvc':linker.parents[3],'windows-sdk':(Path(e['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),
                'rust-toolchain':rust}
@@ -59,6 +66,11 @@ def main():
     builder.require(not version.stderr,'FULL_RUNTIME_INSPECTOR_DIAGNOSTIC')
     builder.llvm_inspector_version(version.stdout.decode('utf-8-sig'))
     inspector_hash=builder.sha(ar)
+    material=None;material_records={};material_links={}
+    if x.material_rehearsal:
+        import final_evidence_preflight as prereq
+        prereq.require(prereq.ordinary_checkout()==source,'ORDINARY_MATERIAL_CHECKOUT')
+        material=temp/'rh-ordinary-full-rights-text';material.mkdir();(material/'evidence').mkdir()
     for role in ('desktop','server'):
         raw=private_input_facts(audit/(role+'.map'),rights.MAX_LINK_MAP_TEXT,role,'map')
         rsp=private_input_facts(audit/(role+'_link_inputs.rsp'),16*1024*1024,role,'rsp')
@@ -86,10 +98,18 @@ def main():
         def archive_reader(index,path):
             child=subprocess.run([str(ar),'t',path],env=clean,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60,check=True)
             builder.require(not child.stderr,'FULL_RUNTIME_ARCHIVE_INSPECTOR_DIAGNOSTIC')
+            if material:
+                with (material/'evidence'/(role+'_runtime_archive_'+str(index)+'.txt')).open('xb') as f:f.write(child.stdout)
             return child.stdout
         proof=verbose.prove_runtime_link(role,rsp,rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True),
             body,installed,roots,archive_reader,rights.observe_local)
         observed=proof['observed']
+        if material:
+            evidence=material/'evidence';map_name='relayhush-desktop.map' if role=='desktop' else 'server.map'
+            for name,bytes_ in ((map_name,raw),(role+'_artifacts.jsonl',trace),(role+'_link_inputs.rsp',rsp),(role+'_link_search.txt',body.encode('utf-8'))):
+                with (evidence/name).open('xb') as out:out.write(bytes_)
+                material_records[name]=rights.file_record_bytes(bytes_)
+            material_links[role]=observed
         builder.require(len(rights.text(raw,rights.MAX_LINK_MAP_TEXT,utf16=True).splitlines())==len(mapped.decode().splitlines()) and
                         len(body.splitlines())==len(normalized_search.decode().splitlines()),
                         'FULL_LINK_PROJECTION_MAP_OR_SEARCH_ROWS')
@@ -101,11 +121,10 @@ def main():
               ' retained='+str(observed['input_path_count'])+' missing=0'+
               ' installed='+str(len(observed['selected_installed_libraries']))+' no_export',flush=True)
     builder.require(builder.sha(ar)==inspector_hash,'FULL_RUNTIME_INSPECTOR_CHANGED')
+    if material:
+        import probe_full_rights_material as rehearsal
+        rehearsal.project_actual_material(source,target,audit,sdk,roots,vswhere,installed['msvc'],clean,material/'evidence',material_records,material_links,material)
 
 if __name__=='__main__':
-    try:main()
-    except (builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError,OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
-        # Only known fixed exception labels, never an upstream path or body.
-        if isinstance(exc,(builder.BuildError,builder.review.ReviewError,stock_diag.StockBundleError,rights.ReviewMaterialError,verbose.VerboseLinkError)):print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+str(exc),flush=True)
-        else:print('FULL_GPUI_LINK_PROJECTION_BLOCKED '+type(exc).__name__,flush=True)
-        raise SystemExit(1)
+    import final_evidence_preflight as prereq
+    raise SystemExit(prereq.run_ordinary_probe(main,'FULL_GPUI_LINK_PROJECTION'))

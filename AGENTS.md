@@ -34,8 +34,8 @@ The [new rights evidence design](docs/superpowers/specs/2026-12-30-native-rights
 requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
-reserved ref, binary/draft delivery or package release before explicit scope approval. The prepared new contract is
-media-native-rights-final-20261230-r3 (source-only contract, not authorization);
+reserved ref, binary/draft delivery or package release before explicit scope approval.
+The failed media-native-rights-final-20261230-r3 contract is consumed. Its
 independent media-native-rights-reference-20261230-r3 and media-native-rights-review-20261230-r3
 record refs must never be auto-created by the builder. The previous `media-native-rights-final-20261230-r2` and its review lane names
 remain consumed/reserved; never create/rerun them on the new source. The approved r2 run
@@ -60,7 +60,28 @@ dependency. The exact old/current native notice reconstruction now proves both
 known raw Windows hashes and only G.722 removal from official pinned sources.
 Retain complete libc++ LICENSE.TXT, CREDITS.TXT and wrapper README.chromium,
 classify actual use by GN/objects/MAP only. `python -B tools/native-notices/reproduce_native_notice_baseline.py --fetch-pinned-originals`
-is a bounded source-only check, never candidate approval. Actual ordinary projection
+is a bounded source-only check, never candidate approval. The [immutable r3 run](https://github.com/paintdrip/relayhush/actions/runs/52843031726/job/163581231925)
+proved actual full custom desktop/server PE and codec/linked-input screens but
+failed contained Windows media pre-invocation (`Get-FileHash` cross-edition
+PSModulePath) and oversized verified GN input before public projection. Keep
+public JSON cap 16MiB; only independently sealed GN input max64MiB. Early
+Windows PowerShell child restricted to its canonical system-only module path and exact system manifests
+(after reset-only actual ordinary failure). Check effective command resolution
+before hashing. Only Get-FileHash may resolve as the exact system Utility.psm1
+function. The two compiler originals in `share/doc/rust` are part of rustc
+itself. Preserve [both pinned sizes and hashes](scripts/rust_notices.py)
+before SDK work and throughout collection and review. Reject partial or
+duplicate compiler notice sets before copying any review text. Check the
+third record, `rustc-version.txt`, against the raw `rustc_version.stdout`.
+The [ordinary Windows run](https://github.com/paintdrip/relayhush/actions/runs/52934556521/job/163885358726)
+confirmed both originals in the minimal toolchain. Check them again when
+reopening the manifest. New native release-profile server and desktop builds
+use `-C target-feature=+crt-static` with independent MAP and runtime member
+evidence for both. Preserve the separate server build and PE import checks.
+Do not install VC DLLs in the isolated lab. Preflight,
+ordinary actual same held stock containment and full text projection are source
+verification, never final media or rights approval. Preserve all exact r3 logs,
+no rerun. [Recovery evidence and official references](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Actual ordinary projection
 and independent shader reproduction precede a new exact authorization. The
 ordinary minimal actual Rust/VS17 link must fully parse, classify and hash
 all retained input rows in a separate inexpensive job before the stock SDK

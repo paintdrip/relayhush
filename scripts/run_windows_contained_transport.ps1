@@ -1,7 +1,11 @@
 # Exact consumer device-free transport evidence; no media is ever started on the host.
-param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='')
+param([Parameter(Mandatory=$true)][string]$DesktopExe,[Parameter(Mandatory=$true)][string]$ServerExe,[Parameter(Mandatory=$true)][string]$LiveKitExe,[Parameter(Mandatory=$true)][string]$ExpectedDesktopSha256,[Parameter(Mandatory=$true)][string]$ExpectedServerSha256,[Parameter(Mandatory=$true)][string]$ExpectedLiveKitSha256,[ValidateSet('servercore','server-full')][string]$ImageFamily='servercore',[string]$EvidencePath='',[switch]$OrdinaryStockDiagnostic)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_EVENT_NAME -ne 'push' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
+if ($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_RUN_ID -notmatch '^[1-9][0-9]{0,20}$') { throw 'Scope: fresh project-hosted Windows job required' }
+if($OrdinaryStockDiagnostic){
+    if($env:GITHUB_EVENT_NAME -ne 'pull_request' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_HEAD_REF -cne 'native-runtime-evidence-recovery-20261231' -or $env:GITHUB_BASE_REF -cne 'main' -or !$EvidencePath -or ![IO.Path]::GetFullPath($EvidencePath).StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Exact ordinary stock containment scope required'}
+} elseif($env:GITHUB_EVENT_NAME -ne 'push'){throw 'Exact hosted push scope required'}
+. ([IO.Path]::Combine($PSScriptRoot,'windows_ps51_system_modules.ps1'))
 # Only the already installed local Windows engine on this scoped hosted runner.
 # A previous fresh runner had docker.exe but its named pipe was unavailable.
 $localPipe = 'npipe:////./pipe/docker_engine'
@@ -73,6 +77,11 @@ if($ImageFamily -eq 'server-full' -and ($image.Id -cne $configDigest -or $image.
 
 $body = @'
 $ErrorActionPreference = 'Stop'
+trap {
+    # No raw failure text, path, account, endpoint or credentials leave this process.
+    [Console]::WriteLine('RH_CONTAINER_FAILURE line=' + $_.InvocationInfo.ScriptLineNumber)
+    break
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if ($identity.Name -notmatch '(?i)(^|\\)ContainerUser$' -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Non-administrative ContainerUser required' }
@@ -160,7 +169,19 @@ try{
     $sf=Start-Own (Join-Path $root 'livekit.exe') '--config sfucfg.json --bind 127.0.0.1 --node-ip 127.0.0.1 --rtc.enable_loopback_candidate' @{};$processes+=@($sf.p)
     $sv=Start-Own (Join-Path $root 'server.exe') '' @{RELAYHUSH_BIND='127.0.0.1:8080';RELAYHUSH_DB=(Join-Path $root 'test.sqlite');RELAYHUSH_LIVEKIT_URL='ws://127.0.0.1:8080';RELAYHUSH_LIVEKIT_UPSTREAM='ws://127.0.0.1:7880';RELAYHUSH_LIVEKIT_KEY=$key;RELAYHUSH_LIVEKIT_SECRET=$secret};$processes+=@($sv.p)
     $deadline=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
-    while([DateTime]::UtcNow -lt $deadline){if($sv.p.HasExited -or $sf.p.HasExited){throw 'PRIVATE_SERVER_EXIT'};try{$health=API '/health';$sfhealth=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:7880/' -TimeoutSec 2;if($health.status -eq 'ok' -and $sfhealth.StatusCode -eq 200){$ready=$true;break}}catch{};Start-Sleep -Milliseconds 250}
+    while([DateTime]::UtcNow -lt $deadline){
+        if($sv.p.HasExited -or $sf.p.HasExited){
+            if($sv.p.HasExited){[Console]::WriteLine('RH_CONTAINER_EXIT role=server code=' + $sv.p.ExitCode)}
+            if($sf.p.HasExited){[Console]::WriteLine('RH_CONTAINER_EXIT role=sfu code=' + $sf.p.ExitCode)}
+            throw 'PRIVATE_SERVER_EXIT'
+        }
+        try{
+            $health=API '/health'
+            $sfhealth=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:7880/' -TimeoutSec 2
+            if($health.status -eq 'ok' -and $sfhealth.StatusCode -eq 200){$ready=$true;break}
+        }catch{}
+        Start-Sleep -Milliseconds 250
+    }
     if(!$ready){throw 'PRIVATE_SFU_OR_APP_SERVER_NOT_READY'}
     $a=API '/api/register' @{name='Fixture A'};$b=API '/api/register' @{name='Fixture B'}
     $space=API '/api/spaces' @{name='Isolated evidence'} $a.token;$invite=API ('/api/spaces/'+$space.id+'/invite') @{} $a.token;[void](API '/api/join' @{code=$invite.code} $b.token)
@@ -172,7 +193,21 @@ try{
     }
     $pa=Start-Own (Join-Path $root 'desktop.exe') '--isolated-media-evidence a.json' @{RELAYHUSH_ISOLATED_MEDIA_EVIDENCE='1'};$processes+=@($pa.p)
     $pb=Start-Own (Join-Path $root 'desktop.exe') '--isolated-media-evidence b.json' @{RELAYHUSH_ISOLATED_MEDIA_EVIDENCE='1'};$processes+=@($pb.p)
-    $deadline=[DateTime]::UtcNow.AddSeconds(30);while(!(Test-Path (Join-Path $root 'a-joined')) -or !(Test-Path (Join-Path $root 'b-joined'))){if($pa.p.HasExited -or $pb.p.HasExited){throw 'EXACT_DESKTOP_JOIN_EXIT'};if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_JOIN_TIMEOUT'};Start-Sleep -Milliseconds 100}
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while(!(Test-Path (Join-Path $root 'a-joined')) -or !(Test-Path (Join-Path $root 'b-joined'))){
+        if($pa.p.HasExited -or $pb.p.HasExited){
+            foreach($proc in @($pa,$pb)){
+                if($proc.p.HasExited -and $proc.err.IsCompleted){
+                    foreach($line in ($proc.err.GetAwaiter().GetResult() -split '\r?\n')){
+                        if($line -cmatch '^EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]{1,48}$'){Write-Output $line}
+                    }
+                }
+            }
+            throw 'EXACT_DESKTOP_JOIN_EXIT'
+        }
+        if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_JOIN_TIMEOUT'}
+        Start-Sleep -Milliseconds 100
+    }
     New-Item -ItemType File -Path (Join-Path $root 'start') | Out-Null
     $deadline=[DateTime]::UtcNow.AddSeconds(75);while(!$pa.p.HasExited -or !$pb.p.HasExited){if([DateTime]::UtcNow -ge $deadline){throw 'EXACT_DESKTOP_MEDIA_DEADLINE'};Start-Sleep -Milliseconds 200}
     foreach($proc in @($pa,$pb)){
@@ -207,9 +242,16 @@ try {
     try{Set-Content -LiteralPath (Join-Path $inputs 'run.ps1') -Value $body -Encoding UTF8;Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $inputs 'desktop.exe');Copy-Item -LiteralPath $ServerExe -Destination (Join-Path $inputs 'server.exe');Copy-Item -LiteralPath $LiveKitExe -Destination (Join-Path $inputs 'livekit.exe');docker cp $inputs ($id+':C:\rh-input');if($LASTEXITCODE){throw 'Private exact EXE copy failed'}}finally{Remove-Item -LiteralPath $inputs -Recurse -Force}
     $out = @(docker start --attach $id)
     $rc=$LASTEXITCODE
+    foreach($line in $out){
+        if($line -cmatch '^RH_CONTAINER_(FAILURE line=[0-9]{1,4}|EXIT role=(server|sfu) code=-?[0-9]{1,10})$'){Write-Output $line}
+    }
     $out | ForEach-Object { $_=$_.Trim(); if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code=[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
     $status = docker container inspect --format '{{.State.ExitCode}}' $id
-    if ($rc -ne 0 -or $LASTEXITCODE -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) { throw 'Exact contained transport gate failed: do not run media on the host' }
+    $inspect=$LASTEXITCODE
+    if ($rc -ne 0 -or $inspect -ne 0 -or $status -ne '0' -or -not $out.Contains('EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS')) {
+        if ($status -cmatch '^-?[0-9]{1,10}$'){Write-Output "RH_CONTAINER_EXIT attach=$rc inspect=$inspect status=$status"}
+        throw 'Exact contained transport gate failed: do not run media on the host'
+    }
     $rows=@($out | ForEach-Object {$_.Trim()} | Where-Object {$_ -cmatch '^EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE \[.*\]$'})
     if($rows.Count -ne 1 -or $rows[0].Length -gt 8192){throw 'Missing unique bounded role evidence'}
     $roles=@(($rows[0].Substring('EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE '.Length)|ConvertFrom-Json))

@@ -23,6 +23,87 @@ PIN = {'size': 17, 'sha256': 'a' * 64}
 
 
 class RightsProjectionTests(unittest.TestCase):
+    def test_partial_or_duplicate_compiler_notice_inventory_cannot_be_complete(self):
+        import rights_review_material as rights
+        prefix = 'third-party/rust-toolchain/'
+        pins = {'COPYRIGHT-library.html': b'library', 'COPYRIGHT.html': b'compiler'}
+        version = b'rustc 1.101.0\n'
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            notices = root/'notice-material'
+            def put(name, data):
+                path = notices/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                return {'path':name, **file_record_bytes(data)}
+            rows = [put(prefix+name, raw) for name,raw in pins.items()]
+            rows.append(put(prefix+'rustc-version.txt', version))
+            def crate(n):
+                return {'name':'fixture'+str(n),'version':'1.0.0','archive_notices':{},
+                        'embedded_notices':{},'inherited_notices':[]}
+            inventory = {'native_notices':[put('third-party/native/NOTICE', b'notice')],
+                         'evidence':{'rustc_version.stdout':file_record_bytes(version)},
+                         'rust_inventory':{'packages':[crate(0)],'patched_packages':[crate(i) for i in range(1,4)]}}
+            with patch.object(rights.rust_notices, 'ORIGINALS',
+                              {k:file_record_bytes(v) for k,v in pins.items()}):
+                cases = [rows[:i]+rows[i+1:] for i in range(3)]
+                cases += [rows+[rows[0]], rows[:2]+[rows[1]], rows[:2]+[put(prefix+'other.txt', version)],
+                          rows[:2]+[{**rows[2], 'sha256':'0'*64}]]
+                for i, bad in enumerate(cases):
+                    bundle = PrivateTextBundle(root/str(i))
+                    with self.subTest(case=i), self.assertRaisesRegex(ReviewMaterialError,'RIGHTS_RUSTC_'):
+                        rights.add_original_notice_text(bundle,root,dict(inventory,rust_toolchain_notices=bad))
+                    self.assertFalse(bundle.files)
+                bundle = PrivateTextBundle(root/'complete')
+                rights.add_original_notice_text(bundle,root,dict(inventory,rust_toolchain_notices=rows))
+                self.assertEqual(len(bundle.files), 4)
+
+    def test_only_exact_rustc_copyright_may_exceed_regular_notice_size(self):
+        import rights_review_material as rights
+        raw = b'x' * (4 * 1024 * 1024 + 1)
+        name = 'third-party/rust-toolchain/COPYRIGHT.html'
+        pin = file_record_bytes(raw)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            path = root/'COPYRIGHT.html'
+            path.write_bytes(raw)
+            bundle = PrivateTextBundle(root/'bundle')
+            def project(dest, data):
+                rights.exact_legal_source(bundle, dest, path, data['sha256'], data['size'])
+            with self.assertRaises(ReviewMaterialError):project(name,pin)
+            with patch.object(rights.rust_notices, 'ORIGINALS', {'COPYRIGHT.html':pin}):
+                with self.assertRaises(ReviewMaterialError):project('third-party/native/COPYRIGHT.html',pin)
+                altered = raw[:-1]+b'y'
+                path.write_bytes(altered)
+                with self.assertRaises(ReviewMaterialError):project(name,file_record_bytes(altered))
+                with self.assertRaises(ReviewMaterialError):project(name,pin)
+                path.write_bytes(raw)
+                project(name,pin)
+                self.assertEqual((bundle.path/'original-notices'/name).read_bytes(),raw)
+                candidate={'commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1',
+                           'executables':{'relayhush-desktop.exe':PIN,'relayhush-server.exe':PIN},
+                           'sdk_archive':PIN}
+                bundle.finish(candidate,PIN)
+                verify_bundle(bundle.path,candidate,PIN)
+                with patch.object(rights.rust_notices, 'ORIGINALS', {'COPYRIGHT.html':file_record_bytes(altered)}):
+                    with self.assertRaises(ReviewMaterialError):verify_bundle(bundle.path,candidate,PIN)
+                with self.assertRaises(ReviewMaterialError):verify_legal_text(raw,pin)
+
+    def test_full_size_inert_native_source_text_projection_uses_production_normalizer(self):
+        import rights_review_material as rights
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();ev=root/'evidence';sdk=root/'sdk';ev.mkdir();sdk.mkdir();bundle=rights.PrivateTextBundle(root/'bundle');pins={}
+            # Exact r3 observed archive/symbol/list payload sizes, but inert text
+            # only; this deliberately does not assert actual archive/source facts.
+            sizes={'archive_members.stdout':176231,'archive_symbols.stdout':11771005,'archive_demangled_symbols.stdout':15226971,'archive_undefined_symbols.stdout':2537851,'gn_webrtc_deps.stdout':53357,'gn_default_deps.stdout':53367}
+            for name in ('pe_dependents.stdout','pe_imports.stdout','server_dependents.stdout','server_imports.stdout','gpui-linked-shaders.json'):sizes[name]=512
+            for name,size in sizes.items():
+                line=b'fixture source row only\n';raw=(line*((size//len(line))+1))[:size];self.assertEqual(len(raw),size);(ev/name).write_bytes(raw);pins[name]=rights.file_record_bytes(raw)
+            for name in ('args.gn','webrtc.ninja','desktop_capture.ninja'):
+                raw=b'fixture gn text\n';(sdk/name).write_bytes(raw);pins['sdk/'+name]=rights.file_record_bytes(raw)
+            rights.add_native_source_text(bundle,ev,sdk,{'evidence':pins},ROOTS)
+            self.assertEqual(len(bundle.files),len(sizes)+3)
+            self.assertEqual(sum(r['original']['size'] for r in bundle.files.values()),sum(v['size'] for v in pins.values()))
     def test_libcxx_original_credits_projection_verified_byte_for_byte(self):
         import rights_review_material as rights
         raw=b'fixture original copyright and credits\n'

@@ -3,6 +3,45 @@ from pathlib import Path
 from final_native_review_rendezvous import *
 
 class RendezvousContractTests(unittest.TestCase):
+    def test_projected_gn_data_and_source_index_are_both_bound(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve()
+            graph=root/'gn-default.json'
+            index=root/'gn-target-source-inventory.json'
+            graph.write_bytes(b'{"//:default":{"type":"group"}}')
+            index.write_bytes(json_bytes({'labels':['//:default'],'sources':[
+                {'path':'fixture.cc','generated':True,'sha256':'a'*64}]}))
+            inv={'gn_target_source_inventory_sha256':sha(index)}
+            records={'gn-json':file_record(graph)}
+            self.assertEqual(verified_gn_rows(root,root,records,inv)['targets'][0]['label'],'//:default')
+            with self.assertRaises(RendezvousError):verified_gn_rows(root,root,{},inv)
+            index.write_bytes(index.read_bytes().replace(b'fixture',b'changed'))
+            with self.assertRaises(RendezvousError):verified_gn_rows(root,root,records,inv)
+            index.write_bytes(b'{"labels":[],"sources":[]}')
+            with self.assertRaises(RendezvousError):
+                verified_gn_rows(root,root,records,{'gn_target_source_inventory_sha256':sha(index)})
+
+    def test_full_size_gn_and_archive_projection_inert_stress(self):
+        import probe_full_rights_material as rehearsal
+        with tempfile.TemporaryDirectory() as td:
+            gn=rehearsal.scale_gn(Path(td).resolve()/'gn');archive=rehearsal.scale_archive()
+            index=read_json(Path(td).resolve()/'gn'/'gn-target-source-inventory.json')
+            self.assertEqual(len(index['labels']),1238)
+            self.assertNotIn('inert_scale_padding',index['targets']['//:default'])
+            self.assertEqual((len(gn['targets']),len(gn['sources']),len(archive['rows']),archive['redacted_count']),(1238,6349,2966,0))
+            self.assertLess(len(json_bytes({'gn':gn,'archive':archive})),MAX_JSON)
+    def test_exact_large_independent_gn_input_preserves_public_output_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            evidence=Path(td).resolve();path=evidence/'gn-default.json'
+            # Exact actual r3 payload size, using only inert legal JSON text.
+            raw=b'{"//:default":{"type":"group","deps":[],"sources":[],"comment":"'+b'x'*(17963072-len(b'{"//:default":{"type":"group","deps":[],"sources":[],"comment":"')-3)+b'"}}'
+            self.assertEqual(len(raw),17963072);path.write_bytes(raw);pin=file_record(path)
+            with self.assertRaises(RendezvousError):read_json(path)
+            self.assertEqual(read_verified_gn_input(evidence,{'gn-json':pin})['//:default']['type'],'group')
+            with self.assertRaises(RendezvousError):read_verified_gn_input(evidence,{'gn-json':{**pin,'sha256':'f'*64}})
+            with self.assertRaises(RendezvousError):read_verified_gn_input(evidence,{})
+            self.assertEqual(MAX_JSON,16*1024*1024)
+            with self.assertRaises(RendezvousError):read_verified_gn_input(evidence,{'gn-json':{'size':MAX_GN_INPUT+1,'sha256':'a'*64}})
     def test_libcxx_public_factual_notice_paths_and_gn_are_exact(self):
         name='third-party/native/libc++/webrtc/third_party/libc++/src/CREDITS.TXT'
         row={'component':'libc++','path':name,'sha256':'a'*64,'size':4124,'revision':'5abc7f839700f0f17338434e1c1c6a8c87c00c11','checkout':'third_party/libc++/src','root':'webrtc','generator_primary':False,'source':'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git'}

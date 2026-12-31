@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import stat
@@ -33,6 +33,30 @@ EVIDENCE_KEYS = {'schema','desktop_sha256','server_sha256','livekit_sha256','ima
 
 class MediaEvidenceError(Exception):
     pass
+
+def media_failure_facts(stdout, stderr):
+    """Keep arbitrary child output on the runner, even on a failed join."""
+    known = {
+        'COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS',
+        'COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED',
+        'EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS', PASS,
+    }
+    known.update('EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED '+code for code in (
+        'ACCOUNT_SCOPE API_BUSY API_QUEUE API_REJECTED API_STALE API_TIMEOUT AUTHENTICATED_ROSTER '
+        'CLOSE DEVICE_BOUNDARY EVIDENCE_WRITE EXPLICIT_FIXTURE_REQUIRED FIXTURE_INVALID FIXTURE_MISSING '
+        'FIXTURE_READ LEASE LEASE_CLOSE LEASE_NOT_REVOKED LOCAL_REVOKE MARKER_TIMEOUT MARKER_WRITE '
+        'MEDIA_GRANT MIC_PERMIT MIC_PUBLISH MIC_PUSH NONLOCAL_ENDPOINT NO_UPLINK_PROOF_REQUIRED '
+        'REAL_DECODE_OR_RTP_TIMEOUT REMOTE_MIC REMOTE_REVOKE_NOT_SILENT REVOKED_SOURCE_ACCEPTED '
+        'RUNTIME SCREEN_GEOMETRY SCREEN_GEOMETRY_DECODE SCREEN_PUBLISH SCREEN_PUSH SCREEN_SUBSCRIBE '
+        'SFU_CONNECT').split())
+    with regular(stdout).open('rb') as stream:
+        stream.seek(max(0, stdout.stat().st_size-65536))
+        lines=stream.read(65536).decode('utf-8-sig',errors='replace').splitlines()
+    markers=[line for line in lines if line in known or re.fullmatch(
+        r'RH_CONTAINER_EXIT role=(?:server|sfu) code=-?[0-9]{1,10}|'
+        r'RH_CONTAINER_FAILURE line=[0-9]{1,4}|RH_CONTAINER_EXIT attach=-?[0-9]{1,10} inspect=-?[0-9]{1,10} status=-?[0-9]{1,10}|'
+        r'EXACT_DESKTOP_CONTAINER_LOADER_(?:BLOCKED exit|WIN32_ERROR code)=-?[0-9]{1,10}',line)]
+    return {'markers':markers[-16:],'stdout_sha256':sha(stdout),'stderr_sha256':sha(stderr)}
 
 def require(condition, label):
     if not condition: raise MediaEvidenceError(label)
@@ -116,6 +140,24 @@ def fetch_sfu(directory, deadline):
         require(exe.stat().st_size==member.file_size,'EXACT_MEDIA_SFU_EXE_SIZE')
     return exe,sha(exe)
 
+def windows_powershell_env(base):
+    # Never inherit PS7, machine/user third-party or arbitrary module paths.
+    # The ordinary reset-only child also failed; this child needs only its fixed
+    # Windows PowerShell 5.1 system manifests, explicitly imported in source.
+    roots=[value for key,value in base.items() if key.upper()=='SYSTEMROOT']
+    require(len(roots)==1 and PureWindowsPath(roots[0]).is_absolute(),'EXACT_WINDOWS_POWERSHELL_SYSTEMROOT')
+    result={key:value for key,value in base.items() if key.upper()!='PSMODULEPATH'}
+    result['PSModulePath']=str(PureWindowsPath(roots[0])/'System32/WindowsPowerShell/v1.0/Modules')
+    return result
+
+
+def windows_powershell(env):
+    roots=[value for key,value in env.items() if key.upper()=='SYSTEMROOT']
+    require(len(roots)==1,'EXACT_WINDOWS_POWERSHELL_SYSTEMROOT')
+    path=Path(roots[0])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    return regular(path.resolve())
+
+
 def cleanup_owned_container(env):
     # A timeout may terminate PowerShell before its own finally. Only remove
     # exact, private, per-run leftover containers; never global prune/host work.
@@ -138,42 +180,65 @@ def cleanup_owned_container(env):
 
 def run_exact_contained_media(project,root,desktop,server,pins,end):
     """Call only after final compiler-artifact identity checks; return three check rows."""
+    return _run_contained_media(project,root,desktop,server,pins,end,ordinary=False)
+
+
+def run_ordinary_stock_contained_media(project,root,desktop,server,pins,end):
+    # Separate explicitly scoped internal PR witness. Never an exact final
+    # result, never package admission, never an exported stock binary.
+    import final_evidence_preflight as prereq
+    require(prereq.ordinary_checkout()==Path(project).resolve(),'ORDINARY_CONTAINED_CHECKOUT')
+    require(Path(root).resolve().is_relative_to(Path(os.environ['RUNNER_TEMP']).resolve()),'ORDINARY_CONTAINED_PRIVATE_ROOT')
+    return _run_contained_media(project,root,desktop,server,pins,end,ordinary=True)
+
+
+def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
     import build_noffmpeg_windows as builder
     failure={key:{'status':'failed','evidence':'same-byte Windows contained media gate failed; private log retained where available'} for key in RUNTIME_KEYS}
     private=None
     created=False
     env=builder.clean_env(os.environ)
-    env={k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')}
+    env=windows_powershell_env({k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')})
+    phase='inputs'
     try:
-        require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
-                 {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
-                  'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
-                  'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
+        if not ordinary:
+            require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
+                     {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
+                      'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
+                      'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
         project=Path(project).resolve();root=Path(root).resolve()
         desktop=regular(desktop);server=regular(server)
         require(desktop.name=='relayhush-desktop.exe' and server.name=='relayhush-server.exe'
                 and desktop.is_relative_to(root) and server.is_relative_to(root),'EXACT_MEDIA_HELD_BINARIES_SCOPE')
         dsha=held_hash(pins,desktop);ssha=held_hash(pins,server)
         script=regular(project/'scripts/run_windows_contained_transport.ps1')
+        regular(project/'scripts/windows_ps51_system_modules.ps1')
         source=script.read_text(encoding='utf-8-sig')
         require(all(marker in source for marker in ('ExpectedDesktopSha256','ExpectedServerSha256',
                 'ExpectedLiveKitSha256','EvidencePath','server-full',IMAGE_MANIFEST,IMAGE_CONFIG,PASS)),
                 'EXACT_MEDIA_SCRIPT_CONTRACT')
+        phase='budget'
         require(end-time.monotonic()>=10*60,'EXACT_MEDIA_REMAINING_BUDGET')
+        phase='sfu'
         private=root/'private-final-windows-sfu';private.mkdir();created=True
         sfuexe,lksha=fetch_sfu(private,min(end,time.monotonic()+120))
+        phase='child'
         out=root/'evidence'/'final-windows-contained-media.json'
         require(not out.exists(),'EXACT_MEDIA_FRESH_EVIDENCE_PATH')
         runner=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),env);runner.end=end
-        argv=['powershell.exe','-NoProfile','-NonInteractive','-File',script,
+        argv=[windows_powershell(env),'-NoProfile','-NonInteractive','-File',script,
               '-DesktopExe',desktop,'-ServerExe',server,'-LiveKitExe',sfuexe,
               '-ExpectedDesktopSha256',dsha,'-ExpectedServerSha256',ssha,
               '-ExpectedLiveKitSha256',lksha,'-ImageFamily','server-full','-EvidencePath',out]
+        if ordinary:argv+=['-OrdinaryStockDiagnostic']
         log=runner.run('final_windows_contained_media',argv,cwd=project,seconds=min(17*60,end-time.monotonic()))
+        phase='pass-marker'
         require(regular(log).read_text(encoding='utf-8-sig').splitlines().count(PASS)==1,
                 'EXACT_MEDIA_FIXED_PASS_MARKER_MISSING')
+        phase='roles'
         require(regular(out).stat().st_size<=16384,'EXACT_MEDIA_EVIDENCE_SIZE')
         roles=validate_evidence(json.loads(out.read_text(encoding='utf-8-sig')),dsha,ssha,lksha)
+        phase='postcheck'
         require(held_hash(pins,desktop)==dsha and held_hash(pins,server)==ssha and sha(sfuexe)==lksha,
                 'EXACT_MEDIA_HELD_HASH_POSTCHECK')
         evidence_sha=sha(out);log_sha=sha(log)
@@ -184,6 +249,7 @@ def run_exact_contained_media(project,root,desktop,server,pins,end):
             'privacy-revocation':{'status':'passed','evidence':common+'; lease rejected after leave, stale sources rejected and remote audio/screen quiet after drain'},
         }
     except (MediaEvidenceError,builder.BuildError,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile):
+        print('RH_MEDIA_BLOCKED phase='+phase,flush=True)
         return failure
     finally:
         if created and private is not None and private.is_dir():

@@ -1,0 +1,41 @@
+name: Ordinary final evidence prerequisite recovery (no SDK)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-runtime-evidence-source-preflight.yml'
+      - 'scripts/final_evidence_preflight.py'
+      - 'scripts/rust_notices.py'
+      - 'scripts/probe_final_evidence_prerequisites.py'
+      - 'scripts/final_windows_media_evidence.py'
+      - 'scripts/final_native_review_rendezvous.py'
+      - 'scripts/final_native_candidate.py'
+      - 'scripts/verify_windows_powershell_child.ps1'
+      - 'scripts/windows_ps51_system_modules.ps1'
+permissions:
+  contents: read
+jobs:
+  actual-host-prerequisites:
+    if: github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' && github.event.pull_request.head.ref == 'native-runtime-evidence-recovery-20261231' && github.run_attempt == 1
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual size-bound GN input and independent public output guard regressions
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_final_native_review_rendezvous.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_windows_media_evidence.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -B -m unittest discover -s scripts -p 'test_final_evidence_preflight.py'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Reproduce cross-edition failure and verify rustc originals before and after adding rust-docs
+        shell: pwsh
+        run: |
+          python -B scripts/probe_final_evidence_prerequisites.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # No SDK, real native candidate, container, artifact, installer, release or review record.

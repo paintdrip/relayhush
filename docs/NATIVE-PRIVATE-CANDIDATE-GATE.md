@@ -37,9 +37,10 @@ $env:CARGO_TARGET_DIR = "$root/cargo-target" # must not exist before build
 cargo +1.101.0 rustc --locked --release --no-default-features --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --features voice-vp8-only --message-format=json -- -C "link-arg=/MAP:$root/evidence/relayhush-desktop.map" > "$root/evidence/desktop_artifacts.jsonl"
 if ($LASTEXITCODE -ne 0) { throw 'desktop failed' }
 # Use dumpbin /HEADERS, /DEPENDENTS, /IMPORTS and child source/graph/archive/final PE verifier on THIS desktop.
-Remove-Item Env:RUSTFLAGS,Env:LK_CUSTOM_WEBRTC # independently audited default MSVC CRT on text server
+Remove-Item Env:LK_CUSTOM_WEBRTC
+# For new native candidates retain +crt-static for the separately audited server.
 $env:CARGO_TARGET_DIR = "$root/server-cargo-target" # must be fresh
-cargo +1.101.0 rustc --locked --release --no-default-features --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --message-format=json -- -C "link-arg=/MAP:$root/evidence/server.map" > "$root/evidence/server_artifacts.jsonl"
+cargo +1.101.0 rustc --locked --release --no-default-features --features sfu-gateway --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --message-format=json -- -C "link-arg=/MAP:$root/evidence/server.map" > "$root/evidence/server_artifacts.jsonl"
 if ($LASTEXITCODE -ne 0) { throw 'server failed' }
 # Capture server_headers.stdout, server_dependents.stdout, server_imports.stdout with actual dumpbin.
 # Run exact actual packaged media/UI safety tests and record package_runtime_acceptance.json (see below).

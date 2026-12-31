@@ -19,8 +19,50 @@ def specimen():
                      dict(common,role='b',vp8_received_packets=12,decoded_changing_screen=True,remote_revoke_silent=True)]}
 
 class EvidenceTests(unittest.TestCase):
+    def test_pre_child_failure_reports_fixed_phase_without_private_path(self):
+        import contextlib, io
+        from unittest.mock import patch
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(output), \
+                patch.object(m,'windows_powershell_env',return_value={}):
+            root = Path(d).resolve()
+            result = m._run_contained_media(root,root,root/'private.exe',root/'s.exe',{},0,ordinary=True)
+        self.assertTrue(all(r['status']=='failed' for r in result.values()))
+        self.assertIn('RH_MEDIA_BLOCKED phase=inputs', output.getvalue())
+        self.assertNotIn('private.exe', output.getvalue())
+
+    def test_media_failure_reports_only_fixed_phases_and_known_role_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            out, err = root/'out', root/'err'
+            out.write_bytes(b'COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS\r\n'
+                            b'RH_CONTAINER_FAILURE line=94\r\n'
+                            b'RH_CONTAINER_EXIT role=server code=-1073741515\r\n'
+                            b'RH_CONTAINER_EXIT role=sfu code=1\r\n'
+                            b'RH_CONTAINER_EXIT role=private code=1\r\n'
+                            b'RH_CONTAINER_EXIT role=sfu code=1 private\r\n'
+                            b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT\r\n'
+                            b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED UNLISTED_VALUE\r\n'
+                            b'RH_CONTAINER_FAILURE line=15 token=private\r\n'
+                            b'EXACT_WINDOWS_MEDIA_ROLE_EVIDENCE [private]\r\n')
+            err.write_bytes(b'error: C:/private/fixture.exe\n')
+            facts = m.media_failure_facts(out, err)
+            self.assertEqual(facts['markers'], ['COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS',
+                                                'RH_CONTAINER_FAILURE line=94',
+                                                'RH_CONTAINER_EXIT role=server code=-1073741515',
+                                                'RH_CONTAINER_EXIT role=sfu code=1',
+                                                'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT'])
+            self.assertEqual(facts['stderr_sha256'], hashlib.sha256(err.read_bytes()).hexdigest())
+            self.assertNotIn('private', json.dumps(facts))
+
     def checked(self,row):
         return m.validate_evidence(row,'a'*64,'b'*64,'c'*64)
+    def test_windows_powershell_child_uses_only_exact_system_module_path(self):
+        base={'PSModulePath':'PowerShell7 modules','psmodulepath':'case variant','PATH':'system paths','SystemRoot':'C:/Windows','GITHUB_RUN_ID':'123','RELAYHUSH_BIND':'unwanted'}
+        result=m.windows_powershell_env(base)
+        self.assertEqual(result,{'PATH':'system paths','SystemRoot':'C:/Windows','GITHUB_RUN_ID':'123','RELAYHUSH_BIND':'unwanted','PSModulePath':r'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'})
+        with self.assertRaises(m.MediaEvidenceError):m.windows_powershell_env({'PATH':'system paths'})
+        self.assertIn('PSModulePath',base)
     def test_host_accepts_known_json_numeric_representations_only(self):
         script=(Path(__file__).parent/'run_windows_contained_transport.ps1').read_text(encoding="utf-8")
         check=next(line for line in script.splitlines() if "throw 'Actual decoded duplex evidence failed'" in line)

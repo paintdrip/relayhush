@@ -291,8 +291,17 @@ def prepare_private_stage(project,staged,stage_provenance,root,inventory,end,*,d
 def public_review_output(project,root,source,inventory,stage):
     export_dir=root/'public-review';require(not export_dir.exists(),'FINAL_PUBLIC_REVIEW_DIR_EXISTED');export_dir.mkdir()
     path=export_dir/'review-evidence.json'
-    value=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage,source_project=project)
-    digest=rendezvous.write_json(path,value);require(rendezvous.validate_public_json(path)==value,'FINAL_PUBLIC_REVIEW_VALIDATION_MISMATCH')
+    try:
+        value=rendezvous.make_public_review(root,inventory,source,os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_RUN_ATTEMPT'],stage,source_project=project)
+        print('PUBLIC_REVIEW_PROJECTION_STAGE serialize-and-validate',flush=True)
+        digest=rendezvous.write_json(path,value);require(rendezvous.validate_public_json(path)==value,'FINAL_PUBLIC_REVIEW_VALIDATION_MISMATCH')
+    except (FinalError,rendezvous.RendezvousError,builder.BuildError,OSError,ValueError,TypeError,KeyError) as exc:
+        # Never print the raw exception (may contain an absolute path or a raw
+        # private field); fixed exception class + reason pin and safe code only.
+        reason=str(exc);facts={'class':type(exc).__name__,'private_reason_sha256':hashlib.sha256(reason.encode()).hexdigest()}
+        if re.fullmatch(r'[A-Z0-9_]{1,120}',reason):facts['code']=reason
+        print('PUBLIC_REVIEW_PROJECTION_BLOCKED '+json.dumps(facts,sort_keys=True),flush=True)
+        raise FinalError('FINAL_PUBLIC_PROJECTION_FAILED') from None
     require(list(export_dir.iterdir())==[path],'FINAL_PUBLIC_REVIEW_EXTRA_FILE')
     write_json(root/'evidence/public_review_export.json',{'size':path.stat().st_size,'sha256':digest})
     if os.environ.get('GITHUB_OUTPUT'):
@@ -405,6 +414,8 @@ def main():
             return await_review(project,root,source)
         require(not root.exists(),'FINAL_PRIVATE_BUILD_ROOT_EXISTED')
         end=time.monotonic()+PRIVATE_WINDOW_MINUTES*60
+        import final_evidence_preflight as prerequisites
+        prerequisites.early_final_prerequisites(project,end)
         # Reserve a bounded same-host acceptance/inventory and review window.
         staged,stage_provenance=stage_member_source(project,root,source,end)
         code=builder.main(final_mode=True,absolute_deadline=end-BUILD_AND_INITIAL_EVIDENCE_RESERVE_MINUTES*60,staged_project=staged)
@@ -443,6 +454,7 @@ def main():
         inventory=independent_diagnostic(project,staged,stage_provenance,root,end)
         observed=json.loads(inventory.read_text(encoding='utf-8-sig'))
         print('FINAL_PRIVATE_INVENTORY_SHA256 '+sha(inventory)+' hard_blockers='+str(len(observed.get('hard_blockers',[]))),flush=True)
+        print('FINAL_PRIVATE_INVENTORY_BLOCKER_FACTS '+json.dumps(rendezvous.blocker_rows(observed.get('hard_blockers',[])),sort_keys=True),flush=True)
         stage=prepare_private_stage(project,staged,stage_provenance,root,inventory,end)
         public_review_output(project,root,source,inventory,stage)
         try:

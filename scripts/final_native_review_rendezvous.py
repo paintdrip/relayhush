@@ -33,7 +33,7 @@ REFERENCE_WORKFLOW='.github/workflows/native-media-reference-review.yml'
 REFERENCE_DIR='tools/native-notices/native-reference-rendezvous'
 REFERENCE_RECORD='reference-review-record.json'
 RECORD='review-record.json'
-MAX_JSON=16*1024*1024;MAX_RECORD=2*1024*1024;MAX_PROOF=1024*1024;MAX_PROOFS=120
+MAX_JSON=16*1024*1024;MAX_GN_INPUT=64*1024*1024;MAX_RECORD=2*1024*1024;MAX_PROOF=1024*1024;MAX_PROOFS=120
 HEX64=re.compile(r'[a-f0-9]{64}');HEX40=re.compile(r'[a-f0-9]{40}')
 ID=re.compile(r'[A-Za-z0-9_.+@-]{1,180}')
 REL=re.compile(r'[A-Za-z0-9_.+@/-]{1,320}')
@@ -63,6 +63,31 @@ def file_record(path):
 def read_json(path,maximum=MAX_JSON):
     raw=regular(path).read_bytes();require(len(raw)<=maximum,'JSON_SIZE_LIMIT')
     return json.loads(raw.decode('utf-8-sig'),object_pairs_hook=duplicate_free)
+def read_verified_gn_input(evidence,records):
+    """Only the independently repeated and sealed actual GN input may use the
+    same 64 MiB input bound as its private collector; public JSON stays 16 MiB.
+    """
+    require('gn-json' in records,'PUBLIC_GN_INPUT_INDEPENDENT_PIN_MISSING')
+    expected=record(records['gn-json']);path=regular(evidence/'gn-default.json')
+    require(0<expected['size']<=MAX_GN_INPUT and path.stat().st_size==expected['size'],'PUBLIC_GN_INPUT_PIN_OR_SIZE')
+    with path.open('rb') as stream:raw=stream.read(expected['size']+1)
+    require(len(raw)==expected['size'] and sha_bytes(raw)==expected['sha256'],'PUBLIC_GN_INPUT_PIN_OR_SIZE')
+    value=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=duplicate_free)
+    require(file_record(path)==expected,'PUBLIC_GN_INPUT_CHANGED')
+    return value
+
+def verified_gn_rows(evidence,review_root,records,inventory):
+    graph=read_verified_gn_input(evidence,records)
+    path=regular(review_root/'gn-target-source-inventory.json')
+    digest=hex64(inventory.get('gn_target_source_inventory_sha256'))
+    with path.open('rb') as stream:raw=stream.read(MAX_JSON+1)
+    require(0<len(raw)<=MAX_JSON and sha_bytes(raw)==digest,'PUBLIC_GN_INDEX_PIN_OR_SIZE')
+    index=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=duplicate_free)
+    rows=gn_rows(graph,index)
+    require(rows['targets'] and rows['sources'],'PUBLIC_GN_EMPTY_GRAPH')
+    return rows
+
+
 def json_bytes(value):
     return (json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(',',':'))+'\n').encode('ascii')
 def write_json(path,value,maximum=MAX_JSON):
@@ -375,6 +400,7 @@ def actual_g722_protocol_metadata(evidence):
     return out
 
 def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,source_project=None):
+    print('PUBLIC_REVIEW_PROJECTION_STAGE inventory',flush=True)
     actual=read_json(inventory_path);evidence=root/'evidence';review_root=inventory_path.parent
     require(actual.get('checkout')==source['commit'],'REVIEW_CANDIDATE_COMMIT_MISMATCH')
     identity={'repository':REPO,'ref':builder.FINAL_REF,'commit':hex40(source['commit']),'tree':hex40(source['tree']),'run_id':token(str(run_id),re.compile(r'\d{1,20}')),'attempt':token(str(attempt),re.compile(r'1')),'cargo_lock_sha256':hex64(source['cargo_lock_sha256']),'product_version':token(source['product_version']),'feature_args':feature(source['feature_args'])}
@@ -382,8 +408,11 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
     exes={token(k):record(v) for k,v in sorted(actual.get('executables',{}).items())}
     require(set(exes)<={'relayhush-desktop.exe','relayhush-server.exe'},'UNREVIEWED_EXECUTABLE_RECORD')
     graphs={relative(k):{'sha256':hex64(v['sha256']),'targets':count(v['targets'])} for k,v in sorted(actual.get('actual_graphs',{}).items())}
+    print('PUBLIC_REVIEW_PROJECTION_STAGE gn',flush=True)
     graph_info={'targets':[],'sources':[],'adjacent':[]}
-    if (review_root/'gn-target-source-inventory.json').is_file():graph_info=gn_rows(read_json(evidence/'gn-default.json'),read_json(review_root/'gn-target-source-inventory.json'))
+    if 'gn-json' in records or (review_root/'gn-target-source-inventory.json').is_file():
+        graph_info=verified_gn_rows(evidence,review_root,records,actual)
+    print('PUBLIC_REVIEW_PROJECTION_STAGE toolchain',flush=True)
     toolchain={}
     if (evidence/'native_toolchain_observed.json').is_file():
         observed=read_json(evidence/'native_toolchain_observed.json')
@@ -393,6 +422,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
             import msvc_license_identity as legal
             toolchain['msvc_installation']=legal.checked(observed['msvc_installation'])
         if 'link_inputs' in observed:toolchain['link_inputs']=observed_link_inputs(observed['link_inputs'])
+    print('PUBLIC_REVIEW_PROJECTION_STAGE runtime',flush=True)
     runtime={}
     if (evidence/'package_runtime_acceptance.json').is_file():
         raw=read_json(evidence/'package_runtime_acceptance.json')
@@ -409,6 +439,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
             match=re.fullmatch(r'NOFFMPEG_MAP_BUNDLE_PROVEN alias=(libwebrtc_sys-[0-9a-f]{16}) unique_codec_vendor_sha256=([0-9a-f]{64})',line)
             if match:
                 require(not bundle,'DUPLICATE_BUNDLE_PROOF');bundle={'alias':match[1],'codec_vendor_object_sha256':match[2],'raw_signatures':list(screen.CODEC_LIST_DEMANGLED),'demangled_signatures':screen.CODEC_LIST_DEMANGLED,'map_local_signature':screen.LOCAL_CODEC_MAP_SYMBOL,'map_local_demangled':screen.LOCAL_CODEC_MAP_DEMANGLED}
+    print('PUBLIC_REVIEW_PROJECTION_STAGE archive',flush=True)
     archive=native_members(root)
     if bundle:
         # Keep factual output available on a terminal incomplete diagnostic;
@@ -421,6 +452,7 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
         except (RendezvousError,screen.ReviewError,ValueError,KeyError):
             bundle={}
             print('PUBLIC_SOURCE_BOUND_MEMBER_PROJECTION_BLOCKED',flush=True)
+    print('PUBLIC_REVIEW_PROJECTION_STAGE pe-and-dlls',flush=True)
     require(set(actual.get('dlls',{}))<={'desktop','server'},'INVALID_DLL_ROLE')
     dlls={}
     for role,dep,imp in [('desktop','pe_dependents.stdout','pe_imports.stdout'),('server','server_dependents.stdout','server_imports.stdout')]:
@@ -434,14 +466,22 @@ def make_public_review(root,inventory_path,source,run_id,attempt,stage=None,sour
         base=source_project/'tools/native-notices/native-source-notice-reference.json'
         if base.is_file():
             reference={'base_reference_sha256':sha(regular(base)),'native_notices_canonical_sha256':sha_bytes(json.dumps(actual.get('native_notices',[]),sort_keys=True,separators=(',',':')).encode()),'gn_target_source_inventory_sha256':hex64(actual['gn_target_source_inventory_sha256']) if actual.get('gn_target_source_inventory_sha256') else None,'generated_license_sha256':records.get('sdk/LICENSE.md',{}).get('sha256')}
+    print('PUBLIC_REVIEW_PROJECTION_STAGE rust',flush=True)
+    rust=package_rows(actual.get('rust_inventory',{}));cargo={role:cargo_artifacts(actual.get(role+'_artifacts',{})) for role in ('desktop','server')}
+    print('PUBLIC_REVIEW_PROJECTION_STAGE native-notices-and-staged-source',flush=True)
+    notices=native_notices(actual.get('native_notices',[]));staged=staged_source_metadata(root)
+    print('PUBLIC_REVIEW_PROJECTION_STAGE scoped-symbols',flush=True)
+    symbols={name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))}
+    print('PUBLIC_REVIEW_PROJECTION_STAGE runtime-map-and-protocol',flush=True)
+    protocol=actual_g722_protocol_metadata(evidence);maps={'desktop':actual_map_runtime(evidence/'relayhush-desktop.map'),'server':actual_map_runtime(evidence/'server.map')}
     return {'schema':1,'status':'public-factual-evidence-not-approval','candidate':identity,
       'inventory_sha256':sha(inventory_path),'candidate_executables':exes,'raw_evidence_records':records,
       'hard_blocker_count':len(actual.get('hard_blockers',[])),'hard_blocker_rows':blocker_rows(actual.get('hard_blockers',[])),'review_decisions':[token(v,re.compile(r'[A-Za-z0-9_.:+/-]{1,320}')) for v in bounded(actual.get('review_decisions',[]),10000)],
-      'graphs':graphs,'native_reference':reference,'gn':graph_info,'native_notice_headings':[token(x) for x in bounded(actual.get('generated_notice_headings',[]),1000)],'native_notices':native_notices(actual.get('native_notices',[])),
-      'staged_source_proof':staged_source_metadata(root),'source_pins':{'sdk':builder.SDK_SHA,'webrtc':builder.WEBRTC_SHA,'depot_tools':builder.DEPOT_SHA,'gn':builder.GN_REV,'g722_patch_sha256':builder.G722_PATCH_SHA,'deps':{relative(k):hex40(v) for k,v in builder.PINNED_DEPS.items()}},
-      'rust':package_rows(actual.get('rust_inventory',{})),'cargo_artifacts':{role:cargo_artifacts(actual.get(role+'_artifacts',{})) for role in ('desktop','server')},
-      'archive':archive,'scoped_symbols':{name:scoped_symbols(evidence/file,'map' if 'map' in name else name) for name,file in (('defined','archive_symbols.stdout'),('undefined','archive_undefined_symbols.stdout'),('demangled','archive_demangled_symbols.stdout'),('desktop-map','relayhush-desktop.map'),('server-map','server.map'))},
-      'codec_list_source_sha256':screen.CODEC_LIST_SOURCES,'codec_bundle_proof':bundle,'g722_protocol_metadata':actual_g722_protocol_metadata(evidence),'toolchain':toolchain,'map_runtime':{'desktop':actual_map_runtime(evidence/'relayhush-desktop.map'),'server':actual_map_runtime(evidence/'server.map')},
+      'graphs':graphs,'native_reference':reference,'gn':graph_info,'native_notice_headings':[token(x) for x in bounded(actual.get('generated_notice_headings',[]),1000)],'native_notices':notices,
+      'staged_source_proof':staged,'source_pins':{'sdk':builder.SDK_SHA,'webrtc':builder.WEBRTC_SHA,'depot_tools':builder.DEPOT_SHA,'gn':builder.GN_REV,'g722_patch_sha256':builder.G722_PATCH_SHA,'deps':{relative(k):hex40(v) for k,v in builder.PINNED_DEPS.items()}},
+      'rust':rust,'cargo_artifacts':cargo,
+      'archive':archive,'scoped_symbols':symbols,
+      'codec_list_source_sha256':screen.CODEC_LIST_SOURCES,'codec_bundle_proof':bundle,'g722_protocol_metadata':protocol,'toolchain':toolchain,'map_runtime':maps,
       'dlls':{role:[token(x,re.compile(r'[A-Za-z0-9_.-]{1,180}\.dll')) for x in bounded(values,1000)] for role,values in dlls.items()},'runtime':runtime,'private_stage_manifest':stages}
 
 def validate_public_json(path):
