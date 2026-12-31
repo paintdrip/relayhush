@@ -741,10 +741,10 @@ def collect(project,root,out,gn_json,emit=False,features='voice-vp8-only',source
         # Rust toolchain original notices (not generic MIT substitution).
         rust_home=Path(command_bytes(['rustc','--print','sysroot']).decode().strip())
         import rust_notices
-        actual['rust_toolchain_notices']=[]
-        for name,raw in rust_notices.read_originals(rust_home):
-            actual['rust_toolchain_notices'].append(copy_bytes(scratch,'third-party/rust-toolchain/'+name,raw))
-        actual['rust_toolchain_notices'].append(copy_bytes(scratch,'third-party/rust-toolchain/rustc-version.txt',rust_version.encode()))
+        rust_terms=[copy_bytes(scratch,'third-party/rust-toolchain/'+name,raw)
+                    for name,raw in rust_notices.read_originals(rust_home)]
+        rust_terms.append(copy_bytes(scratch,'third-party/rust-toolchain/rustc-version.txt',rust_version.encode()))
+        actual['rust_toolchain_notices']=rust_terms
     except (OSError,ValueError,subprocess.SubprocessError,KeyError,AttributeError) as exc:blockers.append(str(exc))
     # Never infer clean media from native archive alone; per-binary actual fresh
     # release, import review and acceptance evidence is required.

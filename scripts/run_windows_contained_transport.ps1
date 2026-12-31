@@ -169,7 +169,19 @@ try{
     $sf=Start-Own (Join-Path $root 'livekit.exe') '--config sfucfg.json --bind 127.0.0.1 --node-ip 127.0.0.1 --rtc.enable_loopback_candidate' @{};$processes+=@($sf.p)
     $sv=Start-Own (Join-Path $root 'server.exe') '' @{RELAYHUSH_BIND='127.0.0.1:8080';RELAYHUSH_DB=(Join-Path $root 'test.sqlite');RELAYHUSH_LIVEKIT_URL='ws://127.0.0.1:8080';RELAYHUSH_LIVEKIT_UPSTREAM='ws://127.0.0.1:7880';RELAYHUSH_LIVEKIT_KEY=$key;RELAYHUSH_LIVEKIT_SECRET=$secret};$processes+=@($sv.p)
     $deadline=[DateTime]::UtcNow.AddSeconds(25);$ready=$false
-    while([DateTime]::UtcNow -lt $deadline){if($sv.p.HasExited -or $sf.p.HasExited){throw 'PRIVATE_SERVER_EXIT'};try{$health=API '/health';$sfhealth=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:7880/' -TimeoutSec 2;if($health.status -eq 'ok' -and $sfhealth.StatusCode -eq 200){$ready=$true;break}}catch{};Start-Sleep -Milliseconds 250}
+    while([DateTime]::UtcNow -lt $deadline){
+        if($sv.p.HasExited -or $sf.p.HasExited){
+            if($sv.p.HasExited){[Console]::WriteLine('RH_CONTAINER_EXIT role=server code=' + $sv.p.ExitCode)}
+            if($sf.p.HasExited){[Console]::WriteLine('RH_CONTAINER_EXIT role=sfu code=' + $sf.p.ExitCode)}
+            throw 'PRIVATE_SERVER_EXIT'
+        }
+        try{
+            $health=API '/health'
+            $sfhealth=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:7880/' -TimeoutSec 2
+            if($health.status -eq 'ok' -and $sfhealth.StatusCode -eq 200){$ready=$true;break}
+        }catch{}
+        Start-Sleep -Milliseconds 250
+    }
     if(!$ready){throw 'PRIVATE_SFU_OR_APP_SERVER_NOT_READY'}
     $a=API '/api/register' @{name='Fixture A'};$b=API '/api/register' @{name='Fixture B'}
     $space=API '/api/spaces' @{name='Isolated evidence'} $a.token;$invite=API ('/api/spaces/'+$space.id+'/invite') @{} $a.token;[void](API '/api/join' @{code=$invite.code} $b.token)
@@ -230,7 +242,9 @@ try {
     try{Set-Content -LiteralPath (Join-Path $inputs 'run.ps1') -Value $body -Encoding UTF8;Copy-Item -LiteralPath $DesktopExe -Destination (Join-Path $inputs 'desktop.exe');Copy-Item -LiteralPath $ServerExe -Destination (Join-Path $inputs 'server.exe');Copy-Item -LiteralPath $LiveKitExe -Destination (Join-Path $inputs 'livekit.exe');docker cp $inputs ($id+':C:\rh-input');if($LASTEXITCODE){throw 'Private exact EXE copy failed'}}finally{Remove-Item -LiteralPath $inputs -Recurse -Force}
     $out = @(docker start --attach $id)
     $rc=$LASTEXITCODE
-    foreach($line in $out){if($line -cmatch '^RH_CONTAINER_FAILURE line=[0-9]{1,4}$'){Write-Output $line}}
+    foreach($line in $out){
+        if($line -cmatch '^RH_CONTAINER_(FAILURE line=[0-9]{1,4}|EXIT role=(server|sfu) code=-?[0-9]{1,10})$'){Write-Output $line}
+    }
     $out | ForEach-Object { $_=$_.Trim(); if ($_ -cmatch '^(COMPARTMENT_(SYSTEM_DLL [a-z0-9]+=(True|False)|NO_UPLINK interfaces=[0-9]+ default_routes=0 user_admin=false|LOOPBACK_DATAGRAM_AND_STREAM_PASS)|EXACT_DESKTOP_CONTAINER_LOADER_BLOCKED exit=-?[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_WIN32_ERROR code=[0-9]+|EXACT_DESKTOP_CONTAINER_LOADER_AND_VOICE_FEATURE_PASS|COMPARTMENT_ID_NOT_DISTINCT_NO_MEDIA_STARTED|EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED [A-Z_]+|EXACT_WINDOWS_DESKTOP_TWO_PROCESS_AUTH_OPUS_VP8_REVOKE_PASS)$') { Write-Output $_ } }
     $status = docker container inspect --format '{{.State.ExitCode}}' $id
     $inspect=$LASTEXITCODE

@@ -5,6 +5,15 @@ import unittest
 from build_noffmpeg_windows import *
 
 class BuildPreparationTests(unittest.TestCase):
+    def test_native_server_cannot_depend_on_installed_vc_runtime(self):
+        os_dll='    KERNEL32.dll\n'
+        check_server_crt(os_dll,os_dll)
+        for dll in ('VCRUNTIME140.dll','vcruntime140_1.dll','MSVCP140.dll','UCRTBASE.dll',
+                    'api-ms-win-crt-runtime-l1-1-0.dll'):
+            for left,right in [(dll,os_dll),(os_dll,dll)]:
+                with self.assertRaisesRegex(BuildError,'SERVER_.*CRT'):
+                    check_server_crt(left,right)
+
 
     def test_local_link_input_canonical_variants_never_accept_multifile_or_device(self):
         import build_noffmpeg_windows as b
@@ -337,6 +346,9 @@ class BuildPreparationTests(unittest.TestCase):
             roots={'msvc':msvc,'windows-sdk':sdk}
             text=' 0001:00000000 symbol 0000000000000000 f LIBCMT:exe_main.obj\n'
             result=link_input_records([str(lib),str(another),str(unknown)],roots,text,desktop=True)
+            link_input_records([str(lib)],roots,text,desktop=False)
+            with self.assertRaisesRegex(BuildError,'STATIC_SERVER_RUNTIME_OBJECTS'):
+                link_input_records([str(another)],roots,'no mapped static runtime',desktop=False)
             self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['sha256'],sha(lib))
             self.assertEqual(result['map_runtime_alias_bindings'][0]['input']['relative_path'],'libcmt.lib')
             self.assertEqual(result['map_runtime_alias_bindings'][0]['members'],['exe_main.obj'])

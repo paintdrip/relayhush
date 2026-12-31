@@ -70,7 +70,15 @@ Windows PowerShell child restricted to its canonical system-only module path and
 before hashing. Only Get-FileHash may resolve as the exact system Utility.psm1
 function. The two compiler originals in `share/doc/rust` are part of rustc
 itself. Preserve [both pinned sizes and hashes](scripts/rust_notices.py)
-before SDK work and throughout collection and review. Preflight,
+before SDK work and throughout collection and review. Reject partial or
+duplicate compiler notice sets before copying any review text. Check the
+third record, `rustc-version.txt`, against the raw `rustc_version.stdout`.
+The [ordinary Windows run](https://github.com/paintdrip/relayhush/actions/runs/52934556521/job/163885358726)
+confirmed both originals in the minimal toolchain. Check them again when
+reopening the manifest. New native release-profile server and desktop builds
+use `-C target-feature=+crt-static` with independent MAP and runtime member
+evidence for both. Preserve the separate server build and PE import checks.
+Do not install VC DLLs in the isolated lab. Preflight,
 ordinary actual same held stock containment and full text projection are source
 verification, never final media or rights approval. Preserve all exact r3 logs,
 no rerun. [Recovery evidence and official references](docs/superpowers/plans/2026-12-30-native-archive-object-recovery.md). Actual ordinary projection

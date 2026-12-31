@@ -224,10 +224,12 @@ jobs:
             $serverRsp=Join-Path $audit 'server_link_inputs.rsp'
             cargo rustc --locked --release --target x86_64-pc-windows-msvc -p relayhush-desktop --bin relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json -- -C save-temps=yes -W linker-messages -W linker-info -C link-arg=/VERBOSE:LIB -C "link-arg=/MAP:$desktopMap" -C "link-arg=/LINKREPROFULLPATHRSP:$desktopRsp" 1> "$audit/desktop-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
-            Remove-Item Env:RUSTFLAGS
+            # Keep +crt-static for the server in the clean, no-uplink Windows image.
+            if ($env:RUSTFLAGS -cne '-C target-feature=+crt-static') { throw 'Expected static server CRT' }
             cargo rustc --locked --release --target x86_64-pc-windows-msvc -p relayhush-server --bin relayhush-server --no-default-features --features sfu-gateway --message-format json -- -C save-temps=yes -W linker-messages -W linker-info -C link-arg=/VERBOSE:LIB -C "link-arg=/MAP:$serverMap" -C "link-arg=/LINKREPROFULLPATHRSP:$serverRsp" 1> "$audit/server-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
             Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+            Remove-Item Env:RUSTFLAGS
           } else {
             cargo build --locked --target x86_64-pc-windows-msvc -p relayhush-desktop --no-default-features --features stable-client,voice-vp8-only --message-format json 1> "$env:RUNNER_TEMP/gpui-closed-source-audit/desktop-artifacts.jsonl"
             if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}

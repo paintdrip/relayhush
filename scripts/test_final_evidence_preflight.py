@@ -80,6 +80,16 @@ class EvidencePrerequisiteTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(b'C:/private/fixture-candidate.txt').hexdigest(), output.getvalue())
         self.assertNotIn('fixture-candidate', output.getvalue())
 
+    def test_public_projection_diagnostics_only_expose_known_codes(self):
+        import final_native_review_rendezvous as public
+        for reason in ('PUBLIC_GN_INPUT_CHANGED', 'PUBLIC_PRIVATE_FIXTURE_DATA'):
+            def blocked():
+                raise public.RendezvousError(reason)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(preflight.run_ordinary_probe(blocked, 'RH_TEST'), 1)
+            self.assertEqual(reason in output.getvalue(), reason=='PUBLIC_GN_INPUT_CHANGED')
+
     def test_ordinary_pr_scope_is_separate_from_frozen_and_foreign_events(self):
         env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_ACTOR':'paintdrip','GITHUB_EVENT_NAME':'pull_request','GITHUB_HEAD_REF':preflight.ORDINARY_BRANCH,'GITHUB_BASE_REF':'main','GITHUB_RUN_ATTEMPT':'1','RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows'}
         event={'repository':{'full_name':'paintdrip/relayhush'},'pull_request':{'head':{'repo':{'full_name':'paintdrip/relayhush'},'ref':preflight.ORDINARY_BRANCH,'sha':'a'*40},'base':{'ref':'main','sha':'b'*40}}}

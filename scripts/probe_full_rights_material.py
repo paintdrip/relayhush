@@ -105,6 +105,7 @@ def project_actual_material(source,target,audit,sdk,roots,vswhere,msvc,env,evide
     native,headings=reconstructed_notices(collector,reproduction,originals,legal_bytes,notices)
     version_before,_=prereq.rust_version_and_root(env);prereq.install_rust_notices(source,env,time.monotonic()+300)
     version,root=prereq.rust_version_and_root(env);prereq.require(version==version_before,'ORDINARY_MATERIAL_COMPILER_CHANGED')
+    records['rustc_version.stdout']=write(evidence/'rustc_version.stdout',version.encode())
     rust=[]
     for name,raw in prereq.rust_notices.read_originals(root):
         path='third-party/rust-toolchain/'+name;rust.append({'path':path,**write(notices/path,raw)})

@@ -67,9 +67,17 @@ def text(raw, limit, *, utf16=False):
     return value
 
 
-def verify_legal_text(raw, expected):
+def rust_original(name):
+    for filename, pin in rust_notices.ORIGINALS.items():
+        if name == 'original-notices/third-party/rust-toolchain/' + filename:
+            return pin
+
+
+def verify_legal_text(raw, expected, *, name=None):
     require(file_record_bytes(raw)==checked_record(expected),'RIGHTS_LEGAL_SOURCE_HASH_MISMATCH')
-    text(raw,MAX_LEGAL_TEXT)
+    original=rust_original(name)
+    require(original is None or expected==original,'RIGHTS_RUSTC_COPYRIGHT_IDENTITY')
+    text(raw,original['size'] if original else MAX_LEGAL_TEXT)
     return raw
 
 
@@ -261,10 +269,16 @@ def read_regular_text(path, limit, pin=None):
 
 
 def bundle_text_limit(name,kind):
+    original=rust_original(name)
+    if original:
+        require(kind=='exact-original-public-legal-text','RIGHTS_RUSTC_COPYRIGHT_KIND')
+        return original['size']
     if name in LINK_MAP_FILES:
         require(kind=='complete-normalized-link-map','RIGHTS_LINK_MAP_KIND_MISMATCH')
         return MAX_LINK_MAP_TEXT
     require(kind!='complete-normalized-link-map','RIGHTS_LINK_MAP_PATH_MISMATCH')
+    if kind=='exact-original-public-legal-text':
+        return MAX_LEGAL_TEXT
     return MAX_TOOL_TEXT
 
 
@@ -354,7 +368,7 @@ def add_link_text(bundle,evidence,inventory,roots,observe=observe_local):
         bundle.add('maps/'+role+'-inputs.json',canonical(rows),pin,'complete-ordered-link-inputs')
         bundle.add('maps/'+role+'-search.txt',normalized_search,raw_verbose_pin,'complete-normalized-link-search')
         bundle.add('maps/'+role+'-search-inputs.json',canonical(search_rows),raw_verbose_pin,'complete-ordered-link-search-inputs')
-        candidates=verbose.runtime_search_candidates(body,map_text,builder.read_link_input_report(rsp),require_members=role=='desktop')
+        candidates=verbose.runtime_search_candidates(body,map_text,builder.read_link_input_report(rsp),require_members=True)
         bindings=role_observed['map_runtime_alias_bindings']
         require([x['alias'] for x in candidates]==[x['alias'] for x in bindings],
                 'RIGHTS_RUNTIME_ARCHIVE_ALIAS_SET_CHANGED')
@@ -401,17 +415,14 @@ def add_link_and_source_text(bundle,evidence,sdk,inventory,roots,observe=observe
 def exact_legal_source(bundle, name, path, sha, size=None):
     # Only the two exact rustc originals, including the 15,119,285-byte
     # COPYRIGHT.html, use their individual bound. All text guards still apply.
-    for filename, original in rust_notices.ORIGINALS.items():
-        if name == 'third-party/rust-toolchain/' + filename:
-            require({'size':size,'sha256':sha} == original, 'RIGHTS_RUSTC_COPYRIGHT_IDENTITY')
-            raw = read_regular_text(path, original['size'], original)
-            text(raw, original['size'])
-            bundle.add('original-notices/'+name,raw,original,'exact-original-public-legal-text')
-            return
-    raw=read_regular_text(path,MAX_LEGAL_TEXT)
+    dest='original-notices/'+name
+    original=rust_original(dest)
+    if original:
+        require({'size':size,'sha256':sha} == original, 'RIGHTS_RUSTC_COPYRIGHT_IDENTITY')
+    raw=read_regular_text(path,original['size'] if original else MAX_LEGAL_TEXT)
     pin=file_record_bytes(raw)
     require(pin['sha256']==sha and (size is None or pin['size']==size),'RIGHTS_ORIGINAL_NOTICE_CHANGED')
-    bundle.add('original-notices/'+name,verify_legal_text(raw,pin),pin,'exact-original-public-legal-text')
+    bundle.add(dest,verify_legal_text(raw,pin,name=dest),pin,'exact-original-public-legal-text')
 
 
 def safe_source_relative(name):
@@ -427,6 +438,12 @@ def add_original_notice_text(bundle, review_dir, inventory):
     native=inventory['native_notices']
     rust_toolchain=inventory['rust_toolchain_notices']
     require(native and rust_toolchain,'RIGHTS_ORIGINAL_NATIVE_OR_RUST_TERMS_MISSING')
+    prefix='third-party/rust-toolchain/'
+    expected={prefix+name:pin for name,pin in rust_notices.ORIGINALS.items()}
+    expected[prefix+'rustc-version.txt']=checked_record(inventory['evidence']['rustc_version.stdout'])
+    require(len(rust_toolchain)==len(expected) and
+            {row['path']:checked_record({'size':row['size'],'sha256':row['sha256']})
+             for row in rust_toolchain}==expected, 'RIGHTS_RUSTC_NOTICE_SET')
     for row in native+rust_toolchain+inventory.get('native_toolchain_notices',[]):
         name=row['path'];relative=safe_source_relative(name)
         require(relative.parts[:2] in {('third-party','native'),('third-party','rust-toolchain')},
@@ -476,8 +493,10 @@ def verify_bundle(path, expected_candidate, expected_inventory):
         checked_record(pin['original'])
         limit=bundle_text_limit(rel,pin['kind'])
         body=read_regular_text(child,limit,pin['file'])
-        text(body,limit)
-        if pin['kind']=='exact-original-public-legal-text':verify_legal_text(body,pin['original'])
+        if pin['kind']=='exact-original-public-legal-text':
+            verify_legal_text(body,pin['original'],name=rel)
+        else:
+            text(body,limit)
         total+=len(body);seen.add(rel)
     require(seen==set(files) and total==value['bytes'] and total<=MAX_TOTAL_TEXT,
             'RIGHTS_BUNDLE_SET_OR_SIZE_DIFFERS')

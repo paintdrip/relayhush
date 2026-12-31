@@ -64,6 +64,14 @@ original notice projection. The 4 MiB limit for all other legal texts stays
 in force. The fresh hosted probe compares these bytes before and after adding
 the pinned documentation component.
 
+For new native candidates check both executables with the [Rust static
+runtime flag](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes)
+and verify the [MSVC runtime selection](https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library?view=msvc-170)
+in each actual MAP, linker search and archive. Inspect server PE dependencies
+and imports for dynamic VC runtime requirements. Include the server's newly
+linked runtime members in the independent rights scope. The historical server
+used dynamic CRT and its evidence cannot be transferred.
+
 ## 1. Identify the run and source evidence
 
 The previously authorized, now failed and immutable r2 lane is

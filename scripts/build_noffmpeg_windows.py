@@ -656,7 +656,8 @@ def link_input_records(paths,roots,map_text,*,desktop):
             selected[key]={'root':role,'relative_path':relative,'name':real.name.lower(),'sha256':sha(real),'size':real.stat().st_size}
     require(selected,'FINAL_INSTALLED_LINK_LIBRARIES_NOT_IDENTIFIED')
     mapped=link_map_runtime_aliases(map_text);mapped_names={name for name,_ in mapped}
-    if desktop:require(mapped_names & {'libcmt','libcpmt','libvcruntime','libucrt'},'FINAL_STATIC_DESKTOP_RUNTIME_OBJECTS_NOT_IDENTIFIED')
+    require(mapped_names & {'libcmt','libcpmt','libvcruntime','libucrt'},
+            'FINAL_STATIC_DESKTOP_RUNTIME_OBJECTS_NOT_IDENTIFIED' if desktop else 'FINAL_STATIC_SERVER_RUNTIME_OBJECTS_NOT_IDENTIFIED')
     bindings=[]
     for alias in sorted(mapped_names):
         libs=[value for value in selected.values() if value['name'].removesuffix('.lib')==alias]
@@ -741,12 +742,21 @@ def msvc_link_input_preflight(r,linker):
     require(locate(map_file).stat().st_size>0,'MSVC_FIXTURE_LINK_MAP_MISSING')
     return fixture,rsp,map_file
 
+SERVER_RUSTFLAGS='-C target-feature=+crt-static'
+
+def check_server_crt(dependents, imports):
+    import verify_pe_imports
+    names=verify_pe_imports.verify(dependents,imports)
+    require(not any(dll[:-4] in verify_pe_imports.CRT or dll.startswith(('api-ms-win-crt-','ext-ms-win-crt-'))
+                    for dll in names),'SERVER_DYNAMIC_CRT_IMPORT')
+
 def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=False):
     evidence=root/'evidence';server_target=root/'server-cargo-target'
     require(not server_target.exists(),'SERVER_CARGO_TARGET_NOT_FRESH')
     saved=r.env.copy()
     try:
-        r.env.pop('LK_CUSTOM_WEBRTC',None);r.env.pop('RUSTFLAGS',None);r.env.update(CARGO_TARGET_DIR=str(server_target),CARGO_BUILD_BUILD_DIR=str(server_target))
+        r.env.pop('LK_CUSTOM_WEBRTC',None)
+        r.env.update(RUSTFLAGS=SERVER_RUSTFLAGS,CARGO_TARGET_DIR=str(server_target),CARGO_BUILD_BUILD_DIR=str(server_target))
         server_map=evidence/'server.map'
         link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(server_map)]
         if capture_inputs:link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(evidence/'server_link_inputs.rsp')]
@@ -757,6 +767,7 @@ def build_separate_server(r,root,project,cargo,opts,dumpbin,*,capture_inputs=Fal
         require(re.search(r'8664 machine \(x64\)',review.read(headers)) is not None,'SERVER_PE_NOT_X64')
         deps=r.run('server_dependents',[dumpbin,'/DEPENDENTS',server_exe],seconds=120)
         imports=r.run('server_imports',[dumpbin,'/IMPORTS',server_exe],seconds=120)
+        check_server_crt(review.read(deps),review.read(imports))
         body=review.read(locate(server_map))+'\n'+review.read(imports)+'\n'+review.read(deps)
         require(not re.search(r'(?i)(webrtc\.lib|libwebrtc|livekit[-_]|ffmpeg|openh264|avcodec|avformat|avutil|libvpx|libaom|dav1d|g\.?722)',body),'SERVER_NATIVE_MEDIA_REFERENCE')
         print('NOFFMPEG_SERVER_SEPARATE_PE_SCREENED exe_sha256='+sha(server_exe)+' map_sha256='+sha(server_map),flush=True)
@@ -977,7 +988,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_d
             import msvc_license_identity as legal
             installed_legal=legal.observe(vswhere,vs,msvc_link.parents[3],r.env)
             print('MSVC_INSTALLED_LICENSE_IDENTITY '+json.dumps(installed_legal,sort_keys=True)+' factual_only',flush=True)
-            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'msvc_installation':installed_legal,'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':'default-dynamic','target':TARGET}
+            observed={'status':'actual-tools-observed-not-runtime-legal-clearance','msvc_linker':{'version':msvc_link.parents[3].name,'sha256':sha(msvc_link)},'msvc_dumpbin_sha256':sha(dumpbin),'msvc_installation':installed_legal,'clang_sha256':sha(clang),'ninja_sha256':sha(ninja),'gn_sha256':sha(gn),'rustc_commit':RUST_COMMIT,'inspector_sha256':{path.name:digest for path,digest in inspector_pins.items()},'link_inputs':held_inputs,'desktop_features':FINAL_FEATURE_ARGS,'desktop_rustflags':'-C target-feature=+crt-static','server_rustflags':SERVER_RUSTFLAGS,'target':TARGET}
             (root/'evidence/native_toolchain_observed.json').write_text(json.dumps(observed,sort_keys=True,indent=2)+'\n',encoding='utf-8')
             (root/'evidence/rights-private-roots.json').write_text(json.dumps({k:str(v) for k,v in sorted(review_roots.items())},sort_keys=True)+'\n',encoding='utf-8')
         cg=r.run('cargo_graph',cargo+['tree','--locked','--target',TARGET,'-p','relayhush-desktop','--features',feature_args,'-e','normal,build','--prefix','none','--no-default-features'],cwd=project,seconds=90);print('NOFFMPEG_CARGO_GRAPH_SHA256 '+sha(cg),flush=True)

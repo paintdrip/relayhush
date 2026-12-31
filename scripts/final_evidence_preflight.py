@@ -18,11 +18,20 @@ def run_ordinary_probe(operation, label):
     try:
         operation()
     except Exception as exc:
+        from final_native_review_rendezvous import RendezvousError
         reason = str(exc)
         facts = {'class':type(exc).__name__,
                  'private_reason_sha256':hashlib.sha256(reason.encode('utf-8', 'replace')).hexdigest()}
         if isinstance(exc, (PreflightError, builder.BuildError, ValueError)) and re.fullmatch(
-                r'(?:ORDINARY|PINNED_RUST|FULL_|RIGHTS_|PUBLIC_|EXACT_|RUST_)[A-Z0-9_]{1,110}', reason):
+                r'(?:ORDINARY|PINNED_RUST|FULL_|RIGHTS_|EXACT_|RUST_)[A-Z0-9_]{1,110}', reason):
+            facts['code'] = reason
+        if isinstance(exc, RendezvousError) and reason in {
+                'PUBLIC_GN_EMPTY_GRAPH','PUBLIC_GN_INDEX_PIN_OR_SIZE','PUBLIC_GN_INPUT_CHANGED',
+                'PUBLIC_GN_INPUT_INDEPENDENT_PIN_MISSING','PUBLIC_GN_INPUT_PIN_OR_SIZE',
+                'PUBLIC_EVIDENCE_SCHEMA','PUBLIC_EVIDENCE_SENSITIVE_PATTERN','PUBLIC_STAGE_FILE_LIMIT',
+                'PUBLIC_LINK_INPUT_RECORD_SCHEMA','PUBLIC_LINK_INPUT_ROLE_SET',
+                'PUBLIC_LINK_RUNTIME_BINDING_MISMATCH','PUBLIC_SOURCE_BOUND_MEMBER_PROJECTION_BLOCKED',
+                'UNSAFE_PUBLIC_IDENTIFIER','UNSAFE_PUBLIC_RELATIVE_PATH','UNSAFE_PUBLIC_STATUS_TEXT'}:
             facts['code'] = reason
         print(label + '_BLOCKED ' + json.dumps(facts, sort_keys=True), flush=True)
         return 1

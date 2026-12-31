@@ -53,6 +53,7 @@ def media_failure_facts(stdout, stderr):
         stream.seek(max(0, stdout.stat().st_size-65536))
         lines=stream.read(65536).decode('utf-8-sig',errors='replace').splitlines()
     markers=[line for line in lines if line in known or re.fullmatch(
+        r'RH_CONTAINER_EXIT role=(?:server|sfu) code=-?[0-9]{1,10}|'
         r'RH_CONTAINER_FAILURE line=[0-9]{1,4}|RH_CONTAINER_EXIT attach=-?[0-9]{1,10} inspect=-?[0-9]{1,10} status=-?[0-9]{1,10}|'
         r'EXACT_DESKTOP_CONTAINER_LOADER_(?:BLOCKED exit|WIN32_ERROR code)=-?[0-9]{1,10}',line)]
     return {'markers':markers[-16:],'stdout_sha256':sha(stdout),'stderr_sha256':sha(stderr)}
@@ -198,6 +199,7 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
     created=False
     env=builder.clean_env(os.environ)
     env=windows_powershell_env({k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')})
+    phase='inputs'
     try:
         if not ordinary:
             require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
@@ -215,9 +217,12 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
         require(all(marker in source for marker in ('ExpectedDesktopSha256','ExpectedServerSha256',
                 'ExpectedLiveKitSha256','EvidencePath','server-full',IMAGE_MANIFEST,IMAGE_CONFIG,PASS)),
                 'EXACT_MEDIA_SCRIPT_CONTRACT')
+        phase='budget'
         require(end-time.monotonic()>=10*60,'EXACT_MEDIA_REMAINING_BUDGET')
+        phase='sfu'
         private=root/'private-final-windows-sfu';private.mkdir();created=True
         sfuexe,lksha=fetch_sfu(private,min(end,time.monotonic()+120))
+        phase='child'
         out=root/'evidence'/'final-windows-contained-media.json'
         require(not out.exists(),'EXACT_MEDIA_FRESH_EVIDENCE_PATH')
         runner=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),env);runner.end=end
@@ -227,10 +232,13 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
               '-ExpectedLiveKitSha256',lksha,'-ImageFamily','server-full','-EvidencePath',out]
         if ordinary:argv+=['-OrdinaryStockDiagnostic']
         log=runner.run('final_windows_contained_media',argv,cwd=project,seconds=min(17*60,end-time.monotonic()))
+        phase='pass-marker'
         require(regular(log).read_text(encoding='utf-8-sig').splitlines().count(PASS)==1,
                 'EXACT_MEDIA_FIXED_PASS_MARKER_MISSING')
+        phase='roles'
         require(regular(out).stat().st_size<=16384,'EXACT_MEDIA_EVIDENCE_SIZE')
         roles=validate_evidence(json.loads(out.read_text(encoding='utf-8-sig')),dsha,ssha,lksha)
+        phase='postcheck'
         require(held_hash(pins,desktop)==dsha and held_hash(pins,server)==ssha and sha(sfuexe)==lksha,
                 'EXACT_MEDIA_HELD_HASH_POSTCHECK')
         evidence_sha=sha(out);log_sha=sha(log)
@@ -241,6 +249,7 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
             'privacy-revocation':{'status':'passed','evidence':common+'; lease rejected after leave, stale sources rejected and remote audio/screen quiet after drain'},
         }
     except (MediaEvidenceError,builder.BuildError,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile):
+        print('RH_MEDIA_BLOCKED phase='+phase,flush=True)
         return failure
     finally:
         if created and private is not None and private.is_dir():

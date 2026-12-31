@@ -19,12 +19,28 @@ def specimen():
                      dict(common,role='b',vp8_received_packets=12,decoded_changing_screen=True,remote_revoke_silent=True)]}
 
 class EvidenceTests(unittest.TestCase):
+    def test_pre_child_failure_reports_fixed_phase_without_private_path(self):
+        import contextlib, io
+        from unittest.mock import patch
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(output), \
+                patch.object(m,'windows_powershell_env',return_value={}):
+            root = Path(d).resolve()
+            result = m._run_contained_media(root,root,root/'private.exe',root/'s.exe',{},0,ordinary=True)
+        self.assertTrue(all(r['status']=='failed' for r in result.values()))
+        self.assertIn('RH_MEDIA_BLOCKED phase=inputs', output.getvalue())
+        self.assertNotIn('private.exe', output.getvalue())
+
     def test_media_failure_reports_only_fixed_phases_and_known_role_codes(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
             out, err = root/'out', root/'err'
             out.write_bytes(b'COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS\r\n'
                             b'RH_CONTAINER_FAILURE line=94\r\n'
+                            b'RH_CONTAINER_EXIT role=server code=-1073741515\r\n'
+                            b'RH_CONTAINER_EXIT role=sfu code=1\r\n'
+                            b'RH_CONTAINER_EXIT role=private code=1\r\n'
+                            b'RH_CONTAINER_EXIT role=sfu code=1 private\r\n'
                             b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT\r\n'
                             b'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED UNLISTED_VALUE\r\n'
                             b'RH_CONTAINER_FAILURE line=15 token=private\r\n'
@@ -33,6 +49,8 @@ class EvidenceTests(unittest.TestCase):
             facts = m.media_failure_facts(out, err)
             self.assertEqual(facts['markers'], ['COMPARTMENT_LOOPBACK_DATAGRAM_AND_STREAM_PASS',
                                                 'RH_CONTAINER_FAILURE line=94',
+                                                'RH_CONTAINER_EXIT role=server code=-1073741515',
+                                                'RH_CONTAINER_EXIT role=sfu code=1',
                                                 'EXACT_DESKTOP_ISOLATED_MEDIA_BLOCKED SFU_CONNECT'])
             self.assertEqual(facts['stderr_sha256'], hashlib.sha256(err.read_bytes()).hexdigest())
             self.assertNotIn('private', json.dumps(facts))

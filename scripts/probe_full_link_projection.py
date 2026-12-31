@@ -47,7 +47,13 @@ def main():
     vswhere=builder.locate(Path(e['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
     vs=subprocess.check_output([str(vswhere),'-latest','-products','*','-version','[17.0,18.0)','-requires',
              'Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],env=clean,timeout=30).decode('utf-8-sig').strip()
-    linker,_=builder.msvc_release_tools(Path(vs))
+    linker,dumpbin=builder.msvc_release_tools(Path(vs))
+    server=builder.locate(target/builder.TARGET/'release/relayhush-server.exe')
+    def report(mode):
+        return subprocess.check_output([str(dumpbin),mode,str(server)],env=clean,timeout=120,
+                                       stderr=subprocess.PIPE).decode('utf-8-sig')
+    builder.check_server_crt(report('/DEPENDENTS'),report('/IMPORTS'))
+    print('FULL_GPUI_SERVER_STATIC_CRT_IMPORT_SCREEN_PASS',flush=True)
     rust=Path(subprocess.check_output(['rustc','--print','sysroot'],env=clean,timeout=30).decode().strip()).resolve()
     installed={'msvc':linker.parents[3],'windows-sdk':(Path(e['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),
                'rust-toolchain':rust}
