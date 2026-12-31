@@ -35,6 +35,12 @@ requires full normalized map/RSP facts and exact public original notices via
 `scripts/rights_review_material.py`, followed by an independently attested real
 toolchain rights record. It is not an export or approval endpoint. No new
 reserved ref, binary/draft delivery or package release before explicit scope approval.
+The [ordinary PR 11 rehearsal](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260)
+passed stock Windows duplex Opus, changing decoded VP8, revocation, actual
+link evidence and the full source/fixture manifest. For the next custom build
+only the matching final, reference and review names with suffix `20261231-r4`
+are accepted. First creation by the owner and attempt 1 only. Preparing this
+source does not create any protected ref or certify transfer or release.
 The failed media-native-rights-final-20261230-r3 contract is consumed. Its
 independent media-native-rights-reference-20261230-r3 and media-native-rights-review-20261230-r3
 record refs must never be auto-created by the builder. The previous `media-native-rights-final-20261230-r2` and its review lane names

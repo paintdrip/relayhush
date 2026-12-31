@@ -13,7 +13,7 @@ class RestrictedMemberTransferTests(unittest.TestCase):
         # validation is independently exercised; the pinned CLI validates actual
         # HPKE key material when an owner authorizes a real exact candidate.
         recipient='age1pq1'+'q'*1952
-        candidate={'repository':'paintdrip/relayhush','ref':'refs/heads/media-native-rights-final-20261230-r3','commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1','cargo_lock_sha256':'3'*64,'product_version':'0.2.0','feature_args':'stable-client,voice-vp8-only'}
+        candidate={'repository':'paintdrip/relayhush','ref':'refs/heads/media-native-rights-final-20261231-r4','commit':'1'*40,'tree':'2'*40,'run_id':'123','attempt':'1','cargo_lock_sha256':'3'*64,'product_version':'0.2.0','feature_args':'stable-client,voice-vp8-only'}
         return {'schema':1,'status':'owner-approved-conditional-dot-cloud-transfer',
                 'candidate':candidate, 'recipient':recipient,
                 'recipient_sha256':hashlib.sha256(recipient.encode('ascii')).hexdigest(),

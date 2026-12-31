@@ -94,7 +94,7 @@ class EvidencePrerequisiteTests(unittest.TestCase):
         env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':'paintdrip/relayhush','GITHUB_ACTOR':'paintdrip','GITHUB_EVENT_NAME':'pull_request','GITHUB_HEAD_REF':preflight.ORDINARY_BRANCH,'GITHUB_BASE_REF':'main','GITHUB_RUN_ATTEMPT':'1','RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows'}
         event={'repository':{'full_name':'paintdrip/relayhush'},'pull_request':{'head':{'repo':{'full_name':'paintdrip/relayhush'},'ref':preflight.ORDINARY_BRANCH,'sha':'a'*40},'base':{'ref':'main','sha':'b'*40}}}
         self.assertEqual(preflight.ordinary_scope(env,'win32',event),('a'*40,'b'*40))
-        for k,v in [('GITHUB_EVENT_NAME','push'),('GITHUB_HEAD_REF','media-native-rights-final-20261230-r3'),('GITHUB_ACTOR','not-owner'),('GITHUB_RUN_ATTEMPT','2')]:
+        for k,v in [('GITHUB_EVENT_NAME','push'),('GITHUB_HEAD_REF','media-native-rights-final-20261231-r4'),('GITHUB_ACTOR','not-owner'),('GITHUB_RUN_ATTEMPT','2')]:
             with self.assertRaises(ValueError):preflight.ordinary_scope(dict(env,**{k:v}),'win32',event)
         with self.assertRaises(ValueError):preflight.ordinary_scope(env,'linux',event)
     def test_exact_pinned_rust_notice_files_require_both_originals(self):

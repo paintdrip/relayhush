@@ -389,7 +389,7 @@ async fn custom_sdk_same_host_opus_rtp() {
     assert!(matches!(
         std::env::var("GITHUB_REF").as_deref(),
         Ok("refs/heads/media-native-sdk-20261228"
-            | "refs/heads/media-native-rights-final-20261230-r3")
+            | "refs/heads/media-native-rights-final-20261231-r4")
     ));
     let own = std::env::var("RELAYHUSH_CANDIDATE_LOCAL_IPS")
         .expect("explicit host IPv4 allowlist")
