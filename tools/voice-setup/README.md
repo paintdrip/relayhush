@@ -1,4 +1,4 @@
-# Assisted private Windows x64 native-media build (experimental)
+# Relayhush 0.2.0 · Windows x64 source setup
  
 This is a **source-only** fallback while Relayhush's public native-media binary distribution is blocked. It builds the existing native Rust desktop with the actual voice feature on your Windows computer, directly using the exact reviewed upstream SDK. No linked executable or SDK is distributed by Relayhush; this does not establish codec patent clearance or a right to distribute the locally built program. Never publish the output. See [SDK distribution audit](../../docs/THIRD_PARTY.md) and [full Windows review](../../docs/WINDOWS-DISTRIBUTION-AUDIT.md).
 
@@ -10,11 +10,12 @@ GPUI uses the installed [MSVC/Windows SDK and Direct3D renderer](https://gpui.rs
 
 ## Быстрый старт на Windows: запустить мастер
 
-Для разработки скачайте архив исходников проверяемой ветки через **Code → Download ZIP** и полностью распакуйте в новую локальную папку. Готового официального релиза alpha.3 нет. Не путайте этот путь с установкой обычного клиентского пакета. Дважды щёлкните **`SETUP-VOICE-WINDOWS.cmd`** в корне. Это открытый текстовый файл: штатный .NET Framework x64 локально компилирует небольшой графический мастер; он не содержит ни SDK, ни готового голосового клиента.
+[Скачайте архив 0.2.0](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip) и распакуйте его в отдельную папку, которую не будете перемещать. Дважды щёлкните **`SETUP-VOICE-WINDOWS.cmd`**. Штатный .NET Framework x64 откроет графический мастер. Готового клиента и SDK в архиве нет.
 
 1. **Проверить инструменты** ничего не загружает. Нужны PowerShell 7.2+, Rust 1.101.0 MSVC x64, C++ Build Tools, Windows SDK. Мастер предлагает официальные страницы и команду Rust; ничего не устанавливает вместо вас. Если Windows/организация блокирует запуск, не отключайте защиту: согласуйте запуск со своим администратором.
 2. Если инструменты готовы, поставьте галочку загрузки и нажмите **Собрать и проверить**. Скачивается проверяемый официальный SDK (~114 МБ) и закреплённые версии зависимостей Rust. Рекомендуется 15 ГБ свободного места. [Предыдущая независимая проверка той же командной сборки из ZIP](https://github.com/paintdrip/relayhush/actions/runs/52258012687) заняла около 8,5 минут от начала проверки инструментов до конца, из них 5 мин 39 с на оптимизированную компиляцию на подготовленном Windows CI. Первичная установка инструментов и время на вашем ПК в это не входят.
-3. После локальной проверки кнопка **Открыть проверенный клиент** разблокируется. Клиент не запускается сам. Для общения с другом необходим адрес частного сервера; для группы и экрана нужен собственный LiveKit SFU. [Первый звонок и второй компьютер](FIRST-CALL.md). Самостоятельно собранный клиент не пересылайте. Настройки и старая текстовая версия не перезаписываются.
+3. Нажмите **Открыть проверенный клиент** и введите приглашение и имя. [Первый звонок](FIRST-CALL.md).
+4. Для повторного запуска откройте тот же файл и нажмите **Проверить и открыть**. Скачивать SDK и собирать клиент повторно не требуется. Готовые файлы предназначены только для локального использования.
 
 Ниже приведён тот же сценарий по отдельным командам, включая автономную сборку с уже загруженными зависимостями.
 

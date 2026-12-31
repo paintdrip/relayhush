@@ -227,42 +227,57 @@ try {
     if ($LASTEXITCODE -ne 0 -or !(Test-VoiceSourceSelfCheck $selfCheck $false)) {throw 'Ready state did not yield GPUI with native voice'}
     $ExpectedDesktopHash=(Get-FileHash -LiteralPath $desktopPath -Algorithm SHA256).Hash
     foreach ($exact in @($desktopPath,$serverPath)) { Test-HeldIdentity $exact $true }
-    Use-Button $launch
-    Wait-Until {
-        $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'relayhush-desktop.exe'")
-        if ($children.Count -gt 1) {throw 'Wizard launched more than one desktop'}
-        if ($children.Count -eq 0) {return $false}
-        if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$desktopPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Wizard launched a different path'}
-        $id=[int]$children[0].ProcessId
-        if (!$script:member) {
-            $script:safeMember=[RhOwnButton]::PinMember($id)
-            $script:member=[Diagnostics.Process]::GetProcessById($id)
+    foreach ($entry in @('first','existing')) {
+        if ($entry -eq 'first') {
+            Use-Button $launch
+        } else {
+            Toggle-Consent
+            Wait-Until { !(Is-Enabled $build) } 10 'no download consent on repeat launch'
+            $repeat = Find-OwnControl 'VerifyExisting' 'Проверить и открыть'
+            if (!(Is-Enabled $repeat)) {throw 'Verified local client missing'}
+            Use-Button $repeat
         }
-        if ($script:member.Id -ne $id -or $script:member.HasExited) {throw 'Launched member process changed or exited'}
-        $byPid=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
-        $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Relayhush')
-        $both=[System.Windows.Automation.AndCondition]::new($byPid,$byName)
-        $tops=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$both)
-        if ($tops.Count -gt 1) {throw 'Ambiguous member window'}
-        if ($tops.Count -ne 1 -or $tops[0].Current.NativeWindowHandle -eq 0) {return $false}
-        $top=$tops[0]
-        foreach ($label in @('Ссылка-приглашение','Ваше имя')) {
-            $name=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
-            $kind=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
-            $field=$top.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($name,$kind))
-            if ($field.Count -ne 1 -or $field[0].Current.ProcessId -ne $id -or $field[0].Current.IsOffscreen -or $field[0].Current.BoundingRectangle.IsEmpty) {return $false}
-        }
-        $script:childTop=$top
-        return $true
-    } 65 'same-file GPUI child and two visible Russian first-run editors'
-    if ((Get-FileHash -LiteralPath $member.MainModule.FileName -Algorithm SHA256).Hash -cne $ExpectedDesktopHash) {throw 'Launched program does not match held/verified bytes'}
-    # AccessKit may expose WindowPattern without supporting its Close method. Use the same
-    # ordinary titlebar WM_CLOSE and positive exited-zero proof as the standalone smoke.
-    'WIZARD_OBSERVED_EXACT_GPUI_INVITE_WINDOW held_image two_visible_russian_fields'
-    if (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Failed to post native close to the verified visible member window'}
-    $memberExit=[RhOwnButton]::ExitFrom($safeMember,$member.Id)
-    if ($memberExit -ne 0) {throw "Owned GPUI member exited with nonzero code $memberExit"}
-    'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_russian_fields no_credentials_no_devices'
+        Wait-Until {
+            $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'relayhush-desktop.exe'")
+            if ($children.Count -gt 1) {throw 'Wizard launched more than one desktop'}
+            if ($children.Count -eq 0) {return $false}
+            if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$desktopPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Wizard launched a different path'}
+            $id=[int]$children[0].ProcessId
+            if (!$script:member) {
+                $script:safeMember=[RhOwnButton]::PinMember($id)
+                $script:member=[Diagnostics.Process]::GetProcessById($id)
+            }
+            if ($script:member.Id -ne $id -or $script:member.HasExited) {throw 'Launched member process changed or exited'}
+            $byPid=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
+            $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Relayhush')
+            $both=[System.Windows.Automation.AndCondition]::new($byPid,$byName)
+            $tops=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$both)
+            if ($tops.Count -gt 1) {throw 'Ambiguous member window'}
+            if ($tops.Count -ne 1 -or $tops[0].Current.NativeWindowHandle -eq 0) {return $false}
+            $top=$tops[0]
+            foreach ($label in @('Ссылка-приглашение','Ваше имя')) {
+                $name=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
+                $kind=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+                $field=$top.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($name,$kind))
+                if ($field.Count -ne 1 -or $field[0].Current.ProcessId -ne $id -or $field[0].Current.IsOffscreen -or $field[0].Current.BoundingRectangle.IsEmpty) {return $false}
+            }
+            $script:childTop=$top
+            return $true
+        } 65 'same-file GPUI child and two visible Russian first-run editors'
+        if ((Get-FileHash -LiteralPath $member.MainModule.FileName -Algorithm SHA256).Hash -cne $ExpectedDesktopHash) {throw 'Launched program does not match held/verified bytes'}
+        # AccessKit may expose WindowPattern without supporting its Close method. Use the same
+        # ordinary titlebar WM_CLOSE and positive exited-zero proof as the standalone smoke.
+        'WIZARD_OBSERVED_EXACT_GPUI_INVITE_WINDOW held_image two_visible_russian_fields'
+        if (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Failed to post native close to the verified visible member window'}
+        $memberExit=[RhOwnButton]::ExitFrom($safeMember,$member.Id)
+        if ($memberExit -ne 0) {throw "Owned GPUI member exited with nonzero code $memberExit"}
+        'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_russian_fields no_credentials_no_devices'
+        if ($entry -eq 'existing') { 'WIZARD_REPEAT_VERIFIED_LAUNCH_PASS no_download_consent' }
+        $safeMember.Dispose()
+        $safeMember=$null
+        $member.Dispose()
+        $member=$null
+    }
     # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
     Write-Output ("WIZARD_SOURCE_BUILD_VERIFIED elapsed_seconds={0} (actual normal GPUI first run; no call or installation)" -f [int]$timer.Elapsed.TotalSeconds)

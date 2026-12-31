@@ -6,6 +6,14 @@ ROOT=Path(__file__).resolve().parents[1]
 LAUNCH='SETUP-VOICE-WINDOWS.cmd'
 SOURCE='tools/voice-setup/Wizard.cs'
 class WizardContract(unittest.TestCase):
+    def test_returning_user_can_verify_and_open_without_rebuilding(self):
+        wizard=(ROOT/SOURCE).read_text(encoding="utf-8")
+        self.assertIn('verify.Click+=delegate{StartPhase("Verify",true);}',wizard)
+        self.assertIn('if(openAfterVerify && verified) launch.PerformClick();',wizard)
+        self.assertIn('else if(finished=="Build"&&!halt) { StartPhase("Verify"); return; }',wizard)
+        self.assertIn('if(name=="Verify") HoldCandidate();',wizard)
+        self.assertIn('File.Exists(desktop)&&File.Exists(server)',wizard)
+        self.assertIn('Проверить и открыть',wizard)
     def archive(self, extra):
         b=io.BytesIO()
         with zipfile.ZipFile(b,'w') as z:
@@ -106,9 +114,14 @@ class WizardContract(unittest.TestCase):
         self.assertIn('$claims.sub -cne $expectedSubject',verify)
         self.assertIn('JWT signature mismatch',verify)
         self.assertIn('Outsider call authorization not denied',verify)
-    def test_first_screen_separates_downloadable_text_from_unreleased_voice(self):
+    def test_first_screen_separates_source_release_from_legacy_text_binary(self):
         s=(ROOT/'README.md').read_text(encoding='utf-8')
         download='relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip'
+        source='releases/download/v0.2.0/relayhush-0.2.0-source.zip'
+        self.assertIn(source,s[:2100])
+        self.assertLess(s.index(source),s.index(download))
+        self.assertIn('SETUP-VOICE-WINDOWS.cmd',s[:2100])
+        self.assertIn('no prebuilt EXE',s[:2100])
         self.assertTrue(download in s[:2100],'the only real member download must precede developer build recipes')
         self.assertIn('GPUI',s[:2100]);self.assertIn('text-only',s[:2100].lower())
         self.assertNotIn('cargo run',s[:s.index(download)])

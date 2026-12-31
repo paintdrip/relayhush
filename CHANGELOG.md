@@ -1,6 +1,12 @@
 # Changelog
 
-## In development: GPUI member workbench (not released)
+## 0.2.0 — 2026-12-31 · source release
+
+- Extract the [source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip) and open `SETUP-VOICE-WINDOWS.cmd` to build the GPUI client locally. The new **Проверить и открыть** action verifies and launches an existing build without downloading the SDK again.
+- The source wizard uses the stock SDK without the custom per-track gain bridge. This release excludes native binaries and packaged updates.
+- [Windows stock rehearsal](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260) passed duplex Opus, changing VP8 frames, revocation and review-material integrity. Physical headset acceptance remains open.
+
+### GPUI and voice changes
 
 - Corrected the connected voice-room state and added the real participant-view screenshot after verified default-device duplex. Updated the public product README and four actual GPUI showcase windows
   from [0c27637's verified private workbench](docs/gpui-screens/README.md);
@@ -101,7 +107,7 @@
 - Native GPUI window over the same authenticated chat and consent-gated call services, invite-first sign-in, compact room rail, adaptive navigation and Gruvbox themes.
 - Windows tests now decode the multilingual README as UTF-8 and cancel update checks before examining installation metadata. Packaging / physical media checks still apply to exact final bytes.
 
-## 0.2.0 — release candidate, not yet published
+### Invitations, calls and platform support
 
 - Member onboarding takes a one-use private invitation and a display name. Windows users can explicitly remember their own login in Credential Manager. Operators, not each member, configure private relay credentials.
 - The [two actual graphical clients](https://github.com/paintdrip/relayhush/actions/runs/52268020266) exchanged distinct remote signals; [private DM relay](https://github.com/paintdrip/relayhush/actions/runs/52268020242), separate three-participant SFU, selected native capture, per-action local audio feedback and Windows global shortcuts have independent scoped evidence.

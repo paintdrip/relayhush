@@ -1,4 +1,8 @@
-# Relayhush 0.2.0: что на самом деле проверено
+# Relayhush 0.2.0 — выпуск исходников
+
+[Скачать ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip) · [Контрольная сумма и описание](https://github.com/paintdrip/relayhush/releases/tag/v0.2.0) · [Первый запуск](../tools/voice-setup/FIRST-CALL.md)
+
+Распакуйте архив целиком и запустите `SETUP-VOICE-WINDOWS.cmd`. Мастер соберёт клиент на вашем компьютере. Для повторного запуска выберите **Проверить и открыть**. Готовых EXE, MSI и portable в выпуске нет. Проверки ниже различают сборку из исходников и подготовку пакетов для распространения.
 
 ## 31 декабря 2026 года
 

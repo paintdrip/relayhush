@@ -19,7 +19,11 @@
   <a href="docs/V020-USER-REPORT-RU.md">По-русски</a>
 </p>
 
-> **Release status:** the downloadable **[Windows x64 text-only ZIP (7.80 MiB)](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip)** is the older v0.1.0-alpha.2 preview. The new GPUI voice client is being prepared for v0.2.0; its installer is **not published yet**. The images below are actual development windows, not the downloadable alpha.
+> **[Relayhush 0.2.0 · Download source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip)** · [Checksums and release notes](https://github.com/paintdrip/relayhush/releases/tag/v0.2.0) · [Первый запуск на Windows](tools/voice-setup/FIRST-CALL.md)
+>
+> Extract the whole ZIP and double-click **`SETUP-VOICE-WINDOWS.cmd`**. The Windows wizard builds the GPUI voice client on your PC. This release has no prebuilt EXE, MSI or portable client.
+
+The [older Windows text-only preview](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) runs without build tools and has no voice or screen sharing.
 
 [![Relayhush's native GPUI conversation in dark Gruvbox, Russian interface](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
 
@@ -34,7 +38,7 @@
 - **A native workbench.** Dark and light Gruvbox themes, Russian by default, saved English, keyboard controls, reduced motion and a version-aware update action. An optional Windows game HUD does not inject into the game.
 - **Self-hosted.** A private Relayhush control server, LiveKit SFU and authenticated TURN relay. No public hosted account service is required.
 
-These are capabilities of the development GPUI client; see [verification and limitations](#verification-and-release-readiness) for what has actually passed.
+The source wizard uses the upstream WebRTC SDK. Its build lacks the custom per-track volume bridge and packaged MSI/portable updates. See [verification and limitations](#verification-and-release-readiness).
 
 [![Actual GPUI connected voice participant view, dark Gruvbox, RU](docs/gpui-screens/voice-connected-ru.png)](docs/gpui-screens/README.md)
 
@@ -56,7 +60,14 @@ These are capabilities of the development GPUI client; see [verification and lim
 
 ## Windows: what can I use today?
 
-### Available now: Windows text preview
+### Relayhush 0.2.0 quick start
+
+1. [Download the v0.2.0 source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip) and extract it to a permanent, writable folder. Open **`SETUP-VOICE-WINDOWS.cmd`** there.
+2. Select **Проверить инструменты**. The wizard links to PowerShell 7.2+ x64, Rustup and Visual Studio C++ Build Tools. Install Rust 1.101.0 MSVC x64 and include the Windows SDK with C++. Allow about 15 GB free for the first build. [Setup guide](tools/voice-setup/README.md).
+3. Allow the SDK and Cargo downloads, then select **Собрать и проверить**. When verification succeeds, choose **Открыть проверенный клиент**. Paste your private invitation and choose a name. The group administrator supplies the server.
+4. Next time, open the same CMD and select **Проверить и открыть**. Keep the folder and its `target` directory. Each user builds locally. Do not redistribute the resulting binaries.
+
+### Historical Windows text preview
 
 [Download ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) · [SHA-256 checksums](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/SHA256SUMS.txt) · [Text preview guide (RU)](docs/WINDOWS-TEXT-PREVIEW.md).
 
@@ -64,11 +75,9 @@ These are capabilities of the development GPUI client; see [verification and lim
 2. For a local text session, the host runs `relayhush-server.exe`; the member opens `relayhush-desktop.exe`.
 3. Use your private invitation. This older package **cannot make calls or share a screen**.
 
-### Next release: v0.2.0
+### Native packages
 
-The planned member download is a single per-user Windows MSI with a matching standalone portable ZIP. Install or unpack, accept the third-party Windows binary terms once, open Relayhush, paste your group's invite, choose a name. The member should not need Rust, an SDK, server passwords or manual TURN configuration. [Windows setup and binary terms](docs/WINDOWS-NATIVE-PREVIEW.md) · [Installation design](docs/WINDOWS-USER-INSTALLER.md).
-
-**No approved v0.2.0 installer exists yet.** The [Windows rehearsal](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260) passed a two-client call with synthetic audio and screen frames. Both clients used the stock SDK. The release build still needs the same check with the custom SDK, independent review and a call across two real networks. [Verification](docs/NATIVE-RIGHTS-REVIEW-PROCEDURE.md) · [Release status (RU)](docs/V020-USER-REPORT-RU.md).
+[Windows rehearsal](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260) passed a contained two-client call with synthetic audio and screen frames. A prebuilt package still needs exact custom SDK and linked-code review, installer verification and a physical test across two networks. [Status in Russian](docs/V020-USER-REPORT-RU.md).
 
 ### System requirements
 
