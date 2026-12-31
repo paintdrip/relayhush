@@ -74,6 +74,16 @@ used dynamic CRT and its evidence cannot be transferred.
 
 ## 1. Identify the run and source evidence
 
+[PR 11 on Windows Server 2022](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260)
+verified the two held stock clients, server, revocation, all 5,262 link input
+rows and the 897-file source/fixture manifest. The ordinary GN and archive
+inputs were synthetic. Repeat the checks with the exact custom candidate.
+
+The next source contract names are `media-native-rights-final-20261231-r4`,
+`media-native-rights-reference-20261231-r4` and `media-native-rights-review-20261231-r4`.
+Each takes one first creation by the owner and one attempt. The two independent
+records can only follow the respective actual evidence. Never create placeholders.
+
 The previously authorized, now failed and immutable r2 lane is
 `media-native-rights-final-20261230-r2`; retain its actual failed evidence and
 never rerun it. The `media-native-rights-final-20261230-r3` lane and its two

@@ -68,7 +68,7 @@ These are capabilities of the development GPUI client; see [verification and lim
 
 The planned member download is a single per-user Windows MSI with a matching standalone portable ZIP. Install or unpack, accept the third-party Windows binary terms once, open Relayhush, paste your group's invite, choose a name. The member should not need Rust, an SDK, server passwords or manual TURN configuration. [Windows setup and binary terms](docs/WINDOWS-NATIVE-PREVIEW.md) · [Installation design](docs/WINDOWS-USER-INSTALLER.md).
 
-**No approved v0.2.0 installer exists yet.** The [third Windows candidate](https://github.com/paintdrip/relayhush/actions/runs/52843031726) passed the custom SDK and desktop checks. Its isolated call test stopped before media started, and the review files could not be exported. No installer was produced. [Verification and recovery](docs/NATIVE-RIGHTS-REVIEW-PROCEDURE.md) · [Release status (RU)](docs/V020-USER-REPORT-RU.md).
+**No approved v0.2.0 installer exists yet.** The [Windows rehearsal](https://github.com/paintdrip/relayhush/actions/runs/52939758845/job/163904403260) passed a two-client call with synthetic audio and screen frames. Both clients used the stock SDK. The release build still needs the same check with the custom SDK, independent review and a call across two real networks. [Verification](docs/NATIVE-RIGHTS-REVIEW-PROCEDURE.md) · [Release status (RU)](docs/V020-USER-REPORT-RU.md).
 
 ### System requirements
 

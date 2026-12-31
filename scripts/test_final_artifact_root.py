@@ -25,30 +25,36 @@ class FinalArtifactRootTests(unittest.TestCase):
         self.assertEqual(flow.count('retention-days: 1'),3)
         self.assertEqual(flow.count('include-hidden-files: false'),3)
 
-    def test_r3_scope_is_exact_and_old_lanes_are_not_reused(self):
+    def test_r4_scope_is_exact_and_old_lanes_are_not_reused(self):
         import build_noffmpeg_windows as builder
         import final_native_review_rendezvous as rendezvous
         import final_windows_media_evidence as contained
         import check_native_review_record as signer
         project=Path(__file__).resolve().parents[1]
-        final='refs/heads/media-native-rights-final-20261230-r3'
-        reference='refs/heads/media-native-rights-reference-20261230-r3'
-        review='refs/heads/media-native-rights-review-20261230-r3'
+        final='refs/heads/media-native-rights-final-20261231-r4'
+        reference='refs/heads/media-native-rights-reference-20261231-r4'
+        review='refs/heads/media-native-rights-review-20261231-r4'
+        def historical(ref):
+            return [ref.replace('20261231-r4',suffix) for suffix in
+                    ('20261230','20261230-r1','20261230-r2','20261230-r3','20261231')]
         self.assertEqual((builder.FINAL_REF,contained.FINAL_REF,signer.CANDIDATE_REF),(final,final,final))
         self.assertEqual((rendezvous.REFERENCE_REF,signer.REFERENCE_REF),(reference,reference))
         self.assertEqual((rendezvous.REVIEW_REF,signer.REF),(review,review))
         for path,ref in (('native-media-final.yml',final),('native-media-reference-review.yml',reference),('native-media-review.yml',review)):
             text=(project/'.github/workflows'/path).read_text(encoding='utf-8')
             self.assertIn('branches: ['+ref.rsplit('/',1)[1]+']',text)
-            self.assertNotIn('branches: ['+ref.removesuffix('-r3').rsplit('/',1)[1]+']',text)
-            self.assertNotIn('branches: ['+ref.replace('-r3','-r2').rsplit('/',1)[1]+']',text)
+            self.assertIn("github.actor == 'paintdrip'",text)
+            self.assertIn("github.event.created == true",text)
+            self.assertIn("github.run_attempt == 1",text)
+            for old in historical(ref):
+                self.assertNotIn('branches: ['+old.rsplit('/',1)[1]+']',text)
         for path in ('scripts/smoke_verified_member_packages.ps1','crates/media/tests/noffmpeg_opus_loopback.rs'):
             text=(project/path).read_text(encoding='utf-8')
             self.assertIn(final,text)
-            self.assertNotIn(final.removesuffix('-r3')+'"',text)
-            self.assertNotIn(final.removesuffix('-r3')+"'",text)
-            self.assertNotIn(final.replace('-r3','-r2'),text)
+            for old in historical(final):
+                self.assertNotIn(old+'"',text)
+                self.assertNotIn(old+"'",text)
         env={'GITHUB_ACTIONS':'true','RUNNER_OS':'Windows','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_REF':final,'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1'}
         builder.scope(env,'win32',final_mode=True)
-        for old in (final.replace('-r3','-r2'),final.removesuffix('-r3'),'refs/heads/media-native-final-20261228','refs/heads/main'):
+        for old in (*historical(final),'refs/heads/media-native-final-20261228','refs/heads/main'):
             with self.assertRaises(builder.BuildError):builder.scope(dict(env,GITHUB_REF=old),'win32',final_mode=True)

@@ -71,7 +71,7 @@ if($PortableUser){
     Need ((Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json).'relayhush-preferences-v1') 'actual saved GPUI portable preferences missing'
     Write-Output 'MEMBER_ACTUAL_STANDARD_PORTABLE_GUI_PASSED';exit 0
 }
-Need ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:GITHUB_REF -eq 'refs/heads/media-native-rights-final-20261230-r3' -and $env:GITHUB_RUN_ATTEMPT -eq '1' -and $env:GITHUB_REPOSITORY -eq 'paintdrip/relayhush') 'fixed hosted final run required'
+Need ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:GITHUB_REF -eq 'refs/heads/media-native-rights-final-20261231-r4' -and $env:GITHUB_RUN_ATTEMPT -eq '1' -and $env:GITHUB_REPOSITORY -eq 'paintdrip/relayhush') 'fixed hosted final run required'
 Need (!(Test-Path -LiteralPath $Output)) 'smoke receipt exists'
 $install=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Relayhush Program';$exe=Join-Path $install 'relayhush-desktop.exe'
 $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'Relayhush\Relayhush.lnk'
