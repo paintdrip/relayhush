@@ -1,5 +1,14 @@
 # Relayhush
 
+For local Windows voice recovery, read [build 2](docs/WINDOWS-VOICE-BUILD-2-RU.md).
+Run the selected GPUI voice client with the actual feature graph. Exercise the
+two-provider rustls regression, joining, a second join, stale callbacks, and
+connection failures. Log typed outcomes only. Do not start the WASAPI meter
+during enumeration, navigation, sign-in or call setup. The only capture action
+for this meter is its explicit button. The separately generated local setup
+checks the prior EXE and marker, preserves profile bytes, and saves a backup.
+These local checks do not replace the independently reviewed release gates.
+
 Personal Windows export (post-v0.2.0 main only) is a private copy of the
 verified held assisted GPUI client. Never publish its ZIP, SDK or linked EXE.
 Keep the five-entry allowlist, original notices, fresh output and readback

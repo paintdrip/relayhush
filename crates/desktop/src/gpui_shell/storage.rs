@@ -12,7 +12,7 @@ const MAX: u64 = 128 * 1024;
 fn allowed(k: &str) -> bool {
     matches!(
         k,
-        "relayhush-preferences-v1" | "relayhush-participant-mixes-v1"
+        "relayhush-microphone-v1" | "relayhush-preferences-v1" | "relayhush-participant-mixes-v1"
     ) || k == crate::session_store::KEY
 }
 fn plain_file(meta: &std::fs::Metadata) -> bool {

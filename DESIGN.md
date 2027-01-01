@@ -2,6 +2,12 @@
 
 ## GPUI member interface
 
+The Windows voice branch uses a responsive call grid with round profile photos,
+explicit microphone state on the local tile and a centered active call dock.
+The 52 px idle dock expands to 66 px while active. Keep chat accessible when
+the same conversation supports text. The audio page offers an input picker,
+a bounded local level check and the confirmed active selection during a call.
+
 In Settings, **Voice and audio** is a local-preferences page even before the first invitation. Back and Escape return to Settings. In the opt-in game HUD, microphone-only mute and global sound-off have distinct short labels; the combined sharing status still respects hide-while-sharing.
 
 A conversation gets one owner action for invitations: **Invite → Copy invitation → Invite**. After copying, a short status explains how to invite the next person. Do not add a sharing panel, automatically request another code, or expose a private link in status text. Each action keeps the same position in both languages and themes.

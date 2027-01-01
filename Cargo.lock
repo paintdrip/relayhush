@@ -6089,6 +6089,7 @@ dependencies = [
  "relayhush-platform",
  "relayhush-server",
  "relayhush-updater",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",

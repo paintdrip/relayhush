@@ -54,6 +54,20 @@ class GpuiNotices(unittest.TestCase):
                 with self.assertRaises(ValueError):require_package_rows(rows)
         finally:sys.path.remove(str(DIR))
 
+    def test_provider_selection_reconstructs_only_the_exact_gateway_lock(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,GATEWAY_LF
+            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            edge=b' "relayhush-updater",\n "rustls",\n'
+            before=raw.replace(edge,b' "relayhush-updater",\n',1)
+            self.assertEqual(hashlib.sha256(before).hexdigest(),GATEWAY_LF)
+            self.assertEqual(known_lock_pair(before),known_lock_pair(raw))
+            for bad in (edge+edge,edge.replace(b'rustls',b'ring')):
+                with self.assertRaises(ValueError):known_lock_pair(raw.replace(edge,bad,1))
+        finally:sys.path.remove(str(DIR))
+
     def test_exact_immutable_sources_and_packaged_inputs(self):
         src=json.loads((DIR/'gpui-source-delta.json').read_text())
         all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}

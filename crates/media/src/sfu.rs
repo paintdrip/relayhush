@@ -812,6 +812,11 @@ pub struct VoiceSession {
     closed: bool,
     _lease: Lease,
 }
+pub enum ConnectStage {
+    Audio,
+    Signaling,
+}
+
 impl VoiceSession {
     pub async fn connect(endpoint: &str, token: &str) -> Result<Self, MediaError> {
         Self::connect_with_participant_mix(endpoint, token, Vec::new()).await
@@ -821,7 +826,15 @@ impl VoiceSession {
         token: &str,
         initial: Vec<(String, ParticipantMix)>,
     ) -> Result<Self, MediaError> {
-        Self::connect_inner(endpoint, token, initial, false).await
+        Self::connect_with_progress(endpoint, token, initial, |_| {}).await
+    }
+    pub async fn connect_with_progress(
+        endpoint: &str,
+        token: &str,
+        initial: Vec<(String, ParticipantMix)>,
+        progress: impl FnMut(ConnectStage),
+    ) -> Result<Self, MediaError> {
+        Self::connect_inner(endpoint, token, initial, false, progress).await
     }
     #[cfg(feature = "isolated-media-evidence")]
     pub async fn connect_isolated_diagnostic(
@@ -832,13 +845,14 @@ impl VoiceSession {
         isolation.recheck()?;
         crate::diagnostic::require_local_endpoint(endpoint, "ws")?;
         isolation.enable_loopback_if_needed()?;
-        Self::connect_inner(endpoint, token, Vec::new(), true).await
+        Self::connect_inner(endpoint, token, Vec::new(), true, |_| {}).await
     }
     async fn connect_inner(
         endpoint: &str,
         token: &str,
         initial: Vec<(String, ParticipantMix)>,
         diagnostic: bool,
+        mut progress: impl FnMut(ConnectStage),
     ) -> Result<Self, MediaError> {
         if initial.len() > 512
             || initial
@@ -851,6 +865,7 @@ impl VoiceSession {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| MediaError::ConnectionFailed)?;
         let lease = Lease::acquire()?;
+        progress(ConnectStage::Audio);
         let audio = if diagnostic {
             None
         } else {
@@ -858,6 +873,7 @@ impl VoiceSession {
                 PlatformAudio::new().map_err(|_| MediaError::DeviceUnavailable)?,
             ))
         };
+        progress(ConnectStage::Signaling);
         let mut options = RoomOptions::default();
         options.auto_subscribe = false;
         options.join_retries = 1;

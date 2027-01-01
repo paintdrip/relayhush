@@ -15,6 +15,7 @@ mod gpui_shell;
 #[cfg(any(test, all(windows, feature = "stable-client")))]
 mod portable_terms;
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
+mod diagnostics;
 mod icons;
 #[cfg(feature = "isolated-media-evidence")]
 mod isolated_media_evidence;
@@ -46,6 +47,8 @@ mod update_ui;
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "voice")]
 mod voice_ui;
+#[cfg(feature = "voice")]
+use diagnostics::voice::{Attempt, Stage};
 #[cfg(feature = "voice")]
 use voice_ui::VoiceUi;
 #[cfg(feature = "voice")]
@@ -140,6 +143,8 @@ struct App {
     participant_mixer: participant_mix_ui::ParticipantMixer,
     #[cfg(feature = "voice")]
     voice: VoiceUi,
+    #[cfg(feature = "voice")]
+    attempt: Option<Attempt>,
     #[cfg(feature = "voice")]
     peer: PeerUi,
     #[cfg(feature = "voice")]
@@ -253,6 +258,8 @@ impl App {
             #[cfg(feature = "voice")]
             voice: VoiceUi::new(ctx.clone(), prefs.clone()),
             #[cfg(feature = "voice")]
+            attempt: None,
+            #[cfg(feature = "voice")]
             peer: PeerUi::new(prefs.clone(), ctx.clone()),
             #[cfg(feature = "voice")]
             call_space: None,
@@ -301,15 +308,24 @@ impl App {
             let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
             self.platform.update_hud(status, &self.prefs);
             let (connected, connecting, error) = self.voice.state();
-            if self.call_space.is_some()
-                && self.call_media_requested
-                && !connected
-                && !connecting
-                && error.is_some()
-            {
-                let error = error.unwrap_or_default();
+            let closed = self.voice.worker_closed();
+            let failure = self
+                .attempt
+                .as_ref()
+                .and_then(|a| a.poll(Instant::now(), connected, closed));
+            if let Some(reason) = failure.or_else(|| {
+                error.filter(|_| {
+                    self.call_space.is_some()
+                        && self.call_media_requested
+                        && !connected
+                        && !connecting
+                })
+            }) {
                 self.end_call();
-                self.notice = error;
+                if closed {
+                    self.voice = VoiceUi::new(ctx.clone(), self.prefs.clone());
+                }
+                self.notice = reason;
             }
             if let Some(id) = self.call_space
                 && Instant::now() >= self.next_heartbeat
@@ -626,6 +642,9 @@ impl App {
             let pending = self.pending_request.take();
             match result {
                 Err(e) => {
+                    if let Some(req) = &pending {
+                        diagnostics::failure(req, e);
+                    }
                     #[cfg(feature = "voice")]
                     let active_room = self.call_space;
                     #[cfg(not(feature = "voice"))]
@@ -893,6 +912,9 @@ impl App {
                         && !self.call_media_requested
                     {
                         self.call_media_requested = true;
+                        if let Some(a) = &self.attempt {
+                            a.set(Stage::Access);
+                        }
                         self.start(Request::CallToken(id, lease.lease));
                     }
                 }
@@ -904,7 +926,11 @@ impl App {
                             .as_ref()
                             .map(|scope| self.participant_mixer.initial(scope))
                             .unwrap_or_default();
-                        self.voice.connect(token.url, token.token, initial);
+                        if let Some(a) = &self.attempt {
+                            a.set(Stage::Worker);
+                            self.voice
+                                .connect(token.url, token.token, initial, a.clone());
+                        }
                     }
                 }
                 #[cfg(feature = "voice")]
@@ -949,12 +975,21 @@ impl App {
     #[cfg(feature = "voice")]
     fn begin_call(&mut self, id: i64) {
         if self.call_space.is_none() && !self.peer.active() {
+            if self.control.busy() {
+                self.notice = "Wait for the current voice operation".into();
+                return;
+            }
+            self.notice.clear();
+            self.attempt = Some(Attempt::start());
             self.call_label = self.current_name(id);
             self.call_space = Some(id);
             self.call_lease = None;
             self.call_media_requested = false;
             self.next_heartbeat = Instant::now() + Duration::from_secs(25);
             self.start(Request::CallJoin(id));
+            if !self.control.busy() {
+                self.end_call();
+            }
         }
     }
     #[cfg(feature = "voice")]
@@ -963,6 +998,9 @@ impl App {
     }
     #[cfg(feature = "voice")]
     fn clear_group_call(&mut self, notify_server: bool) {
+        if let Some(a) = self.attempt.take() {
+            a.set(Stage::Closed);
+        }
         self.call_members.clear();
         self.voice.stop();
         self.call_media_requested = false;
@@ -2301,6 +2339,8 @@ impl eframe::App for App {
     }
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(feature = "voice")]
+    diagnostics::voice::init_tls();
     #[cfg(feature = "isolated-media-evidence")]
     {
         let args: Vec<_> = std::env::args().skip(1).collect();

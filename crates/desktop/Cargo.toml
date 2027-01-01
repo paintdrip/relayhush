@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
 relayhush-core = { path = "../core", optional = true }
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }
 serde = { version = "1", features = ["derive"] }
@@ -47,4 +48,4 @@ stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "por
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]
 portable-provenance = ["relayhush-updater/portable-provenance"]
 voice-vp8-only = ["voice", "relayhush-media/vp8-only-screen"]
-voice = ["dep:relayhush-core","dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio","relayhush-platform/local-call-cues"]
+voice = ["dep:rustls","dep:relayhush-core","dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio","relayhush-platform/local-call-cues"]

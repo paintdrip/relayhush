@@ -429,8 +429,8 @@ impl ScreenGeometry {
 mod sfu;
 #[cfg(feature = "sfu")]
 pub use sfu::{
-    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, LocalVoiceState, MuteHandle,
-    RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
+    AudioDevice, AudioProcessingCapabilities, ConnectStage, DecodedScreenFrame, LocalVoiceState,
+    MuteHandle, RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
 };
 #[cfg(feature = "isolated-media-evidence")]
 pub use sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};

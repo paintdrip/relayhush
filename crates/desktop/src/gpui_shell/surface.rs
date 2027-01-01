@@ -1,3 +1,7 @@
+#[cfg(feature = "voice")]
+mod call;
+#[cfg(all(windows, feature = "voice"))]
+mod mic_panel;
 mod updates;
 use super::*;
 use gpui::{AnyElement, ClickEvent, Div, FontWeight, Role, Stateful, svg};
@@ -20,6 +24,7 @@ fn heading(key: &'static str, label: impl Into<SharedString>, sz: f32) -> Statef
     div()
         .id(format!("heading-{key}"))
         .role(Role::Heading)
+        .aria_label(label.clone())
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(sz))
         .line_height(px(sz + 7.))
@@ -69,6 +74,7 @@ fn avatar(
         circle.child(
             gpui::img(image)
                 .size_full()
+                .rounded(px(width / 2.))
                 .object_fit(gpui::ObjectFit::Cover),
         )
     } else {
@@ -107,7 +113,18 @@ fn btn(
     let over = id.clone();
     let down = id.clone();
     let activated = id.clone();
+    #[cfg(feature = "voice")]
+    let call_key = matches!(
+        id.as_ref(),
+        "mic" | "deafen" | "participants" | "share" | "leave"
+    );
+    #[cfg(feature = "voice")]
+    let hangup = id.as_ref() == "leave";
     let fg = match look {
+        #[cfg(feature = "voice")]
+        _ if hangup => 0xffffff,
+        #[cfg(feature = "voice")]
+        _ if call_key && glyph == Some("mic-off") => p.danger,
         Look::Primary => p.on_accent,
         Look::Danger => p.danger,
         _ => p.text,
@@ -165,6 +182,18 @@ fn btn(
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
     };
+    #[cfg(feature = "voice")]
+    if call_key {
+        b = b
+            .h(px(42.))
+            .w(px(if hangup { 60. } else { 44. }))
+            .px(px(0.))
+            .justify_center()
+            .rounded(px(11.))
+            .flex_none()
+            .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
+            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.line })));
+    }
     let mut content = div().flex().items_center().gap(px(8.));
     if let Some(g) = glyph {
         content = content.child(icon(g, fg, 17.));
@@ -701,6 +730,28 @@ impl Shell {
             ));
         }
         header = header.child(heading("content-title", head, 18.).truncate().flex_1());
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Conversation
+            && self.call_here()
+            && self
+                .session
+                .selected
+                .is_some_and(|id| self.session.can_message(id))
+        {
+            header = header.child(btn(
+                "call-view",
+                if self.call_chat {
+                    tr("Call", "Звонок")
+                } else {
+                    tr("Chat", "Чат")
+                },
+                Some(if self.call_chat { "voice" } else { "chat" }),
+                Intent::CallLayout,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
         if self.pane != Pane::Conversation {
             header = header.child(btn(
                 "go-back",
@@ -904,10 +955,19 @@ impl Shell {
             ),
             VoiceRoomView::Connecting => (
                 tr("Connecting to voice", "Подключаемся к голосовому каналу"),
-                tr(
-                    "Waiting for the voice connection.",
-                    "Ожидаем голосовое соединение.",
-                ),
+                {
+                    #[cfg(feature = "voice")]
+                    {
+                        self.session
+                            .attempt
+                            .as_ref()
+                            .map_or("", |a| a.stage().label())
+                    }
+                    #[cfg(not(feature = "voice"))]
+                    {
+                        ""
+                    }
+                },
             ),
             VoiceRoomView::Connected => (
                 tr("Connected to voice", "На связи с голосовым каналом"),
@@ -917,6 +977,10 @@ impl Shell {
                 ),
             ),
         };
+        #[cfg(feature = "voice")]
+        if state == VoiceRoomView::Connected {
+            return self.call_grid(p, cx);
+        }
         let panel = div()
             .id("selected-voice-room")
             .flex_1()
@@ -935,54 +999,6 @@ impl Shell {
                     .child(heading("voice-room-state", title, 20.).aria_label(title)),
             )
             .child(fine(detail, p));
-        #[cfg(feature = "voice")]
-        let mut panel = panel;
-        #[cfg(feature = "voice")]
-        if state == VoiceRoomView::Connected {
-            let names = self.session.participant_names();
-            let roster = self.session.voice.shell_roster();
-            if !roster.is_empty() {
-                let mut people = div().flex().flex_col().gap(px(8.));
-                for (id, _) in roster {
-                    let name = names
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{} #{id}", tr("Participant", "Участник")));
-                    people = people.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(avatar(
-                                format!("voice-room-member-{id}"),
-                                &name,
-                                32.,
-                                p,
-                                self.session.avatars.shell_picture(id),
-                            ))
-                            .child(div().child(name)),
-                    );
-                }
-                panel = panel.child(people);
-            } else {
-                panel = panel.child(fine(
-                    tr(
-                        "No other connected participants.",
-                        "Других подключённых участников пока нет.",
-                    ),
-                    p,
-                ));
-            }
-            panel = panel.child(div().flex().child(btn(
-                "voice-room-open-mixer",
-                tr("Adjust individual levels", "Настроить громкость участников"),
-                Some("people"),
-                Intent::Pane(Pane::Participants),
-                p,
-                cx,
-                Look::Plain,
-            )));
-        }
         #[cfg(not(feature = "voice"))]
         let _ = cx;
         panel.into_any_element()
@@ -1009,6 +1025,14 @@ impl Shell {
                 ))
                 .into_any_element();
         };
+        #[cfg(feature = "voice")]
+        if self.call_here()
+            && !self.call_chat
+            && self.session.can_message(room)
+            && (self.session.peer.active() || self.session.voice.shell_state().2)
+        {
+            return self.call_grid(p, cx);
+        }
         if self.session.info(room).is_some_and(Space::is_voice) {
             return self.voice_room(room, p, cx);
         }
@@ -1319,6 +1343,12 @@ impl Shell {
                 });
             }),
         );
+        #[cfg(windows)]
+        {
+            list = list
+                .child(heading("diagnostics", tr("Diagnostics", "Диагностика"), 17.).mt(px(12.)))
+                .child(fine(r"%LOCALAPPDATA%\Relayhush\diagnostics.log", p));
+        }
         if self.session.account.is_some() {
             list = list
                 .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))
@@ -1386,6 +1416,7 @@ impl Shell {
                 s.voice.shell_state()
             };
             if active {
+                row = row.h(px(66.)).gap(px(8.));
                 let title = if s.peer.active() {
                     &s.peer_label
                 } else {
@@ -1476,6 +1507,9 @@ impl Shell {
                     cx,
                     Look::Symbol,
                 ));
+                if self.call_width > 540. {
+                    row = row.child(div().flex_1());
+                }
             } else {
                 row = row.child(fine(tr("Not in a call", "Вы не в звонке"), p).flex_1());
                 if s.selected.is_some_and(|id| s.can_call(id)) {
@@ -1659,6 +1693,11 @@ impl Render for Shell {
         if layout == Layout::Columns && self.wide_collapsed {
             layout = Layout::ChatOnly;
         }
+        #[cfg(feature = "voice")]
+        {
+            self.call_width = f32::from(w.viewport_size().width)
+                - if layout == Layout::Columns { 290. } else { 0. };
+        }
         if let Some(a) = self.session.account.as_ref() {
             use std::collections::BTreeSet;
             let mut ids = BTreeSet::from([a.user_id]);
@@ -1684,9 +1723,7 @@ impl Render for Shell {
             }
             #[cfg(feature = "voice")]
             if self.pane == Pane::Participants
-                || (self.pane == Pane::Conversation
-                    && self.session.selected.is_some()
-                    && self.session.selected == self.session.call_space)
+                || (self.pane == Pane::Conversation && self.call_here())
             {
                 ids.extend(
                     self.session

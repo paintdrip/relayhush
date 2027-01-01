@@ -280,6 +280,10 @@ impl PeerUi {
     pub fn room(&self) -> Option<i64> {
         self.room
     }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn take_shell_error(&mut self) -> Option<String> {
+        self.error.take()
+    }
     pub fn active(&self) -> bool {
         self.worker.is_some()
     }

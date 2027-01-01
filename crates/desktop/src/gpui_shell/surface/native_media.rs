@@ -49,8 +49,12 @@ impl Shell {
             .p(px(20.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(fine(
+            .gap(px(8.));
+        #[cfg(windows)]
+        {
+            l = l.child(self.microphone_panel(p, cx));
+        }
+        l=l.child(fine(
                 tr(
                     "New calls start muted. Changing the microphone does not authorize capture.",
                     "При входе микрофон выключен. Выбор устройства не включает передачу.",
@@ -122,10 +126,17 @@ impl Shell {
                 .or_else(|| self.session.voice.shell_session().map(|e| (e, false)))
         });
         let Some((epoch, peer)) = epoch else {
-            let note = tr(
-                "System devices are used automatically. Join a call to choose a different microphone or output.",
-                "По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники.",
-            );
+            let note = if cfg!(windows) {
+                tr(
+                    "Join a call to change audio output.",
+                    "Устройство вывода можно выбрать в звонке.",
+                )
+            } else {
+                tr(
+                    "System devices are used automatically. Join a call to choose a different microphone or output.",
+                    "По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники.",
+                )
+            };
             return l
                 .child(
                     fine(note, p)
@@ -139,6 +150,9 @@ impl Shell {
             (Direction::Input, tr("Microphone", "Микрофон")),
             (Direction::Output, tr("Audio output", "Устройство вывода")),
         ] {
+            if cfg!(windows) && dir == Direction::Input {
+                continue;
+            }
             l = l.child(
                 heading(
                     if dir == Direction::Input {

@@ -2,6 +2,8 @@
 #[cfg(windows)]
 mod invite_clipboard;
 #[cfg(windows)]
+pub mod microphone;
+#[cfg(windows)]
 pub use invite_clipboard::copy_member_invitation;
 use std::sync::{Arc, Mutex};
 

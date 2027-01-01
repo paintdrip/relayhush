@@ -21,6 +21,9 @@ ORIGINAL_LF='1eb9ccd776242c1c6725ad6c012957de1016e7b5a389f0e0aaf35482012812d5'
 CURRENT_LF='a61a9a25e0662818924704cbfb445365c0db43b612932eb483e1b2fef3d4d48c'
 WINDOWS_ROWS='5602346d59fcf618cde4dfcf8380dffef7fc7df23a2a90f1b98021f94f3ddc8f'
 
+# Desktop explicitly selects the already linked rustls provider. This checks
+# the single direct edge only, never rebinds historical binary evidence.
+VOICE_TLS_LF='c3b493eddc2d65781bc732766f34496d975f4b0d67d27780a44c71efd428057f'
 GATEWAY_LF='383bbc102289303d4c96ccf039965779511d0557fccc1b1fcfb2dda9c4d6f4a8'
 # This exact source-only revision adds a first-party core edge and reuses
 # already locked axum WebSocket, sha1, tungstenite and ureq dependencies.
@@ -34,6 +37,11 @@ GATEWAY_EDGES={
 def project_gateway_lock(raw):
     digest=hashlib.sha256(raw).hexdigest()
     if digest==CURRENT_LF:return raw
+    if digest==VOICE_TLS_LF:
+        edge=b' "relayhush-updater",\n "rustls",\n'
+        if raw.count(edge)!=1:raise ValueError('Direct desktop TLS edge differs')
+        raw=raw.replace(edge,b' "relayhush-updater",\n',1)
+        digest=hashlib.sha256(raw).hexdigest()
     if digest!=GATEWAY_LF:raise ValueError('Unreviewed gateway workspace/feature lock')
     parts=raw.split(b'[[package]]\n')
     for name,edges in GATEWAY_EDGES.items():
@@ -101,7 +109,7 @@ def record(root,store):
         rows.append({'name':name,'version':ver,'declared_license':lic,'registry_sha256':r.get('checksum')})
     required={'gpui','gpui_platform_windows','gpui_renderer_d3d11'}
     if not required<={r['name'] for r in rows}:raise ValueError('expected GPUI D3D11 project graph')
-    require_package_rows(rows,gateway=hashlib.sha256(committed).hexdigest()==GATEWAY_LF)
+    require_package_rows(rows,gateway=hashlib.sha256(committed).hexdigest() in (GATEWAY_LF,VOICE_TLS_LF))
     report={'schema':1,'scope':'Actual Windows x64 host, Cargo normal + build dependency graph; not a linked PE, native SDK or redistribution approval',
             'features':['stable-client'],'target':TARGET,'cargo':version[1],'source_revision':git,'lock_sha256':hashlib.sha256(lock.read_bytes()).hexdigest(),'packages':rows}
     store.write_text(json.dumps(report,indent=2,ensure_ascii=True,sort_keys=True)+'\n',encoding='utf-8')

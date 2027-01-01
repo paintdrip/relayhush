@@ -7,6 +7,8 @@ mod pane;
 use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
 mod media_view;
+#[cfg(all(windows, feature = "voice"))]
+mod microphone;
 mod storage;
 pub(super) const PERSONAL_PORTABLE: bool = cfg!(all(
     windows,
@@ -60,6 +62,14 @@ fn shell_bindings() -> [KeyBinding; 6] {
 
 #[derive(Clone)]
 enum Intent {
+    #[cfg(all(windows, feature = "voice"))]
+    InputList,
+    #[cfg(all(windows, feature = "voice"))]
+    PickInput(Option<String>, Option<(u64, bool)>),
+    #[cfg(all(windows, feature = "voice"))]
+    TestMic,
+    #[cfg(feature = "voice")]
+    CallLayout,
     Channel(i64),
     ChannelKind,
     ContactMenu(i64),
@@ -167,6 +177,12 @@ struct ButtonPulse {
 }
 impl gpui::Global for ButtonPulse {}
 struct Shell {
+    #[cfg(all(windows, feature = "voice"))]
+    input: microphone::Input,
+    #[cfg(feature = "voice")]
+    call_chat: bool,
+    #[cfg(feature = "voice")]
+    call_width: f32,
     session: Session,
     #[cfg(feature = "voice")]
     local_preview: media_view::Preview,
@@ -227,6 +243,11 @@ impl Shell {
             cx.new(|cx| TextInput::new(tr("Write a message", "Написать сообщение"), 8192, p, cx));
         let form = cx.new(|cx| TextInput::new("", 2048, p, cx));
         cx.observe_window_activation(window, |s: &mut Self, w, cx| {
+            #[cfg(all(windows, feature = "voice"))]
+            if !w.is_window_active() && s.input.testing {
+                s.input.cancel();
+                cx.notify();
+            }
             if !w.is_window_active() && s.capturing.is_some() {
                 s.cancel_capture();
                 cx.notify();
@@ -271,6 +292,12 @@ impl Shell {
         })
         .detach();
         let mut shell = Shell {
+            #[cfg(all(windows, feature = "voice"))]
+            input: microphone::Input::from_store(&store),
+            #[cfg(feature = "voice")]
+            call_chat: false,
+            #[cfg(feature = "voice")]
+            call_width: 800.,
             #[cfg(feature = "voice")]
             local_preview: Default::default(),
             #[cfg(feature = "voice")]
@@ -417,10 +444,19 @@ impl Shell {
         self.session.pulse(&self.service_ui);
         #[cfg(feature = "voice")]
         self.session.voice.shell_tick(&self.service_ui);
+        #[cfg(feature = "voice")]
+        if let Some(reason) = self.session.peer.take_shell_error() {
+            crate::diagnostics::peer_error(&reason);
+            self.session.notice = reason;
+        }
+        #[cfg(all(windows, feature = "voice"))]
+        self.tick_input();
         self.store.flush();
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
             self.last_account = account;
+            #[cfg(all(windows, feature = "voice"))]
+            self.input.cancel();
             self.contact_menu = None;
             self.confirm_relation = None;
             self.channel_parent = None;
@@ -506,6 +542,13 @@ impl Shell {
                 Pane::Conversation
             };
         }
+        #[cfg(all(windows, feature = "voice"))]
+        if self.pane != p {
+            self.input.cancel();
+            if p == Pane::Audio {
+                self.input.refresh(self.service_ui.clone());
+            }
+        }
         self.pane = p;
         if p == Pane::Contacts {
             self.session.open_contacts();
@@ -523,6 +566,35 @@ impl Shell {
         .trim()
         .to_owned();
         match action {
+            #[cfg(feature = "voice")]
+            Intent::CallLayout => self.call_chat = !self.call_chat,
+            #[cfg(all(windows, feature = "voice"))]
+            Intent::InputList => {
+                if self.pane != Pane::Audio {
+                    return;
+                }
+                self.input.open = !self.input.open;
+                if self.input.open {
+                    self.input.refresh(self.service_ui.clone());
+                }
+            }
+            #[cfg(all(windows, feature = "voice"))]
+            Intent::PickInput(id, e) => self.pick_input(id, e),
+            #[cfg(all(windows, feature = "voice"))]
+            Intent::TestMic => {
+                if self.pane != Pane::Audio || self.microphone_busy() {
+                    return;
+                }
+                let id = if self.input_epoch().is_some() {
+                    self.active_inputs()
+                        .into_iter()
+                        .find(|(_, s)| *s)
+                        .map(|(d, _)| d.id)
+                } else {
+                    self.input.preferred.clone()
+                };
+                self.input.test(id, self.service_ui.clone());
+            }
             #[cfg(feature = "voice")]
             Intent::MixOpen(id) => {
                 self.mix_open = if self.mix_open == Some(id) {
@@ -950,6 +1022,7 @@ impl Shell {
                     && self.session.call_space.is_none()
                     && !self.session.peer.active()
                 {
+                    self.call_chat = false;
                     let is_dm = self.session.info(id).is_some_and(Space::is_dm);
                     if is_dm {
                         if let (Some(ep), Some(token), Some(account)) = (

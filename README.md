@@ -31,6 +31,8 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 
 <sub>Real private-fixture chat and server-verified message receipt. This screenshot is from a text-mode development build, so the bottom bar correctly shows that voice is unavailable.</sub>
 
+**Windows voice testing, local branch only.** [Сборка 2, обновление и диагностика](docs/WINDOWS-VOICE-BUILD-2-RU.md) covers the call grid, Windows microphone picker, local level test and connection diagnostics. The local installer and portable build remain outside GitHub.
+
 ## Features
 
 - **Private groups and direct messages.** Join by invitation, organize text and voice channels, add friends and share profile photos with authorized contacts.
