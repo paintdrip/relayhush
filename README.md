@@ -25,6 +25,8 @@
 
 The [older Windows text-only preview](https://github.com/paintdrip/relayhush/releases/download/v0.1.0-alpha.2/relayhush-0.1.0-alpha.2-windows-x64-text-preview.zip) runs without build tools and has no voice or screen sharing.
 
+**Personal portable ZIP (after v0.2.0)** — [download the current source](https://github.com/paintdrip/relayhush/archive/refs/heads/main.zip), build once with the Windows wizard and choose **Создать Portable ZIP**. Extract it to a writable folder and run **Relayhush.exe**. Settings travel with the folder. Saved credentials stay in Windows. Keep this local build private. [Инструкция на русском](tools/voice-setup/FIRST-CALL.md#portable).
+
 [![Relayhush's native GPUI conversation in dark Gruvbox, Russian interface](docs/gpui-screens/conversation-ru.png)](docs/gpui-screens/README.md)
 
 <sub>Real private-fixture chat and server-verified message receipt. This screenshot is from a text-mode development build, so the bottom bar correctly shows that voice is unavailable.</sub>

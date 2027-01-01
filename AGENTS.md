@@ -1,5 +1,13 @@
 # Relayhush
 
+Personal Windows export (post-v0.2.0 main only) is a private copy of the
+verified held assisted GPUI client. Never publish its ZIP, SDK or linked EXE.
+Keep the five-entry allowlist, original notices, fresh output and readback
+hashes. The portable marker selects adjacent preferences only in the personal
+build. Credentials remain in the OS vault. Test through SETUP-VOICE-WINDOWS.cmd
+and tools/voice-setup/test-voice-wizard.ps1 including the moved English profile.
+This does not satisfy the separate native distribution or WAN acceptance gates.
+
 SFU authorization (owner 2026-12-30 10:25 MSK): no room teardown for normal
 participant leave. Use `crates/server/src/sfu_gateway.rs` with private loopback
 LiveKit signaling and public Relayhush signaling gateway only. Every initial

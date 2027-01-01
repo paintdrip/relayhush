@@ -110,6 +110,13 @@ function Invoke-LocalBuild {
             (Get-FileHash -LiteralPath $license).Hash.ToLowerInvariant() -ne '118329b312ed24efd1ae1a7b16c1ce51f7890d30ddc7e7075a04a9cd30c096c2') {
             throw 'Unexpected pinned SDK layout or notice bytes'
         }
+        if (!$WindowsNativeRenderer) {
+            $notice = Join-Path $work 'WebRTC-LICENSE.md'
+            if (!(Test-Path -LiteralPath $notice)) { [IO.File]::Copy($license,$notice,$false) }
+            if ((Get-FileHash -LiteralPath $notice).Hash -cne (Get-FileHash -LiteralPath $license).Hash) {
+                throw 'Mismatched existing SDK notice. Use a fresh source directory.'
+            }
+        }
         $env:LK_CUSTOM_WEBRTC = $sdk
         $env:RUSTFLAGS = '-C target-feature=+crt-static'
         $env:CARGO_TARGET_DIR = $work

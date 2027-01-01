@@ -8,6 +8,7 @@ if (!(Test-Path -LiteralPath $script)) { throw 'RED: assisted setup entrypoint m
 $normal = "Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed
 GPUI workbench compiled: true
 Windows GPUI D3D11 renderer selected: true
+Personal portable profile: true
 Subscriber-local voice/stream gain compiled: false
 Windows native DX12 renderer compiled: false
 Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK."
@@ -21,6 +22,8 @@ if ((Get-VoiceSourceFeatures $false) -cne 'relayhush-desktop/gpui-shell,relayhus
 if (!(Test-VoiceSourceSelfCheck $normal $false) -or !(Test-VoiceSourceSelfCheck $legacy $true) -or
     (Test-VoiceSourceSelfCheck $normal $true) -or (Test-VoiceSourceSelfCheck $legacy $false)) { throw 'Renderer selections are not disjoint' }
 $bad = @($normal.Replace('voice compiled: true','voice compiled: false'), $normal.Replace('OS: windows','OS: linux'),
+    $normal.Replace('Personal portable profile:', 'Missing:'),
+    $normal.Replace('Personal portable profile: true', 'Personal portable profile: false'),
     $normal.Replace('Windows GPUI D3D11 renderer selected: true','Windows GPUI D3D11 renderer selected: false'),
     $normal.Replace('Screen policy:','Missing:'), ($normal + [Environment]::NewLine + 'GPUI workbench compiled: false'),
     ($normal + [Environment]::NewLine + 'DISPOSABLE DEVICE-PROCESSING FIXTURE ONLY; NOT RELEASABLE'))

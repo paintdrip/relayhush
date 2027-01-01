@@ -2329,6 +2329,10 @@ fn main() -> eframe::Result<()> {
             std::env::consts::OS
         );
         println!("GPUI workbench compiled: {}", cfg!(feature = "gpui-shell"));
+        #[cfg(feature = "gpui-shell")]
+        if gpui_shell::PERSONAL_PORTABLE {
+            println!("Personal portable profile: true");
+        }
         println!(
             "Windows GPUI D3D11 renderer selected: {}",
             cfg!(all(windows, feature = "gpui-shell"))

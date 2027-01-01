@@ -5,6 +5,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -66,6 +69,81 @@ internal sealed class VoiceWizard : Form
         log.Lines=buffered; log.SelectionStart=log.TextLength; log.ScrollToCaret();
     }
     FileStream heldDesktop, heldServer;
+    readonly Button portable = new Button();
+    bool packing;
+    static string Digest(Stream input) {
+        using(var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
+    }
+    static MemoryStream Notice(string path,string pin) {
+        using(var source=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+            if(source.Length>4*1024*1024 || !String.Equals(Digest(source),pin,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Проверьте оригинал лицензии: "+Path.GetFileName(path));
+            source.Position=0;
+            var bytes=new MemoryStream();
+            source.CopyTo(bytes);
+            return bytes;
+        }
+    }
+    static string ExportPersonalZip(FileStream client,string sourceRoot) {
+        string directory=Path.GetDirectoryName(client.Name);
+        string output=Path.Combine(directory,"Relayhush-Portable-Local.zip");
+        if(File.Exists(output)) output=Path.Combine(directory,"Relayhush-Portable-Local-"+Guid.NewGuid().ToString("N")+".zip");
+        string temp=Path.Combine(directory,Path.GetRandomFileName());
+        bool owned=false;
+        const string guide="Личная сборка Windows x64. Не распространяйте архив или EXE.\r\n"+
+            "Распакуйте всю папку в доступное для записи место и запустите Relayhush.exe.\r\n"+
+            "Сохраните имена файлов. Настройки и адрес сервера могут остаться в Relayhush.settings.json.\r\n"+
+            "Данные входа остаются в хранилище Windows. На другом ПК войдите заново.\r\n\r\n"+
+            "Personal build only. Do not redistribute. Extract all files to a writable folder and run Relayhush.exe.\r\n"+
+            "Keep file names unchanged. Settings may contain server and participant metadata. Credentials stay in Windows.\r\n";
+        using(var license=Notice(Path.Combine(sourceRoot,"LICENSE"),"7c2c390a67b6b18231a8148a0638154bb7d0e74e17dafa284bddd2caad1a5427"))
+        using(var sdk=Notice(Path.Combine(sourceRoot,@"target\voice-assisted\WebRTC-LICENSE.md"),"118329b312ed24efd1ae1a7b16c1ce51f7890d30ddc7e7075a04a9cd30c096c2"))
+        using(var marker=new MemoryStream(Encoding.ASCII.GetBytes("relayhush-local-portable-v1\n")))
+        using(var instructions=new MemoryStream(Encoding.UTF8.GetBytes(guide))) {
+            // Never enumerate the build directory or read an existing user profile.
+            var files=new Dictionary<string,Stream> {
+                {"Relayhush.exe",client}, {"LICENSE",license}, {"WebRTC-LICENSE.md",sdk},
+                {"Relayhush.local.txt",marker}, {"README.txt",instructions}
+            };
+            try {
+                using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)) {
+                    owned=true;
+                    using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true)) {
+                        foreach(var pair in files) {
+                            pair.Value.Position=0;
+                            using(var dest=zip.CreateEntry(pair.Key,CompressionLevel.Fastest).Open()) pair.Value.CopyTo(dest);
+                        }
+                    }
+                    stream.Position=0;
+                    using(var zip=new ZipArchive(stream,ZipArchiveMode.Read,true)) {
+                        if(zip.Entries.Count!=files.Count) throw new InvalidDataException("Неверный состав ZIP.");
+                        foreach(var pair in files) {
+                            var entry=zip.GetEntry(pair.Key);
+                            if(entry==null || entry.Length!=pair.Value.Length) throw new InvalidDataException(pair.Key);
+                            pair.Value.Position=0;
+                            using(var copy=entry.Open()) {
+                                if(Digest(copy)!=Digest(pair.Value)) throw new InvalidDataException("Ошибка SHA-256: "+pair.Key);
+                            }
+                        }
+                    }
+                }
+                File.Move(temp,output);
+                owned=false;
+                return output;
+            } finally { if(owned) File.Delete(temp); }
+        }
+    }
+    async void CreatePortable(object sender,EventArgs e) {
+        if(packing || proc!=null || !verified || heldDesktop==null || heldServer==null) return;
+        packing=true; ControlsForState();
+        Mark("Создаём личный ZIP и проверяем файлы…","Portable ZIP | Relayhush");
+        try {
+            string path=await Task.Run(()=>ExportPersonalZip(heldDesktop,root));
+            Append(path);
+            Mark("Готово. Нажмите «Папка сборки» и распакуйте "+Path.GetFileName(path)+". Только для личного использования.","ZIP готов | Relayhush");
+        } catch(Exception error) { ShowError(error.Message); }
+        finally { packing=false; FlushLog(); ControlsForState(); }
+    }
     void ReleaseCandidate() {
         verified=false;
         if(heldServer!=null) { heldServer.Dispose(); heldServer=null; }
@@ -78,15 +156,15 @@ internal sealed class VoiceWizard : Form
         } catch { ReleaseCandidate(); throw; }
     }
     void ControlsForState() {
-        bool running=proc!=null; check.Enabled=!running;
+        bool running=proc!=null||packing; check.Enabled=!running;
         consent.Enabled=!running; build.Enabled=!running&&prerequisites&&consent.Checked;
         verify.Enabled=!running&&File.Exists(desktop)&&File.Exists(server);
-        launch.Enabled=folder.Enabled=!running&&verified&&File.Exists(desktop);
+        launch.Enabled=folder.Enabled=portable.Enabled=!running&&verified&&File.Exists(desktop);
         stop.Enabled=running&&!halt&&phase=="Build";
         busy.MarqueeAnimationSpeed=running?24:0; busy.Visible=running;
     }
     void StartPhase(string name, bool openWhenReady=false) {
-        if(proc!=null) return;
+        if(proc!=null||packing) return;
         openAfterVerify=name=="Verify" && openWhenReady;
         ReleaseCandidate();
         if(!File.Exists(pwsh)) { prerequisites=false; ShowError("Установите 64-разрядный PowerShell 7.2+ по ссылке выше, затем повторите проверку."); FlushLog(); ControlsForState(); return; }
@@ -171,6 +249,8 @@ internal sealed class VoiceWizard : Form
         Id(log,"BuildLog",""); log.AccessibleName="Журнал текущего запуска"; log.ReadOnly=true; log.Multiline=true; log.WordWrap=false; log.Dock=DockStyle.Fill;
         log.Height=125; log.ScrollBars=ScrollBars.Both; log.Font=new Font("Consolas",9); log.BackColor=Color.White; page.Controls.Add(log);
         FlowLayoutPanel last=Row(); page.Controls.Add(last); last.Controls.Add(ActionButton(launch,"LaunchVerified","3. Открыть проверенный клиент")); last.Controls.Add(ActionButton(folder,"OpenOutput","Папка сборки"));
+        last.Controls.Add(ActionButton(portable,"CreatePortable","Создать Portable ZIP"));
+        portable.Click+=CreatePortable;
         launch.Click+=delegate { try { if(!verified || heldDesktop==null || heldServer==null)return;
             ProcessStartInfo pi=new ProcessStartInfo(desktop) {UseShellExecute = false, WorkingDirectory=Path.GetDirectoryName(desktop)};
             foreach(string name in new string[]{"RELAYHUSH_BIND","RELAYHUSH_DB","RELAYHUSH_LIVEKIT_URL","RELAYHUSH_LIVEKIT_UPSTREAM","RELAYHUSH_LIVEKIT_KEY","RELAYHUSH_LIVEKIT_SECRET","RELAYHUSH_TURN_URL","RELAYHUSH_TURN_SHARED_SECRET"}) pi.EnvironmentVariables.Remove(name);
@@ -182,7 +262,7 @@ internal sealed class VoiceWizard : Form
         Link(docs,"Первый звонок: инструкция",delegate{if(File.Exists(guide)) Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe"),Quote(guide)){UseShellExecute = false});});
         timer.Interval=250; timer.Tick+=OnTimer;
         FormClosed+=delegate { ReleaseCandidate(); };
-        FormClosing+=delegate(object sender,FormClosingEventArgs e){if(proc!=null){e.Cancel=true;Mark("Сейчас идёт операция. Можно свернуть окно; дождитесь окончания текущего шага.");}};
+        FormClosing+=delegate(object sender,FormClosingEventArgs e){if(proc!=null||packing){e.Cancel=true;Mark("Сейчас идёт операция. Можно свернуть окно; дождитесь окончания текущего шага.");}};
         ControlsForState();
         if(verify.Enabled) {
             Mark("Сборка найдена. Нажмите «Проверить и открыть». Повторная загрузка не нужна.");

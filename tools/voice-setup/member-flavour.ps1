@@ -19,6 +19,8 @@ function Test-VoiceSourceSelfCheck([string]$Report, [bool]$LegacyDx12) {
         if ($items.Count -ne 1 -or $items[0] -cne ($key + ': ' + $fields[$key])) { return $false }
     }
     if (!$LegacyDx12) {
+        $profile = @($lines | Where-Object { $_ -clike 'Personal portable profile:*' })
+        if ($profile.Count -ne 1 -or $profile[0] -cne 'Personal portable profile: true') { return $false }
         $policy = 'Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.'
         if (@($lines | Where-Object { $_ -ceq $policy }).Count -ne 1) { return $false }
     }

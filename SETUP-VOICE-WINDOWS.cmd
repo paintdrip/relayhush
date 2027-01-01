@@ -8,7 +8,7 @@ if not defined TEMP goto fail
 set "WORK=%TEMP%\RelayhushVoiceSetup-%RANDOM%-%RANDOM%-%RANDOM%"
 if exist "%WORK%" goto fail
 md "%WORK%" || goto fail
-"%CSC%" /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /out:"%WORK%\RelayhushVoiceSetup.exe" "%~dp0tools\voice-setup\Wizard.cs"
+"%CSC%" /nologo /target:winexe /platform:x64 /codepage:65001 /reference:System.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.Windows.Forms.dll /out:"%WORK%\RelayhushVoiceSetup.exe" "%~dp0tools\voice-setup\Wizard.cs"
 if errorlevel 1 goto compilefail
 "%WORK%\RelayhushVoiceSetup.exe" "%~dp0."
 set "RESULT=%ERRORLEVEL%"

@@ -8,6 +8,13 @@ use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
 mod media_view;
 mod storage;
+pub(super) const PERSONAL_PORTABLE: bool = cfg!(all(
+    windows,
+    feature = "voice-vp8-only",
+    not(feature = "stable-client"),
+    not(feature = "portable-provenance"),
+    not(feature = "isolated-media-evidence")
+));
 mod style;
 mod surface;
 use crate::{App as Session, Request, Space, update_ui::DownloadChoice};
@@ -263,7 +270,7 @@ impl Shell {
             }
         })
         .detach();
-        Shell {
+        let mut shell = Shell {
             #[cfg(feature = "voice")]
             local_preview: Default::default(),
             #[cfg(feature = "voice")]
@@ -298,7 +305,11 @@ impl Shell {
             last_account: None,
             last_room: None,
             dark,
+        };
+        if shell.store.new_personal_profile {
+            shell.persist();
         }
+        shell
     }
     fn form_label(&self, p: Pane) -> &'static str {
         match p {

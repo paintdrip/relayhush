@@ -6,6 +6,17 @@ ROOT=Path(__file__).resolve().parents[1]
 LAUNCH='SETUP-VOICE-WINDOWS.cmd'
 SOURCE='tools/voice-setup/Wizard.cs'
 class WizardContract(unittest.TestCase):
+    def test_personal_export_is_gated_and_windows_opens_the_extraction(self):
+        wizard=(ROOT/SOURCE).read_text(encoding="utf-8")
+        probe=(ROOT/'tools/voice-setup/test-voice-wizard.ps1').read_text(encoding="utf-8")
+        self.assertIn('portable.Enabled=!running&&verified',wizard)
+        self.assertIn('ExportPersonalZip(heldDesktop,root)',wizard)
+        self.assertIn('File.Move(temp,output)',wizard)
+        self.assertNotIn('CreateFromDirectory',wizard)
+        for marker in ('Use-Button $portable','Relayhush.settings.json','WIZARD_PORTABLE_MOVED_PASS',
+                       'Expand-Archive -LiteralPath $zip','ExpectedDesktopHash'):
+            self.assertIn(marker,probe)
+
     def test_returning_user_can_verify_and_open_without_rebuilding(self):
         wizard=(ROOT/SOURCE).read_text(encoding="utf-8")
         self.assertIn('verify.Click+=delegate{StartPhase("Verify",true);}',wizard)

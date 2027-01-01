@@ -188,6 +188,8 @@ try {
     $consent = Find-OwnControl 'NetworkConsent' 'Разрешаю скачать официальный SDK (~114 МБ) и зависимости Cargo для этой сборки'
     $build = Find-OwnControl 'BuildAndVerify' '2. Собрать и проверить'
     $launch = Find-OwnControl 'LaunchVerified' '3. Открыть проверенный клиент'
+    $portable = Find-OwnControl 'CreatePortable' 'Создать Portable ZIP'
+    if (Is-Enabled $portable) { throw 'Personal export enabled before verification' }
     if ([RhOwnButton]::Checked($app.MainWindowHandle,$consent.Handle,$app.Id) -or (Is-Enabled $build) -or (Is-Enabled $launch)) {
         throw 'Fresh source unexpectedly allowed build/launch without prerequisite check and opt-in'
     }
@@ -227,9 +229,50 @@ try {
     if ($LASTEXITCODE -ne 0 -or !(Test-VoiceSourceSelfCheck $selfCheck $false)) {throw 'Ready state did not yield GPUI with native voice'}
     $ExpectedDesktopHash=(Get-FileHash -LiteralPath $desktopPath -Algorithm SHA256).Hash
     foreach ($exact in @($desktopPath,$serverPath)) { Test-HeldIdentity $exact $true }
-    foreach ($entry in @('first','existing')) {
+    $extract = Join-Path $memberProfile 'Personal copy'
+    $isolated = Join-Path $memberProfile 'Unused roaming'
+    $null = New-Item -ItemType Directory -Path $isolated
+    foreach ($entry in @('first','existing','portable','moved')) {
+        $private = $entry -in @('portable','moved')
+        $expectedPath=$desktopPath
+        $parentId=$app.Id
         if ($entry -eq 'first') {
             Use-Button $launch
+        } elseif ($private) {
+            if ($entry -eq 'portable') {
+                $zip = Join-Path (Split-Path -Parent $desktopPath) 'Relayhush-Portable-Local.zip'
+                if (Test-Path -LiteralPath $zip) { throw 'Stale export' }
+                Use-Button $portable
+                Wait-Until {
+                    $app.Refresh()
+                    if ($app.MainWindowTitle -ceq 'Ошибка | Relayhush') { throw 'Personal ZIP export failed' }
+                    return $app.MainWindowTitle -ceq 'ZIP готов | Relayhush' -and (Is-Enabled $portable)
+                } 90 'create the verified personal ZIP'
+                $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+                try {
+                    $expected = @('LICENSE','README.txt','Relayhush.exe','Relayhush.local.txt','WebRTC-LICENSE.md')
+                    if (Compare-Object -CaseSensitive $expected @($archive.Entries.FullName)) { throw 'Unexpected personal ZIP contents' }
+                } finally { $archive.Dispose() }
+                Expand-Archive -LiteralPath $zip -DestinationPath $extract
+            } else {
+                Rename-Item -LiteralPath $extract -NewName 'Перенос клиента'
+                $extract = Join-Path $memberProfile 'Перенос клиента'
+                if ((Get-FileHash -LiteralPath (Join-Path $extract 'Relayhush.settings.json')).Hash -cne $profileHash) { throw 'Profile missing after move' }
+            }
+            $expectedPath = Join-Path $extract 'Relayhush.exe'
+            if ((Get-FileHash -LiteralPath $expectedPath).Hash -cne $ExpectedDesktopHash) { throw 'Wrong exported client' }
+            $parentId=$PID
+            $direct=[Diagnostics.ProcessStartInfo]::new($expectedPath)
+            $direct.UseShellExecute=$false
+            $direct.WorkingDirectory=$memberProfile
+            $direct.EnvironmentVariables['APPDATA']=$isolated
+            $direct.EnvironmentVariables['LOCALAPPDATA']=$local
+            $direct.EnvironmentVariables['PATH']="$env:SystemRoot\System32;$env:SystemRoot"
+            foreach ($key in @($direct.EnvironmentVariables.Keys)) {
+                if ($key -like 'RELAYHUSH_*') { $direct.EnvironmentVariables.Remove($key) }
+            }
+            $script:member=[Diagnostics.Process]::Start($direct)
+            $script:safeMember=[RhOwnButton]::PinMember($member.Id)
         } else {
             Toggle-Consent
             Wait-Until { !(Is-Enabled $build) } 10 'no download consent on repeat launch'
@@ -237,11 +280,13 @@ try {
             if (!(Is-Enabled $repeat)) {throw 'Verified local client missing'}
             Use-Button $repeat
         }
+        $labels = if ($entry -eq 'moved') { @('Invitation link','Your name') } else { @('Ссылка-приглашение','Ваше имя') }
+        $expectedName=Split-Path -Leaf $expectedPath
         Wait-Until {
-            $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'relayhush-desktop.exe'")
+            $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $parentId AND Name = '$expectedName'")
             if ($children.Count -gt 1) {throw 'Wizard launched more than one desktop'}
             if ($children.Count -eq 0) {return $false}
-            if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$desktopPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Wizard launched a different path'}
+            if (!$children[0].ExecutablePath -or ![string]::Equals($children[0].ExecutablePath,$expectedPath,[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected member path'}
             $id=[int]$children[0].ProcessId
             if (!$script:member) {
                 $script:safeMember=[RhOwnButton]::PinMember($id)
@@ -255,7 +300,7 @@ try {
             if ($tops.Count -gt 1) {throw 'Ambiguous member window'}
             if ($tops.Count -ne 1 -or $tops[0].Current.NativeWindowHandle -eq 0) {return $false}
             $top=$tops[0]
-            foreach ($label in @('Ссылка-приглашение','Ваше имя')) {
+            foreach ($label in $labels) {
                 $name=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
                 $kind=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
                 $field=$top.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($name,$kind))
@@ -263,20 +308,35 @@ try {
             }
             $script:childTop=$top
             return $true
-        } 65 'same-file GPUI child and two visible Russian first-run editors'
+        } 65 "same-file GPUI child and two localized first-run editors ($entry)"
         if ((Get-FileHash -LiteralPath $member.MainModule.FileName -Algorithm SHA256).Hash -cne $ExpectedDesktopHash) {throw 'Launched program does not match held/verified bytes'}
         # AccessKit may expose WindowPattern without supporting its Close method. Use the same
         # ordinary titlebar WM_CLOSE and positive exited-zero proof as the standalone smoke.
-        'WIZARD_OBSERVED_EXACT_GPUI_INVITE_WINDOW held_image two_visible_russian_fields'
+        "WIZARD_OBSERVED_EXACT_GPUI_INVITE_WINDOW held_image two_visible_fields $entry"
         if (![RhOwnButton]::CloseMember([IntPtr]$childTop.Current.NativeWindowHandle,$member.Id)) {throw 'Failed to post native close to the verified visible member window'}
         $memberExit=[RhOwnButton]::ExitFrom($safeMember,$member.Id)
         if ($memberExit -ne 0) {throw "Owned GPUI member exited with nonzero code $memberExit"}
-        'WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_russian_fields no_credentials_no_devices'
+        "WIZARD_OPENED_EXACT_GPUI_INVITE_WINDOW same_verified_image two_visible_fields no_credentials_no_devices $entry"
         if ($entry -eq 'existing') { 'WIZARD_REPEAT_VERIFIED_LAUNCH_PASS no_download_consent' }
         $safeMember.Dispose()
         $safeMember=$null
         $member.Dispose()
         $member=$null
+        if ($private) {
+            if (Test-Path -LiteralPath (Join-Path $isolated 'Relayhush/gpui-preferences-v1.json')) { throw 'Personal preferences leaked to APPDATA' }
+            $settings=Join-Path $extract 'Relayhush.settings.json'
+            $values=Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
+            if (!$values.'relayhush-preferences-v1') { throw 'No persisted personal preferences' }
+            if ($entry -eq 'portable') {
+                # A non-default preference must change the real UI after relocation.
+                $values.'relayhush-preferences-v1'='(language:English)'
+                [IO.File]::WriteAllText($settings,($values | ConvertTo-Json -Compress))
+            } elseif ($values.'relayhush-preferences-v1' -cnotmatch 'language:\s*English') {
+                throw 'Moved profile was reset'
+            }
+            $profileHash=(Get-FileHash -LiteralPath $settings).Hash
+            if ($entry -eq 'moved') { "WIZARD_PORTABLE_MOVED_PASS bytes=$((Get-Item -LiteralPath $zip).Length) two_real_launches isolated_profile" }
+        }
     }
     # The independent next CI step re-runs actual server/JWT acceptance from this same directory.
     $done = $true
