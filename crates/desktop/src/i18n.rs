@@ -142,9 +142,13 @@ fn russian_notice(source: &str) -> Option<String> {
         "another native voice session is active" | "another media session is active" => {
             "Другая медиасессия уже активна"
         }
-        "native audio devices unavailable" => "Не удалось запустить звук. Проверьте устройства ввода и вывода Windows.",
+        "native audio devices unavailable" => {
+            "Не удалось запустить звук. Проверьте устройства ввода и вывода Windows."
+        }
         "audio device operation failed" => "Не удалось выполнить операцию с аудиоустройством",
-        "media connection failed" => "Нет связи с голосовым сервером. Проверьте сеть и повторите вход в канал.",
+        "media connection failed" => {
+            "Нет связи с голосовым сервером. Проверьте сеть и повторите вход в канал."
+        }
         "media session is not connected" => "Медиасессия не подключена",
         "microphone requires connected, undeafened session" => {
             "Для микрофона нужно активное подключение со включённым звуком"
