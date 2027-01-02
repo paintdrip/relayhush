@@ -571,7 +571,9 @@ impl Drop for ScreenSelection {
                 .as_ref()
                 .is_some_and(|(_, permit)| *permit == self.permit)
             {
-                state.signals.viewing.cancel();
+                // A replacement may already have published a fresh view permit.
+                // Dropping this old subscription must not revoke the new one.
+                state.signals.viewing.cancel_if_current(self.permit.0);
                 state.receiving_screen = None;
                 self.publication.set_enabled(false);
                 self.publication.set_subscribed(false);
@@ -762,13 +764,24 @@ impl MuteHandle {
         permit
     }
     pub fn stop_viewing_now(&self) -> Result<(), MediaError> {
-        let _runtime = self.runtime.enter();
         self.cancel_viewing_now();
+        self.cleanup_cancelled_view_now()
+    }
+    /// Clean up a previously revoked view without cancelling a later explicit
+    /// selection. The UI cancels the intent synchronously before enqueuing this.
+    pub fn cleanup_cancelled_view_now(&self) -> Result<(), MediaError> {
+        let _runtime = self.runtime.enter();
         let state = self.state.upgrade().ok_or(MediaError::NotConnected)?;
         let room = self.room.upgrade().ok_or(MediaError::NotConnected)?;
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-        state.receiving_screen = None;
-        sync_subscriptions(&room, &state);
+        if state
+            .receiving_screen
+            .as_ref()
+            .is_some_and(|(_, permit)| !state.signals.viewing.accepts(permit.0))
+        {
+            state.receiving_screen = None;
+            sync_subscriptions(&room, &state);
+        }
         Ok(())
     }
     pub fn stop_screen_now(&self) -> Result<(), MediaError> {
@@ -1431,23 +1444,32 @@ impl VoiceSession {
             publication: publication.clone(),
             permit,
         };
-        let result = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(RemoteTrack::Video(track)) = publication.track() {
-                    return NativeVideoStream::with_options(
-                        track.rtc_track(),
-                        NativeVideoStreamOptions {
-                            queue_size_frames: Some(1),
-                        },
-                    );
-                }
-                tokio::time::sleep(Duration::from_millis(30)).await;
-            }
-        })
-        .await;
-        match result {
-            Ok(stream) if selection.current() => Ok(ScreenReceiver { stream, selection }),
-            _ => Err(MediaError::ScreenUnavailable),
+        let track = tokio::time::timeout(
+            Duration::from_secs(10),
+            crate::screen_wait::wait_for_track(
+                || selection.current(),
+                || match publication.track() {
+                    Some(RemoteTrack::Video(track)) => Some(track),
+                    _ => None,
+                },
+            ),
+        )
+        .await
+        .map_err(|_| MediaError::ScreenUnavailable)??;
+        if !selection.current() {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        let mut stream = NativeVideoStream::with_options(
+            track.rtc_track(),
+            NativeVideoStreamOptions {
+                queue_size_frames: Some(1),
+            },
+        );
+        if selection.current() {
+            Ok(ScreenReceiver { stream, selection })
+        } else {
+            stream.close();
+            Err(MediaError::ScreenUnavailable)
         }
     }
 

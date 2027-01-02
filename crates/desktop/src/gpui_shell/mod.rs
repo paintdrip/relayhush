@@ -17,6 +17,8 @@ pub(super) const PERSONAL_PORTABLE: bool = cfg!(all(
     not(feature = "portable-provenance"),
     not(feature = "isolated-media-evidence")
 ));
+#[cfg(any(test, feature = "voice"))]
+mod screen_presentation;
 mod style;
 mod surface;
 use crate::{App as Session, Request, Space, update_ui::DownloadChoice};
@@ -29,6 +31,8 @@ use input::TextInput;
 use relayhush_desktop::{
     Language, invite_link::SignInDestination, localized_notice, set_language, tr,
 };
+#[cfg(feature = "voice")]
+use screen_presentation::{ScreenEscape, ScreenFocus, ScreenSourceTab};
 use std::time::Duration;
 use storage::Store;
 use style::{Colors, Layout};
@@ -129,6 +133,10 @@ enum Intent {
     #[cfg(feature = "voice")]
     ScreenList,
     #[cfg(feature = "voice")]
+    ScreenTab(ScreenSourceTab),
+    #[cfg(feature = "voice")]
+    ScreenFullscreen,
+    #[cfg(feature = "voice")]
     ScreenStart(relayhush_platform::CaptureTarget),
     #[cfg(feature = "voice")]
     ScreenPublish,
@@ -200,6 +208,12 @@ struct Shell {
     local_preview: media_view::Preview,
     #[cfg(feature = "voice")]
     remote_preview: media_view::Preview,
+    #[cfg(feature = "voice")]
+    screen_tab: ScreenSourceTab,
+    #[cfg(feature = "voice")]
+    screen_focus: Option<ScreenFocus>,
+    #[cfg(feature = "voice")]
+    screen_native_fullscreen: bool,
     #[cfg(feature = "voice")]
     mix_open: Option<i64>,
     #[cfg(feature = "voice")]
@@ -336,6 +350,12 @@ impl Shell {
             local_preview: Default::default(),
             #[cfg(feature = "voice")]
             remote_preview: Default::default(),
+            #[cfg(feature = "voice")]
+            screen_tab: ScreenSourceTab::default(),
+            #[cfg(feature = "voice")]
+            screen_focus: None,
+            #[cfg(feature = "voice")]
+            screen_native_fullscreen: false,
             #[cfg(feature = "voice")]
             mix_open: None,
             #[cfg(feature = "voice")]
@@ -483,6 +503,24 @@ impl Shell {
         #[cfg(feature = "voice")]
         self.session.voice.shell_tick(&self.service_ui);
         #[cfg(feature = "voice")]
+        if let Some(focus) = self.screen_focus.as_mut() {
+            let epoch = self.session.voice.shell_session();
+            let available = self
+                .session
+                .voice
+                .shell_tracks()
+                .0
+                .iter()
+                .any(|t| focus.matches(epoch, &t.track_sid));
+            if !focus.ended && (!available || self.session.voice.shell_view_ended()) {
+                focus.ended = true;
+                if epoch == Some(focus.session) {
+                    self.session.voice.stop_view();
+                }
+                self.remote_preview.update(None, None);
+            }
+        }
+        #[cfg(feature = "voice")]
         if let Some(reason) = self.session.peer.take_shell_error() {
             crate::diagnostics::peer_error(&reason);
             self.session.notice = reason;
@@ -493,6 +531,13 @@ impl Shell {
         let account = self.session.account.as_ref().map(|x| x.user_id);
         if account != self.last_account {
             self.last_account = account;
+            #[cfg(feature = "voice")]
+            if let Some(focus) = self.screen_focus.take() {
+                if focus.fullscreen_owned && w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+                self.remote_preview.update(None, None);
+            }
             #[cfg(all(windows, feature = "voice"))]
             self.input.cancel();
             self.crop_drag = None;
@@ -557,9 +602,41 @@ impl Shell {
         }
         cx.notify();
     }
+    #[cfg(feature = "voice")]
+    fn screen_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pane != Pane::Screen {
+            return false;
+        }
+        if let Some(focus) = self.screen_focus.as_mut() {
+            if focus.escape(w.is_fullscreen()) == ScreenEscape::Windowed {
+                w.toggle_fullscreen();
+                focus.fullscreen_owned = false;
+                cx.notify();
+                return true;
+            }
+            self.switch(Pane::Conversation, w, cx);
+            return true;
+        }
+        false
+    }
     fn switch(&mut self, p: Pane, w: &mut Window, cx: &mut Context<Self>) {
         if self.pane == Pane::Screen && p != Pane::Screen {
+            #[cfg(feature = "voice")]
+            if let Some(focus) = self.screen_focus.take() {
+                if focus.fullscreen_owned && w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+            }
             self.session.hide_media_settings();
+        }
+        #[cfg(feature = "voice")]
+        if self.pane != Pane::Screen
+            && p == Pane::Screen
+            && self.screen_focus.is_none()
+            && self.session.account.is_some()
+            && !self.session.platform.shell_active_or_pending()
+        {
+            self.session.platform.shell_list();
         }
         if self.pane != p {
             self.form.update(cx, |e, c| {
@@ -663,7 +740,15 @@ impl Shell {
             }
             #[cfg(feature = "voice")]
             Intent::MixSet(target, stream, gain) => {
-                if self.mix_open != Some(target.id) || self.pane != Pane::Participants {
+                let participant =
+                    self.mix_open == Some(target.id) && self.pane == Pane::Participants;
+                let viewer = self.pane == Pane::Screen
+                    && !target.peer
+                    && self
+                        .screen_focus
+                        .as_ref()
+                        .is_some_and(|f| f.permits_stream_mix(target.epoch, target.id, stream));
+                if !participant && !viewer {
                     return;
                 }
                 let Some(scope) = self.session.mix_scope() else {
@@ -700,11 +785,61 @@ impl Shell {
                     .shell_listen(&self.service_ui, sid, e, on)
             }
             #[cfg(feature = "voice")]
-            Intent::Watch(sid, e) => self.session.voice.shell_watch(sid, e),
+            Intent::Watch(sid, e) => {
+                if self.session.voice.shell_session() != Some(e) {
+                    return;
+                }
+                let Some(track) = self
+                    .session
+                    .voice
+                    .shell_tracks()
+                    .0
+                    .into_iter()
+                    .find(|t| t.track_sid == sid)
+                else {
+                    return;
+                };
+                if self
+                    .screen_focus
+                    .as_ref()
+                    .is_some_and(|f| f.matches(Some(e), &sid))
+                {
+                    return;
+                }
+                let owner = crate::participant_mix_ui::remote_user(&track.participant);
+                if !self.session.voice.shell_watch(sid.clone(), e) {
+                    return;
+                }
+                // Only the actual track clicked above is received. Existing local
+                // publication keeps running; an unpublished local preview is disposed.
+                if self.session.voice.is_sharing_requested() {
+                    self.session.platform.hide_preview();
+                } else {
+                    self.session.platform.stop_capture();
+                }
+                self.local_preview.update(None, None);
+                self.remote_preview.update(None, None);
+                self.drag = None;
+                let fullscreen = self
+                    .screen_focus
+                    .as_ref()
+                    .is_some_and(|f| f.fullscreen_owned);
+                self.screen_focus = Some(ScreenFocus::new(sid, e, owner, fullscreen));
+                self.switch(Pane::Screen, w, cx);
+            }
             #[cfg(feature = "voice")]
             Intent::StopView => {
                 self.session.voice.stop_view();
                 self.remote_preview.update(None, None);
+                self.drag = None;
+                if let Some(focus) = self.screen_focus.take() {
+                    if focus.fullscreen_owned && w.is_fullscreen() {
+                        w.toggle_fullscreen();
+                    }
+                }
+                if self.pane == Pane::Screen && !self.session.platform.shell_active_or_pending() {
+                    self.session.platform.shell_list();
+                }
             }
             #[cfg(feature = "voice")]
             Intent::ProcessList(e) => self.session.voice.shell_process_list(&self.service_ui, e),
@@ -1309,15 +1444,44 @@ impl Shell {
             }
             #[cfg(feature = "voice")]
             Intent::ScreenList => {
-                if self.pane == Pane::Screen && self.session.account.is_some() {
-                    self.session.platform.shell_list()
+                if self.pane == Pane::Screen
+                    && self.screen_focus.is_none()
+                    && self.session.account.is_some()
+                    && !self.session.platform.shell_active_or_pending()
+                {
+                    self.session.platform.shell_list();
                 }
             }
             #[cfg(feature = "voice")]
-            Intent::ScreenStart(t) => self.session.platform.shell_preview(t),
+            Intent::ScreenTab(tab) => {
+                if self.pane == Pane::Screen && self.screen_focus.is_none() {
+                    self.screen_tab = tab;
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenFullscreen => {
+                if self.pane == Pane::Screen
+                    && let Some(focus) = self.screen_focus.as_mut()
+                {
+                    let was_fullscreen = w.is_fullscreen();
+                    w.toggle_fullscreen();
+                    focus.fullscreen_owned = !was_fullscreen;
+                }
+            }
+            #[cfg(feature = "voice")]
+            Intent::ScreenStart(t) => {
+                if self.pane == Pane::Screen
+                    && self.screen_focus.is_none()
+                    && self.session.account.is_some()
+                    && self.screen_tab.accepts(t)
+                {
+                    self.session.platform.shell_preview(t);
+                }
+            }
             #[cfg(feature = "voice")]
             Intent::ScreenPublish => {
                 if self.pane == Pane::Screen
+                    && self.screen_focus.is_none()
                     && self.session.account.is_some()
                     && self.session.voice.shell_session().is_some()
                 {
@@ -1331,8 +1495,13 @@ impl Shell {
             }
             #[cfg(feature = "voice")]
             Intent::ShareQuality(choice) => {
-                self.session.platform.shell_quality(choice.capture_720());
-                self.session.voice.shell_quality(choice.transport());
+                if self.pane == Pane::Screen
+                    && self.screen_focus.is_none()
+                    && !self.session.platform.shell_active_or_pending()
+                {
+                    self.session.platform.shell_quality(choice.capture_720());
+                    self.session.voice.shell_quality(choice.transport());
+                }
             }
         }
         cx.notify();

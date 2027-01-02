@@ -304,6 +304,10 @@ impl PlatformUi {
             .unwrap_or_default()
     }
     #[cfg(all(feature = "gpui-shell", feature = "voice"))]
+    pub(super) fn shell_selected_target(&self) -> Option<CaptureTarget> {
+        self.target
+    }
+    #[cfg(all(feature = "gpui-shell", feature = "voice"))]
     pub(super) fn shell_preview(&mut self, t: CaptureTarget) {
         if cfg!(windows)
             && self.state.lock().is_ok_and(|s| {

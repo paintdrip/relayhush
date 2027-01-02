@@ -935,6 +935,10 @@ impl Shell {
             Pane::Contacts => tr("Contacts", "Контакты").into(),
             Pane::Profile => tr("My profile", "Мой профиль").into(),
             Pane::Settings => tr("Settings", "Настройки").into(),
+            #[cfg(feature = "voice")]
+            Pane::Screen if self.screen_focus.is_some() => {
+                tr("Watch a stream", "Просмотр трансляции").into()
+            }
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
             Pane::Updates => tr("Updates", "Обновления").into(),
             Pane::Channel => tr("New channel", "Новый канал").into(),
@@ -1742,8 +1746,16 @@ impl Shell {
         row.into_any_element()
     }
     fn screen(&mut self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(feature = "voice")]
+        if self.screen_focus.is_some() {
+            return self.screen_viewer(p, cx);
+        }
         let mut l = div()
             .id("screen-sources")
+            .role(Role::Dialog)
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .overflow_y_scroll()
             .p(px(20.))
             .flex()
@@ -1758,7 +1770,6 @@ impl Shell {
             ));
         #[cfg(feature = "voice")]
         {
-            l = self.screen_sources(l, p, cx);
             if cfg!(windows) {
                 if let Some(message) = self
                     .session
@@ -1772,13 +1783,196 @@ impl Shell {
                             .aria_label(message),
                     );
                 }
-                l = l.child(fine(
+                let preview_active = self.session.platform.shell_active_or_pending();
+                let selected_target = self.session.platform.shell_selected_target();
+                l = l.child(heading(
+                    "source-title",
+                    tr("Select a source", "Выберите источник"),
+                    19.,
+                ));
+                let mut tabs = div().flex().flex_wrap().gap(px(8.));
+                for (i, (tab, caption, glyph)) in [
+                    (
+                        ScreenSourceTab::Applications,
+                        tr("Applications", "Приложения"),
+                        "window",
+                    ),
+                    (
+                        ScreenSourceTab::Monitors,
+                        tr("Entire screen", "Весь экран"),
+                        "screen",
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    tabs = tabs.child(
+                        btn(
+                            format!("source-tab-{i}"),
+                            caption,
+                            Some(glyph),
+                            Intent::ScreenTab(tab),
+                            p,
+                            cx,
+                            if self.screen_tab == tab {
+                                Look::Selected
+                            } else {
+                                Look::Plain
+                            },
+                        )
+                        .border_color(rgb(p.line))
+                        .bg(rgb(if self.screen_tab == tab {
+                            p.hover
+                        } else {
+                            p.field
+                        })),
+                    );
+                }
+                l = l.child(tabs).child(fine(tr("Choose a tile to start its local preview. Other sources are never captured.", "Нажмите на плитку для локального предпросмотра. Остальные источники не захватываются."), p));
+                if self.screen_tab == ScreenSourceTab::Applications {
+                    l = l.child(fine(tr("Window sharing requires Windows with isolated secondary-window capture. If unavailable, capture will not start (Windows 11 24H2+ is the verified route).", "Захват окна требует поддержки изоляции окон в Windows. Если её нет, захват не начнётся (проверенный вариант Windows 11 24H2 и новее)."), p));
+                }
+                if !preview_active {
+                    l = l.child(
+                        btn(
+                            "list-windows",
+                            tr("Refresh sources", "Обновить список источников"),
+                            Some("screen"),
+                            Intent::ScreenList,
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line)),
+                    );
+                }
+                let targets = self.session.platform.shell_targets();
+                let mut grid = div().flex().flex_wrap().items_start().gap(px(8.));
+                let mut count = 0;
+                for (n, t) in targets
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, t)| self.screen_tab.accepts(t.target))
+                {
+                    count += 1;
+                    let selected = preview_active && selected_target == Some(t.target);
+                    let glyph = if matches!(t.target, relayhush_platform::CaptureTarget::Window(_))
+                    {
+                        "window"
+                    } else {
+                        "screen"
+                    };
+                    let thumbnail = if selected && let Some(image) = self.local_preview.image() {
+                        div()
+                            .id("local-window-preview")
+                            .role(Role::Image)
+                            .aria_label(tr("Local preview", "Локальный предпросмотр"))
+                            .h(px(120.))
+                            .w_full()
+                            .bg(rgb(p.rail))
+                            .child(
+                                gpui::img(image)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .h(px(76.))
+                            .rounded(px(4.))
+                            .bg(rgb(p.rail))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(glyph, if selected { p.accent } else { p.subtle }, 28.))
+                            .into_any_element()
+                    };
+                    let tile = if selected || preview_active {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(7.))
+                            .w(px(208.))
+                            .min_w_0()
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(rgb(if selected { p.accent } else { p.line }))
+                            .bg(rgb(p.field))
+                            .p(px(8.))
+                            .child(thumbnail)
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(t.name),
+                            )
+                            .child(fine(
+                                if selected {
+                                    tr(
+                                        "Selected · local preview",
+                                        "Выбрано · локальный предпросмотр",
+                                    )
+                                } else {
+                                    tr(
+                                        "Stop current preview first",
+                                        "Сначала остановите предпросмотр",
+                                    )
+                                },
+                                p,
+                            ))
+                            .into_any_element()
+                    } else {
+                        // The complete tile, not only its title, is the explicit preview action.
+                        btn(
+                            format!("target-{n}"),
+                            t.name,
+                            None,
+                            Intent::ScreenStart(t.target),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .w(px(208.))
+                        .h(px(164.))
+                        .p(px(8.))
+                        .flex_col()
+                        .items_start()
+                        .justify_between()
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line))
+                        .child(thumbnail)
+                        .into_any_element()
+                    };
+                    grid = grid.child(tile);
+                }
+                if preview_active
+                    && selected_target.is_some_and(|target| !self.screen_tab.accepts(target))
+                {
+                    l = l.child(fine(tr("The current preview belongs to the other tab. Stop it to choose another source.", "Текущий предпросмотр относится к другой вкладке. Остановите его, чтобы выбрать другой источник."), p));
+                }
+                if count == 0 {
+                    l = l.child(fine(
+                        tr(
+                            "No sources in this tab. Refresh the list.",
+                            "В этой вкладке нет источников. Обновите список.",
+                        ),
+                        p,
+                    ));
+                }
+                l = l.child(grid).child(heading(
+                    "capture-quality",
                     tr(
                         "Quality for the next share",
                         "Качество для следующей трансляции",
                     ),
-                    p,
+                    17.,
                 ));
+                let mut qualities = div().flex().flex_wrap().gap(px(8.));
                 for (i, choice) in media_view::MemberQuality::ALL.into_iter().enumerate() {
                     let caption = match choice {
                         media_view::MemberQuality::Adaptive => tr("Automatic", "Автоматически"),
@@ -1786,45 +1980,53 @@ impl Shell {
                         media_view::MemberQuality::Balanced => "720p · 30 FPS",
                     };
                     let selected = self.session.voice.shell_profile() == choice.transport();
-                    l = l.child(btn(
-                        format!("screen-quality-{i}"),
-                        caption,
-                        None,
-                        Intent::ShareQuality(choice),
+                    if preview_active {
+                        qualities = qualities.child(
+                            div()
+                                .h(px(36.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(rgb(if selected { p.accent } else { p.line }))
+                                .bg(rgb(p.field))
+                                .text_color(rgb(p.subtle))
+                                .child(caption),
+                        );
+                    } else {
+                        qualities =
+                            qualities.child(
+                                btn(
+                                    format!("screen-quality-{i}"),
+                                    caption,
+                                    None,
+                                    Intent::ShareQuality(choice),
+                                    p,
+                                    cx,
+                                    if selected {
+                                        Look::Selected
+                                    } else {
+                                        Look::Plain
+                                    },
+                                )
+                                .bg(rgb(p.field))
+                                .border_color(rgb(if selected { p.accent } else { p.line })),
+                            );
+                    }
+                }
+                l = l.child(qualities);
+                if preview_active {
+                    l = l.child(fine(
+                        tr(
+                            "Stop the current preview to change the capture quality.",
+                            "Остановите предпросмотр для изменения качества захвата.",
+                        ),
                         p,
-                        cx,
-                        if selected {
-                            Look::Selected
-                        } else {
-                            Look::Plain
-                        },
                     ));
                 }
-                l = l.child(btn(
-                    "list-windows",
-                    tr("Choose a window or monitor", "Выбрать окно или монитор"),
-                    Some("screen"),
-                    Intent::ScreenList,
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-                for (n, t) in self
-                    .session
-                    .platform
-                    .shell_targets()
-                    .into_iter()
-                    .enumerate()
-                {
-                    l = l.child(btn(
-                        format!("target-{n}"),
-                        t.name,
-                        None,
-                        Intent::ScreenStart(t.target),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
+                if !self.session.voice.is_sharing_requested() {
+                    l = l.child(fine(tr("Application sound starts off. You may explicitly choose one app's sound after sharing starts.", "Звук приложения при запуске выключен. После начала трансляции можно отдельно выбрать звук приложения."), p));
                 }
                 let live = self.session.voice.shell_session().is_some();
                 let sharing = self.session.voice.is_sharing_requested();
@@ -1858,6 +2060,21 @@ impl Shell {
                         Look::Danger,
                     ));
                 }
+                if !sharing {
+                    l = l.child(
+                        btn(
+                            "cancel-source",
+                            tr("Cancel", "Отмена"),
+                            Some("back"),
+                            Intent::Pane(Pane::Conversation),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line)),
+                    );
+                }
             } else {
                 l = l.child(fine(
                     tr(
@@ -1867,6 +2084,7 @@ impl Shell {
                     p,
                 ));
             }
+            l = self.screen_sources(l, p, cx);
         }
         #[cfg(not(feature = "voice"))]
         {
@@ -1883,17 +2101,41 @@ impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
+        {
+            self.screen_native_fullscreen = w.is_fullscreen();
+        }
+        #[cfg(feature = "voice")]
         if self.pane == Pane::Screen && self.session.account.is_some() {
-            let (g, f) = self.session.platform.shell_frames(true);
-            self.local_preview.update(g, f);
-            let (g, f) = self.session.voice.shell_frames();
-            self.remote_preview.update(g, f);
+            if let Some(focus) = self.screen_focus.as_ref() {
+                self.local_preview.update(None, None);
+                let available = self
+                    .session
+                    .voice
+                    .shell_tracks()
+                    .0
+                    .iter()
+                    .any(|t| focus.matches(self.session.voice.shell_session(), &t.track_sid));
+                if available && !self.session.voice.shell_view_ended() {
+                    let (g, f) = self.session.voice.shell_frames();
+                    self.remote_preview.update(g, f);
+                } else {
+                    self.remote_preview.update(None, None);
+                }
+            } else {
+                self.remote_preview.update(None, None);
+                let (g, f) = self.session.platform.shell_frames(true);
+                self.local_preview.update(g, f);
+            }
         } else {
             self.local_preview.update(None, None);
             self.remote_preview.update(None, None);
         }
         let mut layout = Layout::at(w.viewport_size().width.into(), self.nav);
         if layout == Layout::Columns && self.wide_collapsed {
+            layout = Layout::ChatOnly;
+        }
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Screen {
             layout = Layout::ChatOnly;
         }
         #[cfg(feature = "voice")]
@@ -1926,6 +2168,7 @@ impl Render for Shell {
             }
             #[cfg(feature = "voice")]
             if self.pane == Pane::Participants
+                || (self.pane == Pane::Screen && self.screen_focus.is_some())
                 || (self.pane == Pane::Conversation && self.call_here())
             {
                 ids.extend(
@@ -1986,10 +2229,14 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|s, _: &Escape, w, cx| {
                 if s.session.avatars.shell_has_crop() {
-                    s.action(Intent::AvatarCancel, w, cx)
-                } else {
-                    s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                    s.action(Intent::AvatarCancel, w, cx);
+                    return;
                 }
+                #[cfg(feature = "voice")]
+                if s.screen_escape(w, cx) {
+                    return;
+                }
+                s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
             }));
         if self.session.avatars.shell_has_crop() {
             return root.child(self.crop_dialog(p, cx));

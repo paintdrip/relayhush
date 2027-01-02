@@ -103,6 +103,52 @@ impl Shell {
                 Look::Selected,
             ));
         }
+        let mut streams = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .flex_none();
+        if !peer
+            && connected
+            && let Some(epoch) = s.voice.shell_session()
+        {
+            for track in s.voice.shell_tracks().0 {
+                let name = crate::participant_mix_ui::remote_user(&track.participant)
+                    .and_then(|id| names.get(&id).cloned())
+                    .unwrap_or_else(|| tr("Participant", "Участник").into());
+                streams = streams.child(
+                    btn(
+                        format!("call-stream-{}", track.track_sid),
+                        format!("{} · {name}", tr("Live", "В эфире")),
+                        Some("screen"),
+                        Intent::Watch(track.track_sid, epoch),
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .aria_label(format!("{}: {name}", tr("Watch screen", "Смотреть экран")))
+                    .bg(rgb(p.field))
+                    .border_color(rgb(p.line))
+                    .h(px(48.)),
+                );
+            }
+            if s.voice.shell_sharing_live() {
+                streams = streams.child(
+                    btn(
+                        "my-live-screen",
+                        format!("{} · {}", tr("Live", "В эфире"), me.name),
+                        Some("screen"),
+                        Intent::Pane(Pane::Screen),
+                        p,
+                        cx,
+                        Look::Selected,
+                    )
+                    .h(px(48.)),
+                );
+            }
+        }
         for row in members.chunks(cols) {
             let mut strip = div()
                 .w_full()
@@ -181,6 +227,7 @@ impl Shell {
             .p(px(16.))
             .gap(px(12.))
             .child(summary)
+            .child(streams)
             .child(div().flex_1())
             .child(grid)
             .child(div().flex_1());

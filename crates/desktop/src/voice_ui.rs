@@ -121,6 +121,7 @@ struct State {
     sharing: bool,
     screens: Vec<RemoteScreen>,
     watching: bool,
+    view_outcome: Option<(u64, bool)>,
     participants: Vec<String>,
     mix_acks: Vec<(String, Mix, bool, u64)>,
     noise: String,
@@ -728,17 +729,24 @@ impl VoiceUi {
                                         if !watch_worker.current(generation) {
                                             continue;
                                         }
-                                        match s.open_screen_receiver_with_permit(&id, permit).await
-                                        {
+                                        let result = s.open_screen_receiver_with_permit(&id, permit).await;
+                                        let current = watch_worker.current(generation);
+                                        let accepted = result.is_ok() && current;
+                                        let result = match result {
                                             Ok(r) => {
-                                                if watch_worker.current(generation) {
-                                                    receiver =
-                                                        Some((r, generation, Instant::now()));
+                                                if current {
+                                                    receiver = Some((r, generation, Instant::now()));
                                                 }
                                                 Ok(())
                                             }
                                             Err(e) => Err(e),
+                                        };
+                                        // A reader must never see a successful ack before the corresponding receiver state.
+                                        if let Ok(mut q) = shared.lock() {
+                                            q.view_outcome = Some((generation, accepted));
+                                            q.watching = receiver.is_some();
                                         }
+                                        result
                                     }
                                     Command::ParticipantMix(identity, mix, requested) => {
                                         let applied=requested==*id && s.is_connected() && s.set_participant_mix(&identity,mix.into()).is_ok();
@@ -787,6 +795,7 @@ impl VoiceUi {
                         q.inputs.clear();
                         q.outputs.clear();
                         q.screens.clear();
+                        q.view_outcome = None;
                         q.participants.clear();
                         q.mix_acks.clear();
                         q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.app_listen_ack=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
@@ -1136,9 +1145,9 @@ impl VoiceUi {
         }
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_watch(&mut self, sid: String, epoch: u64) {
-        if self.shell_session() != Some(epoch) || self.watch_active.is_some() {
-            return;
+    pub(super) fn shell_watch(&mut self, sid: String, epoch: u64) -> bool {
+        if self.shell_session() != Some(epoch) {
+            return false;
         }
         let permit = self.state.lock().ok().and_then(|s| {
             s.screens
@@ -1148,12 +1157,35 @@ impl VoiceUi {
                 .flatten()
         });
         if let Some(permit) = permit {
+            // New explicit consent replaces the old viewing permit. Old frames
+            // and queued starts become obsolete before the worker unsubscribes.
             let generation = self.watch_epoch.next();
             self.watch_active = Some(generation);
-            if !self.send(Command::Watch(sid, permit, generation)) {
-                self.stop_view();
+            if let Ok(mut slot) = self.remote.lock() {
+                *slot = None;
             }
+            if self.send(Command::Watch(sid, permit, generation)) {
+                return true;
+            }
+            self.stop_view();
         }
+        false
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_view_ended(&self) -> bool {
+        let Some(generation) = self.watch_active else {
+            return true;
+        };
+        self.state.lock().map_or(true, |s| {
+            s.view_outcome
+                .is_some_and(|(id, accepted)| id == generation && (!accepted || !s.watching))
+        })
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_sharing_live(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.connected && s.sharing && s.session_epoch.is_some_and(|e| self.epoch.current(e))
+        })
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_frames(&mut self) -> (Option<u64>, Option<relayhush_platform::Frame>) {

@@ -230,6 +230,37 @@ async fn production_session_peer() {
         })
         .await
         .expect("both changing decoded remote colors");
+        // The sender is still changing frames. Replace the exact view permit
+        // before the old receiver drops, then run delayed cleanup from the
+        // old cancellation. Neither may revoke the newly selected receiver.
+        let guard = session.mute_handle();
+        guard.cancel_viewing_now();
+        let next = guard.request_screen_view();
+        assert!(
+            receiver
+                .next_frame()
+                .await
+                .expect("old view revoked")
+                .is_none()
+        );
+        drop(receiver);
+        let mut receiver = session
+            .open_screen_receiver_with_permit(&screens[0].track_sid, next)
+            .await
+            .expect("new explicit selection survives stale receiver drop");
+        guard
+            .cleanup_cancelled_view_now()
+            .expect("delayed cleanup of old view");
+        timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(Some(frame)) = receiver.next_frame().await {
+                    assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("delayed cleanup cannot cancel the replacement view");
         mark(dir, "b-moving-verified");
         timeout(Duration::from_secs(12), async {
             loop {
