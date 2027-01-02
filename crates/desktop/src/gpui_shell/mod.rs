@@ -556,18 +556,22 @@ impl Shell {
         self.session.save(&mut self.store);
         self.store.flush();
     }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    fn update_idle(&self, cx: &Context<Self>) -> bool {
+        self.session.call_space.is_none()
+            && !self.session.peer.active()
+            && self.session.voice.shell_session().is_none()
+            && !self.session.platform.shell_active_or_pending()
+            && !self.session.control.busy()
+            && self.entry.read(cx).value().is_empty()
+            && self.session.image_ui.draft.is_none()
+            && self.submitted.is_none()
+    }
     fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.session.pulse(&self.service_ui);
         #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
         {
-            let idle = self.session.call_space.is_none()
-                && !self.session.peer.active()
-                && self.session.voice.shell_session().is_none()
-                && !self.session.platform.shell_active_or_pending()
-                && !self.session.control.busy()
-                && self.entry.read(cx).value().is_empty()
-                && self.session.image_ui.draft.is_none()
-                && self.submitted.is_none();
+            let idle = self.update_idle(cx);
             if self.session.update.install_if_ready(idle) {
                 self.persist();
                 w.remove_window();
@@ -1692,7 +1696,11 @@ impl Shell {
             }
             #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
             Intent::InstallUpdate => {
+                if !self.update_idle(cx) {
+                    return;
+                }
                 self.session.update.request_install();
+                self.switch(Pane::Updates, w, cx);
                 self.advance(w, cx);
                 return;
             }

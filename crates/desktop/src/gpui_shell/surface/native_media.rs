@@ -831,9 +831,15 @@ impl Shell {
                 .cursor_pointer()
                 .on_click(cx.listener(|s, _, w, c| s.action(Intent::ScreenFullscreen, w, c)))
                 .size_full()
+                .relative()
+                .overflow_hidden()
                 .child(
                     gpui::img(image)
+                        .absolute()
+                        .inset_0()
                         .size_full()
+                        .max_h_full()
+                        .max_w_full()
                         .object_fit(gpui::ObjectFit::Contain),
                 )
                 .into_any_element()

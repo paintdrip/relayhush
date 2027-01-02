@@ -2637,10 +2637,16 @@ impl Shell {
                             .aria_label(tr("Local preview", "Локальный предпросмотр"))
                             .h(px(image_height))
                             .w_full()
+                            .relative()
+                            .overflow_hidden()
                             .bg(rgb(p.rail))
                             .child(
                                 gpui::img(image)
+                                    .absolute()
+                                    .inset_0()
                                     .size_full()
+                                    .max_h_full()
+                                    .max_w_full()
                                     .object_fit(gpui::ObjectFit::Contain),
                             )
                             .into_any_element()
@@ -3100,7 +3106,14 @@ impl Render for Shell {
         if !signed || layout.shows_chat() {
             center = center.child(self.content(p, cx));
         }
-        let mut root = root.child(header).child(center);
+        let mut root = root.child(header);
+        #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+        if self.pane != Pane::Updates && self.session.update.can_install() && self.update_idle(cx) {
+            root=root.child(div().flex().flex_none().flex_wrap().items_center().justify_between().gap(px(8.)).px(px(14.)).py(px(6.)).bg(rgb(p.field))
+                .child(fine(tr("Checks the MSI with temporary GitHub CLI (~15 MB), then opens Setup for confirmation.","Проверка MSI через временную GitHub CLI (~15 МБ), затем подтверждение в установщике."),p))
+                .child(btn("quick-install-msi",tr("Update and restart","Обновить и перезапустить"),Some("download"),Intent::InstallUpdate,p,cx,Look::Primary)));
+        }
+        root = root.child(center);
         if signed {
             root = root.child(self.dock(p, cx));
         }

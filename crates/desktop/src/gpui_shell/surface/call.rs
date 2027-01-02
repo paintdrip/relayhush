@@ -165,11 +165,21 @@ impl Shell {
                     .rounded(px(12.))
                     .when_some(self.local_preview.image(), |tile, image| {
                         tile.child(
-                            gpui::img(image)
-                                .min_h_0()
+                            div()
+                                .relative()
                                 .flex_1()
+                                .min_h_0()
                                 .w_full()
-                                .object_fit(gpui::ObjectFit::Contain),
+                                .overflow_hidden()
+                                .child(
+                                    gpui::img(image)
+                                        .absolute()
+                                        .inset_0()
+                                        .size_full()
+                                        .max_h_full()
+                                        .max_w_full()
+                                        .object_fit(gpui::ObjectFit::Contain),
+                                ),
                         )
                     }),
                 );
