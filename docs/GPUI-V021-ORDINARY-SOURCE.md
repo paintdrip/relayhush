@@ -47,3 +47,15 @@ and `test_gpui_source_notices.py`. These local fixtures are not actual Windows
 runner evidence. On actual Windows use Cargo 1.101.0 and the normal workbench;
 see official [cargo tree](https://doc.rust-lang.org/cargo/commands/cargo-tree.html)
 and [cargo fetch](https://doc.rust-lang.org/cargo/commands/cargo-fetch.html).
+
+The preparatory `.0` PR from the exact same-repository branch
+`ci/gpui-source-version-selector-20270102` (owner, first run attempt only) also
+executes the new `.1` collector against that immutable public P/tree on the
+real Windows worker, in a separate fresh temporary Git checkout and Cargo
+home. It does not alter or rebuild `.0` product sources, share a Cargo cache,
+carry an external receipt, or upload artifacts from that check. The bounded
+step reports a typed `GPUI_V021_PREPARATORY_PUBLIC_SOURCE_OK` marker only
+after the actual 431-row source receipt and archive facts are read back; the
+receipt remains local to the runner. Other PR branches and main do not run
+this historical preparatory observation. This is not a prepared Hs rerun,
+compiled native candidate, physical acceptance, or publication approval.

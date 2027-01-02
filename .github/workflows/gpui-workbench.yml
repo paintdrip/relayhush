@@ -96,6 +96,50 @@ jobs:
           path: ${{ runner.temp }}/gpui-v021-windows-source-graph.json
           if-no-files-found: error
           retention-days: 7
+      - name: Exercise .1 collector against frozen public source on this preparatory PR
+        if: >-
+          runner.os == 'Windows' && github.event_name == 'pull_request' &&
+          github.repository == 'paintdrip/relayhush' && github.event.repository.id == 1511597455 &&
+          github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush' &&
+          github.event.pull_request.head.ref == 'ci/gpui-source-version-selector-20270102' &&
+          github.event.pull_request.base.ref == 'main' && github.actor == 'paintdrip' &&
+          github.run_attempt == 1 && steps.source_version.outputs.prefix == 'relayhush-0.2.0'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'gpui-v021-public-preparatory-source'
+          $receipt = Join-Path $env:RUNNER_TEMP 'gpui-v021-public-preparatory-source-receipt.json'
+          $cargoHome = Join-Path $env:RUNNER_TEMP 'gpui-v021-public-preparatory-cargo'
+          $commit = 'fcde0dd876de8e903a91bff33a4ef3dd608128fb'
+          $tree = '846c0bb5846abd16cb7798d005db50f0ba755a09'
+          foreach ($path in @($source,$receipt,$cargoHome)) { if (Test-Path -LiteralPath $path) { throw 'Refusing reused preparatory observation input or output' } }
+          New-Item -ItemType Directory -Path $source,$cargoHome | Out-Null
+          git -C $source init -q
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated public checkout init failed' }
+          git -C $source -c credential.helper= fetch --depth 1 --no-tags https://github.com/paintdrip/relayhush.git $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Exact public source fetch failed' }
+          git -C $source -c advice.detachedHead=false checkout --detach $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Exact public source checkout failed' }
+          $actual = git -C $source rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $commit) { throw 'Public source commit mismatch' }
+          $actualTree = git -C $source rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $actualTree -cne $tree) { throw 'Public source tree mismatch' }
+          $status = git -C $source status --porcelain --untracked-files=all
+          if ($LASTEXITCODE -ne 0 -or $status) { throw 'Public source is not clean' }
+          $env:CARGO_HOME = $cargoHome
+          python tools/native-notices/gpui_v021_ordinary.py record --root $source --output $receipt
+          if ($LASTEXITCODE -ne 0) { throw 'Actual public .1 source observation failed' }
+          $facts = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+          if ($facts.kind -cne 'ordinary-gpui-v021-windows-source-graph' -or $facts.version -cne '0.2.1' -or
+              $facts.source_revision -cne $commit -or $facts.lock_sha256 -cne '382b321c8c2a58e34e2ad30ba921d98b918049b530563de88516c02e89d239f0' -or
+              $facts.packages.Count -ne 431 -or $facts.release_clearance -ne $false -or
+              $facts.archive_notice_facts.Count -ne @($facts.packages | Where-Object { $_.registry_sha256 }).Count -or
+              $facts.observed_focus_features.Count -ne 2 -or $facts.legacy_no_chrono_rows.text -le 0 -or $facts.legacy_no_chrono_rows.portable -le 0) { throw 'Unexpected public .1 source receipt facts' }
+          $status = git -C $source status --porcelain --untracked-files=all
+          if ($LASTEXITCODE -ne 0 -or $status) { throw 'Public source changed during observation' }
+          $receiptSha = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "GPUI_V021_PREPARATORY_PUBLIC_SOURCE_OK commit=$commit tree=$tree version=0.2.1 rows=431 archive_rows=$($facts.archive_notice_facts.Count) legacy_text=$($facts.legacy_no_chrono_rows.text) legacy_portable=$($facts.legacy_no_chrono_rows.portable) receipt_sha256=$receiptSha release_clearance=false"
       - name: GPUI binaries and controls
         run: cargo test --locked -p relayhush-desktop --features gpui-shell
       - name: Exercise actual Linux GPUI invitation and composer; check restart and theme

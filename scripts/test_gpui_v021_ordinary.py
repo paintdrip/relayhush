@@ -38,6 +38,13 @@ class VersionedOrdinary(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Windows x64 only'):v.record(ROOT,out)
                 command.assert_not_called()
             self.assertFalse(out.exists())
+    def test_only_exact_same_repo_preparatory_pr_can_exercise_public_v021(self):
+        doc=(ROOT/'.github/workflows/gpui-workbench.yml').read_text(encoding='utf-8')
+        check=doc.split('      - name: Exercise .1 collector against frozen public source on this preparatory PR\n',1)[1].split('      - name:',1)[0]
+        for required in ("runner.os == 'Windows'", "github.event_name == 'pull_request'", "github.repository == 'paintdrip/relayhush'", "github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush'", "github.event.pull_request.head.ref == 'ci/gpui-source-version-selector-20270102'", "github.event.pull_request.base.ref == 'main'", "github.run_attempt == 1", "github.actor == 'paintdrip'", "steps.source_version.outputs.prefix == 'relayhush-0.2.0'", 'timeout-minutes: 15', 'fcde0dd876de8e903a91bff33a4ef3dd608128fb', '846c0bb5846abd16cb7798d005db50f0ba755a09', '$env:RUNNER_TEMP', 'fetch --depth 1 --no-tags', 'checkout --detach', 'gpui_v021_ordinary.py record --root', '431', 'Get-FileHash', 'release_clearance'):
+            self.assertIn(required,check)
+        for forbidden in ('actions/upload-artifact','actions/cache','git push','git merge','cargo build','--self-check','GITHUB_TOKEN'):
+            self.assertNotIn(forbidden,check)
     def test_historical_and_current_workflow_domains(self):
         doc=(ROOT/'.github/workflows/gpui-workbench.yml').read_text(encoding='utf-8')
         self.assertIn('gpui_host_evidence.py --root . --output',doc)
