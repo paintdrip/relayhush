@@ -565,9 +565,26 @@ try {
       # The matching visible native text is a separately named Label/Text,
       # not an image description or inferred generic container.
       # English: PNG attachment preview · <1 KB
-      $caption=FindOwn 'Предпросмотр PNG-вложения · <1 КБ' 'ControlType.Text'
-      $captionBounds=$caption.Current.BoundingRectangle
-      if($caption.Current.IsOffscreen -or $captionBounds.IsEmpty -or $captionBounds.Width -lt 2 -or $captionBounds.Height -lt 2){throw 'Expected visible owned image preview caption'}
+      try{
+        $caption=FindOwn 'Предпросмотр PNG-вложения · <1 КБ' 'ControlType.Text'
+        $captionBounds=$caption.Current.BoundingRectangle
+        if($caption.Current.IsOffscreen -or $captionBounds.IsEmpty -or $captionBounds.Width -lt 2 -or $captionBounds.Height -lt 2){throw 'Expected visible owned image preview caption'}
+      }catch{
+        # Only categorize known synthetic names in the owned window. Do
+        # not print any text contents, descriptions or arbitrary names.
+        $counts=@{Exact=0;Empty=0;Other=0}
+        $textCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text)
+        foreach($n in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$textCondition)){
+          try{
+            if($n.Current.ProcessId -ne $p.Id){continue}
+            if($n.Current.Name -ceq 'Предпросмотр PNG-вложения · <1 КБ'){$counts.Exact++}
+            elseif([string]::IsNullOrEmpty($n.Current.Name)){$counts.Empty++}
+            else{$counts.Other++}
+          }catch [System.Windows.Automation.ElementNotAvailableException]{}
+        }
+        Write-Host ('WINDOWS_GPUI_SYNTHETIC_CAPTION_NAME_CATEGORIES Exact='+$counts.Exact+' Empty='+$counts.Empty+' Other='+$counts.Other)
+        throw
+      }
       Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_CAPTION_ROLE'
       $null=FindOwn 'Отправить изображение' 'ControlType.Button'
       $null=FindOwn 'Отмена' 'ControlType.Button'

@@ -2015,7 +2015,9 @@ impl Shell {
                             fine(caption.clone(), p)
                                 .id("chat-attachment-preview-caption")
                                 .role(Role::Label)
-                                .aria_label(caption)
+                                // AccessKit's Label has text in `value`, not
+                                // `label`; UIA Name and AT-SPI Name use it.
+                                .aria_value(caption)
                                 .whitespace_normal(),
                         ),
                     );

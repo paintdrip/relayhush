@@ -180,8 +180,18 @@ def main():
                 sp.run(['xdotool','key','ctrl+v'],check=True)
                 if cp.wait(timeout=5)!=0:raise RuntimeError('private PNG content transfer failed')
                 target('Отправить изображение','push button')
-                caption=target('Предпросмотр PNG-вложения · <1 КБ','label').queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-                if caption.width<2 or caption.height<2:raise RuntimeError('native PNG preview has no visible caption bounds')
+                expected_caption='Предпросмотр PNG-вложения · <1 КБ'
+                try:
+                    caption=target(expected_caption,'label').queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                    if caption.width<2 or caption.height<2:raise RuntimeError('native PNG preview has no visible caption bounds')
+                except RuntimeError:
+                    # Classify only the exact known synthetic caption on the
+                    # owned app: never emit arbitrary accessibility names.
+                    from collections import Counter
+                    categories=Counter('Exact' if node.name==expected_caption else 'Empty' if not node.name else 'Other' for node in walk() if node.getRoleName()=='label')
+                    print('GPUI_NATIVE_SYNTHETIC_CAPTION_NAME_CATEGORIES',dict(categories),flush=True)
+                    raise
+                print('GPUI_NATIVE_SYNTHETIC_CAPTION_NAME_AND_BOUNDS_VERIFIED',flush=True)
                 preview=target('Предпросмотр изображения','image').queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                 if preview.width<80 or preview.height<80:raise RuntimeError('native PNG preview has no visible image bounds')
             finally:

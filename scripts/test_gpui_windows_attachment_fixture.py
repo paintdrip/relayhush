@@ -43,6 +43,7 @@ class NativeAttachmentFixture(unittest.TestCase):
         self.assertTrue('.id("chat-attachment-preview-caption")' in surface, "dedicated caption control missing")
         caption=surface.split('.id("chat-attachment-preview-caption")',1)[1].split(');',1)[0]
         self.assertIn('.role(Role::Label)',caption)
-        self.assertIn('.aria_label(caption',caption)
+        self.assertIn('.aria_value(caption',caption)
+        self.assertNotIn('.aria_label(caption',caption)
         self.assertIn("FindOwn 'Предпросмотр PNG-вложения · <1 КБ' 'ControlType.Text'",self.probe)
         self.assertIn("PNG attachment preview · <1 KB",self.probe)
