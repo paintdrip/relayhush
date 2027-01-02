@@ -36,7 +36,7 @@ class DesktopBrand(unittest.TestCase):
 
     def test_windows_gpui_loads_resource_one_from_the_member_executable(self):
         # No new native dependencies or compiler: write the documented MSVC resource format.
-        script = (ROOT / 'crates/desktop/build.rs').read_text()
+        script = (ROOT / 'crates/desktop/build.rs').read_text(encoding='utf-8')
         self.assertIn('rustc-link-arg-bin=relayhush-desktop=', script)
         self.assertIn('record(&mut out, 14, 1, &group)', script)
         self.assertIn('relayhush.ico', script)

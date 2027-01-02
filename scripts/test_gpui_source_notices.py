@@ -23,7 +23,7 @@ class GpuiNotices(unittest.TestCase):
             f.write_text('toy v1.0.0|MIT \x1b[33m(*)\x1b[0m\n')
             with self.assertRaisesRegex(ValueError,'color never'):source.read_tree(f)
     def test_actual_windows_host_delta_registry_pins_and_counts(self):
-        d=json.loads((DIR/'gpui-windows-host-difference.json').read_text())
+        d=json.loads((DIR/'gpui-windows-host-difference.json').read_text(encoding='utf-8'))
         raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
         import sys
         sys.path.insert(0,str(DIR))
@@ -92,7 +92,7 @@ class GpuiNotices(unittest.TestCase):
         sys.path.insert(0,str(DIR))
         try:
             from gpui_host_evidence import require_ux_manifest,require_ux_manifest_checkout,require_ux_focus_features,UX_FOCUS_FEATURES
-            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text()
+            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text(encoding='utf-8')
             require_ux_manifest(manifest)
             lf=manifest.encode('utf-8')
             require_ux_manifest_checkout(lf,lf)
@@ -119,8 +119,8 @@ class GpuiNotices(unittest.TestCase):
         finally:sys.path.remove(str(DIR))
 
     def test_exact_immutable_sources_and_packaged_inputs(self):
-        src=json.loads((DIR/'gpui-source-delta.json').read_text())
-        all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}
+        src=json.loads((DIR/'gpui-source-delta.json').read_text(encoding='utf-8'))
+        all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text(encoding='utf-8'))['package']}
         added=src['new_registry_sources']; keys=[(x['name'],x['version']) for x in added]
         self.assertEqual(len(keys),len(set(keys)))
         self.assertIn('not a linked-binary',src['scope'])
@@ -132,7 +132,7 @@ class GpuiNotices(unittest.TestCase):
                 self.assertRegex(i['sha256'],r'^[0-9a-f]{64}$')
                 self.assertFalse(Path(i['path']).is_absolute());self.assertNotIn('..',Path(i['path']).parts)
         gap={(r['name'],r['version']) for r in added if not r['packaged_notice_inputs']}
-        ref=json.loads((REF/'reference.json').read_text()); self.assertIn('not a component',ref['scope'])
+        ref=json.loads((REF/'reference.json').read_text(encoding='utf-8')); self.assertIn('not a component',ref['scope'])
         self.assertEqual({(r['crate'],r['version']) for r in ref['crates']},gap)
         claimed=set()
         for r in ref['crates']:
