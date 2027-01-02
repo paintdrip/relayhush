@@ -148,17 +148,23 @@ pub fn prepare_clipboard_bmp(raw: &[u8]) -> Result<PreparedImage, ImageProblem> 
     }
     let le32 = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
     let le16 = |at: usize| u16::from_le_bytes(raw[at..at + 2].try_into().unwrap());
-    let offset = le32(10) as usize;
+    let declared_offset = le32(10) as usize;
     let header = le32(14) as usize;
     if le32(2) as usize != raw.len()
         || !matches!(header, 40 | 52 | 56 | 108 | 124)
-        || offset != 14 + header
-        || offset > raw.len()
+        || 14 + header > raw.len()
         || le16(26) != 1
-        || le32(30) != 0 // BI_RGB: uncompressed, no external masks
         || le32(46) != 0
     // no color table
     {
+        return Err(ImageProblem::Invalid);
+    }
+    // No embedded/linked ICC profile, no arbitrary color-profile bytes and
+    // in particular no following linked profile paths from a clipboard DIB.
+    if header >= 108 && matches!(le32(70), 0x4c494e4b | 0x4d424544) {
+        return Err(ImageProblem::Invalid);
+    }
+    if header == 124 && (le32(126) != 0 || le32(130) != 0) {
         return Err(ImageProblem::Invalid);
     }
     let width = i32::from_le_bytes(raw[18..22].try_into().unwrap());
@@ -172,16 +178,60 @@ pub fn prepare_clipboard_bmp(raw: &[u8]) -> Result<PreparedImage, ImageProblem> 
     {
         return Err(ImageProblem::TooLarge);
     }
-    let bytes_per_pixel = match le16(28) {
-        24 => 3,
-        32 => 4,
+    let compression = le32(30);
+    let bits = le16(28);
+    let (offset, bytes_per_pixel, masks, alpha_mask) = match (compression, bits) {
+        (0, 24 | 32) if declared_offset == 14 + header => {
+            (declared_offset, usize::from(bits / 8), None, 0)
+        }
+        (3, 16 | 32) => {
+            // BITMAPINFOHEADER has three DWORDs after its 40-byte header.
+            // V2/V3/V4/V5 embed RGB masks directly in the header. GPUI 0.3.0's
+            // DIB wrapper nevertheless adds 12 for *all* BI_BITFIELDS headers;
+            // correct only that exact synthesized offset, not arbitrary gaps.
+            let nominal = 14 + header + if header == 40 { 12 } else { 0 };
+            if nominal > raw.len()
+                || (declared_offset != nominal && !(header > 40 && declared_offset == nominal + 12))
+            {
+                return Err(ImageProblem::Invalid);
+            }
+            let masks = [le32(54), le32(58), le32(62)];
+            let alpha = if header >= 56 { le32(66) } else { 0 };
+            // Only standard disjoint channel masks: RGB/BGR 8:8:8 and
+            // RGB555/RGB565. No arbitrary, overlapping or noncontiguous masks.
+            let recognized = match bits {
+                16 => {
+                    matches!(masks, [0x7c00, 0x03e0, 0x001f] | [0xf800, 0x07e0, 0x001f])
+                        && alpha == 0
+                }
+                32 => {
+                    matches!(
+                        masks,
+                        [0x00ff0000, 0x0000ff00, 0x000000ff] | [0x000000ff, 0x0000ff00, 0x00ff0000]
+                    ) && matches!(alpha, 0 | 0xff000000)
+                }
+                _ => false,
+            };
+            if !recognized {
+                return Err(ImageProblem::Invalid);
+            }
+            (nominal, usize::from(bits / 8), Some(masks), alpha)
+        }
         _ => return Err(ImageProblem::Invalid),
     };
     let (width, height) = (width as usize, height as usize);
     // Rows are padded to DWORD boundaries; the validated dimensions keep
     // these calculations and the following allocation bounded.
     let stride = (width * bytes_per_pixel + 3) & !3;
-    if offset + stride * height > raw.len() {
+    let raster_len = stride * height;
+    let raster_end = offset + raster_len;
+    if raster_end > raw.len()
+        || (compression == 3 && le32(34) != 0 && le32(34) as usize != raster_len)
+        // If the GPUI offset was synthesized 12 bytes too far, a full extra
+        // 12-byte gap would be ambiguous; don't guess where arbitrary BMP
+        // pixels live. Small allocator alignment tails are not decoded.
+        || (declared_offset != offset && raw.len() - raster_end >= 12)
+    {
         return Err(ImageProblem::Invalid);
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
@@ -189,9 +239,34 @@ pub fn prepare_clipboard_bmp(raw: &[u8]) -> Result<PreparedImage, ImageProblem> 
         let row = if signed_height < 0 { y } else { height - 1 - y };
         let at = offset + row * stride;
         for pixel in raw[at..at + width * bytes_per_pixel].chunks_exact(bytes_per_pixel) {
-            // BI_RGB 32-bit's high byte is reserved, not alpha. Do not
-            // turn otherwise valid screenshots transparent when it is zero.
-            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            if let Some(masks) = masks {
+                let value = if bytes_per_pixel == 2 {
+                    u32::from(u16::from_le_bytes(pixel.try_into().unwrap()))
+                } else {
+                    u32::from_le_bytes(pixel.try_into().unwrap())
+                };
+                // No declared alpha means opaque raster. An explicit alpha
+                // channel must be all opaque: partial alpha would require a
+                // known straight-vs-premultiplied convention, which CF_DIB
+                // does not establish. Do not silently flatten or miscolor it.
+                if alpha_mask != 0 && value & alpha_mask != alpha_mask {
+                    return Err(ImageProblem::Invalid);
+                }
+                let channel = |mask: u32| {
+                    let shift = mask.trailing_zeros();
+                    let max = mask >> shift;
+                    ((((value & mask) >> shift) * 255 + max / 2) / max) as u8
+                };
+                rgba.extend_from_slice(&[
+                    channel(masks[0]),
+                    channel(masks[1]),
+                    channel(masks[2]),
+                    255,
+                ]);
+            } else {
+                // BI_RGB32's high byte is reserved, not alpha.
+                rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            }
         }
     }
     prepare_rgba(width, height, rgba)
@@ -368,6 +443,149 @@ mod tests {
             }
         }
         bmp
+    }
+    // The pinned Windows GPUI convert_dib_to_bmp prepends the file header
+    // and unconditionally adds twelve to bfOffBits for BI_BITFIELDS.
+    fn synthetic_bitfields_bmp(
+        header: usize,
+        top_down: bool,
+        gpui_offset: bool,
+        alpha: u32,
+    ) -> Vec<u8> {
+        let source = synthetic_bmp(16, 12, top_down, 4);
+        let pixel_start = 14 + header + if header == 40 { 12 } else { 0 };
+        let mut bmp = vec![0; pixel_start];
+        bmp[..54].copy_from_slice(&source[..54]);
+        bmp.extend_from_slice(&source[54..]);
+        let len = bmp.len() as u32;
+        bmp[2..6].copy_from_slice(&len.to_le_bytes());
+        let file_offset = if gpui_offset {
+            14 + header + 12
+        } else {
+            pixel_start
+        };
+        bmp[10..14].copy_from_slice(&(file_offset as u32).to_le_bytes());
+        bmp[14..18].copy_from_slice(&(header as u32).to_le_bytes());
+        bmp[30..34].copy_from_slice(&3u32.to_le_bytes());
+        for (at, mask) in [(54, 0x00ff0000u32), (58, 0x0000ff00), (62, 0x000000ff)] {
+            bmp[at..at + 4].copy_from_slice(&mask.to_le_bytes());
+        }
+        if header >= 56 {
+            bmp[66..70].copy_from_slice(&alpha.to_le_bytes());
+            if alpha != 0 {
+                for pixel in bmp[pixel_start..].as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
+                }
+            }
+        }
+        bmp
+    }
+    #[test]
+    fn owned_bitfields_masks_external_and_embedded_restore_real_colors() {
+        for header in [40, 52, 56, 108, 124] {
+            for top_down in [true, false] {
+                for gpui_offset in [true, false] {
+                    for alpha in [0, 0xff000000] {
+                        if header < 56 && alpha != 0 {
+                            continue;
+                        }
+                        let raw = synthetic_bitfields_bmp(header, top_down, gpui_offset, alpha);
+                        let image =
+                            prepare_clipboard_bmp(&raw).expect("bounded canonical BI_BITFIELDS");
+                        assert_eq!((image.preview.width, image.preview.height), (16, 12));
+                        let png = decode(&image.png, false).unwrap();
+                        assert_eq!(png.get_pixel(0, 0).0, [216, 49, 157, 255]);
+                        assert_eq!(png.get_pixel(15, 0).0, [43, 167, 90, 255]);
+                        assert_eq!(png.get_pixel(0, 11).0, [43, 167, 90, 255]);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn owned_bitfields_16bit_canonical_masks_and_32bit_reversed_channels() {
+        // 3 pixels at 16bpp need 2 padding bytes per row; the canonical
+        // 555 and 565 masks must restore full intensity primary colors.
+        for (red, green) in [(0x7c00u32, 0x03e0u32), (0xf800, 0x07e0)] {
+            let mut raw = vec![0u8; 66 + 8];
+            raw[..2].copy_from_slice(b"BM");
+            let len = raw.len() as u32;
+            raw[2..6].copy_from_slice(&len.to_le_bytes());
+            for (at, value) in [
+                (10, 66u32),
+                (14, 40),
+                (18, 3),
+                (22, 1),
+                (30, 3),
+                (34, 8),
+                (54, red),
+                (58, green),
+                (62, 0x001f),
+            ] {
+                raw[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            raw[26..28].copy_from_slice(&1u16.to_le_bytes());
+            raw[28..30].copy_from_slice(&16u16.to_le_bytes());
+            for (at, color) in [(66, red as u16), (68, green as u16), (70, 0x001f)] {
+                raw[at..at + 2].copy_from_slice(&color.to_le_bytes());
+            }
+            let prepared = prepare_clipboard_bmp(&raw).unwrap();
+            assert_eq!(
+                prepared.preview.rgba,
+                vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
+            );
+        }
+        let mut reversed = synthetic_bitfields_bmp(40, true, true, 0);
+        reversed[54..58].copy_from_slice(&0xffu32.to_le_bytes());
+        reversed[62..66].copy_from_slice(&0xff0000u32.to_le_bytes());
+        for pixel in reversed[66..].as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let png = decode(&prepare_clipboard_bmp(&reversed).unwrap().png, false).unwrap();
+        assert_eq!(png.get_pixel(0, 0).0, [216, 49, 157, 255]);
+    }
+    #[test]
+    fn owned_bitfields_reject_unknown_masks_offsets_profiles_and_alpha() {
+        let raw = synthetic_bitfields_bmp(124, false, true, 0);
+        for (at, value) in [
+            (54, 0x0000ff00u32),
+            (58, 0x0000f000),
+            (62, 0x01000000),
+            (66, 0x000000ff),
+            (10, 0u32),
+            (10, 151u32),
+            (130, 4u32),
+            (34, 4u32),
+        ] {
+            let mut corrupted = raw.clone();
+            corrupted[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(
+                prepare_clipboard_bmp(&corrupted).err(),
+                Some(ImageProblem::Invalid)
+            );
+        }
+        let mut ambiguous = raw.clone();
+        ambiguous.extend_from_slice(&[0; 12]);
+        let len = ambiguous.len() as u32;
+        ambiguous[2..6].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(
+            prepare_clipboard_bmp(&ambiguous).err(),
+            Some(ImageProblem::Invalid)
+        );
+        let mut alpha = synthetic_bitfields_bmp(108, false, true, 0xff000000);
+        alpha[14 + 108 + 3] = 128;
+        assert_eq!(
+            prepare_clipboard_bmp(&alpha).err(),
+            Some(ImageProblem::Invalid)
+        );
+        let mut truncated = raw.clone();
+        truncated.pop();
+        let len = truncated.len() as u32;
+        truncated[2..6].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(
+            prepare_clipboard_bmp(&truncated).err(),
+            Some(ImageProblem::Invalid)
+        );
     }
     #[test]
     fn owned_clipboard_bmp_restores_colors_stride_orientation_and_opaque_alpha() {
