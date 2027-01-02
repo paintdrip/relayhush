@@ -98,6 +98,9 @@ impl Shell {
 fn prepare_clipboard(image: input::ImagePasteData) -> Result<PreparedImage, ImageProblem> {
     match image {
         input::ImagePasteData::Png(raw) => chat_attachment::prepare(raw.as_slice()),
+        input::ImagePasteData::OwnedBitmap(raw) => {
+            chat_attachment::prepare_clipboard_bmp(raw.as_slice())
+        }
         #[cfg(windows)]
         input::ImagePasteData::NativeBitmap(snapshot) => {
             let mut clipboard = arboard::Clipboard::new().map_err(|_| ImageProblem::ReadFailed)?;

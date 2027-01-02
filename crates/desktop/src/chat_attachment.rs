@@ -135,6 +135,67 @@ pub fn prepare_rgba(
             .ok_or(ImageProblem::Invalid)?,
     )
 }
+/// Decode only the owned Windows GPUI CF_DIB/BMP raster from an explicit paste.
+/// No path lookup, arbitrary BMP attachment, or second clipboard read.
+pub fn prepare_clipboard_bmp(raw: &[u8]) -> Result<PreparedImage, ImageProblem> {
+    // GPUI prepends BITMAPFILEHEADER to CF_DIB. Bound the raw raster and
+    // header before allocating or decoding. Canonical output is still <= 8 MiB.
+    if raw.len() > MAX_PIXELS as usize * 4 + 128 * 1024 {
+        return Err(ImageProblem::TooLarge);
+    }
+    if raw.len() < 54 || !raw.starts_with(b"BM") {
+        return Err(ImageProblem::Invalid);
+    }
+    let le32 = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+    let le16 = |at: usize| u16::from_le_bytes(raw[at..at + 2].try_into().unwrap());
+    let offset = le32(10) as usize;
+    let header = le32(14) as usize;
+    if le32(2) as usize != raw.len()
+        || !matches!(header, 40 | 52 | 56 | 108 | 124)
+        || offset != 14 + header
+        || offset > raw.len()
+        || le16(26) != 1
+        || le32(30) != 0 // BI_RGB: uncompressed, no external masks
+        || le32(46) != 0
+    // no color table
+    {
+        return Err(ImageProblem::Invalid);
+    }
+    let width = i32::from_le_bytes(raw[18..22].try_into().unwrap());
+    let signed_height = i32::from_le_bytes(raw[22..26].try_into().unwrap());
+    let height = signed_height.unsigned_abs();
+    if width <= 0
+        || height == 0
+        || width as u32 > MAX_SIDE
+        || height > MAX_SIDE
+        || u64::from(width as u32) * u64::from(height) > MAX_PIXELS
+    {
+        return Err(ImageProblem::TooLarge);
+    }
+    let bytes_per_pixel = match le16(28) {
+        24 => 3,
+        32 => 4,
+        _ => return Err(ImageProblem::Invalid),
+    };
+    let (width, height) = (width as usize, height as usize);
+    // Rows are padded to DWORD boundaries; the validated dimensions keep
+    // these calculations and the following allocation bounded.
+    let stride = (width * bytes_per_pixel + 3) & !3;
+    if offset + stride * height > raw.len() {
+        return Err(ImageProblem::Invalid);
+    }
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        let row = if signed_height < 0 { y } else { height - 1 - y };
+        let at = offset + row * stride;
+        for pixel in raw[at..at + width * bytes_per_pixel].chunks_exact(bytes_per_pixel) {
+            // BI_RGB 32-bit's high byte is reserved, not alpha. Do not
+            // turn otherwise valid screenshots transparent when it is zero.
+            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+        }
+    }
+    prepare_rgba(width, height, rgba)
+}
 fn encode_prepared(pixels: image::RgbaImage) -> Result<PreparedImage, ImageProblem> {
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
@@ -275,6 +336,81 @@ pub(crate) fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn synthetic_bmp(width: usize, height: usize, top_down: bool, pixel_bytes: usize) -> Vec<u8> {
+        let stride = (width * pixel_bytes + 3) & !3;
+        let mut bmp = vec![0; 54 + stride * height];
+        bmp[..2].copy_from_slice(b"BM");
+        let length = bmp.len() as u32;
+        bmp[2..6].copy_from_slice(&length.to_le_bytes());
+        bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&(width as i32).to_le_bytes());
+        let signed_height = if top_down {
+            -(height as i32)
+        } else {
+            height as i32
+        };
+        bmp[22..26].copy_from_slice(&signed_height.to_le_bytes());
+        bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
+        bmp[28..30].copy_from_slice(&((pixel_bytes * 8) as u16).to_le_bytes());
+        for y in 0..height {
+            let row = if top_down { y } else { height - 1 - y };
+            for x in 0..width {
+                let offset = 54 + row * stride + x * pixel_bytes;
+                let color = if y == height - 1 {
+                    [90, 167, 43]
+                } else if x < width / 2 {
+                    [157, 49, 216]
+                } else {
+                    [90, 167, 43]
+                };
+                bmp[offset..offset + 3].copy_from_slice(&color);
+            }
+        }
+        bmp
+    }
+    #[test]
+    fn owned_clipboard_bmp_restores_colors_stride_orientation_and_opaque_alpha() {
+        for top_down in [true, false] {
+            for bytes in [3, 4] {
+                for width in [3, 16] {
+                    let bmp = synthetic_bmp(width, 12, top_down, bytes);
+                    let prepared = prepare_clipboard_bmp(&bmp).unwrap();
+                    assert_eq!(
+                        (prepared.preview.width, prepared.preview.height),
+                        (width as u32, 12)
+                    );
+                    let png = decode(&prepared.png, false).unwrap();
+                    assert_eq!(png.get_pixel(0, 0).0, [216, 49, 157, 255]);
+                    assert_eq!(png.get_pixel(width as u32 - 1, 0).0, [43, 167, 90, 255]);
+                    assert_eq!(png.get_pixel(0, 11).0, [43, 167, 90, 255]);
+                    assert!(prepared.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+                    assert_eq!(prepare(&bmp).err(), Some(ImageProblem::Invalid));
+                }
+            }
+        }
+    }
+    #[test]
+    fn owned_clipboard_bmp_rejects_bad_headers_and_unbounded_rasters() {
+        let bmp = synthetic_bmp(3, 2, false, 3);
+        assert_eq!(
+            prepare_clipboard_bmp(&bmp[..bmp.len() - 1]).err(),
+            Some(ImageProblem::Invalid)
+        );
+        for (start, field) in [(10, 4u32), (14, u32::MAX), (30, 1u32), (46, 1u32)] {
+            let mut corrupted = bmp.clone();
+            corrupted[start..start + 4].copy_from_slice(&field.to_le_bytes());
+            assert_eq!(
+                prepare_clipboard_bmp(&corrupted).err(),
+                Some(ImageProblem::Invalid)
+            );
+        }
+        for (start, field) in [(18, 4097i32), (22, i32::MIN), (22, 0)] {
+            let mut corrupted = bmp.clone();
+            corrupted[start..start + 4].copy_from_slice(&field.to_le_bytes());
+            assert!(prepare_clipboard_bmp(&corrupted).is_err());
+        }
+    }
     #[test]
     fn upload_preparation_bounds_and_reencodes_actual_static_pixels() {
         let mut png = Vec::new();

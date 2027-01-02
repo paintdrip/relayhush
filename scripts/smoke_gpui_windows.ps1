@@ -88,6 +88,12 @@ public static class RelayGpuiWindow {
   [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
   [DllImport("user32.dll")] private static extern bool CloseClipboard();
+  [DllImport("user32.dll")] private static extern bool IsClipboardFormatAvailable(uint format);
+  // Fixed standard format flags only, no clipboard payload, arbitrary format names or sequence.
+  public static string SyntheticBitmapFormats(IntPtr h,int target){
+    if(!OwnedForeground(h,target))throw new InvalidOperationException("Synthetic clipboard scope unavailable");
+    return "Bitmap="+IsClipboardFormatAvailable(2)+" DIB="+IsClipboardFormatAvailable(8)+" DIBV5="+IsClipboardFormatAvailable(17);
+  }
   // This hosted fixture holds the clipboard without reading or changing it.
   public static bool HoldPrivateClipboard(IntPtr h,int target){return OwnedForeground(h,target) && OpenClipboard(IntPtr.Zero);}
   public static bool ReleasePrivateClipboard(){return CloseClipboard();}
@@ -546,13 +552,17 @@ try {
       # the generated bitmap exclusively. The standard WinForms Bitmap format is used.
       [System.Windows.Forms.Clipboard]::SetImage($bitmap)
       if(![System.Windows.Forms.Clipboard]::ContainsImage()){throw 'Synthetic clipboard image format was not installed'}
+      # Fixed platform enum availability and source bitmap bpp only; do not
+      # materialize the DIB here (it can change delayed-rendering behaviour).
+      Write-Host ('WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_FORMATS '+[RelayGpuiWindow]::SyntheticBitmapFormats($h,$p.Id)+' source_bpp='+[System.Drawing.Image]::GetPixelFormatSize($bitmap.PixelFormat))
       Confirm-ComposerFocused
       KeysOwn '^v'
     }
     function Confirm-SyntheticImagePreview {
-      $null=FindOwn 'Предпросмотр PNG-вложения · 0.0 MB' ''
       # Stable native image role (English counterpart: Attachment image preview).
       $null=FindOwn 'Предпросмотр изображения' 'ControlType.Image'
+      Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_IMAGE_ROLE'
+      $null=FindOwn 'Предпросмотр PNG-вложения · 0.0 MB' ''
       $null=FindOwn 'Отправить изображение' 'ControlType.Button'
       $null=FindOwn 'Отмена' 'ControlType.Button'
       $until=(Get-Date).AddSeconds(10);$confirmed=$false

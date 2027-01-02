@@ -35,6 +35,7 @@ actions!(
 #[derive(Clone)]
 pub(super) enum ImagePasteData {
     Png(std::sync::Arc<Vec<u8>>),
+    OwnedBitmap(std::sync::Arc<Vec<u8>>),
     #[cfg(windows)]
     NativeBitmap(super::clipboard_snapshot::ClipboardSnapshot),
 }
@@ -54,25 +55,52 @@ enum ClipboardPaste {
 fn clipboard_paste(item: Option<ClipboardItem>, image_enabled: bool) -> ClipboardPaste {
     // The existing text behavior wins for mixed clipboard content. Never
     // run the text insertion path twice or insert a file from its path.
-    if let Some(text) = item.as_ref().and_then(ClipboardItem::text) {
-        return ClipboardPaste::Text(text);
+    if let Some(item) = &item {
+        let text: String = item
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !text.is_empty() {
+            return ClipboardPaste::Text(text);
+        }
     }
     if !image_enabled {
         return ClipboardPaste::Empty;
     }
     if let Some(item) = item {
-        let mut pngs = item.into_entries().filter_map(|entry| match entry {
-            gpui::ClipboardEntry::Image(image) if image.format == gpui::ImageFormat::Png => {
-                Some(image.bytes)
-            }
+        // GPUI's text() also synthesizes text from ExternalPaths. Do not
+        // paste file-drop metadata or read a path as an attachment.
+        let has_paths = item
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, gpui::ClipboardEntry::ExternalPaths(_)));
+        let mut images = item.into_entries().filter_map(|entry| match entry {
+            gpui::ClipboardEntry::Image(image) => match image.format {
+                gpui::ImageFormat::Png => {
+                    Some(ImagePasteData::Png(std::sync::Arc::new(image.bytes)))
+                }
+                // Windows GPUI converts CF_DIB to already-owned BMP bytes
+                // under its native clipboard lock. Keep that event's pixels.
+                gpui::ImageFormat::Bmp => Some(ImagePasteData::OwnedBitmap(std::sync::Arc::new(
+                    image.bytes,
+                ))),
+                _ => None,
+            },
             _ => None,
         });
-        if let Some(png) = pngs.next() {
-            return if pngs.next().is_none() {
-                ClipboardPaste::Image(ImagePasteData::Png(std::sync::Arc::new(png)))
+        if let Some(image) = images.next() {
+            return if images.next().is_none() {
+                ClipboardPaste::Image(image)
             } else {
                 ClipboardPaste::Empty
             };
+        }
+        if has_paths {
+            return ClipboardPaste::Empty;
         }
     }
     // A native Windows screenshot may only offer DIB/RGBA; the explicit paste
@@ -956,4 +984,44 @@ fn clipboard_text_wins_mixed_content_and_only_chat_enables_png() {
         clipboard_paste(None, false),
         ClipboardPaste::Empty
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_owned_bitmap_and_external_paths_only() {
+    let bitmap = gpui::Image::from_bytes(gpui::ImageFormat::Bmp, vec![1, 2, 3]);
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&bitmap)), true),
+        ClipboardPaste::Image(ImagePasteData::OwnedBitmap(_))
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&bitmap)), false),
+        ClipboardPaste::Empty
+    ));
+    let path = gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+        [std::path::PathBuf::from("fixture-private.png")]
+            .into_iter()
+            .collect(),
+    ));
+    let paths = ClipboardItem {
+        entries: vec![path.clone()],
+    };
+    assert!(matches!(
+        clipboard_paste(Some(paths.clone()), true),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(paths), false),
+        ClipboardPaste::Empty
+    ));
+    let mixed = ClipboardItem {
+        entries: vec![
+            path,
+            gpui::ClipboardEntry::Image(bitmap),
+            gpui::ClipboardEntry::from(String::from("fixture-private.png")),
+        ],
+    };
+    assert!(
+        matches!(clipboard_paste(Some(mixed), true), ClipboardPaste::Text(s) if s == "fixture-private.png")
+    );
 }
