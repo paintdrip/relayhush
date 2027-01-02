@@ -11,6 +11,28 @@ HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE/'tools/native-notices'))
 import gpui_candidate_sources as selected
 import gpui_prepared_inventory as paired
+# Fixed coarse public categories only. Never echo exception text, compiler
+# logs, paths, notices, URLs or package bodies from the private child.
+PREFLIGHT_CODES = frozenset({
+    'SOURCE_LOCK_REQUIRES_INDEPENDENT_REAUDIT',
+    'WINDOWS_SOURCE_EXPECTATION_REFUSED',
+    'STAGE_PREPARATION_REFUSED',
+    'WINDOWS_SOURCE_TOOL_FAILURE',
+})
+
+def refusal_code(error, phase):
+    if type(error) is ValueError and str(error) in {
+        'actual application Cargo.lock differs; re-audit exact final feature scope',
+        'unreviewed canonical or expanded Cargo lock',
+        'unknown source expectation',
+    }:
+        return 'SOURCE_LOCK_REQUIRES_INDEPENDENT_REAUDIT'
+    if phase == 'windows':
+        if isinstance(error, subprocess.SubprocessError):
+            return 'WINDOWS_SOURCE_TOOL_FAILURE'
+        return 'WINDOWS_SOURCE_EXPECTATION_REFUSED'
+    return 'STAGE_PREPARATION_REFUSED'
+
 
 def prepare(source,outer,commit,cache=None):
     if (source.resolve()!=source or outer.resolve()!=outer or source==outer or source.is_relative_to(outer) or
@@ -51,8 +73,15 @@ if __name__=='__main__':
     p.add_argument('--work',type=Path);p.add_argument('--archive-dir',type=Path)
     opt=p.parse_args();source=opt.source.absolute();outer=opt.outer.absolute()
     if opt.action=='prepare-and-check-native':
-        selected.actual_windows()
-        if opt.work is None or opt.archive_dir is not None:raise ValueError('fresh private native preflight with unmodified origin archives required')
-    member,_=prepare(source,outer,opt.commit,opt.archive_dir)
-    if opt.action=='prepare-and-check-native':verify_fresh_windows(source,outer,opt.commit,opt.work.absolute())
-    else:producer.graph(source,member)
+        phase='prepare'
+        try:
+            selected.actual_windows()
+            if opt.work is None or opt.archive_dir is not None:raise ValueError('fresh private native preflight with unmodified origin archives required')
+            member,_=prepare(source,outer,opt.commit,opt.archive_dir)
+            phase='windows'
+            verify_fresh_windows(source,outer,opt.commit,opt.work.absolute())
+        except (ValueError,OSError,KeyError,subprocess.SubprocessError) as error:
+            raise SystemExit('GPUI_SOURCE_PREFLIGHT_REFUSED '+refusal_code(error,phase)) from None
+    else:
+        member,_=prepare(source,outer,opt.commit,opt.archive_dir)
+        producer.graph(source,member)

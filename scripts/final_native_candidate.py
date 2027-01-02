@@ -185,6 +185,18 @@ def run_private_gui(project,staged,root,desktop,server,pins,end):
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
         return {'status':'failed','evidence':'same-byte normal Windows GPUI member flow failed; private log retained where available'}
 
+def public_stage_error(result):
+    from prepare_gpui_candidate_sources import PREFLIGHT_CODES
+    base='FINAL_VERIFIED_GPUI_SOURCE_AND_SEPARATE_WINDOWS_EXPECTATION_REQUIRED'
+    if result.returncode!=0 and isinstance(result.stderr,bytes):
+        lines=result.stderr.splitlines()
+        if len(lines)==1:
+            for code in PREFLIGHT_CODES:
+                if lines[0]==b'GPUI_SOURCE_PREFLIGHT_REFUSED '+code.encode('ascii'):
+                    return base+'_'+code
+    return base
+
+
 def stage_member_source(project,root,expected_source,end):
     stage=root.parent/(root.name+'-source-stage');work=root.parent/(root.name+'-source-only-inventory')
     require(not stage.exists() and not work.exists(),'FINAL_FRESH_MEMBER_SOURCE_REQUIRED')
@@ -193,7 +205,7 @@ def stage_member_source(project,root,expected_source,end):
     result=subprocess.run([sys.executable,'-B',str(script),'prepare-and-check-native','--source',str(project),'--outer',str(stage),
         '--commit',expected_source['commit'],'--work',str(work)],cwd=project,env=builder.clean_env(os.environ),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=remaining(end,13*60))
     require(result.returncode==0 and result.stdout.splitlines().count(b'GPUI_FROZEN_THREE_SOURCE_INPUT_VERIFIED only source, no PE, package or distribution clearance')==1,
-            'FINAL_VERIFIED_GPUI_SOURCE_AND_SEPARATE_WINDOWS_EXPECTATION_REQUIRED')
+            public_stage_error(result))
     return verify_staged_source(project,stage,expected_source)
 
 def source_tree_hashes(directory):
