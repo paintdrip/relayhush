@@ -1,0 +1,35 @@
+name: One-shot R2 public alpha2 checksum attestation transport diagnostic
+on:
+  push:
+    branches: ['review/v021-public-attestation-alpha2-r2-20270102-ff8af07']
+permissions:
+  contents: read
+jobs:
+  public-checksum:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Require first owner creation of this exact diagnostic ref before checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ref = 'refs/heads/review/v021-public-attestation-alpha2-r2-20270102-ff8af07'
+          $workflow = 'paintdrip/relayhush/.github/workflows/v021-public-attestation-alpha2-diagnostic.yml@' + $ref
+          $e = Get-Content -Raw -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json
+          if ($env:GITHUB_REF -cne $ref -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_TRIGGERING_ACTOR -cne 'paintdrip' -or $env:GITHUB_ACTOR_ID -cne '108071652' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:GITHUB_REPOSITORY_ID -cne '1511597455' -or $env:GITHUB_REPOSITORY_OWNER -cne 'paintdrip' -or $env:GITHUB_REPOSITORY_OWNER_ID -cne '108071652' -or $env:GITHUB_WORKFLOW_REF -cne $workflow -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or $e.ref -cne $ref -or $e.before -cne ('0' * 40) -or $e.after -cne $env:GITHUB_SHA -or $e.created -ne $true -or $e.deleted -ne $false -or $e.forced -ne $false -or $e.repository.id -ne 1511597455 -or $e.repository.full_name -cne 'paintdrip/relayhush' -or $e.repository.private -ne $false -or $e.repository.owner.id -ne 108071652 -or $e.repository.owner.login -cne 'paintdrip' -or $e.sender.id -ne 108071652 -or $e.sender.login -cne 'paintdrip' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:ImageOS -cne 'win22' -or $env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:GH_ENTERPRISE_TOKEN -or $env:GITHUB_ENTERPRISE_TOKEN -or $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN -or $env:ACTIONS_ID_TOKEN_REQUEST_URL) {
+            throw 'ALPHA2_PUBLIC_ATTESTATION_REFUSED_PRECHECKOUT'
+          }
+          Write-Host 'ALPHA2_PUBLIC_ATTESTATION_FIRST_CREATED_OWNER_SCOPE_OK'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install only the exact existing Rust compiler and run anonymous checksum proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.101.0 --profile minimal *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'ALPHA2_PUBLIC_ATTESTATION_REFUSED_TOOLCHAIN' }
+          python -B scripts/diagnose_public_alpha2_attestation.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
