@@ -22,6 +22,8 @@ futures-util = {version="0.3", optional=true}
 default = []
 vp8-only-screen = []
 isolated-media-evidence = ["sfu", "vp8-only-screen"]
+# Private synthetic diagnostic branch only, not the stable or default graph.
+synthetic-sender-stats = ["sfu"]
 sfu = ["dep:livekit", "dep:tokio", "dep:serde", "dep:serde_json", "dep:ureq", "dep:getrandom", "dep:futures-util"]
 
 [dev-dependencies]

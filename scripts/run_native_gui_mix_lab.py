@@ -899,7 +899,7 @@ def report_capture_after_failure(gui,root):
     print(f'GUI_MIX_PULSE_GAIN_{gui.role.upper()} source_muted={source_mute} source_pct={device_percent} capture_stream_pct={stream_percent}',flush=True)
     print(f'GUI_MIX_AFTER_FAILURE_{gui.role.upper()} exact_pid_named_mic={count} muted={muted} corked={corked}',flush=True)
 
-def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness,*,overlap=False):
+def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture_dir,witness,*,overlap=False,senders=None):
     from statistics import median
     # Third peer is a deliberately synthetic publisher. Both actual GUI clients
     # independently receive its distinct authorized microphone and stream tracks.
@@ -1011,7 +1011,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
                 print('GUI_MIX_ADDITIONAL_WITNESS_UNAVAILABLE_ORIGINAL_FAILURE_RETAINED',flush=True)
         room_report('BASELINE')
         from gui_mix_bracket import CaptureBrackets
-        observer=CaptureBrackets(marker) if getattr(a,'gpui_mix',False) else None
+        observer=CaptureBrackets(marker,senders=senders) if getattr(a,'gpui_mix',False) else None
         baseline,baseline_raw,baseline_delivery=measure_mix(root,witness_envs,processes,observer)
         baseline_bracket=observer.latest if observer else None
         if getattr(a,'gpui_mix',False):
@@ -1196,7 +1196,7 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
 
 def run(archive, desktop_json, control_json, source_json, host_inode, capture_dir, renderer='egui',workload='tones'):
     sfu.require_isolation(host_inode,'testnet')
-    if workload not in ('tones','speech','speech-continuous','speech-covered','tones-overlap','tones-control') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
+    if workload not in ('tones','speech','speech-continuous','speech-covered','tones-overlap','tones-control','tones-sender-diagnostic') or workload!='tones' and renderer!='gpui':raise LabError('FAIL_MIX_WORKLOAD')
     if workload=='tones-control':
         if renderer!='gpui' or capture_dir is not None:raise LabError('FAIL_PRIVATE_SYNTHETIC_TONE_SCOPE')
         from gui_tone_transfer_control import run as transfer
@@ -1226,6 +1226,9 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
                 if check.returncode != 0 or b'native voice compiled: true' not in check.stdout or (renderer=='gpui' and (b'GPUI workbench compiled: true' not in check.stdout or b'Subscriber-local voice/stream gain compiled: true' not in check.stdout)):
                     raise LabError('FAIL_GUI_VOICE_BUILD')
+                sender_stats_compiled=b'GPUI_PRIVATE_SYNTHETIC_SENDER_STATS_COMPILED: true' in check.stdout
+                if sender_stats_compiled != (workload=='tones-sender-diagnostic'):
+                    raise LabError('FAIL_PRIVATE_SENDER_DIAGNOSTIC_BUILD_SCOPE')
                 ports = sfu.allocate_ports('testnet')
                 creds = sfu.mint_credentials()
                 server = sfu.extract_verified_server(archive,root/'livekit-server')
@@ -1263,6 +1266,11 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                     # A clean namespace and fresh private inputs. None of the four original
                     # continuous tones or the synthetic C publisher are started in this mode.
                     return speech_call(controls,desktop,root,envs,processes,{**accounts,'c':publisher_account},call,continuous=workload=='speech-continuous',covered=workload=='speech-covered')
+                senders=None
+                if workload=='tones-sender-diagnostic':
+                    from gui_sender_stats import SenderBrackets
+                    senders=SenderBrackets(root,envs,accounts,call,host_inode)
+                    print('GPUI_PRIVATE_SENDER_STATS_DIAGNOSTIC_ONLY_ORIGINAL_GATE_SEPARATE',flush=True)
                 print('GUI_PRIVATE_TONE_INPUTS_START',flush=True)
                 bounded_gui_tone(root,'a',envs['a'],processes,400)
                 bounded_gui_tone(root,'b',envs['b'],processes,700)
@@ -1304,7 +1312,7 @@ def run(archive, desktop_json, control_json, source_json, host_inode, capture_di
                 print('GUI_REAL_DUPLEX_REMOTE_VIRTUAL_TONES_VERIFIED',flush=True)
                 from gui_mix_witness import ParticipantWitness
                 witness=ParticipantWitness(creds,ports.signal,call,accounts)
-                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness,overlap=workload=='tones-overlap')
+                verify_participant_mixer(a,b,source,publisher_account,call,root,envs,processes,capture_dir,witness,overlap=workload in ('tones-overlap','tones-sender-diagnostic'),senders=senders)
                 a.mute()
                 time.sleep(3)
                 pcm = lab.capture(root,envs,processes)
@@ -1344,7 +1352,7 @@ def main():
     parser.add_argument('--host-netns-inode',type=int,required=True)
     parser.add_argument('--capture-dir',type=Path)
     parser.add_argument('--renderer',choices=('egui','gpui'),default='egui')
-    parser.add_argument('--workload',choices=('tones','speech','speech-continuous','speech-covered','tones-overlap','tones-control'),default='tones')
+    parser.add_argument('--workload',choices=('tones','speech','speech-continuous','speech-covered','tones-overlap','tones-control','tones-sender-diagnostic'),default='tones')
     args=parser.parse_args()
     try:
         run(args.archive,args.desktop_json,args.control_json,args.source_json,args.host_netns_inode,args.capture_dir,args.renderer,args.workload)

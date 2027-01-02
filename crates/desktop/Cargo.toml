@@ -50,4 +50,5 @@ stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "por
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]
 portable-provenance = ["relayhush-updater/portable-provenance"]
 voice-vp8-only = ["voice", "relayhush-media/vp8-only-screen"]
+synthetic-sender-stats = ["voice", "relayhush-media/synthetic-sender-stats"]
 voice = ["dep:rustls","dep:relayhush-core","dep:relayhush-media","relayhush-media/sfu","dep:tokio","dep:relayhush-appaudio","relayhush-platform/local-call-cues"]

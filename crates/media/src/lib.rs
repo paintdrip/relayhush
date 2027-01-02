@@ -14,6 +14,15 @@ mod screen_delivery;
 #[cfg(any(feature = "sfu", test))]
 mod screen_wait;
 pub use participant_mix::{ParticipantMix, participant_gain_supported};
+/// Diagnostic build receipt reflects the media crate's actual selected graph.
+#[cfg(feature = "synthetic-sender-stats")]
+pub const fn synthetic_sender_stats_supported() -> bool {
+    cfg!(all(
+        target_os = "linux",
+        not(feature = "isolated-media-evidence")
+    ))
+}
+
 pub use screen_delivery::LatestScreenFrame;
 use std::{
     fmt,

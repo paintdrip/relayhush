@@ -3197,6 +3197,10 @@ fn main() -> eframe::Result<()> {
             std::env::consts::OS
         );
         println!("GPUI workbench compiled: {}", cfg!(feature = "gpui-shell"));
+        #[cfg(feature = "synthetic-sender-stats")]
+        if relayhush_media::synthetic_sender_stats_supported() {
+            println!("GPUI_PRIVATE_SYNTHETIC_SENDER_STATS_COMPILED: true");
+        }
         #[cfg(feature = "gpui-shell")]
         if gpui_shell::PERSONAL_PORTABLE {
             println!("Personal portable profile: true");

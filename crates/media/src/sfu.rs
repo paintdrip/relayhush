@@ -25,6 +25,14 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
+#[cfg(all(
+    target_os = "linux",
+    feature = "synthetic-sender-stats",
+    not(feature = "isolated-media-evidence")
+))]
+#[path = "sender_stats_lab.rs"]
+mod sender_stats_lab;
+
 // PlatformAudio manages the process-global native ADM. Restrict Relayhush to one session.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(crate) struct Lease;
@@ -1036,6 +1044,14 @@ impl VoiceSession {
             state.receiving_screen = None;
             let _ = state.silence(event_audio.as_deref());
         });
+        #[cfg(all(
+            target_os = "linux",
+            feature = "synthetic-sender-stats",
+            not(feature = "isolated-media-evidence")
+        ))]
+        if !diagnostic {
+            sender_stats_lab::spawn(endpoint, &room, &state);
+        }
         Ok(Self {
             room,
             audio,

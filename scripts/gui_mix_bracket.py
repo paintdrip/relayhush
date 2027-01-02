@@ -22,9 +22,9 @@ def checked_tenths(values):
     return (len(values),min(rms),median_low(rms),max(rms),min(tone),median_low(tone),max(tone))
 
 class CaptureBrackets:
-    def __init__(self,directory):
+    def __init__(self,directory,senders=None):
         if sys.platform!='linux':raise LabError('FAIL_MIX_BRACKET_LINUX_ONLY')
-        self.dir=Path(directory);root=self.dir.parent;self.seq=0;self.latest=None
+        self.dir=Path(directory);root=self.dir.parent;self.seq=0;self.latest=None;self.senders=senders
         if (self.dir.name!='c' or root.parent!=Path('/tmp') or not root.name.startswith('rhgui-')
                 or self.dir.resolve()!=self.dir or not self.dir.is_dir()
                 or any(p.stat().st_uid!=os.geteuid() or p.stat().st_mode&0o077 for p in (root,self.dir))):
@@ -66,6 +66,7 @@ class CaptureBrackets:
         base=self.dir/f'rtc-{self.seq}-'
         path=lambda field:base.with_name(base.name+field)
         st={'start':time.monotonic(),'end':None,'ack':None,'tail':None,'file':path('result'),'ready':threading.Event()}
+        if self.senders is not None:st['sender_seq']=self.seq
         try:path('begin').write_bytes(b'1')
         except OSError:
             yield
@@ -86,10 +87,12 @@ class CaptureBrackets:
             finally:st['ready'].set()
         # The primary recorder never waits for a new subscription, a reader, an ACK, or a retry.
         threading.Thread(target=stamp,daemon=True).start()
+        if self.senders is not None:self.senders.marker(self.seq,'begin')
         try:yield
         finally:
             st['end']=time.monotonic()
             with suppress(OSError):path('end').write_bytes(b'1')
+            if self.senders is not None:self.senders.marker(self.seq,'end')
 
     def summary(self,wait=.82,*,sample=None):
         st=self.latest if sample is None else sample
@@ -104,6 +107,9 @@ class CaptureBrackets:
         except (OSError,ValueError,TypeError,LabError):return None
 
     def report(self,label,*,sample=None):
+        st=self.latest if sample is None else sample
+        if self.senders is not None and st and 'sender_seq' in st:
+            self.senders.report(label,st['sender_seq'])
         data=self.summary(sample=sample)
         self.decoded_report(label,self.latest if sample is None else sample)
         if data is None:
