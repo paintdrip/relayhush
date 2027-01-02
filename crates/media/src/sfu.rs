@@ -88,6 +88,40 @@ impl Signals {
         self.revoked.load(Ordering::SeqCst)
     }
 }
+#[derive(Clone, PartialEq, Eq)]
+struct ScreenSource {
+    identity: ParticipantIdentity,
+    participant_sid: ParticipantSid,
+    track_sid: TrackSid,
+}
+impl ScreenSource {
+    fn matches_participant(&self, identity: &ParticipantIdentity, sid: &ParticipantSid) -> bool {
+        &self.identity == identity && &self.participant_sid == sid
+    }
+}
+#[cfg(test)]
+#[test]
+fn same_account_rejoin_is_not_the_same_screen_source() {
+    let source = ScreenSource {
+        identity: ParticipantIdentity::from("synthetic-account".to_owned()),
+        participant_sid: "PA_first".to_owned().try_into().unwrap(),
+        track_sid: "TR_first".to_owned().try_into().unwrap(),
+    };
+    let mut replacement = source.clone();
+    replacement.participant_sid = "PA_second".to_owned().try_into().unwrap();
+    assert!(source != replacement);
+    assert!(!source.matches_participant(&replacement.identity, &replacement.participant_sid));
+    assert!(replacement.matches_participant(&replacement.identity, &replacement.participant_sid));
+    replacement.participant_sid = source.participant_sid.clone();
+    replacement.track_sid = "TR_second".to_owned().try_into().unwrap();
+    assert!(source != replacement);
+}
+struct SelectedScreen {
+    source: ScreenSource,
+    permit: ScreenPermit,
+    // A native subscription event must not undo the bounded recovery quiet period.
+    repair_detached: bool,
+}
 #[derive(Default)]
 struct State {
     signals: Arc<Signals>,
@@ -100,7 +134,8 @@ struct State {
     app_audio: Option<AppAudioState>,
     app_audio_intent: AppAudioIntent,
     listening_app_audio: Option<(TrackSid, AppAudioListenPermit)>,
-    receiving_screen: Option<(TrackSid, ScreenPermit)>,
+    receiving_screen: Option<SelectedScreen>,
+    last_screen_release: Option<(ScreenSource, Instant)>,
     participant_mix: std::collections::HashMap<ParticipantIdentity, ParticipantMix>,
     // Only IDs already admitted to the bounded preference map can enter this set.
     unapplied_mix: std::collections::HashSet<ParticipantIdentity>,
@@ -247,12 +282,13 @@ fn apply_subscription(
     identity: &ParticipantIdentity,
     state: &State,
 ) -> bool {
-    apply_subscription_for(publication, identity, state, None)
+    apply_subscription_for(publication, identity, None, state, None)
 }
 
 fn apply_subscription_for(
     publication: &RemoteTrackPublication,
     identity: &ParticipantIdentity,
+    participant_sid: Option<&ParticipantSid>,
     state: &State,
     hearing_resume: Option<OutputIntent>,
 ) -> bool {
@@ -338,23 +374,35 @@ fn apply_subscription_for(
         return true;
     }
     // Video remains independent of the two audio lanes and global deafen.
-    let receive = !state.signals.revoked()
-        && publication.kind() == TrackKind::Video
-        && publication.source() == TrackSource::Screenshare
-        && state
-            .receiving_screen
-            .as_ref()
-            .is_some_and(|(sid, permit)| {
-                sid == &publication.sid() && state.signals.viewing.accepts(permit.0)
-            });
-    if receive {
+    let receive = || {
+        !state.signals.revoked()
+            && publication.kind() == TrackKind::Video
+            && publication.source() == TrackSource::Screenshare
+            && state.receiving_screen.as_ref().is_some_and(|selected| {
+                !selected.repair_detached
+                    && selected.source.track_sid == publication.sid()
+                    && participant_sid
+                        .is_some_and(|sid| selected.source.matches_participant(identity, sid))
+                    && state.signals.viewing.accepts(selected.permit.0)
+            })
+    };
+    if receive() {
         ensure_positive_subscription(publication);
-        publication.set_enabled(true);
+        if receive() {
+            publication.set_enabled(true);
+        }
+        if !receive() {
+            disable_screen_receiver(publication);
+        }
     } else {
-        publication.set_enabled(false);
-        publication.set_subscribed(false);
+        disable_screen_receiver(publication);
     }
     true
+}
+
+fn disable_screen_receiver(publication: &RemoteTrackPublication) {
+    publication.set_enabled(false);
+    publication.set_subscribed(false);
 }
 /// Local receiver-only cleanup. The SDK's `set_subscribed(false)` removes the
 /// local track synchronously and requests remote forwarding cancellation; the
@@ -448,7 +496,13 @@ fn sync_subscriptions(room: &Room, state: &State) {
 fn sync_subscriptions_for(room: &Room, state: &State, hearing_resume: Option<OutputIntent>) {
     for (identity, participant) in room.remote_participants() {
         for publication in participant.track_publications().values() {
-            let _ = apply_subscription_for(publication, &identity, state, hearing_resume);
+            let _ = apply_subscription_for(
+                publication,
+                &identity,
+                Some(&participant.sid()),
+                state,
+                hearing_resume,
+            );
         }
     }
 }
@@ -463,9 +517,13 @@ pub struct AudioProcessingCapabilities {
 pub struct ScreenReceiver {
     stream: NativeVideoStream,
     selection: ScreenSelection,
+    track_id: String,
 }
 struct ScreenSelection {
     state: Weak<Mutex<State>>,
+    room: Weak<Room>,
+    source: ScreenSource,
+    participant: RemoteParticipant,
     publication: RemoteTrackPublication,
     permit: ScreenPermit,
 }
@@ -494,16 +552,132 @@ pub struct RemoteAppAudio {
     pub participant: String,
 }
 impl ScreenSelection {
+    fn matches_state(&self, state: &State) -> bool {
+        !state.signals.revoked()
+            && state.signals.viewing.accepts(self.permit.0)
+            && state.receiving_screen.as_ref().is_some_and(|selected| {
+                selected.source == self.source && selected.permit == self.permit
+            })
+    }
+    /// A SID alone is not consent. Resolve the current publication under the
+    /// exact session/participant and verify type and source on every wait or
+    /// native transition. A disappeared source cannot be silently reselected.
+    fn resolve_publication(&self) -> Option<RemoteTrackPublication> {
+        // The exact selected participant handle is retained, not a room-wide
+        // HashMap clone per decoded frame. Disconnect/unpublish events revoke
+        // this source; a new lease with the same account identity is distinct.
+        if !self
+            .source
+            .matches_participant(&self.participant.identity(), &self.participant.sid())
+        {
+            return None;
+        }
+        self.participant
+            .get_track_publication(&self.source.track_sid)
+            .filter(|p| {
+                p.kind() == TrackKind::Video
+                    && p.source() == TrackSource::Screenshare
+                    && p.sid() == self.source.track_sid
+            })
+    }
+    fn room_has_exact_participant(&self) -> bool {
+        self.room.upgrade().is_some_and(|room| {
+            room.remote_participants()
+                .get(&self.source.identity)
+                .is_some_and(|p| self.source.matches_participant(&p.identity(), &p.sid()))
+        })
+    }
     fn current(&self) -> bool {
         self.state.upgrade().is_some_and(|state| {
             let state = state.lock().unwrap_or_else(|e| e.into_inner());
-            !state.signals.revoked()
-                && state.signals.viewing.accepts(self.permit.0)
-                && state
-                    .receiving_screen
-                    .as_ref()
-                    .is_some_and(|(_, permit)| *permit == self.permit)
+            self.matches_state(&state)
+                && self.resolve_publication().is_some()
+                && self.matches_state(&state)
         })
+    }
+    fn attached_track(&self) -> Option<RemoteVideoTrack> {
+        let state = self.state.upgrade()?;
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.matches_state(&state) {
+            return None;
+        }
+        let publication = self.resolve_publication()?;
+        if !publication.is_desired() {
+            return None;
+        }
+        if state.receiving_screen.as_ref()?.repair_detached {
+            return None;
+        }
+        match publication.track() {
+            Some(RemoteTrack::Video(track))
+                if self.matches_state(&state) && publication.is_desired() && track.is_enabled() =>
+            {
+                Some(track)
+            }
+            _ => None,
+        }
+    }
+    fn live_track_is(&self, id: &str) -> bool {
+        self.attached_track()
+            .is_some_and(|track| track.rtc_track().id() == id)
+    }
+    fn repair(&self, action: crate::screen_wait::RepairAction) -> Result<bool, MediaError> {
+        use crate::screen_wait::RepairAction;
+        let state = self.state.upgrade().ok_or(MediaError::ScreenUnavailable)?;
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.matches_state(&state) || !self.room_has_exact_participant() {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        let publication = self
+            .resolve_publication()
+            .ok_or(MediaError::ScreenUnavailable)?;
+        if !self.matches_state(&state) {
+            return Err(MediaError::ScreenUnavailable);
+        }
+        if action != RepairAction::Resume
+            && publication.is_desired()
+            && let Some(RemoteTrack::Video(track)) = publication.track()
+        {
+            // A real attachment won the race. Never detach or resubscribe it.
+            // It can still carry the previous forwarding bit locally.
+            if !track.is_enabled() && self.matches_state(&state) {
+                publication.set_enabled(true);
+            }
+            if !self.matches_state(&state)
+                || !self.room_has_exact_participant()
+                || self.resolve_publication().is_none()
+            {
+                disable_screen_receiver(&publication);
+                return Err(MediaError::ScreenUnavailable);
+            }
+            return Ok(false);
+        }
+        if action == RepairAction::Detach {
+            if let Some(selected) = state.receiving_screen.as_mut() {
+                selected.repair_detached = true;
+            }
+            disable_screen_receiver(&publication);
+        } else {
+            if action == RepairAction::Resume
+                && let Some(selected) = state.receiving_screen.as_mut()
+            {
+                selected.repair_detached = false;
+            }
+            // Deliberately reassert the single desired subscription: 0.15's
+            // local desired bit does not acknowledge the asynchronous signal.
+            publication.set_subscribed(true);
+            if self.matches_state(&state) {
+                publication.set_enabled(true);
+            }
+        }
+        if !self.matches_state(&state)
+            || !self.room_has_exact_participant()
+            || self.resolve_publication().is_none()
+        {
+            disable_screen_receiver(&publication);
+            return Err(MediaError::ScreenUnavailable);
+        }
+        Ok(true)
     }
 }
 impl ScreenReceiver {
@@ -513,7 +687,7 @@ impl ScreenReceiver {
         self.next_frame().await
     }
     pub async fn next_frame(&mut self) -> Result<Option<DecodedScreenFrame>, MediaError> {
-        if !self.selection.current() {
+        if !self.selection.live_track_is(&self.track_id) {
             return Ok(None);
         }
         let frame = match tokio::time::timeout(Duration::from_secs(2), self.stream.next()).await {
@@ -521,7 +695,7 @@ impl ScreenReceiver {
             Ok(None) => return Ok(None),
             Err(_) => return Err(MediaError::ScreenUnavailable),
         };
-        if !self.selection.current() {
+        if !self.selection.live_track_is(&self.track_id) {
             return Ok(None);
         }
         let width = frame.buffer.width();
@@ -547,7 +721,7 @@ impl ScreenReceiver {
             width as i32,
             height as i32,
         );
-        if !self.selection.current() {
+        if !self.selection.live_track_is(&self.track_id) {
             return Ok(None);
         }
         Ok(Some(DecodedScreenFrame {
@@ -566,17 +740,20 @@ impl Drop for ScreenSelection {
     fn drop(&mut self) {
         if let Some(state) = self.state.upgrade() {
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-            if state
-                .receiving_screen
-                .as_ref()
-                .is_some_and(|(_, permit)| *permit == self.permit)
-            {
+            if state.receiving_screen.as_ref().is_some_and(|selected| {
+                selected.source == self.source && selected.permit == self.permit
+            }) {
                 // A replacement may already have published a fresh view permit.
                 // Dropping this old subscription must not revoke the new one.
                 state.signals.viewing.cancel_if_current(self.permit.0);
                 state.receiving_screen = None;
-                self.publication.set_enabled(false);
-                self.publication.set_subscribed(false);
+                state.last_screen_release = Some((self.source.clone(), Instant::now()));
+                // Release the exact current publication if it still exists,
+                // otherwise discard the retired object's local subscription.
+                let publication = self
+                    .resolve_publication()
+                    .unwrap_or_else(|| self.publication.clone());
+                disable_screen_receiver(&publication);
             }
         }
     }
@@ -751,6 +928,7 @@ impl MuteHandle {
         state.revoke_app_audio();
         state.listening_app_audio = None;
         state.receiving_screen = None;
+        state.last_screen_release = None;
         // Disable all sources and subscriptions before native device cleanup.
         state.disable_mic();
         sync_subscriptions(&room, &state);
@@ -777,9 +955,11 @@ impl MuteHandle {
         if state
             .receiving_screen
             .as_ref()
-            .is_some_and(|(_, permit)| !state.signals.viewing.accepts(permit.0))
+            .is_some_and(|selected| !state.signals.viewing.accepts(selected.permit.0))
         {
-            state.receiving_screen = None;
+            if let Some(selected) = state.receiving_screen.take() {
+                state.last_screen_release = Some((selected.source, Instant::now()));
+            }
             sync_subscriptions(&room, &state);
         }
         Ok(())
@@ -920,122 +1100,183 @@ impl VoiceSession {
         let event_room = room.clone();
         let event_audio = audio.clone();
         let event_state = state.clone();
-        let events = tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
-                if state.signals.revoked() {
-                    state.gate.disconnected();
-                    state.stop_screen();
-                    state.stop_app_audio();
-                    state.signals.receiving_app_audio.cancel();
-                    state.listening_app_audio = None;
-                    state.receiving_screen = None;
-                    let _ = state.silence(event_audio.as_deref());
-                    sync_subscriptions(&event_room, &state);
-                    return;
-                }
-                // Recheck local SDK attachment state only on relevant events while a
-                // real resume is still waiting. Never poll publications per paint.
-                let attachment_event = state.awaiting_hearing.is_some()
-                    && matches!(
-                        &event,
-                        RoomEvent::TrackPublished { .. }
-                            | RoomEvent::TrackSubscribed { .. }
-                            | RoomEvent::TrackUnsubscribed { .. }
-                            | RoomEvent::TrackUnpublished { .. }
-                            | RoomEvent::TrackSubscriptionFailed { .. }
-                            | RoomEvent::TrackMuted { .. }
-                            | RoomEvent::TrackUnmuted { .. }
-                            | RoomEvent::ParticipantPermissionChanged { .. }
-                            | RoomEvent::ParticipantDisconnected(_)
-                            | RoomEvent::Reconnecting
-                            | RoomEvent::Reconnected
-                    );
-                match event {
-                    RoomEvent::TrackPublished {
-                        publication,
-                        participant,
-                        ..
-                    }
-                    | RoomEvent::TrackSubscribed {
-                        publication,
-                        participant,
-                        ..
-                    } => {
-                        let _ = apply_subscription(&publication, &participant.identity(), &state);
-                    }
-                    RoomEvent::ParticipantDisconnected(participant) => {
-                        // Do not retain obsolete lease identities indefinitely.
-                        // Account-local mix intent remains keyed by stable user.
-                        state.unapplied_mix.remove(&participant.identity());
-                    }
-                    RoomEvent::TrackUnpublished { publication, .. } => {
-                        if let Some((sid, permit)) = state.listening_app_audio.as_ref()
-                            && *sid == publication.sid()
-                        {
-                            // A later explicit request must not be revoked by an old track's event.
-                            state
-                                .signals
-                                .receiving_app_audio
-                                .cancel_if_current(permit.0);
-                            state.listening_app_audio = None;
-                        }
-                    }
-                    RoomEvent::Reconnecting => {
-                        state.awaiting_hearing = None;
+        let events =
+            tokio::spawn(async move {
+                while let Some(event) = events.recv().await {
+                    let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.signals.revoked() {
                         state.gate.disconnected();
                         state.stop_screen();
                         state.stop_app_audio();
                         state.signals.receiving_app_audio.cancel();
                         state.listening_app_audio = None;
-                        state.signals.viewing.cancel();
-                        state.signals.microphone.cancel();
                         state.receiving_screen = None;
-                        let _ = state.silence(event_audio.as_deref());
-                        sync_subscriptions(&event_room, &state);
-                    }
-                    RoomEvent::Reconnected => {
-                        state.gate.connected();
-                        state.stop_screen();
-                        state.stop_app_audio();
-                        state.signals.receiving_app_audio.cancel();
-                        state.listening_app_audio = None;
-                        state.signals.viewing.cancel();
-                        state.signals.microphone.cancel();
-                        state.receiving_screen = None;
-                        let _ = state.silence(event_audio.as_deref());
-                        sync_subscriptions(&event_room, &state);
-                    }
-                    RoomEvent::Disconnected { .. } => {
-                        state.gate.disconnected();
-                        state.stop_screen();
-                        state.stop_app_audio();
-                        state.signals.receiving_app_audio.cancel();
-                        state.listening_app_audio = None;
-                        state.signals.viewing.cancel();
-                        state.signals.microphone.cancel();
-                        state.receiving_screen = None;
+                        state.last_screen_release = None;
                         let _ = state.silence(event_audio.as_deref());
                         sync_subscriptions(&event_room, &state);
                         return;
                     }
-                    _ => {}
+                    // Recheck local SDK attachment state only on relevant events while a
+                    // real resume is still waiting. Never poll publications per paint.
+                    let attachment_event = state.awaiting_hearing.is_some()
+                        && matches!(
+                            &event,
+                            RoomEvent::TrackPublished { .. }
+                                | RoomEvent::TrackSubscribed { .. }
+                                | RoomEvent::TrackUnsubscribed { .. }
+                                | RoomEvent::TrackUnpublished { .. }
+                                | RoomEvent::TrackSubscriptionFailed { .. }
+                                | RoomEvent::TrackMuted { .. }
+                                | RoomEvent::TrackUnmuted { .. }
+                                | RoomEvent::ParticipantPermissionChanged { .. }
+                                | RoomEvent::ParticipantDisconnected(_)
+                                | RoomEvent::Reconnecting
+                                | RoomEvent::Reconnected
+                        );
+                    match event {
+                        RoomEvent::TrackPublished {
+                            publication,
+                            participant,
+                            ..
+                        }
+                        | RoomEvent::TrackSubscribed {
+                            publication,
+                            participant,
+                            ..
+                        } => {
+                            let _ = apply_subscription_for(
+                                &publication,
+                                &participant.identity(),
+                                Some(&participant.sid()),
+                                &state,
+                                None,
+                            );
+                        }
+                        RoomEvent::ParticipantDisconnected(participant) => {
+                            // Do not retain obsolete lease identities indefinitely.
+                            // Account-local mix intent remains keyed by stable user.
+                            state.unapplied_mix.remove(&participant.identity());
+                            let identity = participant.identity();
+                            let participant_sid = participant.sid();
+                            if let Some(selected) = state.receiving_screen.as_ref()
+                                && selected
+                                    .source
+                                    .matches_participant(&identity, &participant_sid)
+                            {
+                                state.signals.viewing.cancel_if_current(selected.permit.0);
+                                state.receiving_screen = None;
+                            }
+                            if state
+                                .last_screen_release
+                                .as_ref()
+                                .is_some_and(|(source, _)| {
+                                    source.matches_participant(&identity, &participant_sid)
+                                })
+                            {
+                                state.last_screen_release = None;
+                            }
+                        }
+                        RoomEvent::TrackUnpublished {
+                            publication,
+                            participant,
+                        } => {
+                            if let Some((sid, permit)) = state.listening_app_audio.as_ref()
+                                && *sid == publication.sid()
+                            {
+                                // A later explicit request must not be revoked by an old track's event.
+                                state
+                                    .signals
+                                    .receiving_app_audio
+                                    .cancel_if_current(permit.0);
+                                state.listening_app_audio = None;
+                            }
+                            if publication.kind() == TrackKind::Video
+                                && publication.source() == TrackSource::Screenshare
+                            {
+                                let sid = publication.sid();
+                                let identity = participant.identity();
+                                let participant_sid = participant.sid();
+                                if participant.get_track_publication(&sid).is_none() {
+                                    if let Some(selected) = state.receiving_screen.as_ref()
+                                        && selected
+                                            .source
+                                            .matches_participant(&identity, &participant_sid)
+                                        && selected.source.track_sid == sid
+                                    {
+                                        state.signals.viewing.cancel_if_current(selected.permit.0);
+                                        state.receiving_screen = None;
+                                        disable_screen_receiver(&publication);
+                                    }
+                                    if state.last_screen_release.as_ref().is_some_and(
+                                        |(source, _)| {
+                                            source.matches_participant(&identity, &participant_sid)
+                                                && source.track_sid == sid
+                                        },
+                                    ) {
+                                        state.last_screen_release = None;
+                                    }
+                                }
+                            }
+                        }
+                        RoomEvent::Reconnecting => {
+                            state.awaiting_hearing = None;
+                            state.gate.disconnected();
+                            state.stop_screen();
+                            state.stop_app_audio();
+                            state.signals.receiving_app_audio.cancel();
+                            state.listening_app_audio = None;
+                            state.signals.viewing.cancel();
+                            state.signals.microphone.cancel();
+                            state.receiving_screen = None;
+                            state.last_screen_release = None;
+                            let _ = state.silence(event_audio.as_deref());
+                            sync_subscriptions(&event_room, &state);
+                        }
+                        RoomEvent::Reconnected => {
+                            state.gate.connected();
+                            state.stop_screen();
+                            state.stop_app_audio();
+                            state.signals.receiving_app_audio.cancel();
+                            state.listening_app_audio = None;
+                            state.signals.viewing.cancel();
+                            state.signals.microphone.cancel();
+                            state.receiving_screen = None;
+                            state.last_screen_release = None;
+                            let _ = state.silence(event_audio.as_deref());
+                            sync_subscriptions(&event_room, &state);
+                        }
+                        RoomEvent::Disconnected { .. } => {
+                            state.gate.disconnected();
+                            state.stop_screen();
+                            state.stop_app_audio();
+                            state.signals.receiving_app_audio.cancel();
+                            state.listening_app_audio = None;
+                            state.signals.viewing.cancel();
+                            state.signals.microphone.cancel();
+                            state.receiving_screen = None;
+                            state.last_screen_release = None;
+                            let _ = state.silence(event_audio.as_deref());
+                            sync_subscriptions(&event_room, &state);
+                            return;
+                        }
+                        _ => {}
+                    }
+                    if attachment_event {
+                        update_hearing_hint(&event_room, &mut state);
+                    }
                 }
-                if attachment_event {
-                    update_hearing_hint(&event_room, &mut state);
-                }
-            }
-            let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
-            state.gate.disconnected();
-            state.stop_screen();
-            state.stop_app_audio();
-            state.signals.receiving_app_audio.cancel();
-            state.listening_app_audio = None;
-            state.signals.viewing.cancel();
-            state.signals.microphone.cancel();
-            state.receiving_screen = None;
-            let _ = state.silence(event_audio.as_deref());
-        });
+                let mut state = event_state.lock().unwrap_or_else(|e| e.into_inner());
+                state.gate.disconnected();
+                state.stop_screen();
+                state.stop_app_audio();
+                state.signals.receiving_app_audio.cancel();
+                state.listening_app_audio = None;
+                state.signals.viewing.cancel();
+                state.signals.microphone.cancel();
+                state.receiving_screen = None;
+                state.last_screen_release = None;
+                let _ = state.silence(event_audio.as_deref());
+            });
         Ok(Self {
             room,
             audio,
@@ -1413,11 +1654,11 @@ impl VoiceSession {
         track_sid: &str,
         permit: ScreenPermit,
     ) -> Result<ScreenReceiver, MediaError> {
-        let publication = self
+        let (identity, participant, publication) = self
             .room
             .remote_participants()
-            .values()
-            .find_map(|participant| {
+            .into_iter()
+            .find_map(|(identity, participant)| {
                 participant
                     .track_publications()
                     .into_values()
@@ -1426,9 +1667,15 @@ impl VoiceSession {
                             && publication.source() == TrackSource::Screenshare
                             && publication.sid().as_str() == track_sid
                     })
+                    .map(|p| (identity, participant, p))
             })
             .ok_or(MediaError::ScreenUnavailable)?;
-        {
+        let source = ScreenSource {
+            identity,
+            participant_sid: participant.sid(),
+            track_sid: publication.sid(),
+        };
+        let recover_recent = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.signals.revoked() || !state.signals.viewing.accepts(permit.0) {
                 return Err(MediaError::ScreenUnavailable);
@@ -1436,27 +1683,51 @@ impl VoiceSession {
             if state.receiving_screen.is_some() {
                 return Err(MediaError::Busy);
             }
-            state.receiving_screen = Some((publication.sid(), permit));
+            let recover = crate::screen_wait::recent_same_source(
+                state
+                    .last_screen_release
+                    .as_ref()
+                    .map(|(released, at)| (released, *at)),
+                &source,
+                Instant::now(),
+            );
+            state.last_screen_release = None;
+            state.receiving_screen = Some(SelectedScreen {
+                source: source.clone(),
+                permit,
+                repair_detached: false,
+            });
             sync_subscriptions(&self.room, &state);
-        }
+            recover
+        };
         let selection = ScreenSelection {
             state: Arc::downgrade(&self.state),
-            publication: publication.clone(),
+            room: Arc::downgrade(&self.room),
+            source,
+            participant,
+            publication,
             permit,
         };
-        let track = tokio::time::timeout(
-            Duration::from_secs(10),
-            crate::screen_wait::wait_for_track(
-                || selection.current(),
-                || match publication.track() {
-                    Some(RemoteTrack::Video(track)) => Some(track),
-                    _ => None,
-                },
-            ),
-        )
+        let track = tokio::time::timeout(Duration::from_secs(10), async {
+            if recover_recent {
+                crate::screen_wait::wait_for_track_with_repair(
+                    || selection.current(),
+                    || selection.attached_track(),
+                    |action| selection.repair(action),
+                )
+                .await
+            } else {
+                crate::screen_wait::wait_for_track(
+                    || selection.current(),
+                    || selection.attached_track(),
+                )
+                .await
+            }
+        })
         .await
         .map_err(|_| MediaError::ScreenUnavailable)??;
-        if !selection.current() {
+        let track_id = track.rtc_track().id();
+        if !selection.live_track_is(&track_id) {
             return Err(MediaError::ScreenUnavailable);
         }
         let mut stream = NativeVideoStream::with_options(
@@ -1465,8 +1736,12 @@ impl VoiceSession {
                 queue_size_frames: Some(1),
             },
         );
-        if selection.current() {
-            Ok(ScreenReceiver { stream, selection })
+        if selection.live_track_is(&track_id) {
+            Ok(ScreenReceiver {
+                stream,
+                selection,
+                track_id,
+            })
         } else {
             stream.close();
             Err(MediaError::ScreenUnavailable)
