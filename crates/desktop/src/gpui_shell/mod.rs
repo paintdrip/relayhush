@@ -643,10 +643,11 @@ impl Shell {
         }
         if self.pane == Pane::Screen && p != Pane::Screen {
             #[cfg(feature = "voice")]
-            if let Some(focus) = self.screen_focus.take() {
-                if focus.fullscreen_owned && w.is_fullscreen() {
-                    w.toggle_fullscreen();
-                }
+            if let Some(focus) = self.screen_focus.take()
+                && focus.fullscreen_owned
+                && w.is_fullscreen()
+            {
+                w.toggle_fullscreen();
             }
             self.session.hide_media_settings();
         }
@@ -861,10 +862,11 @@ impl Shell {
                 self.session.voice.stop_view();
                 self.remote_preview.update(None, None);
                 self.drag = None;
-                if let Some(focus) = self.screen_focus.take() {
-                    if focus.fullscreen_owned && w.is_fullscreen() {
-                        w.toggle_fullscreen();
-                    }
+                if let Some(focus) = self.screen_focus.take()
+                    && focus.fullscreen_owned
+                    && w.is_fullscreen()
+                {
+                    w.toggle_fullscreen();
                 }
                 if self.pane == Pane::Screen && !self.session.platform.shell_active_or_pending() {
                     self.session.platform.shell_list();
