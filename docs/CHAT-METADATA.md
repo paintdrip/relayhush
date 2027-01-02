@@ -36,15 +36,21 @@ require a server supporting the new snapshot contract.
 
 Click or Enter/Space on **Pinned message / Закреплённое сообщение** uses a
 stable message ID to scroll the actual history, not a copied card. The numeric
-selector **All pinned messages / Все закреплённые сообщения** shows compact
-previews and owner-only Unpin. Text previews are bounded to 96 Unicode scalar
-values and one visual line; image pins read Photo/Фото. If the confirmed target
+selector **All pinned messages / Все закреплённые сообщения** appears for two or more pins and shows compact
+previews and owner-only Unpin; for just one pin the original message menu retains owner Unpin without a redundant selector. Text previews are bounded to 96 Unicode scalar
+values and one visual line; image pins read Photo/Фото with the short caption when present. If the confirmed target
 is outside the latest history window, its explicit activation requests
 `GET /api/spaces/{room}/messages/{id}/pinned-context`, at most 41 actual nearby
 rows and the anchor ID. Current membership and active pin must be verified by
 the server. A temporary context replaces only the timeline; **Back to latest /
 К последним** or Escape returns to the latest history. Polls update pin metadata
-without changing an anchored viewport. Removing an anchor discards its temporary
+without changing an anchored viewport. In the latest rolling window, if the
+reader is away from the tail, the visible stable top row and its measured
+in-row offset are preserved when the oldest rows fall out of the 100-message
+limit. There is no assumed row height or sticky pin lock. A same-account
+message sent from another device is still a normal poll, not a local send.
+Only an actual current-window send receipt, the existing tail follow, or an
+explicit navigation can move the reader to the tail. Removing an anchor discards its temporary
 window, and navigation, denials, invalid/mismatched responses and stale request
 tickets cannot recreate it. No arbitrary pagination, background context read,
 reaction action, or additional permission is introduced.
@@ -61,7 +67,7 @@ two fictional members, an outsider and wrong-room mutation, aggregate counts,
 idempotence, owner-only pinning and unpinning. The native desktop compiles
 with `cargo check -p relayhush-desktop --tests --offline --locked`.
 
-References: [GPUI ScrollHandle stable-child index](https://docs.rs/gpui/0.3.0/gpui/struct.ScrollHandle.html), [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.Local.html),
+References: [GPUI ScrollHandle stable-child index](https://docs.rs/gpui/0.3.0/gpui/struct.ScrollHandle.html), [Telegram multiple-pin interaction (behavior only, not assets or permission model)](https://telegram.org/blog/pinned-messages-locations-playlists#multiple-pinned-messages), [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.Local.html),
 [SQLite unique constraints](https://sqlite.org/lang_createtable.html#uniqueconst),
 [GPUI clipboard](https://docs.rs/gpui/0.3.0/gpui/struct.ClipboardItem.html).
 

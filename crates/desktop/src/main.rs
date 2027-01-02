@@ -162,6 +162,8 @@ struct App {
     pin_context: Option<PinnedContext>,
     pin_jump: Option<i64>,
     #[cfg(feature = "gpui-shell")]
+    local_sent: Option<(i64, i64)>,
+    #[cfg(feature = "gpui-shell")]
     image_ui: chat_image_ui::ImageUi,
     draft: String,
     new_space: String,
@@ -283,6 +285,8 @@ impl App {
             pin_snapshot_known: false,
             pin_context: None,
             pin_jump: None,
+            #[cfg(feature = "gpui-shell")]
+            local_sent: None,
             #[cfg(feature = "gpui-shell")]
             image_ui: chat_image_ui::ImageUi::default(),
             draft: String::new(),
@@ -684,7 +688,10 @@ impl App {
         self.pin_context = None;
         self.pin_jump = None;
         #[cfg(feature = "gpui-shell")]
-        self.image_ui.clear();
+        {
+            self.image_ui.clear();
+            self.local_sent = None;
+        }
     }
     #[cfg(feature = "gpui-shell")]
     fn image_uploading(&self) -> bool {
@@ -820,8 +827,12 @@ impl App {
         }
     }
     #[cfg(feature = "gpui-shell")]
+    fn pin_list_available(&self) -> bool {
+        self.pin_summaries.len() > 1
+    }
+    #[cfg(feature = "gpui-shell")]
     fn toggle_pins(&mut self, room: i64) {
-        if self.selected != Some(room) || !self.can_message(room) {
+        if self.selected != Some(room) || !self.can_message(room) || !self.pin_list_available() {
             return;
         }
         self.pinned_open = !self.pinned_open;
@@ -882,7 +893,7 @@ impl App {
     }
     fn reconcile_pins(&mut self, pins: Vec<PinSummary>) {
         self.pin_summaries = pins;
-        if self.pin_summaries.is_empty() {
+        if self.pin_summaries.len() <= 1 {
             self.pinned_open = false;
         }
         if self
@@ -1249,7 +1260,7 @@ impl App {
                                 if self.pin_context.as_ref().is_some_and(|c| c.anchor_id == id) {
                                     self.pin_context = None;
                                 }
-                                if self.pin_summaries.is_empty() {
+                                if self.pin_summaries.len() <= 1 {
                                     self.pinned_open = false;
                                 }
                             }
@@ -1627,7 +1638,7 @@ impl App {
                                 self.pin_context = None;
                                 self.pin_jump = None;
                             }
-                            if self.pin_summaries.is_empty() {
+                            if self.pin_summaries.len() <= 1 {
                                 self.pinned_open = false;
                             }
                         }
@@ -1658,11 +1669,14 @@ impl App {
                         && self.selected == Some(room)
                         && m.image.is_some()
                     {
+                        #[cfg(feature = "gpui-shell")]
+                        {
+                            self.local_sent = Some((room, m.id));
+                            self.image_ui.cancel();
+                        }
                         if !self.messages.iter().any(|item| item.id == m.id) {
                             self.messages.push(m);
                         }
-                        #[cfg(feature = "gpui-shell")]
-                        self.image_ui.cancel();
                         self.notice.clear();
                     }
                 }
@@ -1677,11 +1691,19 @@ impl App {
                     let _ = pixels;
                 }
                 Ok(Reply::Sent(m)) => {
-                    if !self.messages.iter().any(|x| x.id == m.id) {
-                        self.messages.push(m);
+                    if let Some(Request::Send(room, _)) = pending
+                        && self.selected == Some(room)
+                    {
+                        #[cfg(feature = "gpui-shell")]
+                        {
+                            self.local_sent = Some((room, m.id));
+                        }
+                        if !self.messages.iter().any(|x| x.id == m.id) {
+                            self.messages.push(m);
+                        }
+                        self.draft.clear();
+                        self.notice.clear();
                     }
-                    self.draft.clear();
-                    self.notice.clear();
                 }
                 #[cfg(not(feature = "voice"))]
                 Ok(
@@ -3307,9 +3329,16 @@ mod main_ui_tests {
         let current = PinSummary::from_message(&app.messages[0]);
         let older = PinSummary::from_message(&message(2, true));
         app.reconcile_pins(vec![]);
+        assert!(!app.pin_list_available());
+        app.reconcile_pins(vec![current.clone()]);
+        assert!(!app.pin_list_available());
+        app.toggle_pins(room);
+        assert!(!app.pinned_open);
+        app.reconcile_pins(vec![]);
         app.jump_to_pin(room, 5);
         assert!(app.pin_jump.is_none());
         app.reconcile_pins(vec![older.clone(), current.clone()]);
+        assert!(app.pin_list_available());
         assert!(app.pin_jump.is_none()); // normal refresh never jumps
         app.jump_to_pin(room + 1, 5);
         assert!(app.pin_jump.is_none());
@@ -3346,6 +3375,10 @@ mod main_ui_tests {
         assert_eq!(app.pin_jump.take(), Some(2));
         assert_eq!(app.visible_messages()[0].id, 2);
         app.receive_messages(room, vec![message(7, false)]);
+        assert!(
+            app.local_sent.is_none(),
+            "same/account history poll is not a local send receipt"
+        );
         app.reconcile_pins(vec![older.clone()]);
         assert_eq!(app.visible_messages()[0].id, 2);
         assert!(app.pin_jump.is_none());
@@ -3725,6 +3758,7 @@ mod main_ui_tests {
         owner.start(Request::Send(room, "Fixture message".into()));
         complete(&mut owner);
         let id = owner.messages[0].id;
+        assert_eq!(owner.local_sent.take(), Some((room, id)));
         member.start(Request::Messages(room));
         complete(&mut member);
         assert_eq!(member.messages[0].id, id);

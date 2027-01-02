@@ -296,9 +296,6 @@ fn btn(
     }
 }
 fn pin_preview(pin: &relayhush_desktop::PinSummary) -> String {
-    if pin.has_image {
-        return tr("Photo", "Фото").into();
-    }
     let clean = pin.preview.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = clean.chars();
     let mut text: String = chars.by_ref().take(96).collect();
@@ -306,7 +303,14 @@ fn pin_preview(pin: &relayhush_desktop::PinSummary) -> String {
         text.pop();
         text.push('…');
     }
-    if text.is_empty() {
+    if pin.has_image {
+        let photo = tr("Photo", "Фото");
+        if text.is_empty() {
+            photo.into()
+        } else {
+            format!("{photo} · {text}")
+        }
+    } else if text.is_empty() {
         tr("Message", "Сообщение").into()
     } else {
         text
@@ -1544,23 +1548,25 @@ impl Shell {
                                     ),
                             ),
                         )
-                        .child(
-                            btn(
-                                "pinned-messages-toggle",
-                                format!("{}", pins.len()),
-                                Some("pin"),
-                                Intent::PinnedMessages(scope),
-                                p,
-                                cx,
-                                Look::Compact(open),
+                        .when(self.session.pin_list_available(), |bar| {
+                            bar.child(
+                                btn(
+                                    "pinned-messages-toggle",
+                                    format!("{}", pins.len()),
+                                    Some("pin"),
+                                    Intent::PinnedMessages(scope),
+                                    p,
+                                    cx,
+                                    Look::Compact(open),
+                                )
+                                .flex_none()
+                                .aria_label(tr("All pinned messages", "Все закреплённые сообщения"))
+                                .aria_description(pins.len().to_string())
+                                .aria_expanded(open),
                             )
-                            .flex_none()
-                            .aria_label(tr("All pinned messages", "Все закреплённые сообщения"))
-                            .aria_description(pins.len().to_string())
-                            .aria_expanded(open),
-                        ),
+                        }),
                 );
-                if open {
+                if open && self.session.pin_list_available() {
                     let mut list = div()
                         .id("pinned-messages-list")
                         .max_h(px(180.))
@@ -2835,7 +2841,7 @@ impl Render for Shell {
         self.sync_chat_actions(w, cx);
         // Resolve the requested stable ID against this exact render's child order,
         // rather than keeping an index that a worker reply could shift before layout.
-        self.apply_pin_jump(w);
+        self.reconcile_timeline(w);
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
         {

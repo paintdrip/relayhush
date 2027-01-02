@@ -8,6 +8,7 @@ mod clipboard_snapshot;
 mod input;
 pub(crate) mod invite_copy;
 mod pane;
+mod timeline_anchor;
 use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
 mod media_view;
@@ -214,6 +215,12 @@ struct ButtonPulse {
     sequence: u64,
 }
 impl gpui::Global for ButtonPulse {}
+struct RenderedTimeline {
+    room: i64,
+    anchor: Option<i64>,
+    messages: Vec<i64>,
+    prefix: usize,
+}
 struct Shell {
     #[cfg(all(windows, feature = "voice"))]
     input: microphone::Input,
@@ -242,7 +249,7 @@ struct Shell {
     profile_return: Pane,
     nav: bool,
     scroller: gpui::ScrollHandle,
-    last_message: Option<(i64, i64)>,
+    rendered_timeline: Option<RenderedTimeline>,
     chat_actions: chat_actions::ChatActions,
     message_action_focus: std::collections::BTreeMap<i64, gpui::FocusHandle>,
     system_reduced: bool,
@@ -400,7 +407,7 @@ impl Shell {
             profile_return: Pane::Conversation,
             nav: false,
             scroller: gpui::ScrollHandle::new(),
-            last_message: None,
+            rendered_timeline: None,
             chat_actions: Default::default(),
             message_action_focus: Default::default(),
             system_reduced,
@@ -579,7 +586,8 @@ impl Shell {
             self.contact_menu = None;
             self.confirm_relation = None;
             self.channel_parent = None;
-            self.last_message = None;
+            self.rendered_timeline = None;
+            self.scroller = gpui::ScrollHandle::new();
             self.form.update(cx, |e, c| e.reset(w, c));
             self.cancel_capture();
             self.entry.update(cx, |e, c| e.reset(w, c));
@@ -602,7 +610,7 @@ impl Shell {
         if self.last_room != self.session.selected {
             self.last_room = self.session.selected;
             self.scroller = gpui::ScrollHandle::new();
-            self.last_message = None;
+            self.rendered_timeline = None;
             self.submitted = None;
             self.entry.update(cx, |e, c| e.reset(w, c));
         }
@@ -615,29 +623,6 @@ impl Shell {
             self.entry.update(cx, |e, c| e.reset(w, c));
         }
         self.sync_chat_actions(w, cx);
-        let last = self
-            .session
-            .selected
-            .zip(self.session.visible_messages().last().map(|m| m.id));
-        if self.session.pin_jump.is_some() {
-            self.last_message = last;
-        } else if self.last_message != last {
-            let at_end = (f32::from(self.scroller.max_offset().y).abs()
-                - f32::from(self.scroller.offset().y).abs())
-                <= 32.;
-            let mine = self
-                .session
-                .visible_messages()
-                .last()
-                .is_some_and(|m| Some(m.user_id) == account);
-            if self.pane == Pane::Conversation
-                && self.session.pin_context.is_none()
-                && (self.last_message.is_none() || at_end || mine)
-            {
-                self.scroller.scroll_to_bottom();
-            }
-            self.last_message = last;
-        }
         if self.session.appearance_dirty {
             self.persist();
             self.session.appearance_dirty = false;
@@ -660,6 +645,85 @@ impl Shell {
             return true;
         }
         false
+    }
+    /// Reconcile the actual previous GPUI layout with this render. The scroll
+    /// handle's offsets and measured child bounds belong to `rendered_timeline`.
+    /// Nothing tracks a sticky pin: manual scrolling determines the next anchor.
+    fn reconcile_timeline(&mut self, w: &Window) {
+        let Some(room) = self.session.selected else {
+            return;
+        };
+        if !self.chat_surface_visible(w)
+            || self
+                .session
+                .image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| !v.thumbnail)
+        {
+            return;
+        }
+        let local_sent = self
+            .session
+            .local_sent
+            .take()
+            .is_some_and(|(sent_room, id)| {
+                sent_room == room && self.session.messages.iter().any(|m| m.id == id)
+            });
+        if local_sent && self.session.pin_jump.is_none() && self.session.pin_context.is_some() {
+            self.session.leave_pinned_context();
+        }
+        let next = RenderedTimeline {
+            room,
+            anchor: self.session.pin_context.as_ref().map(|c| c.anchor_id),
+            messages: self
+                .session
+                .visible_messages()
+                .iter()
+                .map(|m| m.id)
+                .collect(),
+            prefix: usize::from(self.session.messages_error_label(room).is_some()),
+        };
+        let jump = self.apply_pin_jump(w);
+        let at_end = (f32::from(self.scroller.max_offset().y).abs()
+            - f32::from(self.scroller.offset().y).abs())
+            <= 32.;
+        if !jump {
+            match self.rendered_timeline.as_ref() {
+                None => self.scroller.scroll_to_bottom(),
+                Some(old) if old.room != room || old.anchor != next.anchor => {
+                    self.scroller.scroll_to_bottom()
+                }
+                Some(_old) if local_sent => self.scroller.scroll_to_bottom(),
+                Some(old) if old.messages != next.messages && next.anchor.is_none() => {
+                    if old.messages.is_empty() || at_end {
+                        self.scroller.scroll_to_bottom();
+                    } else if old.prefix == next.prefix
+                        && self.scroller.children_count() == old.messages.len() + old.prefix
+                    {
+                        let (top, inside) = self.scroller.logical_scroll_top();
+                        if let Some(y) = timeline_anchor::rolling_offset(
+                            &old.messages,
+                            &next.messages,
+                            top.saturating_sub(old.prefix),
+                            f32::from(inside),
+                            f32::from(self.scroller.bounds().top()),
+                            |index| {
+                                self.scroller
+                                    .bounds_for_item(index + old.prefix)
+                                    .map(|bound| f32::from(bound.top()))
+                            },
+                        ) {
+                            let mut offset = self.scroller.offset();
+                            offset.y = px(y);
+                            self.scroller.set_offset(offset);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.rendered_timeline = Some(next);
     }
     /// One explicit stable-id jump, consumed once before the next layout.
     fn apply_pin_jump(&mut self, w: &Window) -> bool {
@@ -688,10 +752,6 @@ impl Shell {
         {
             let ix = ix + usize::from(self.session.messages_error_label(room).is_some());
             self.scroller.scroll_to_item(ix);
-            self.last_message = self
-                .session
-                .selected
-                .zip(self.session.visible_messages().last().map(|m| m.id));
             return true;
         }
         false
@@ -1445,10 +1505,7 @@ impl Shell {
                     self.session.leave_pinned_context();
                     self.scroller = gpui::ScrollHandle::new();
                     self.scroller.scroll_to_bottom();
-                    self.last_message = self
-                        .session
-                        .selected
-                        .zip(self.session.visible_messages().last().map(|m| m.id));
+                    self.rendered_timeline = None;
                 }
             }
             Intent::CopyToken => {
