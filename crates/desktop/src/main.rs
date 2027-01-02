@@ -130,6 +130,7 @@ struct App {
     selected: Option<i64>,
     messages: Vec<Message>,
     messages_loaded_for: Option<i64>,
+    messages_failure: Option<(i64, String)>,
     draft: String,
     new_space: String,
     join_code: String,
@@ -239,6 +240,7 @@ impl App {
             selected: None,
             messages: Vec::new(),
             messages_loaded_for: None,
+            messages_failure: None,
             draft: String::new(),
             new_space: String::new(),
             join_code: String::new(),
@@ -389,13 +391,26 @@ impl App {
         let Some(ticket) = self.control.begin(req.clone()) else {
             return;
         };
+        let messages_room = match &req {
+            Request::Messages(room) => Some(*room),
+            _ => None,
+        };
         self.pending_request = Some(req.clone());
         if let Err(e) = self
             .worker
             .try_request(ticket, req, endpoint, self.token.clone())
         {
             self.control.cancel();
-            self.notice = e.into();
+            self.pending_request = None;
+            if let Some(room) = messages_room {
+                // A canceled older request can occupy the bounded queue. This
+                // is not a network failure; the existing poll retries it.
+                if e != "Request queue is busy; try again" {
+                    self.fail_messages(room, e.into());
+                }
+            } else {
+                self.notice = e.into();
+            }
         }
     }
     fn connection_input(&self) -> &str {
@@ -497,15 +512,41 @@ impl App {
     fn clear_messages(&mut self) {
         self.messages.clear();
         self.messages_loaded_for = None;
+        self.messages_failure = None;
+    }
+    fn messages_error(&self, room: i64) -> Option<&str> {
+        self.messages_failure.as_ref().and_then(|(id, reason)| {
+            (self.selected == Some(room) && *id == room).then_some(reason.as_str())
+        })
+    }
+    fn messages_error_label(&self, room: i64) -> Option<String> {
+        let reason = self.messages_error(room)?;
+        let localized = localized_notice(reason);
+        if reason == "Control worker unavailable; restart the app" {
+            return Some(localized);
+        }
+        Some(format!(
+            "{localized} · {}",
+            tr("Retrying automatically", "Повторяем автоматически")
+        ))
+    }
+    fn fail_messages(&mut self, room: i64, reason: String) {
+        if self.selected == Some(room) {
+            self.messages_failure = Some((room, reason));
+        }
     }
     fn messages_loading(&self, room: i64) -> bool {
-        self.selected == Some(room) && self.messages_loaded_for != Some(room)
+        self.selected == Some(room)
+            && self.messages_loaded_for != Some(room)
+            && self.messages.is_empty()
+            && self.messages_error(room).is_none()
     }
     fn receive_messages(&mut self, room: i64, items: Vec<Message>) {
         if self.selected != Some(room) {
             return;
         }
         self.messages_loaded_for = Some(room);
+        self.messages_failure = None;
         if self.messages != items {
             self.messages = items;
         }
@@ -692,7 +733,9 @@ impl App {
                     // This may coincide with losing the active call. Clear a
                     // denied displayed message thread before either short-circuit,
                     // never a different thread the user has just opened.
-                    if denied_current_messages(pending.as_ref(), e.status(), self.selected) {
+                    let denied_messages =
+                        denied_current_messages(pending.as_ref(), e.status(), self.selected);
+                    if denied_messages {
                         self.clear_messages();
                         self.draft.clear();
                         self.selected = None;
@@ -742,6 +785,12 @@ impl App {
                             if self.call_space == Some(room)
                     ) {
                         self.end_call();
+                    }
+                    if let Some(Request::Messages(room)) = pending
+                        && !denied_messages
+                    {
+                        self.fail_messages(room, e.to_string());
+                        continue;
                     }
                     self.notice = e.to_string();
                 }
@@ -2306,7 +2355,11 @@ impl eframe::App for App {
                 .show(ui,|ui|{
                     ui.set_width(ui.available_width());
                     ui.add_space(8.0);
-                    if self.messages.is_empty(){
+                    if let Some(label) = self.messages_error_label(id) {
+                        ui.colored_label(p.danger, label);
+                    }
+                    if self.messages.is_empty() && (self.messages_error(id).is_none()
+                        || self.messages_loaded_for == Some(id)){
                         ui.add_space(16.0);
                         ui.vertical(|ui|{
                             if self.can_message(id) && self.messages_loading(id) {
@@ -2686,6 +2739,106 @@ mod main_ui_tests {
         assert!(app.messages_loading(4));
         app.receive_messages(3, vec![]);
         assert!(app.messages_loading(4));
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn history_error_is_scoped_and_recovers_without_discarding_history() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        assert!(app.messages_loading(3));
+        assert!(app.messages_error(3).is_none());
+        app.fail_messages(3, "Connection failed (check URL, server and TLS)".into());
+        assert!(!app.messages_loading(3));
+        assert!(app.messages_error(3).is_some());
+        app.notice = "an unrelated action result".into();
+        let item = Message {
+            id: 1,
+            user_id: 2,
+            name: "Fixture".into(),
+            text: "hello".into(),
+            created_at: 4,
+        };
+        app.receive_messages(3, vec![item.clone()]);
+        assert!(app.messages_error(3).is_none());
+        assert_eq!(app.notice, "an unrelated action result");
+        app.fail_messages(3, "Server rejected request (HTTP 503)".into());
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].text, item.text);
+        assert!(app.messages_error(3).is_some());
+        app.select(4);
+        app.fail_messages(3, "obsolete failure".into());
+        app.receive_messages(3, vec![item]);
+        assert!(app.messages_loading(4));
+        assert!(app.messages_error(4).is_none());
+        assert!(app.messages.is_empty());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn actual_history_worker_reports_failure_then_clears_it_after_retry() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint =
+            Endpoint::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (ready, begin) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            for (status, body) in [
+                (200, "[]"),
+                (503, ""),
+                (
+                    200,
+                    r#"[{"id":1,"user_id":2,"name":"Fixture","text":"hello","created_at":4}]"#,
+                ),
+            ] {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut request = [0; 1024];
+                assert!(client.read(&mut request).unwrap() > 0);
+                if status == 200 && body == "[]" {
+                    ready.send(()).unwrap();
+                    // The initial request remains open until the test has
+                    // inspected the actual pending UI state.
+                    proceed.recv_timeout(Duration::from_secs(3)).unwrap();
+                }
+                write!(client, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.endpoint = Some(endpoint);
+        app.token = Some("fixture".into());
+        app.selected = Some(42);
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Messages(42));
+        begin.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(app.messages_loading(42));
+        assert!(app.notice.is_empty() && app.messages_error(42).is_none());
+        release.send(()).unwrap();
+        complete(&mut app);
+        assert!(app.messages.is_empty() && !app.messages_loading(42));
+        app.start(Request::Messages(42));
+        assert!(!app.messages_loading(42));
+        complete(&mut app);
+        assert_eq!(
+            app.messages_error(42),
+            Some("Server rejected request (HTTP 503)")
+        );
+        assert!(app.notice.is_empty());
+        app.start(Request::Messages(42));
+        complete(&mut app);
+        assert!(app.messages_error(42).is_none() && app.notice.is_empty());
+        assert_eq!(app.messages[0].text, "hello");
+        worker.join().unwrap();
     }
     #[test]
     fn only_a_currently_displayed_unavailable_message_room_discards_its_private_contents() {

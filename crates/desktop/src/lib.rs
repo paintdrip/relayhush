@@ -256,7 +256,12 @@ impl Worker {
                 endpoint,
                 token,
             })
-            .map_err(|_| "Request queue is busy; try again")
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "Request queue is busy; try again",
+                mpsc::TrySendError::Disconnected(_) => {
+                    "Control worker unavailable; restart the app"
+                }
+            })
     }
 }
 fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {

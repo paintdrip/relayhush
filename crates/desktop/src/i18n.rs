@@ -85,6 +85,9 @@ fn russian_notice(source: &str) -> Option<String> {
             "Требуется HTTPS, кроме локальных серверов разработки"
         }
         "Request queue is busy; try again" => "Очередь запросов занята. Попробуйте ещё раз",
+        "Control worker unavailable; restart the app" => {
+            "Обработка запросов недоступна. Перезапустите приложение"
+        }
         "Connection failed (check URL, server and TLS)" => {
             "Не удалось подключиться (проверьте адрес, сервер и TLS)"
         }

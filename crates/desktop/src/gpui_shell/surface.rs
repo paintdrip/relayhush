@@ -1352,6 +1352,16 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(14.));
+        let error = self.session.messages_error(room);
+        if let Some(label) = self.session.messages_error_label(room) {
+            list = list.child(
+                fine(label.clone(), p)
+                    .id("messages-error")
+                    .role(Role::Status)
+                    .aria_label(label)
+                    .text_color(rgb(p.danger)),
+            );
+        }
         let loading = self.session.can_message(room) && self.session.messages_loading(room);
         if loading {
             let label = tr("Loading messages…", "Загружаем сообщения…");
@@ -1368,7 +1378,9 @@ impl Shell {
                     placeholder.child(div().w(px(w)).h(px(8.)).rounded(px(4.)).bg(rgb(p.hover)));
             }
             list = list.child(placeholder);
-        } else if self.session.messages.is_empty() {
+        } else if self.session.messages.is_empty()
+            && (error.is_none() || self.session.messages_loaded_for == Some(room))
+        {
             list = list.child(fine(
                 if self.session.can_message(room) {
                     tr("No messages yet.", "Сообщений пока нет.")
