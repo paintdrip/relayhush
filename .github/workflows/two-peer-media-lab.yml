@@ -1,6 +1,16 @@
 name: Production two-peer media lab
 on:
   workflow_call:
+  pull_request:
+    paths:
+      - 'crates/media/**'
+      - 'crates/desktop/src/voice_ui.rs'
+      - 'scripts/run_sfu_loopback_lab.py'
+      - 'scripts/test_run_sfu_loopback_lab.py'
+      - 'scripts/run_two_peer_media_lab.py'
+      - 'scripts/test_run_two_peer_media_lab.py'
+      - 'scripts/test_media_pr_workflow_contract.py'
+      - '.github/workflows/two-peer-media-lab.yml'
   push:
     branches: [media-network-evidence-20261228, media-release-integration-20261228]
     paths: ['crates/media/**', 'crates/desktop/src/voice_ui.rs', 'scripts/run_two_peer_media_lab.py', '.github/workflows/two-peer-media-lab.yml']

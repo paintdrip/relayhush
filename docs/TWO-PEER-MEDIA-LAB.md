@@ -13,7 +13,7 @@ No tokens, raw SDK errors, captured PCM, pixels, binaries or artifacts are uploa
 
 ## Reproduction
 
-Run `.github/workflows/two-peer-media-lab.yml` on its designated `media-network-evidence-20261228` branch. It fetches and SHA-256-checks exactly the same pinned Linux WebRTC, Chromium Clang and LiveKit 1.14.1 archives as the existing SFU lab before isolation. In the isolated namespace it runs `scripts/run_two_peer_media_lab.py` using an exact Cargo compiler-artifact from:
+Run `.github/workflows/two-peer-media-lab.yml` through a relevant ordinary pull request, its designated historical `media-network-evidence-20261228` branch, or the unchanged main-push CI caller. It fetches and SHA-256-checks exactly the same pinned Linux WebRTC, Chromium Clang and LiveKit 1.14.1 archives as the existing SFU lab before isolation. In the isolated namespace it runs `scripts/run_two_peer_media_lab.py` using an exact Cargo compiler-artifact from:
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
@@ -59,3 +59,27 @@ not a physical Windows monitor.
 [Native video-source API at the pinned LiveKit SDK](https://github.com/livekit/rust-sdks/blob/ae1248c55a7c42d5f0abc403f87a3b35e1ef3bb6/libwebrtc/src/video_source.rs) returns a boolean per submitted frame; a refused final frame must not be discarded by the desktop sender.
 
 [Verified actual two-process run 52247368060](https://github.com/paintdrip/relayhush/actions/runs/52247368060), source revision `1cdc08226620cbe78ea841e7cf0e08b1efd7c61c`: the receiver decoded that one final repaint at 07:27:05 UTC after the publisher stopped receiving capture callbacks. Both directions of voice, mute, device selection, stop and clean rejoin passed in the same run.
+
+## Premerge coverage (2027-01-02)
+
+The actual production runtime failed after merge on [8bae82b, two-peer job
+164874593608](https://github.com/paintdrip/relayhush/actions/runs/53240557015/job/164874593608),
+and its [control-authorized sibling job
+164874593969](https://github.com/paintdrip/relayhush/actions/runs/53240557015/job/164874593969)
+also failed the private runtime step. These results remain red. Relevant
+media/desktop voice and fixture/own-workflow changes now trigger both existing
+labs on ordinary `pull_request`, not `pull_request_target`; the authorized
+lab additionally watches server changes. The same pinned SDK, test executable,
+no-uplink namespace, read-only permissions, no secrets and no artifact upload
+remain. The original historical push and main-push reusable callers remain
+unchanged. [GitHub event and path
+filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
+
+The local regression `python3 -B -m unittest discover -s scripts -p
+'test_media_pr_workflow_contract.py'` verifies the premerge trigger and
+historical baseline bytes (after removing only the reviewed new PR clauses);
+it does not verify video transport or replace the live jobs. In case of a
+deliberate later lab change, independently review the production lab and
+update that baseline explicitly. Require a real hosted result on the affected
+PR before merge; no later source or license approval follows from this trigger
+change.
