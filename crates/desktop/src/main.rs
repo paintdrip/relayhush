@@ -113,6 +113,14 @@ impl PreparedGroupInvite {
     }
 }
 
+#[cfg(feature = "gpui-shell")]
+struct InviteCopyFeedback {
+    group_id: i64,
+    endpoint: Endpoint,
+    account_id: i64,
+    receipt: gpui_shell::invite_copy::Receipt,
+}
+
 struct App {
     worker: Worker,
     avatars: avatar_ui::AvatarUi,
@@ -154,6 +162,8 @@ struct App {
     new_space: String,
     join_code: String,
     invite: Option<PreparedGroupInvite>,
+    #[cfg(feature = "gpui-shell")]
+    invite_copy_feedback: Option<InviteCopyFeedback>,
     notice: String,
     next_poll: Instant,
     presence: Schedule,
@@ -270,6 +280,8 @@ impl App {
             new_space: String::new(),
             join_code: String::new(),
             invite: None,
+            #[cfg(feature = "gpui-shell")]
+            invite_copy_feedback: None,
             notice: String::new(),
             next_poll: Instant::now(),
             presence: Schedule::default(),
@@ -520,10 +532,73 @@ impl App {
             .find(|s| s.id == id)
     }
     fn current_invitation(&self) -> Option<&PreparedGroupInvite> {
+        self.account.as_ref()?;
         let group = self.parent_space.and_then(|id| self.info(id));
         self.invite
             .as_ref()
             .filter(|invite| invite.matches(group, self.endpoint.as_ref()))
+    }
+    fn clear_outbound_invite(&mut self) {
+        self.invite = None;
+        #[cfg(feature = "gpui-shell")]
+        {
+            self.invite_copy_feedback = None;
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn copy_current_invitation(
+        &mut self,
+        conversation_visible: bool,
+        write: impl FnOnce(&PreparedGroupInvite) -> Option<bool>,
+    ) {
+        use gpui_shell::invite_copy::{Receipt, write_ready};
+        if !conversation_visible {
+            return;
+        }
+        let Some(invite) = self.current_invitation() else {
+            return;
+        };
+        let Some(account) = self.account.as_ref() else {
+            return;
+        };
+        let group_id = invite.group_id;
+        let endpoint = invite.link.endpoint().clone();
+        let account_id = account.user_id;
+        if let Some(receipt) = write_ready(&mut self.invite, write) {
+            if receipt == Receipt::Unconfirmed
+                && let Some(invite) = self.invite.as_mut()
+            {
+                invite.clipboard_submitted = true;
+            }
+            self.invite_copy_feedback = Some(InviteCopyFeedback {
+                group_id,
+                endpoint,
+                account_id,
+                receipt,
+            });
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn invite_copy_feedback(
+        &self,
+        conversation_visible: bool,
+    ) -> Option<gpui_shell::invite_copy::Receipt> {
+        use gpui_shell::invite_copy::Receipt;
+        let feedback = self.invite_copy_feedback.as_ref()?;
+        if conversation_visible
+            && self
+                .account
+                .as_ref()
+                .is_some_and(|account| account.user_id == feedback.account_id)
+            && self.endpoint.as_ref() == Some(&feedback.endpoint)
+            && self.parent_space == Some(feedback.group_id)
+            && self.info(feedback.group_id).is_some_and(Space::can_invite)
+            && (feedback.receipt == Receipt::Confirmed || self.current_invitation().is_some())
+        {
+            Some(feedback.receipt)
+        } else {
+            None
+        }
     }
     fn current_name(&self, id: i64) -> String {
         self.info(id).map_or_else(
@@ -830,7 +905,7 @@ impl App {
         self.selected = Some(id);
         self.clear_messages();
         self.draft.clear();
-        self.invite = None;
+        self.clear_outbound_invite();
         self.notice.clear();
         self.next_poll = Instant::now();
         if let Some(root) = self.spaces.iter().find(|s| s.id == id) {
@@ -950,7 +1025,7 @@ impl App {
         self.friend_input.clear();
         self.selected = None;
         self.draft.clear();
-        self.invite = None;
+        self.clear_outbound_invite();
         self.notice = "Disconnected locally".into();
         self.settings = false;
         self.settings_page = SettingsPage::Account;
@@ -995,7 +1070,7 @@ impl App {
                         self.selected = None;
                         self.parent_space = None;
                         self.channels.clear();
-                        self.invite = None;
+                        self.clear_outbound_invite();
                     }
                     match e.auth_disposition(pending.as_ref(), self.token.is_some(), active_room) {
                         AuthDisposition::Session => {
@@ -1183,13 +1258,19 @@ impl App {
                         }
                     }
                     self.spaces = s;
+                    if self
+                        .parent_space
+                        .is_some_and(|id| !self.info(id).is_some_and(Space::can_invite))
+                    {
+                        self.clear_outbound_invite();
+                    }
                     if let Some(id) = self.parent_space.or(self.selected)
                         && !self.spaces.iter().any(|s| s.id == id)
                     {
                         self.selected = None;
                         self.clear_messages();
                         self.draft.clear();
-                        self.invite = None;
+                        self.clear_outbound_invite();
                         self.channels.clear();
                         self.parent_space = None;
                     }
@@ -1321,6 +1402,7 @@ impl App {
                     {
                         match Invitation::from_code(endpoint, &v.code) {
                             Ok(link) => {
+                                self.clear_outbound_invite();
                                 self.invite = Some(PreparedGroupInvite {
                                     group_id,
                                     label: format!("{} (#{group_id})", self.current_name(group_id)),
@@ -1328,10 +1410,13 @@ impl App {
                                     #[cfg(feature = "gpui-shell")]
                                     clipboard_submitted: false,
                                 });
-                                self.notice = "Invitation created".into();
+                                #[cfg(not(feature = "gpui-shell"))]
+                                {
+                                    self.notice = "Invitation created".into();
+                                }
                             }
                             Err(problem) => {
-                                self.invite = None;
+                                self.clear_outbound_invite();
                                 self.notice = problem.into();
                             }
                         }
@@ -3059,6 +3144,69 @@ mod main_ui_tests {
         group.can_manage = true;
         group.kind = "dm".into();
         assert!(!item.matches(Some(&group), Some(&ep)));
+    }
+    #[test]
+    #[cfg(feature = "gpui-shell")]
+    fn copied_invitation_feedback_never_leaves_the_authorized_conversation() {
+        use crate::gpui_shell::invite_copy::Receipt;
+        let mut app = app_for_signin_test();
+        let endpoint = Endpoint::parse("https://one.invalid").unwrap();
+        app.endpoint = Some(endpoint.clone());
+        app.account = Some(Account {
+            user_id: 11,
+            name: "Fixture".into(),
+            token: None,
+        });
+        app.spaces = vec![Space {
+            id: 7,
+            name: "Owned".into(),
+            kind: "space".into(),
+            can_manage: true,
+            peer_user_id: None,
+        }];
+        app.parent_space = Some(7);
+        let prepared = || PreparedGroupInvite {
+            group_id: 7,
+            label: "Owned".into(),
+            link: Invitation::from_code(&endpoint, &"a".repeat(43)).unwrap(),
+            clipboard_submitted: false,
+        };
+        app.invite = Some(prepared());
+        app.notice = "Other important error".into();
+        app.copy_current_invitation(false, |_| panic!("settings must not copy"));
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.copy_current_invitation(true, |_| Some(false));
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Refused));
+        assert!(app.current_invitation().is_some());
+        assert_eq!(app.invite_copy_feedback(false), None);
+        app.copy_current_invitation(true, |_| None);
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Unconfirmed));
+        assert!(app.current_invitation().unwrap().clipboard_submitted);
+        assert_eq!(app.invite_copy_feedback(false), None);
+        app.parent_space = Some(8);
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.parent_space = Some(7);
+        app.endpoint = Some(Endpoint::parse("https://other.invalid").unwrap());
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.endpoint = Some(endpoint.clone());
+        app.spaces[0].can_manage = false;
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.spaces[0].can_manage = true;
+        app.copy_current_invitation(true, |_| Some(true));
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Confirmed));
+        assert!(app.current_invitation().is_none());
+        assert_eq!(app.invite_copy_feedback(false), None);
+        assert_eq!(app.notice, "Other important error");
+        app.account.as_mut().unwrap().user_id = 12;
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.account.as_mut().unwrap().user_id = 11;
+        app.clear_outbound_invite();
+        app.invite = Some(prepared());
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.copy_current_invitation(true, |_| None);
+        app.reset_local(false);
+        assert_eq!(app.invite_copy_feedback(true), None);
+        assert!(app.current_invitation().is_none());
     }
     use super::*;
 

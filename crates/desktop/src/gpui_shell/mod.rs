@@ -3,7 +3,7 @@
 mod assets;
 mod chat_images;
 mod input;
-mod invite_copy;
+pub(crate) mod invite_copy;
 mod pane;
 use pane::Pane;
 #[cfg(any(test, feature = "voice"))]
@@ -1352,15 +1352,16 @@ impl Shell {
                 }
             }
             Intent::CreateInvite => {
-                if let Some(id) = self.session.parent_space
+                if self.pane == Pane::Conversation
+                    && let Some(id) = self.session.parent_space
                     && self.session.info(id).is_some_and(Space::can_invite)
                 {
                     self.session.start(Request::Invite(id));
                 }
             }
             Intent::CopyInvite => {
-                if self.pane == Pane::Conversation && self.session.current_invitation().is_some() {
-                    let result = invite_copy::write_ready(&mut self.session.invite, |invite| {
+                self.session
+                    .copy_current_invitation(self.pane == Pane::Conversation, |invite| {
                         #[cfg(windows)]
                         {
                             Some(relayhush_platform::copy_member_invitation(
@@ -1373,24 +1374,6 @@ impl Shell {
                             None // GPUI returns unit even if X11/Wayland could not write.
                         }
                     });
-                    if let Some(receipt) = result {
-                        self.session.notice = match receipt {
-                            invite_copy::Receipt::Confirmed => {
-                                "Invitation copied. Create a new one for the next person."
-                            }
-                            invite_copy::Receipt::Refused => {
-                                "Couldn't copy the invitation. Try Copy invitation again."
-                            }
-                            invite_copy::Receipt::Unconfirmed => {
-                                if let Some(invite) = self.session.invite.as_mut() {
-                                    invite.clipboard_submitted = true;
-                                }
-                                "If the link doesn’t paste, choose Copy again."
-                            }
-                        }
-                        .into();
-                    }
-                }
             }
             Intent::Respond(id, yes) => self.session.start(Request::FriendRespond(id, yes)),
             Intent::Language | Intent::Theme | Intent::Motion => {

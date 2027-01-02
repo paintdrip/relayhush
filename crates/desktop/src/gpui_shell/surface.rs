@@ -1205,29 +1205,42 @@ impl Shell {
                 );
             }
         }
-        let repeat_invite = self.pane == Pane::Conversation
+        let invite_receipt = self
+            .session
+            .invite_copy_feedback(self.pane == Pane::Conversation);
+        let repeat_invite = invite_receipt.is_some()
             && self
                 .session
                 .current_invitation()
                 .is_some_and(|i| i.clipboard_submitted);
-        if !self.session.notice.is_empty() || repeat_invite {
+        if !self.session.notice.is_empty() {
+            let notice = localized_notice(&self.session.notice);
+            body = body.child(
+                div().px(px(16.)).py(px(5.)).child(
+                    fine(notice.clone(), p)
+                        .id("member-action-feedback")
+                        .role(Role::Status)
+                        .aria_label(notice)
+                        .min_w_0(),
+                ),
+            );
+        }
+        if let Some(receipt) = invite_receipt {
+            let text = localized_notice(receipt.message());
             let mut feedback = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .px(px(16.))
-                .py(px(5.));
-            if !self.session.notice.is_empty() {
-                let notice = localized_notice(&self.session.notice);
-                feedback = feedback.child(
-                    fine(notice.clone(), p)
-                        .id("member-action-feedback")
+                .py(px(5.))
+                .child(
+                    fine(text.clone(), p)
+                        .id("invitation-copy-feedback")
                         .role(Role::Status)
-                        .aria_label(notice)
+                        .aria_label(text)
                         .min_w_0()
                         .flex_1(),
                 );
-            }
             if repeat_invite {
                 feedback = feedback.child(btn(
                     "repeat-owner-link",

@@ -257,7 +257,7 @@ def main():
                 return m.group(1).decode('ascii') if m else None
             codes.append(until(copied_private_invite,'locally generated invitation copied to owned clipboard',5))
             if i==0:
-                target('Если ссылка не вставилась, нажмите «Скопировать снова».')
+                target('Буфер обмена не подтвердил копирование. Если ссылка не вставилась, нажмите «Скопировать снова».')
                 target('Скопировать снова',buttons)
                 # Take the private selection away only after the actual prior copy. The app
                 # never reads that other selection. Retry must restore exactly the same code.
@@ -283,7 +283,21 @@ def main():
             else:raise RuntimeError('one-use invitation replay was accepted')
         if group_ids[0]!=group_ids[1] or group_ids[0]==room:raise RuntimeError('different owner group')
         print('GPUI_NATIVE_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',flush=True)
-        click('Настройки','push button');target('Тема: Тёмная');snap('settings-dark.png');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
+        # The receipt is visible in the actual originating conversation even if
+        # background server polling completed after the explicit copy.
+        target('Буфер обмена не подтвердил копирование. Если ссылка не вставилась, нажмите «Скопировать снова».')
+        target('Скопировать снова',buttons)
+        click('Настройки','push button');target('Тема: Тёмная')
+        def invite_feedback_absent():
+            return not any(named(label) for label in (
+                'Буфер обмена не подтвердил копирование. Если ссылка не вставилась, нажмите «Скопировать снова».',
+                'Если ссылка не вставилась, нажмите «Скопировать снова».',
+                'Скопировать снова', 'Приглашение создано', 'Ссылка скопирована. Для другого друга создайте новую.',
+                'Не удалось скопировать приглашение. Нажмите «Скопировать ссылку» ещё раз.',
+            ))
+        until(invite_feedback_absent, 'no invitation copy feedback in native settings', 3)
+        print('GPUI_NATIVE_INVITATION_FEEDBACK_SCOPED_TO_CONVERSATION',flush=True)
+        snap('settings-dark.png');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
         # Groups are present in the real accessibility tree, not mere paint.
         def grouped(label, section):
             node=target(label,'push button');parent=node.parent
@@ -294,12 +308,15 @@ def main():
             raise RuntimeError('Native settings action is not in its named group: '+label)
         grouped('Edit profile','Profile')
         grouped('Theme: Light','Appearance')
+        grouped('Reduce animations: Off','Appearance')
+        if any(named(label) for label in ('Reduce motion: Off','Reduce motion: On')):
+            raise RuntimeError('Obsolete Reduce motion label on native settings surface')
         grouped('Updates','Application')
         grouped('Call sounds: On','Audio')
         grouped('Mute toggle: F9','Voice shortcuts')
         # Enlarge vertically to retain the group list while validating narrow native geometry.
         sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
-        for label in ('Language: English','Theme: Light','Reduce motion: Off'):
+        for label in ('Language: English','Theme: Light','Reduce animations: Off'):
             row=grouped(label,'Appearance');b=row.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
             if b.width<160 or b.height<32 or b.x<0 or b.x+b.width>620:
                 raise RuntimeError('Narrow settings action escaped the owned viewport: '+label)
@@ -315,7 +332,7 @@ def main():
             return node and node.getState().contains(pyatspi.STATE_FOCUSED)
         until(lambda:focused('Theme: Dark'),'focused native theme button')
         sp.run(['xdotool','windowfocus','--sync',wid,'key','Tab'],check=True)
-        until(lambda:focused('Reduce motion: Off'),'Tab moves to the next settings row')
+        until(lambda:focused('Reduce animations: Off'),'Tab moves to the next settings row')
         sp.run(['xdotool','key','shift+Tab'],check=True)
         until(lambda:focused('Theme: Dark'),'Shift+Tab returns to the native theme row')
         sp.run(['xdotool','key','space'],check=True)
