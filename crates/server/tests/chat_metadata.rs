@@ -166,3 +166,145 @@ async fn reactions_toggle_and_pins_are_synchronized_only_inside_the_authorized_r
     ok(&a, "POST", &pin, &owner, json!({"pinned":false})).await;
     assert_eq!(ok(&a, "GET", &list, &member, json!({})).await, json!([]));
 }
+
+#[tokio::test]
+async fn image_attachment_is_canonical_bounded_and_only_for_current_room_members() {
+    use image::{ExtendedColorType, ImageEncoder};
+    let a = app(Settings::memory()).unwrap();
+    let owner = register(&a, "Owner").await;
+    let member = register(&a, "Member").await;
+    let outsider = register(&a, "Outsider").await;
+    let group = ok(&a, "POST", "/api/spaces", &owner, json!({"name":"Private"})).await["id"]
+        .as_i64()
+        .unwrap();
+    let space = format!("/api/spaces/{group}");
+    let invite = ok(&a, "POST", &format!("{space}/invite"), &owner, json!({})).await;
+    ok(
+        &a,
+        "POST",
+        "/api/join",
+        &member,
+        json!({"code":invite["code"]}),
+    )
+    .await;
+    let path = format!("{space}/messages/image");
+    async fn binary(
+        a: &Router,
+        method: &str,
+        path: &str,
+        token: &str,
+        mime: &str,
+        data: Vec<u8>,
+    ) -> (StatusCode, Vec<u8>, Option<String>, Option<String>) {
+        let response = a
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", mime)
+                    .body(Body::from(data))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let mime = response
+            .headers()
+            .get("content-type")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let cache = response
+            .headers()
+            .get("cache-control")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let bytes = to_bytes(response.into_body(), 8 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, bytes, mime, cache)
+    }
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&vec![128; 32 * 24 * 4], 32, 24, ExtendedColorType::Rgba8)
+        .unwrap();
+    assert_eq!(
+        binary(&a, "POST", &path, &outsider, "image/png", png.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        binary(
+            &a,
+            "POST",
+            &path,
+            &owner,
+            "application/octet-stream",
+            png.clone()
+        )
+        .await
+        .0,
+        415
+    );
+    assert_eq!(
+        binary(
+            &a,
+            "POST",
+            &path,
+            &owner,
+            "image/png",
+            b"not a PNG".to_vec()
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        binary(
+            &a,
+            "POST",
+            &path,
+            &owner,
+            "image/png",
+            vec![0; 8 * 1024 * 1024 + 1]
+        )
+        .await
+        .0,
+        413
+    );
+    let response = binary(&a, "POST", &path, &owner, "image/png", png).await;
+    assert_eq!(response.0, 200);
+    let message: Value = serde_json::from_slice(&response.1).unwrap();
+    assert_eq!(message["image"]["width"], 32);
+    assert_eq!(message["image"]["height"], 24);
+    let id = message["id"].as_i64().unwrap();
+    let full = format!("{space}/messages/{id}/image");
+    let thumb = format!("{space}/messages/{id}/thumbnail");
+    for url in [&full, &thumb] {
+        let result = binary(&a, "GET", url, &member, "", vec![]).await;
+        assert_eq!(result.0, 200);
+        assert_eq!(result.2.as_deref(), Some("image/png"));
+        assert_eq!(result.3.as_deref(), Some("no-store"));
+        assert!(image::load_from_memory(&result.1).is_ok());
+        assert_eq!(binary(&a, "GET", url, &outsider, "", vec![]).await.0, 403);
+    }
+    let history = ok(&a, "GET", &format!("{space}/messages"), &member, json!({})).await;
+    assert_eq!(history[0]["image"]["width"], 32);
+    let other = ok(&a, "POST", "/api/spaces", &owner, json!({"name":"Other"})).await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        binary(
+            &a,
+            "GET",
+            &format!("/api/spaces/{other}/messages/{id}/image"),
+            &owner,
+            "",
+            vec![]
+        )
+        .await
+        .0,
+        404
+    );
+}

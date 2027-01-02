@@ -1,4 +1,5 @@
 //! Native client state and bounded asynchronous HTTP transport.
+pub mod chat_attachment;
 pub mod device_choice;
 pub mod hotkey_editor;
 pub mod i18n;
@@ -62,6 +63,8 @@ pub enum Request {
     PinnedMessages(i64),
     Reaction(i64, i64, String, bool),
     PinMessage(i64, i64, bool),
+    SendImage(i64, std::sync::Arc<Vec<u8>>),
+    FetchImage(i64, i64, bool),
     Send(i64, String),
     CallJoin(i64),
     CallHeartbeat(i64, String),
@@ -191,6 +194,8 @@ pub struct Message {
     pub reactions: Vec<MessageReaction>,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub image: Option<chat_attachment::ImageAttachment>,
 }
 #[derive(Deserialize)]
 pub struct Invite {
@@ -214,6 +219,8 @@ pub enum Reply {
     Messages(Vec<Message>),
     PinnedMessages(Vec<Message>),
     MessageChanged(Message),
+    SentImage(Message),
+    FetchedImage(chat_attachment::ImagePixels),
     Sent(Message),
     CallJoined(CallLease),
     CallHeartbeat,
@@ -282,6 +289,24 @@ impl Worker {
     }
 }
 fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
+    match &job.request {
+        Request::SendImage(room, png) => {
+            return chat_attachment::upload(agent, &job.endpoint, job.token.as_deref(), *room, png)
+                .map(Reply::SentImage);
+        }
+        Request::FetchImage(room, id, thumb) => {
+            return chat_attachment::download(
+                agent,
+                &job.endpoint,
+                job.token.as_deref(),
+                *room,
+                *id,
+                *thumb,
+            )
+            .map(Reply::FetchedImage);
+        }
+        _ => {}
+    }
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
         Request::Me => ("/api/me".into(), None),
@@ -300,6 +325,9 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
             format!("/api/spaces/{room}/messages/{id}/pin"),
             Some(json!({"pinned":pinned})),
         ),
+        Request::SendImage(..) | Request::FetchImage(..) => {
+            unreachable!("binary attachment transport handled above")
+        }
         Request::Send(id, text) => (
             format!("/api/spaces/{id}/messages"),
             Some(json!({"text":text})),
@@ -399,6 +427,9 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
         Request::Messages(_) => parse(v).map(Reply::Messages),
         Request::PinnedMessages(_) => parse(v).map(Reply::PinnedMessages),
         Request::Reaction(..) | Request::PinMessage(..) => parse(v).map(Reply::MessageChanged),
+        Request::SendImage(..) | Request::FetchImage(..) => {
+            unreachable!("binary attachment transport handled above")
+        }
         Request::Send(_, _) => parse(v).map(Reply::Sent),
         Request::Friends => parse(v).map(Reply::Friends),
         Request::OpenDm(_) => parse(v).map(Reply::Dm),

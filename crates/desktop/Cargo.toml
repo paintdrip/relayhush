@@ -31,6 +31,7 @@ unicode-segmentation = { version = "1", optional = true }
 async-channel = { version = "2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+arboard = { version = "=3.7.0", default-features = false, features = ["image-data"], optional = true }
 wgpu = { version = "=24.0.5", default-features = false, features = ["dx12"], optional = true }
 
 [dev-dependencies]
@@ -43,7 +44,7 @@ tokio = {version = "1",features = ["rt", "net"]}
 # The published historical text package explicitly disables defaults.
 # Ordinary source users should open the same native member UI as the prepared client.
 default = ["gpui-shell"]
-gpui-shell = ["dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel"]
+gpui-shell = ["dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel", "dep:arboard"]
 windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
 stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]

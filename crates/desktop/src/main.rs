@@ -35,6 +35,8 @@ mod layout;
 mod session_store;
 use layout::SettingsPage;
 mod avatar_ui;
+#[cfg(feature = "gpui-shell")]
+mod chat_image_ui;
 mod chat_time;
 #[cfg(any(test, feature = "voice"))]
 mod participant_mix_ui;
@@ -75,8 +77,10 @@ fn denied_current_messages(
     status: Option<u16>,
     selected: Option<i64>,
 ) -> bool {
-    matches!(status, Some(403 | 404))
-        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room))
+    (matches!(status, Some(403 | 404))
+        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room)))
+        || (status == Some(403)
+            && matches!(request,Some(Request::SendImage(room,_) | Request::FetchImage(room,..)) if selected==Some(*room)))
 }
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
     active == Some(expected)
@@ -136,6 +140,8 @@ struct App {
     pinned_loaded: bool,
     pinned_messages: Vec<Message>,
     pinned_failure: Option<String>,
+    #[cfg(feature = "gpui-shell")]
+    image_ui: chat_image_ui::ImageUi,
     draft: String,
     new_space: String,
     join_code: String,
@@ -250,6 +256,8 @@ impl App {
             pinned_loaded: false,
             pinned_messages: Vec::new(),
             pinned_failure: None,
+            #[cfg(feature = "gpui-shell")]
+            image_ui: chat_image_ui::ImageUi::default(),
             draft: String::new(),
             new_space: String::new(),
             join_code: String::new(),
@@ -535,6 +543,79 @@ impl App {
         self.pinned_loaded = false;
         self.pinned_messages.clear();
         self.pinned_failure = None;
+        #[cfg(feature = "gpui-shell")]
+        self.image_ui.clear();
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn image_uploading(&self) -> bool {
+        self.control.busy() && matches!(self.pending_request, Some(Request::SendImage(..)))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn begin_image_prepare(&mut self, room: i64) -> Option<u64> {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || self.account.is_none()
+            || self.image_uploading()
+            || self.image_ui.preparing
+        {
+            return None;
+        }
+        Some(self.image_ui.begin())
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn finish_image_prepare(
+        &mut self,
+        room: i64,
+        generation: u64,
+        result: Result<
+            Option<relayhush_desktop::chat_attachment::PreparedImage>,
+            relayhush_desktop::chat_attachment::ImageProblem,
+        >,
+    ) {
+        if self.selected == Some(room) && self.account.is_some() && self.can_message(room) {
+            self.image_ui.finish(generation, result);
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn send_image(&mut self, room: i64) {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || self.image_ui.preparing
+            || self.image_uploading()
+        {
+            return;
+        }
+        if let Some(draft) = &self.image_ui.draft {
+            self.start_message_action(Request::SendImage(room, draft.png.clone()));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn message_image_exists(&self, room: i64, id: i64) -> bool {
+        self.selected == Some(room)
+            && self
+                .messages
+                .iter()
+                .chain(self.pinned_messages.iter())
+                .any(|m| m.id == id && m.image.is_some())
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn open_image(&mut self, room: i64, id: i64, thumbnail: bool) {
+        if self.message_image_exists(room, id) {
+            if self.control.busy() && matches!(self.pending_request, Some(Request::FetchImage(..)))
+            {
+                self.control.cancel();
+                self.pending_request = None;
+            }
+            self.start_message_action(Request::FetchImage(room, id, thumbnail));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn close_image(&mut self) {
+        if self.control.busy() && matches!(self.pending_request, Some(Request::FetchImage(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.image_ui.viewer = None;
     }
     #[cfg(feature = "gpui-shell")]
     fn can_pin(&self, room: i64) -> bool {
@@ -646,6 +727,15 @@ impl App {
         self.messages_failure = None;
         if self.messages != items {
             self.messages = items;
+        }
+        #[cfg(feature = "gpui-shell")]
+        if self
+            .image_ui
+            .viewer
+            .as_ref()
+            .is_some_and(|view| !self.message_image_exists(view.room, view.id))
+        {
+            self.image_ui.viewer = None;
         }
     }
     fn can_message(&self, id: i64) -> bool {
@@ -882,6 +972,32 @@ impl App {
                             if self.call_space == Some(room)
                     ) {
                         self.end_call();
+                    }
+                    #[cfg(feature = "gpui-shell")]
+                    if let Some(Request::SendImage(room, ..) | Request::FetchImage(room, ..)) =
+                        pending
+                        && !denied_messages
+                    {
+                        if self.selected == Some(room) {
+                            if matches!(pending, Some(Request::FetchImage(..))) {
+                                self.image_ui.viewer = None;
+                            }
+                            self.image_ui.notice = Some(match e.status() {
+                                Some(413) => chat_image_ui::problem(
+                                    relayhush_desktop::chat_attachment::ImageProblem::TooLarge,
+                                ),
+                                Some(400 | 415) => chat_image_ui::problem(
+                                    relayhush_desktop::chat_attachment::ImageProblem::Invalid,
+                                ),
+                                Some(507) => tr(
+                                    "Room image storage limit reached",
+                                    "Достигнут лимит хранения изображений комнаты",
+                                )
+                                .into(),
+                                _ => localized_notice(&e.to_string()),
+                            });
+                        }
+                        continue;
                     }
                     if let Some(Request::PinnedMessages(room)) = pending {
                         if self.selected == Some(room) && self.pinned_open {
@@ -1145,6 +1261,29 @@ impl App {
                         self.notice.clear();
                         self.start(Request::Messages(room));
                     }
+                }
+                Ok(Reply::SentImage(m)) => {
+                    if let Some(Request::SendImage(room, ..)) = pending
+                        && self.selected == Some(room)
+                        && m.image.is_some()
+                    {
+                        if !self.messages.iter().any(|item| item.id == m.id) {
+                            self.messages.push(m);
+                        }
+                        #[cfg(feature = "gpui-shell")]
+                        self.image_ui.cancel();
+                        self.notice.clear();
+                    }
+                }
+                Ok(Reply::FetchedImage(pixels)) => {
+                    #[cfg(feature = "gpui-shell")]
+                    if let Some(Request::FetchImage(room, id, thumbnail)) = pending
+                        && self.message_image_exists(room, id)
+                    {
+                        self.image_ui.open(room, id, thumbnail, pixels);
+                    }
+                    #[cfg(not(feature = "gpui-shell"))]
+                    let _ = pixels;
                 }
                 Ok(Reply::Sent(m)) => {
                     if !self.messages.iter().any(|x| x.id == m.id) {
@@ -2909,6 +3048,7 @@ mod main_ui_tests {
                 created_at: 4,
                 reactions: vec![],
                 pinned: false,
+                image: None,
             }],
         );
         assert_eq!(app.message_text(3, 8), Some("строка 1\nстрока 2"));
@@ -2916,6 +3056,89 @@ mod main_ui_tests {
         assert!(app.message_text(3, 99).is_none());
         app.select(4);
         assert!(app.message_text(3, 8).is_none());
+    }
+    #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
+    #[test]
+    fn actual_image_draft_does_not_send_until_confirmed_and_opens_authorized_pixels() {
+        use image::{ExtendedColorType, ImageEncoder};
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                })
+        });
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.endpoint =
+            Some(Endpoint::parse(&format!("http://{}", listener.recv().unwrap())).unwrap());
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Register("Fixture".into()));
+        complete(&mut app);
+        app.start(Request::Create("Fixture group".into()));
+        complete(&mut app);
+        let room = app.selected.unwrap();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&vec![128; 32 * 24 * 4], 32, 24, ExtendedColorType::Rgba8)
+            .unwrap();
+        let generation = app.begin_image_prepare(room).unwrap();
+        app.finish_image_prepare(
+            room,
+            generation,
+            relayhush_desktop::chat_attachment::prepare(&png).map(Some),
+        );
+        assert!(app.image_ui.draft.is_some());
+        app.start(Request::Messages(room));
+        complete(&mut app);
+        assert!(app.messages.is_empty()); // selection and preview never upload
+        app.send_image(room);
+        complete(&mut app);
+        assert!(app.image_ui.draft.is_none());
+        let item = app.messages.first().unwrap();
+        assert_eq!(item.image.as_ref().unwrap().width, 32);
+        let id = item.id;
+        app.open_image(room, id, true);
+        complete(&mut app);
+        assert!(
+            app.image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.id == id && v.thumbnail)
+        );
+        app.open_image(room, id, false);
+        complete(&mut app);
+        assert!(
+            app.image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.id == id && !v.thumbnail)
+        );
+        app.close_image();
+        assert!(app.image_ui.viewer.is_none());
+        stop.send(()).unwrap();
+        host.join().unwrap();
     }
     #[cfg(feature = "gpui-shell")]
     #[test]
@@ -2937,6 +3160,7 @@ mod main_ui_tests {
             created_at: 4,
             reactions: vec![],
             pinned: false,
+            image: None,
         };
         app.receive_messages(3, vec![item.clone()]);
         assert!(app.messages_error(3).is_none());

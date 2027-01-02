@@ -1,6 +1,7 @@
 //! The native renderer of the new workbench. Its actions operate on the existing authenticated
 //! session. Workers deliver bounded, renderer-independent events; this window is drawn only by GPUI.
 mod assets;
+mod chat_images;
 mod input;
 mod invite_copy;
 mod pane;
@@ -103,6 +104,12 @@ enum Intent {
     React(i64, i64, String),
     PinMessage(i64, i64),
     PinnedMessages(i64),
+    PickChatImage(i64),
+    PasteChatImage(i64),
+    SendChatImage(i64),
+    CancelChatImage(i64),
+    ViewChatImage(i64, i64, bool),
+    CloseChatImage,
     Language,
     Theme,
     Motion,
@@ -1197,6 +1204,18 @@ impl Shell {
                     self.session.vault.forget(ep);
                 }
             }
+            Intent::PickChatImage(room) => self.pick_chat_image(room, w, cx),
+            Intent::PasteChatImage(room) => self.paste_chat_image(room, w, cx),
+            Intent::SendChatImage(room) => self.session.send_image(room),
+            Intent::CancelChatImage(room) => {
+                if self.session.selected == Some(room) && !self.session.image_uploading() {
+                    self.session.image_ui.cancel();
+                }
+            }
+            Intent::ViewChatImage(room, id, thumbnail) => {
+                self.session.open_image(room, id, thumbnail)
+            }
+            Intent::CloseChatImage => self.session.close_image(),
             Intent::React(room, message, emoji) => self.session.react(room, message, emoji),
             Intent::PinMessage(room, message) => self.session.pin_message(room, message),
             Intent::PinnedMessages(room) => self.session.toggle_pins(room),

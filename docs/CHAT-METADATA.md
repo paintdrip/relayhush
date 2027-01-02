@@ -34,3 +34,48 @@ with `cargo check -p relayhush-desktop --tests --offline --locked`.
 References: [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.Local.html),
 [SQLite unique constraints](https://sqlite.org/lang_createtable.html#uniqueconst),
 [GPUI clipboard](https://docs.rs/gpui/0.3.0/gpui/struct.ClipboardItem.html).
+
+## Private PNG screenshots and photos
+
+Use **Choose PNG / Выбрать PNG** or **Paste image / Вставить изображение** while
+in a text room, then inspect the local preview. Only **Send image / Отправить
+изображение** uploads. Cancel or switching account/room destroys the draft;
+a late picker/decoder completion cannot recreate it. Windows uses the existing
+owned native PNG picker; native-image clipboard input can be RGBA via the
+existing pinned arboard image-data support. Other platforms use GPUI's
+clipboard PNG and native file-selection APIs.
+
+Only static PNG is accepted. Original and canonical PNG payloads are capped at
+8 MiB, 4096 pixels per side, 12 million pixels total, and 8-bit channel depth.
+Original filenames, paths, metadata, color profiles and animation chunks are
+never uploaded or stored. The client previews bounded decoded pixels and
+re-encodes before sending; the server independently validates and re-encodes.
+There is no general-file upload or arbitrary remote image URL feature.
+
+- `POST /api/spaces/{room}/messages/image` accepts a raw PNG body and inserts
+  the message and canonical PNG/thumbnail as one SQLite transaction. No
+  upload occurs while preparing a draft. Server authorizes before reading
+  and again before committing after decode. Room image quota: 256 MiB.
+- `GET /api/spaces/{room}/messages/{id}/thumbnail` and
+  `GET /api/spaces/{room}/messages/{id}/image` recheck current authenticated
+  room membership and exact message-to-room association. Both are PNG with
+  `Cache-Control: no-store` and `nosniff`. Thumbnail fits 320×240, max 512 KiB.
+  Message history contains only dimensions and size, not image bytes.
+- Preview/open fetches are explicit (lazy). Full view uses the conversation
+  area; there is one viewer and one draft in memory, no disk cache. Actual
+  account/room denial or navigation clears displayed image and local draft.
+  Images stored by the server are covered by the same private-room and
+  operator trust model as text, not end-to-end encryption or forensic erasure.
+
+The actual server fixture covers approved upload, malformed, oversized and
+wrong MIME refusal, thumbnail/full retrieval by another room member, outsider
+and cross-room denial. Desktop fixtures cover static PNG bounds, exact scoped
+draft generation and approved image transport without accessing user files,
+clipboard, audio devices or physical Windows. The desktop uses existing locked
+Chrono/arboard/image dependencies; Windows binary/package acceptance and exact
+updated rights graph still require their separate gates.
+
+References: [Axum bounded body](https://docs.rs/axum/0.8.9/axum/body/fn.to_bytes.html),
+[image PNG decoder](https://docs.rs/image/0.25.10/image/codecs/png/struct.PngDecoder.html),
+[image limits](https://docs.rs/image/0.25.10/image/struct.Limits.html),
+[arboard image read](https://docs.rs/arboard/3.7.0/arboard/struct.Clipboard.html#method.get_image).

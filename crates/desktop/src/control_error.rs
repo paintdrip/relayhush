@@ -48,6 +48,11 @@ impl ControlError {
             Self::Http(401) => AuthDisposition::Session,
             Self::Http(403 | 404) => {
                 let room = match request {
+                    Some(Request::SendImage(id, ..) | Request::FetchImage(id, ..))
+                        if self == Self::Http(403) =>
+                    {
+                        Some(*id)
+                    }
                     Some(
                         Request::CallMembers(id)
                         | Request::CallJoin(id)

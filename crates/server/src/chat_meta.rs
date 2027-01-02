@@ -33,6 +33,9 @@ pub(super) fn decorate(c: &Connection, user: i64, mut message: Value) -> ApiResu
         [id],
         |r| r.get::<_, bool>(0),
     )?);
+    if let Some(metadata) = chat_image::metadata(c, id)? {
+        message["image"] = metadata;
+    }
     Ok(message)
 }
 

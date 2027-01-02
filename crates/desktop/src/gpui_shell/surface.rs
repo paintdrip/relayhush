@@ -1409,15 +1409,28 @@ impl Shell {
                                 ))
                                 .child(div().child(message.text.clone())),
                         );
-                    row = row.child(btn(
-                        format!("copy-pinned-{}", message.id),
-                        tr("Copy text", "Копировать текст"),
-                        None,
-                        Intent::CopyMessage(room, message.id),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
+                    if message.image.is_some() {
+                        row = row.child(btn(
+                            format!("open-pinned-image-{}", message.id),
+                            tr("Open image", "Открыть изображение"),
+                            None,
+                            Intent::ViewChatImage(room, message.id, false),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                    }
+                    if !message.text.is_empty() {
+                        row = row.child(btn(
+                            format!("copy-pinned-{}", message.id),
+                            tr("Copy text", "Копировать текст"),
+                            None,
+                            Intent::CopyMessage(room, message.id),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                    }
                     if self.session.can_pin(room) {
                         row = row.child(btn(
                             format!("unpin-listed-{}", message.id),
@@ -1432,6 +1445,77 @@ impl Shell {
                     pins = pins.child(row);
                 }
                 body = body.child(pins);
+            }
+        }
+        if let Some(view) = self
+            .session
+            .image_ui
+            .viewer
+            .as_ref()
+            .filter(|v| v.room == room)
+        {
+            let mut controls = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(fine(
+                    if view.thumbnail {
+                        tr("Image preview", "Предпросмотр изображения")
+                    } else {
+                        tr("Image", "Изображение")
+                    },
+                    p,
+                ));
+            if view.thumbnail {
+                controls = controls.child(btn(
+                    "open-full-image",
+                    tr("Open image", "Открыть изображение"),
+                    None,
+                    Intent::ViewChatImage(room, view.id, false),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            controls = controls.child(btn(
+                "close-chat-image",
+                tr("Close", "Закрыть"),
+                None,
+                Intent::CloseChatImage,
+                p,
+                cx,
+                Look::Plain,
+            ));
+            let preview = gpui::img(view.image.clone())
+                .w_full()
+                .object_fit(gpui::ObjectFit::Contain);
+            if view.thumbnail {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .bg(rgb(p.hover))
+                        .child(controls)
+                        .child(preview.h(px(160.))),
+                );
+            } else {
+                // Full-resolution bytes are fetched only on explicit Open.
+                // Give this view the whole conversation region, not a tiny thumbnail.
+                body = body.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .bg(rgb(p.hover))
+                        .child(controls)
+                        .child(div().flex_1().min_h_0().child(preview.size_full())),
+                );
+                return body.into_any_element();
             }
         }
         let mut list = div()
@@ -1524,6 +1608,41 @@ impl Shell {
                                     .line_height(px(22.))
                                     .child(m.text.clone()),
                             )
+                            .children(m.image.as_ref().map(|image| {
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(fine(
+                                        format!(
+                                            "{} · {}×{} · {:.1} MB",
+                                            tr("PNG image", "Изображение PNG"),
+                                            image.width,
+                                            image.height,
+                                            image.bytes as f64 / (1024.0 * 1024.0)
+                                        ),
+                                        p,
+                                    ))
+                                    .child(btn(
+                                        format!("preview-image-{}", m.id),
+                                        tr("Preview", "Предпросмотр"),
+                                        None,
+                                        Intent::ViewChatImage(room, m.id, true),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ))
+                                    .child(btn(
+                                        format!("open-image-{}", m.id),
+                                        tr("Open image", "Открыть изображение"),
+                                        None,
+                                        Intent::ViewChatImage(room, m.id, false),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ))
+                            }))
                             .child({
                                 let mut actions =
                                     div().flex().flex_wrap().items_center().gap(px(3.));
@@ -1563,21 +1682,126 @@ impl Shell {
                                 } else if m.pinned {
                                     actions = actions.child(fine(tr("Pinned", "Закреплено"), p));
                                 }
-                                actions.child(btn(
-                                    format!("copy-message-{}", m.id),
-                                    tr("Copy text", "Копировать текст"),
-                                    None,
-                                    Intent::CopyMessage(room, m.id),
-                                    p,
-                                    cx,
-                                    Look::Plain,
-                                ))
+                                if !m.text.is_empty() {
+                                    actions = actions.child(btn(
+                                        format!("copy-message-{}", m.id),
+                                        tr("Copy text", "Копировать текст"),
+                                        None,
+                                        Intent::CopyMessage(room, m.id),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ));
+                                }
+                                actions
                             }),
                     ),
             );
         }
         body = body.child(list);
         if self.session.can_message(room) {
+            let uploading = self.session.image_uploading();
+            let preparing = self.session.image_ui.preparing;
+            let mut attachment = div()
+                .flex_none()
+                .px(px(16.))
+                .pt(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.));
+            if let Some(notice) = &self.session.image_ui.notice {
+                attachment = attachment.child(fine(notice.clone(), p).text_color(rgb(p.danger)));
+            }
+            if let Some(draft) = &self.session.image_ui.draft {
+                let mut preview = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        gpui::img(draft.preview.clone())
+                            .size(px(112.))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .child(div().min_w_0().flex_1().child(fine(
+                        format!(
+                            "{} · {:.1} MB",
+                            tr("PNG attachment preview", "Предпросмотр PNG-вложения"),
+                            draft.png.len() as f64 / (1024.0 * 1024.0)
+                        ),
+                        p,
+                    )));
+                if uploading {
+                    preview =
+                        preview.child(fine(tr("Sending image…", "Отправляем изображение…"), p));
+                } else if !preparing {
+                    preview = preview
+                        .child(btn(
+                            "send-chat-image",
+                            tr("Send image", "Отправить изображение"),
+                            None,
+                            Intent::SendChatImage(room),
+                            p,
+                            cx,
+                            Look::Primary,
+                        ))
+                        .child(btn(
+                            "cancel-chat-image",
+                            tr("Cancel", "Отмена"),
+                            None,
+                            Intent::CancelChatImage(room),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                }
+                attachment = attachment.child(preview);
+            }
+            if preparing {
+                attachment = attachment.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(fine(tr("Preparing preview…", "Готовим предпросмотр…"), p))
+                        .child(btn(
+                            "cancel-image-prepare",
+                            tr("Cancel", "Отмена"),
+                            None,
+                            Intent::CancelChatImage(room),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )),
+                );
+            } else if !uploading {
+                attachment = attachment.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(btn(
+                            "pick-chat-image",
+                            tr("Choose PNG", "Выбрать PNG"),
+                            None,
+                            Intent::PickChatImage(room),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ))
+                        .child(btn(
+                            "paste-chat-image",
+                            tr("Paste image", "Вставить изображение"),
+                            None,
+                            Intent::PasteChatImage(room),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ))
+                        .child(fine(tr("Up to 8 MB", "До 8 МБ"), p)),
+                );
+            }
+            body = body.child(attachment);
             body = body.child(
                 div()
                     .flex_none()
