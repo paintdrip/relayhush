@@ -99,11 +99,17 @@ fn prepare_clipboard(image: input::ImagePasteData) -> Result<PreparedImage, Imag
     match image {
         input::ImagePasteData::Png(raw) => chat_attachment::prepare(raw.as_slice()),
         #[cfg(windows)]
-        input::ImagePasteData::NativeBitmap => {
+        input::ImagePasteData::NativeBitmap(snapshot) => {
             let mut clipboard = arboard::Clipboard::new().map_err(|_| ImageProblem::ReadFailed)?;
-            let image = clipboard
-                .get_image()
-                .map_err(|_| ImageProblem::ReadFailed)?;
+            // `get()` opens and holds the Windows clipboard; check again after
+            // opening (which can retry) and before reading any image content.
+            let image = snapshot
+                .read(
+                    relayhush_platform::clipboard_sequence,
+                    || clipboard.get(),
+                    |reader| reader.image().ok(),
+                )
+                .ok_or(ImageProblem::ReadFailed)?;
             chat_attachment::prepare_rgba(image.width, image.height, image.bytes.into_owned())
         }
     }

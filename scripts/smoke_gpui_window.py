@@ -296,8 +296,27 @@ def main():
             print('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS no_voice_or_physical_hardware',flush=True)
             return
         sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
+        before_navigation=len(api(messages,token=owner))
+        paste_fixture_image()
+        click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
         click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
+        until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
+              'narrow navigation discards hidden draft and closes disclosure')
+        # Keeping the chat visible while collapsing the wide sidebar preserves
+        # both pending local choices. Resizing that navigation state to the
+        # narrow layout then actually hides the chat and invalidates both.
+        click('Каналы','push button');target('В чат','push button')
+        sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True);target('Написать сообщение','entry')
+        paste_fixture_image();click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
+        click('Каналы','push button');target('Отправить изображение','push button');target('Копировать текст','push button')
+        click('Каналы','push button');target('Отправить изображение','push button')
+        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True);target('В чат','push button')
+        click('В чат','push button');target('Ready when you are.')
+        until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
+              'resize to navigation-only invalidates hidden image and message actions')
+        assert len(api(messages,token=owner))==before_navigation
         snap('conversation-narrow.png')
+        print('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',flush=True)
         print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
         # The owner stays in one conversation. Every Copy must replace a fresh sentinel

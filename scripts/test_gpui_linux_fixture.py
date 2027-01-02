@@ -25,3 +25,11 @@ class LinuxFixtureContract(unittest.TestCase):
         self.assertNotIn('REACTION_EMOJI',source)
         self.assertNotIn('paste-chat-image',source)
         self.assertIn('Some("paperclip")',source)
+
+    def test_resize_hides_only_real_chat_surface(self):
+        smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
+        self.assertIn('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',smoke)
+        self.assertIn('resize to navigation-only invalidates hidden image and message actions',smoke)
+        source=(ROOT/'crates/desktop/src/gpui_shell/surface.rs').read_text(encoding='utf-8')
+        self.assertIn('self.window_layout(w).shows_chat()',source)
+        self.assertIn('if !signed || layout.shows_chat()',source)

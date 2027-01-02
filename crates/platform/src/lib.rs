@@ -5,6 +5,13 @@ mod invite_clipboard;
 pub mod microphone;
 #[cfg(windows)]
 pub use invite_clipboard::copy_member_invitation;
+/// Current Windows clipboard sequence, queried only for a deliberate paste.
+/// Zero means no station access; callers refuse unavailable snapshots.
+#[cfg(windows)]
+pub fn clipboard_sequence() -> u32 {
+    // SAFETY: this Win32 query takes no pointers, grants no access and reads no contents.
+    unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
 use std::sync::{Arc, Mutex};
 
 use std::time::{Duration, Instant};

@@ -417,8 +417,21 @@ fn signin_problem(id: &'static str, message: impl Into<SharedString>, p: Colors)
         .child(fine(message, p).text_color(rgb(p.danger)).min_w_0())
 }
 impl Shell {
-    pub(super) fn chat_surface_visible(&self) -> bool {
-        let visible = self.pane == Pane::Conversation
+    pub(super) fn window_layout(&self, w: &Window) -> Layout {
+        let layout = Layout::resolve(
+            w.viewport_size().width.into(),
+            self.nav,
+            self.wide_collapsed,
+        );
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Screen {
+            return Layout::ChatOnly;
+        }
+        layout
+    }
+    pub(super) fn chat_surface_visible(&self, w: &Window) -> bool {
+        let visible = self.window_layout(w).shows_chat()
+            && self.pane == Pane::Conversation
             && self
                 .session
                 .selected
@@ -2687,7 +2700,7 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_chat_actions(cx);
+        self.sync_chat_actions(w, cx);
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
         {
@@ -2719,14 +2732,7 @@ impl Render for Shell {
             self.local_preview.update(None, None);
             self.remote_preview.update(None, None);
         }
-        let mut layout = Layout::at(w.viewport_size().width.into(), self.nav);
-        if layout == Layout::Columns && self.wide_collapsed {
-            layout = Layout::ChatOnly;
-        }
-        #[cfg(feature = "voice")]
-        if self.pane == Pane::Screen {
-            layout = Layout::ChatOnly;
-        }
+        let layout = self.window_layout(w);
         #[cfg(feature = "voice")]
         {
             self.call_width = f32::from(w.viewport_size().width)
@@ -2888,7 +2894,7 @@ impl Render for Shell {
                 cx,
             ));
         }
-        if !signed || layout != Layout::NavigationOnly {
+        if !signed || layout.shows_chat() {
             center = center.child(self.content(p, cx));
         }
         let mut root = root.child(header).child(center);

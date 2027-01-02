@@ -36,7 +36,7 @@ actions!(
 pub(super) enum ImagePasteData {
     Png(std::sync::Arc<Vec<u8>>),
     #[cfg(windows)]
-    NativeBitmap,
+    NativeBitmap(super::clipboard_snapshot::ClipboardSnapshot),
 }
 pub(super) struct ChatImagePaste {
     pub scope: super::chat_actions::ChatScope,
@@ -47,6 +47,8 @@ impl gpui::EventEmitter<ChatImagePaste> for TextInput {}
 enum ClipboardPaste {
     Text(String),
     Image(ImagePasteData),
+    #[cfg(windows)]
+    NativeBitmap,
     Empty,
 }
 fn clipboard_paste(item: Option<ClipboardItem>, image_enabled: bool) -> ClipboardPaste {
@@ -77,7 +79,7 @@ fn clipboard_paste(item: Option<ClipboardItem>, image_enabled: bool) -> Clipboar
     // event authorizes a single native bitmap read, followed by local preview.
     #[cfg(windows)]
     {
-        ClipboardPaste::Image(ImagePasteData::NativeBitmap)
+        ClipboardPaste::NativeBitmap
     }
     #[cfg(not(windows))]
     {
@@ -248,6 +250,14 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        // Observe the station before the explicit GPUI clipboard read. Only the
+        // fallback requires this token; an owned PNG or text remains unchanged.
+        #[cfg(windows)]
+        let snapshot = self.paste_scope.and_then(|_| {
+            super::clipboard_snapshot::ClipboardSnapshot::new(
+                relayhush_platform::clipboard_sequence(),
+            )
+        });
         match clipboard_paste(cx.read_from_clipboard(), self.paste_scope.is_some()) {
             ClipboardPaste::Text(text) => self.replace_text_in_range(
                 None,
@@ -258,6 +268,18 @@ impl TextInput {
             ClipboardPaste::Image(image) => {
                 if let Some(scope) = self.paste_scope {
                     cx.emit(ChatImagePaste { scope, image });
+                }
+            }
+            #[cfg(windows)]
+            ClipboardPaste::NativeBitmap => {
+                if let Some(scope) = self.paste_scope
+                    && let Some(snapshot) = snapshot
+                    && snapshot.matches(relayhush_platform::clipboard_sequence())
+                {
+                    cx.emit(ChatImagePaste {
+                        scope,
+                        image: ImagePasteData::NativeBitmap(snapshot),
+                    });
                 }
             }
             ClipboardPaste::Empty => {}

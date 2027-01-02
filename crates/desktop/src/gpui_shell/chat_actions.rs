@@ -77,6 +77,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn actual_layout_visibility_invalidates_hidden_scope_but_not_wide_sidebar() {
+        use super::super::style::Layout;
+        let mut state = ChatActions::default();
+        let context = |(width, nav, collapsed)| {
+            Layout::resolve(width, nav, collapsed)
+                .shows_chat()
+                .then_some((4, 8))
+        };
+        state.sync(context((1100., true, false)));
+        let first = state.row(1).unwrap();
+        assert!(state.toggle(first));
+        let ticket = state.ticket(first).unwrap();
+        state.sync(context((1100., true, true)));
+        assert!(state.allows(first, Some(ticket))); // hiding wide sidebar does not hide chat
+        state.sync(context((620., true, true)));
+        assert!(!state.accepts_scope(first.scope) && state.open_row().is_none()); // resize to NavigationOnly
+        state.sync(context((620., false, true)));
+        let narrow = state.row(1).unwrap();
+        assert!(!state.allows(first, None));
+        assert!(state.toggle(narrow));
+        state.sync(context((620., true, true)));
+        state.sync(context((620., false, true)));
+        assert!(!state.accepts_scope(narrow.scope) && state.open_row().is_none());
+    }
+
+    #[test]
     fn one_menu_and_late_action_or_paste_never_cross_view() {
         let mut state = ChatActions::default();
         state.sync(Some((4, 8)));

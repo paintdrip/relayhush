@@ -3,6 +3,8 @@
 mod assets;
 mod chat_actions;
 mod chat_images;
+#[cfg(any(windows, test))]
+mod clipboard_snapshot;
 mod input;
 pub(crate) mod invite_copy;
 mod pane;
@@ -325,7 +327,7 @@ impl Shell {
             &entry,
             window,
             |shell, field, event: &input::ChatImagePaste, w, cx| {
-                shell.sync_chat_actions(cx);
+                shell.sync_chat_actions(w, cx);
                 if shell.chat_actions.accepts_scope(event.scope)
                     && gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(w)
                 {
@@ -556,13 +558,6 @@ impl Shell {
             crate::diagnostics::peer_error(&reason);
             self.session.notice = reason;
         }
-        if !self.chat_surface_visible()
-            && (self.session.image_navigation_active()
-                || self.session.image_ui.preparing
-                || self.session.image_ui.draft.is_some())
-        {
-            self.session.leave_chat_surface();
-        }
         #[cfg(all(windows, feature = "voice"))]
         self.tick_input();
         self.store.flush();
@@ -616,7 +611,7 @@ impl Shell {
         {
             self.entry.update(cx, |e, c| e.reset(w, c));
         }
-        self.sync_chat_actions(cx);
+        self.sync_chat_actions(w, cx);
         let last = self
             .session
             .selected
@@ -662,8 +657,16 @@ impl Shell {
         self.chat_actions.sync(None);
         self.message_action_focus.clear();
     }
-    fn sync_chat_actions(&mut self, cx: &mut Context<Self>) {
-        let history_visible = self.chat_surface_visible()
+    fn sync_chat_actions(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let surface_visible = self.chat_surface_visible(w);
+        if !surface_visible
+            && (self.session.image_navigation_active()
+                || self.session.image_ui.preparing
+                || self.session.image_ui.draft.is_some())
+        {
+            self.session.leave_chat_surface();
+        }
+        let history_visible = surface_visible
             && !self
                 .session
                 .image_ui
@@ -791,6 +794,7 @@ impl Shell {
         self.nav = false;
     }
     fn action(&mut self, action: Intent, w: &mut Window, cx: &mut Context<Self>) {
+        self.sync_chat_actions(w, cx);
         let field = if self.pane == Pane::Conversation {
             &self.entry
         } else {
@@ -1046,6 +1050,7 @@ impl Shell {
                 } else {
                     self.nav = !self.nav;
                 }
+                self.sync_chat_actions(w, cx);
             }
             Intent::Feedback(shown) => {
                 let mut p = self.session.prefs.lock().unwrap_or_else(|e| e.into_inner());
@@ -1305,17 +1310,17 @@ impl Shell {
                 }
             }
             Intent::PickChatImage(room) => {
-                if self.chat_surface_visible() {
+                if self.chat_surface_visible(w) {
                     self.pick_chat_image(room, w, cx);
                 }
             }
             Intent::SendChatImage(room, generation) => {
-                if self.chat_surface_visible() {
+                if self.chat_surface_visible(w) {
                     self.session.send_image(room, generation);
                 }
             }
             Intent::CancelChatImage(room, generation) => {
-                if self.chat_surface_visible()
+                if self.chat_surface_visible(w)
                     && self.session.selected == Some(room)
                     && !self.session.image_uploading()
                 {
@@ -1323,14 +1328,14 @@ impl Shell {
                 }
             }
             Intent::ViewChatImage(room, id, thumbnail) => {
-                if self.chat_surface_visible() {
+                if self.chat_surface_visible(w) {
                     self.chat_actions.close();
                     self.session.open_image(room, id, thumbnail);
                 }
             }
             Intent::CloseChatImage => self.session.close_image(),
             Intent::ToggleMessageActions(row) => {
-                self.sync_chat_actions(cx);
+                self.sync_chat_actions(w, cx);
                 if self.session.messages.iter().any(|m| m.id == row.message)
                     && self.chat_actions.toggle(row)
                     && let Some(focus) = self.message_action_focus.get(&row.message)
@@ -1339,7 +1344,7 @@ impl Shell {
                 }
             }
             Intent::MessageAction(row, ticket, command) => {
-                self.sync_chat_actions(cx);
+                self.sync_chat_actions(w, cx);
                 let eligible = if ticket.is_some() {
                     self.session.messages.iter().any(|m| m.id == row.message)
                 } else {
@@ -1371,7 +1376,7 @@ impl Shell {
                 }
             }
             Intent::PinnedMessages(room) => {
-                if self.chat_surface_visible() {
+                if self.chat_surface_visible(w) {
                     self.session.toggle_pins(room);
                 }
             }

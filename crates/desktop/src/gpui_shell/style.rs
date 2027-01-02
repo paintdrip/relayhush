@@ -14,6 +14,17 @@ pub(super) enum Layout {
     ChatOnly,
 }
 impl Layout {
+    pub(super) fn resolve(w: f32, navigation: bool, wide_collapsed: bool) -> Self {
+        let layout = Self::at(w, navigation);
+        if layout == Self::Columns && wide_collapsed {
+            Self::ChatOnly
+        } else {
+            layout
+        }
+    }
+    pub(super) fn shows_chat(self) -> bool {
+        self != Self::NavigationOnly
+    }
     pub(super) fn at(w: f32, navigation: bool) -> Self {
         if w >= 760. {
             Self::Columns
