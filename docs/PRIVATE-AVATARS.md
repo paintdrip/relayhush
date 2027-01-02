@@ -42,7 +42,7 @@ operators still control SQLite WAL, snapshots and backups, and this does not
 promise forensic erasure or end-to-end encryption.
 
 The desktop uses two bounded background workers and a memory-only cache of at
-most 128 entries (128×128 image content). The normal GPUI member retains one native image for each authorized picture; the explicit legacy fallback retains only its own egui texture. A received picture does not allocate both. Cached images expire after 12 seconds;
+most 128 entries (128×128 image content). The normal GPUI member retains one native image for each authorized picture; the explicit legacy fallback retains only its own egui texture. A received picture does not allocate both. Unchanged decoded pixels retain their existing render texture. Refresh begins after six seconds while the current authorized texture is still valid. The hard deadline remains twelve seconds;
 the app never displays expired textures while refreshing. Current account,
 endpoint or observed relationship changes clear the cache, stale responses
 cannot restore it, sign-out clears paths/images, and no credentials are

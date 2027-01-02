@@ -167,7 +167,7 @@ pub struct FriendList {
     pub blocked: Vec<Friend>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Message {
     pub id: i64,
     pub user_id: i64,

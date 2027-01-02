@@ -1256,9 +1256,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(14.));
-        let loading = self.session.messages.is_empty()
-            && self.session.control.busy()
-            && matches!(self.session.pending_request.as_ref(),Some(Request::Messages(id)) if *id==room);
+        let loading = self.session.can_message(room) && self.session.messages_loading(room);
         if loading {
             let label = tr("Loading messages…", "Загружаем сообщения…");
             let mut placeholder = div()

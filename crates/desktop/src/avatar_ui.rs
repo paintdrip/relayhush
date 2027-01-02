@@ -21,6 +21,7 @@ const MAX_INPUT: usize = 2 * 1024 * 1024;
 const MAX_STORED: usize = 128 * 1024;
 const MAX_CACHE: usize = 128;
 const TTL: Duration = Duration::from_secs(12);
+const REFRESH_AFTER: Duration = Duration::from_secs(6);
 
 #[derive(Clone)]
 struct Session {
@@ -146,10 +147,59 @@ impl CachedAvatar {
 }
 struct Entry {
     image: Option<CachedAvatar>,
+    // Exact decoded pixel equality avoids allocating a new renderer texture on
+    // every authorized response, without relying on a potentially colliding hash.
+    pixels: Option<ColorImage>,
     valid_until: Instant,
     retry_at: Instant,
     pending: bool,
     last_used: Instant,
+}
+
+impl Entry {
+    fn empty(now: Instant) -> Self {
+        Self {
+            image: None,
+            pixels: None,
+            valid_until: now,
+            retry_at: now,
+            pending: false,
+            last_used: now,
+        }
+    }
+
+    fn expire(&mut self) {
+        self.image = None;
+        self.pixels = None;
+    }
+
+    fn receive(
+        &mut self,
+        ctx: &crate::service_ui::ServiceUi,
+        pixels: Option<ColorImage>,
+        generation: u64,
+        id: i64,
+        now: Instant,
+    ) {
+        self.pending = false;
+        self.valid_until = now + TTL;
+        self.retry_at = now + TTL;
+        if let Some(pixels) = pixels {
+            if self.image.is_none() || self.pixels.as_ref() != Some(&pixels) {
+                self.image = CachedAvatar::from_received(ctx, pixels.clone(), generation, id);
+                self.pixels = self.image.is_some().then_some(pixels);
+            }
+            if self.image.is_some() {
+                // Renew before the existing authorization expires. A slow or
+                // denied renewal cannot extend the previous authorization.
+                self.retry_at = now + REFRESH_AFTER;
+            }
+        } else {
+            // HTTP denial, deletion, invalid data or failed transport: never
+            // keep displaying the previously authorized image.
+            self.expire();
+        }
+    }
 }
 
 fn agent() -> ureq::Agent {
@@ -441,13 +491,7 @@ impl AvatarUi {
                     image,
                 } if valid_result(session.generation, generation, self.epoch, epoch) => {
                     if let Some(entry) = self.entries.get_mut(&id) {
-                        entry.pending = false;
-                        let now = Instant::now();
-                        entry.valid_until = now + TTL;
-                        entry.retry_at = entry.valid_until;
-                        entry.image = image.and_then(|pixels| {
-                            CachedAvatar::from_received(ctx, pixels, session.generation, id)
-                        });
+                        entry.receive(ctx, image, session.generation, id, Instant::now());
                     }
                 }
                 Answer::Change { generation, result } if generation == session.generation => {
@@ -466,7 +510,7 @@ impl AvatarUi {
         // renewal. Drop all expired texture resources, even on a hidden page.
         for entry in self.entries.values_mut() {
             if !is_fresh(now, entry.valid_until) {
-                entry.image = None;
+                entry.expire();
             }
         }
         false
@@ -488,13 +532,7 @@ impl AvatarUi {
         if !self.entries.contains_key(&id) && self.entries.len() >= MAX_CACHE {
             return None;
         }
-        let e = self.entries.entry(id).or_insert(Entry {
-            image: None,
-            valid_until: now,
-            retry_at: now,
-            pending: false,
-            last_used: now,
-        });
+        let e = self.entries.entry(id).or_insert_with(|| Entry::empty(now));
         e.last_used = now;
         if !e.pending && now >= e.retry_at {
             if self
@@ -576,8 +614,13 @@ impl AvatarUi {
                     .corner_radius(crate::theme::avatar_radius(size))
                     .alt_text(tr("Profile avatar", "Аватар профиля")),
             );
+            let next = if e.pending {
+                e.valid_until
+            } else {
+                e.retry_at.min(e.valid_until)
+            };
             ui.ctx()
-                .request_repaint_after(e.valid_until.saturating_duration_since(now));
+                .request_repaint_after(next.saturating_duration_since(now));
         } else {
             theme::avatar(ui, name, id, size);
             if !e.pending {
@@ -720,6 +763,36 @@ mod tests {
             .unwrap();
         assert!(decode_avatar(&tiny).is_none());
         assert!(decode_avatar(&vec![0; 128 * 1024 + 1]).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn refresh_retains_identical_native_texture_and_denial_clears_it() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let t = Instant::now();
+        let mut entry = Entry::empty(t);
+        let pixels = ColorImage::new([128, 128], egui::Color32::RED);
+        entry.receive(&ui, Some(pixels.clone()), 1, 42, t);
+        let Some(CachedAvatar::Native(first)) = &entry.image else {
+            panic!("native image")
+        };
+        let first = first.clone();
+        assert!(entry.retry_at < entry.valid_until);
+        let t2 = entry.retry_at;
+        entry.receive(&ui, Some(pixels), 1, 42, t2);
+        let Some(CachedAvatar::Native(second)) = &entry.image else {
+            panic!("native image")
+        };
+        assert!(Arc::ptr_eq(&first, second));
+        assert_eq!(entry.valid_until, t2 + TTL);
+        let different = ColorImage::new([128, 128], egui::Color32::BLUE);
+        entry.receive(&ui, Some(different), 1, 42, t2);
+        let Some(CachedAvatar::Native(third)) = &entry.image else {
+            panic!("native image")
+        };
+        assert!(!Arc::ptr_eq(&first, third));
+        entry.receive(&ui, None, 1, 42, t2);
+        assert!(entry.image.is_none());
+        assert!(entry.pixels.is_none());
     }
     #[cfg(feature = "gpui-shell")]
     #[test]

@@ -127,6 +127,7 @@ struct App {
     friend_input: String,
     selected: Option<i64>,
     messages: Vec<Message>,
+    messages_loaded_for: Option<i64>,
     draft: String,
     new_space: String,
     join_code: String,
@@ -233,6 +234,7 @@ impl App {
             friend_input: String::new(),
             selected: None,
             messages: Vec::new(),
+            messages_loaded_for: None,
             draft: String::new(),
             new_space: String::new(),
             join_code: String::new(),
@@ -474,6 +476,22 @@ impl App {
         names.retain(|_, name| !name.trim().is_empty());
         names
     }
+    fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.messages_loaded_for = None;
+    }
+    fn messages_loading(&self, room: i64) -> bool {
+        self.selected == Some(room) && self.messages_loaded_for != Some(room)
+    }
+    fn receive_messages(&mut self, room: i64, items: Vec<Message>) {
+        if self.selected != Some(room) {
+            return;
+        }
+        self.messages_loaded_for = Some(room);
+        if self.messages != items {
+            self.messages = items;
+        }
+    }
     fn can_message(&self, id: i64) -> bool {
         self.info(id).is_some_and(Space::can_message)
     }
@@ -509,7 +527,7 @@ impl App {
         }
         self.control.select_space(id);
         self.selected = Some(id);
-        self.messages.clear();
+        self.clear_messages();
         self.draft.clear();
         self.invite = None;
         self.notice.clear();
@@ -620,7 +638,7 @@ impl App {
         self.token_input.clear();
         self.pending_invite = None;
         self.join_code.clear();
-        self.messages.clear();
+        self.clear_messages();
         self.spaces.clear();
         self.channels.clear();
         self.parent_space = None;
@@ -657,7 +675,7 @@ impl App {
                     // denied displayed message thread before either short-circuit,
                     // never a different thread the user has just opened.
                     if denied_current_messages(pending.as_ref(), e.status(), self.selected) {
-                        self.messages.clear();
+                        self.clear_messages();
                         self.draft.clear();
                         self.selected = None;
                         self.parent_space = None;
@@ -747,7 +765,7 @@ impl App {
                         && !self.spaces.iter().any(|s| s.id == id)
                     {
                         self.selected = None;
-                        self.messages.clear();
+                        self.clear_messages();
                         self.draft.clear();
                         self.invite = None;
                         self.channels.clear();
@@ -806,7 +824,7 @@ impl App {
                         && !self.spaces.iter().any(|s| s.id == id)
                     {
                         self.selected = None;
-                        self.messages.clear();
+                        self.clear_messages();
                         self.draft.clear();
                     }
                     self.friends = f;
@@ -886,7 +904,9 @@ impl App {
                     }
                 }
                 Ok(Reply::Messages(items)) => {
-                    self.messages = items;
+                    if let Some(Request::Messages(room)) = pending {
+                        self.receive_messages(room, items);
+                    }
                 }
                 Ok(Reply::Sent(m)) => {
                     if !self.messages.iter().any(|x| x.id == m.id) {
@@ -2249,8 +2269,7 @@ impl eframe::App for App {
                     if self.messages.is_empty(){
                         ui.add_space(16.0);
                         ui.vertical(|ui|{
-                            let pending=self.control.busy()&&matches!(self.pending_request,Some(Request::Messages(target)) if target==id);
-                            if motion::loading_visual(pending,true,false)==motion::LoadingVisual::Skeleton {
+                            if self.can_message(id) && self.messages_loading(id) {
                                 motion::skeleton(ui,tr("Loading conversation…","Загрузка переписки…"),3);
                             }else{
                                 ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());
@@ -2603,6 +2622,22 @@ mod main_ui_tests {
         assert_eq!(app.notice, "Your sign-in expired. Sign in again.");
         stop.send(()).unwrap();
         host.join().unwrap();
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn empty_history_remains_initialized_until_room_changes() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        assert!(app.messages_loading(3));
+        app.receive_messages(3, vec![]);
+        assert!(!app.messages_loading(3));
+        app.receive_messages(3, vec![]);
+        assert!(!app.messages_loading(3));
+        app.select(4);
+        assert!(app.messages_loading(4));
+        app.receive_messages(3, vec![]);
+        assert!(app.messages_loading(4));
     }
     #[test]
     fn only_a_currently_displayed_unavailable_message_room_discards_its_private_contents() {
