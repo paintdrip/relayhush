@@ -1181,6 +1181,11 @@ def verify_participant_mixer(a,b,source,account,call,root,envs,processes,capture
         set_level(a,'Participant volume',40,100)
         verify_levels(a,100,100)
         phase('FINAL_RESTORE_DEFAULTS',100,100)
+        # A diagnostic without a reproduced failure can still report two
+        # previously measured intervals. Never alter the ordinary workload.
+        if senders is not None and observer is not None and baseline_bracket is not None:
+            observer.report('BASELINE',sample=baseline_bracket)
+            observer.report('FINAL_RESTORE_DEFAULTS')
         if getattr(a,'gpui_mix',False):
             from gui_speech_witness import while_both_open
             while_both_open(root,witness_envs,processes,(a,b),supplemental=False)
