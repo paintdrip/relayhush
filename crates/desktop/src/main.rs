@@ -1144,6 +1144,23 @@ impl App {
                     if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
                         self.avatars.invalidate();
                     }
+                    // An authorized DM refresh can be newer than the contact
+                    // snapshot while its pane is closed. Keep only the name in
+                    // matching known friends synchronized by stable ID; do not
+                    // grant friendship or extend presence snapshot validity.
+                    for space in s
+                        .iter()
+                        .filter(|space| space.is_dm() && !space.name.trim().is_empty())
+                    {
+                        if let Some(friend) = self
+                            .friends
+                            .friends
+                            .iter_mut()
+                            .find(|friend| Some(friend.user_id) == space.peer_user_id)
+                        {
+                            friend.name.clone_from(&space.name);
+                        }
+                    }
                     self.spaces = s;
                     if let Some(id) = self.parent_space.or(self.selected)
                         && !self.spaces.iter().any(|s| s.id == id)
@@ -1211,6 +1228,16 @@ impl App {
                         self.selected = None;
                         self.clear_messages();
                         self.draft.clear();
+                    }
+                    // A current friend refresh is also authoritative for any
+                    // still-authorized existing DM title; never create a room.
+                    for space in self.spaces.iter_mut().filter(|space| space.is_dm()) {
+                        if let Some(friend) = f.friends.iter().find(|friend| {
+                            Some(friend.user_id) == space.peer_user_id
+                                && !friend.name.trim().is_empty()
+                        }) {
+                            space.name.clone_from(&friend.name);
+                        }
                     }
                     self.friends = f;
                 }
@@ -3416,6 +3443,95 @@ mod main_ui_tests {
         assert!(app.messages_error(42).is_none() && app.notice.is_empty());
         assert_eq!(app.messages[0].text, "hello");
         worker.join().unwrap();
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn authorized_dm_and_friend_refreshes_keep_the_same_identity_name_in_sync() {
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                });
+        });
+        let endpoint = Endpoint::parse(&format!(
+            "http://{}",
+            listener.recv_timeout(Duration::from_secs(3)).unwrap()
+        ))
+        .unwrap();
+        let mut a = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        let mut b = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        a.endpoint = Some(endpoint.clone());
+        b.endpoint = Some(endpoint);
+        fn complete(app: &mut App, request: Request) {
+            app.start(request);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(!app.control.busy());
+        }
+        complete(&mut a, Request::Register("Fixture Alice".into()));
+        complete(&mut b, Request::Register("Fixture Bob".into()));
+        let aid = a.account.as_ref().unwrap().user_id;
+        let bid = b.account.as_ref().unwrap().user_id;
+        complete(&mut a, Request::FriendRequest(bid));
+        complete(&mut b, Request::FriendRespond(aid, true));
+        complete(&mut a, Request::Friends);
+        complete(&mut a, Request::OpenDm(bid));
+        let room = a.selected.unwrap();
+        assert_eq!(a.friends.friends[0].name, "Fixture Bob");
+        assert_eq!(a.info(room).unwrap().name, "Fixture Bob");
+        a.friends.friends[0].online = Some(true);
+        complete(&mut b, Request::Rename("Bob in a call".into()));
+        // Actual active-DM background refresh uses the same accepted Reply::Spaces
+        // handler; the friend snapshot and its presence authorization remain unchanged.
+        a.start_background(Request::Spaces);
+        assert!(a.background_request.is_some());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while a.background_request.is_some() && Instant::now() < deadline {
+            a.results();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(a.background_request.is_none());
+        assert_eq!(a.info(room).unwrap().name, "Bob in a call");
+        assert_eq!(a.friends.friends[0].name, "Bob in a call");
+        assert_eq!(a.friends.friends[0].user_id, bid);
+        assert_eq!(a.friends.friends[0].online, Some(true));
+        #[cfg(feature = "voice")]
+        assert_eq!(
+            a.participant_names().get(&bid).map(String::as_str),
+            Some("Bob in a call")
+        );
+        complete(&mut b, Request::Rename("Bob in contacts".into()));
+        complete(&mut a, Request::Friends);
+        assert_eq!(a.info(room).unwrap().name, "Bob in contacts");
+        assert_eq!(a.friends.friends[0].name, "Bob in contacts");
+        assert_eq!(a.info(room).unwrap().peer_user_id, Some(bid));
+        assert_eq!(a.selected, Some(room));
+        drop(a);
+        drop(b);
+        stop.send(()).unwrap();
+        host.join().unwrap();
     }
     #[test]
     fn only_a_currently_displayed_unavailable_message_room_discards_its_private_contents() {
