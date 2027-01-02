@@ -1,5 +1,11 @@
 # Relayhush
 
+Link-only r2 failed at INSPECT_DESKTOP_CRT. The separate v0.2.1 r3 diagnostic verifies four signed Windows system components, both desktop reports and the unchanged server checks. No execution or distribution.
+
+Link-only r1 ended at INSPECT after custom desktop/server links; keep the run immutable. The r2 diagnostic uses distinct server CRT evidence and bounded inspection substage/type reporting, not relaxed gates. See [the updated link-only evidence and limits](docs/V021-PRIVATE-LINK-ONLY.md).
+
+Separate conditional [v0.2.1 custom link-only harness](docs/V021-PRIVATE-LINK-ONLY.md): local source preparation only, no run, executable export, runtime or distribution clearance. Historical release gates remain unchanged.
+
 ## 2027-01 native UX: where to resume
 For changes to production media, voice UI, authorization or the relevant fixture code, wait for the real same-repository [two-peer and control-authorized PR labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merging. The path-trigger contract test is not runtime evidence; keep the existing main-push checks and distribution gates unchanged.
 
