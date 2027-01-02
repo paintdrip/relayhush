@@ -7,6 +7,8 @@ on:
       - 'crates/desktop/**'
       - 'Cargo.lock'
       - 'scripts/smoke_gpui_window.py'
+      - 'tools/native-notices/gpui_host_evidence.py'
+      - 'scripts/test_gpui_source_notices.py'
       - '.github/workflows/gpui-workbench.yml'
   workflow_dispatch:
     inputs:

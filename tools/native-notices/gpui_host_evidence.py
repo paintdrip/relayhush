@@ -24,6 +24,81 @@ WINDOWS_ROWS='5602346d59fcf618cde4dfcf8380dffef7fc7df23a2a90f1b98021f94f3ddc8f'
 # Desktop explicitly selects the already linked rustls provider. This checks
 # the single direct edge only, never rebinds historical binary evidence.
 VOICE_TLS_LF='c3b493eddc2d65781bc732766f34496d975f4b0d67d27780a44c71efd428057f'
+# e9f46fa adds only two direct desktop edges to already selected registry
+# sources in the ordinary Windows graph. Keep the .2 lock and historical
+# source-row digests immutable; this is not the prepared/frozen binary guard.
+UX_DIRECT_LF='757c3fc36d60c783c39eca19e9cd1cbd88e3888d987289ffeafbd1015ddd20db'
+UX_FOCUS_FEATURES={
+ ('arboard','3.7.0'):('core-graphics','image','image-data','windows-sys'),
+ ('chrono','0.4.46'):('alloc','clock','default','iana-time-zone','js-sys','now','oldtime','std','wasm-bindgen','wasmbind','winapi','windows-link'),
+}
+
+def project_ux_desktop_edges(raw):
+    if hashlib.sha256(raw).hexdigest()!=UX_DIRECT_LF:return raw
+    parts=raw.split(b'[[package]]\n')
+    anchor=b'name = "relayhush-desktop"\nversion = "0.2.0"\ndependencies = [\n'
+    found=[i for i,chunk in enumerate(parts) if chunk.startswith(anchor)]
+    if len(found)!=1:raise ValueError('Direct desktop UX dependency package anchor differs')
+    index=found[0]
+    for name in ('arboard','chrono'):
+        line=f' "{name}",\n'.encode()
+        if parts[index].count(line)!=1:raise ValueError('Direct desktop UX dependency edge differs')
+        parts[index]=parts[index].replace(line,b'',1)
+    previous=b'[[package]]\n'.join(parts)
+    if hashlib.sha256(previous).hexdigest()!=VOICE_TLS_LF:
+        raise ValueError('Direct UX lock preimage differs from the exact build-2 lock')
+    return previous
+
+
+def require_ux_manifest_checkout(working,committed):
+    # Cargo.toml was not forced to LF in historical Git attributes. Accept
+    # exactly the checked-in bytes or their uniform Windows CRLF checkout,
+    # not a mixed line-ending or semantically edited working manifest.
+    if working!=committed and working!=committed.replace(b'\n',b'\r\n'):
+        raise ValueError('Working desktop manifest differs from committed bytes')
+    require_ux_manifest(committed.decode('utf-8'))
+
+
+def require_ux_manifest(raw):
+    doc=tomllib.loads(raw)
+    expected={
+      ('dependencies','chrono'):{'version':'=0.4.46','default-features':False,'features':['clock']},
+      ("target.cfg(windows).dependencies",'arboard'):{'version':'=3.7.0','default-features':False,'features':['image-data'],'optional':True},
+    }
+    groups=[(key,doc.get(key,{})) for key in ('dependencies','dev-dependencies','build-dependencies')]
+    for target,value in doc.get('target',{}).items():
+        groups.extend((f'target.{target}.{key}',value.get(key,{})) for key in ('dependencies','dev-dependencies','build-dependencies'))
+    found={}
+    for scope,group in groups:
+        for name,value in group.items():
+            if name in ('arboard','chrono') or isinstance(value,dict) and value.get('package') in ('arboard','chrono'):
+                found[scope,name]=value
+    if found!=expected:raise ValueError('Unreviewed direct arboard/chrono declaration or target scope')
+    refs=[(feature,item) for feature,items in doc.get('features',{}).items() for item in items
+          if item in ('arboard','chrono','dep:arboard','dep:chrono') or re.match(r'^(?:arboard|chrono)\??/',item)]
+    if refs!=[('gpui-shell','dep:arboard')]:raise ValueError('Unreviewed direct arboard/chrono feature selection')
+
+
+def require_ux_focus_features(graph):
+    # These are observed features on the actual Windows host, not a Linux
+    # prediction or a replacement for the complete historical package rows.
+    found={key:set() for key in UX_FOCUS_FEATURES}
+    for line in graph.read_text(encoding='utf-8').splitlines():
+        if any(ord(c)<32 for c in line):raise ValueError('Nonplain Windows feature graph')
+        split=line.removesuffix(' (*)').split('|')
+        if len(split)!=3:raise ValueError('Unexpected Windows feature graph row')
+        package,license,feature_list=split
+        match=re.fullmatch(r'([A-Za-z0-9_-]+) v([A-Za-z0-9.+-]+)(?: \([^\r\n]*\))?',package)
+        if not match:raise ValueError('Unexpected Windows feature package identity')
+        key=match.groups()
+        if key[0] not in ('arboard','chrono'):continue
+        if key not in found or license!='MIT OR Apache-2.0':raise ValueError('Unreviewed Windows direct dependency identity or license')
+        features=tuple(sorted(feature_list.split(',')))
+        found[key].add(features)
+    if any(found[key]!={features} for key,features in UX_FOCUS_FEATURES.items()):
+        raise ValueError('Actual Windows arboard/chrono selected feature sets differ')
+    return [{'name':key[0],'version':key[1],'features':list(features)} for key,features in UX_FOCUS_FEATURES.items()]
+
 GATEWAY_LF='383bbc102289303d4c96ccf039965779511d0557fccc1b1fcfb2dda9c4d6f4a8'
 # This exact source-only revision adds a first-party core edge and reuses
 # already locked axum WebSocket, sha1, tungstenite and ureq dependencies.
@@ -35,6 +110,7 @@ GATEWAY_EDGES={
  'relayhush-server': ('futures-util','relayhush-core','tokio-tungstenite','ureq'),
 }
 def project_gateway_lock(raw):
+    raw=project_ux_desktop_edges(raw)
     digest=hashlib.sha256(raw).hexdigest()
     if digest==CURRENT_LF:return raw
     if digest==VOICE_TLS_LF:
@@ -92,6 +168,12 @@ def record(root,store):
     committed=subprocess.check_output(['git','-C',str(root),'show','HEAD:Cargo.lock'])
     if lock.read_bytes()!=committed:raise ValueError('working Cargo.lock differs from committed bytes')
     known_lock_pair(committed)
+    lock_hash=hashlib.sha256(committed).hexdigest()
+    ux_features=None
+    if lock_hash==UX_DIRECT_LF:
+        manifest_path='crates/desktop/Cargo.toml'
+        manifest=subprocess.check_output(['git','-C',str(root),'show','HEAD:'+manifest_path])
+        require_ux_manifest_checkout((root/manifest_path).read_bytes(),manifest)
     packages=tomllib.loads(committed.decode('utf-8'))['package']
     locked={(x['name'],x['version']):x for x in packages}
     with tempfile.TemporaryDirectory() as d:
@@ -99,6 +181,11 @@ def record(root,store):
         with graph.open('wb') as f:
             subprocess.run(['cargo','tree','--color','never','--locked','-p','relayhush-desktop','--features','stable-client','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}'],cwd=root,stdout=f,check=True)
         facts=read_tree(graph)
+        if lock_hash==UX_DIRECT_LF:
+            feature_graph=Path(d)/'features.txt'
+            with feature_graph.open('wb') as f:
+                subprocess.run(['cargo','tree','--color','never','--locked','-p','relayhush-desktop','--features','stable-client','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}|{f}'],cwd=root,stdout=f,check=True)
+            ux_features=require_ux_focus_features(feature_graph)
     rows=[]
     for (name,ver),lic in sorted(facts.items()):
         r=locked[name,ver];origin=r.get('source')
@@ -109,9 +196,11 @@ def record(root,store):
         rows.append({'name':name,'version':ver,'declared_license':lic,'registry_sha256':r.get('checksum')})
     required={'gpui','gpui_platform_windows','gpui_renderer_d3d11'}
     if not required<={r['name'] for r in rows}:raise ValueError('expected GPUI D3D11 project graph')
-    require_package_rows(rows,gateway=hashlib.sha256(committed).hexdigest() in (GATEWAY_LF,VOICE_TLS_LF))
+    require_package_rows(rows,gateway=lock_hash in (GATEWAY_LF,VOICE_TLS_LF,UX_DIRECT_LF))
     report={'schema':1,'scope':'Actual Windows x64 host, Cargo normal + build dependency graph; not a linked PE, native SDK or redistribution approval',
             'features':['stable-client'],'target':TARGET,'cargo':version[1],'source_revision':git,'lock_sha256':hashlib.sha256(lock.read_bytes()).hexdigest(),'packages':rows}
+    if ux_features is not None:
+        report['ordinary_direct_edge_source_review']={'projected_build2_lock_sha256':VOICE_TLS_LF,'observed_focus_features':ux_features,'scope':'Same historical Windows package identity requirement; separate actual selected arboard/chrono features; no linked output or rights approval'}
     store.write_text(json.dumps(report,indent=2,ensure_ascii=True,sort_keys=True)+'\n',encoding='utf-8')
     print(f"GPUI_WINDOWS_SOURCE_GRAPH {len(rows)} exact packages; only nonbinary manifest data; no release clearance")
 

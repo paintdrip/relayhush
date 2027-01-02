@@ -58,14 +58,64 @@ class GpuiNotices(unittest.TestCase):
         import sys
         sys.path.insert(0,str(DIR))
         try:
-            from gpui_host_evidence import known_lock_pair,GATEWAY_LF
-            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            from gpui_host_evidence import known_lock_pair,GATEWAY_LF,project_ux_desktop_edges
+            raw=project_ux_desktop_edges((ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n'))
             edge=b' "relayhush-updater",\n "rustls",\n'
             before=raw.replace(edge,b' "relayhush-updater",\n',1)
             self.assertEqual(hashlib.sha256(before).hexdigest(),GATEWAY_LF)
             self.assertEqual(known_lock_pair(before),known_lock_pair(raw))
             for bad in (edge+edge,edge.replace(b'rustls',b'ring')):
                 with self.assertRaises(ValueError):known_lock_pair(raw.replace(edge,bad,1))
+        finally:sys.path.remove(str(DIR))
+
+    def test_new_direct_edges_project_only_the_exact_build2_lock(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,project_ux_desktop_edges,VOICE_TLS_LF
+            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            previous=project_ux_desktop_edges(raw)
+            self.assertEqual(hashlib.sha256(previous).hexdigest(),VOICE_TLS_LF)
+            self.assertEqual(known_lock_pair(previous),known_lock_pair(raw))
+            desktop=b'[[package]]\nname = "relayhush-desktop"\nversion = "0.2.0"\ndependencies = [\n'
+            self.assertEqual(raw.count(desktop),1)
+            anchor=desktop+b' "accesskit 0.24.1",\n "arboard",\n'
+            for damaged in (raw.replace(anchor,anchor+b' "arboard",\n',1),
+                            raw.replace(b' "arboard",\n',b' "arboard 9.9.9",\n',1),
+                            raw.replace(b'5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb',b'0'*64,1),
+                            raw+b'\n'):
+                with self.assertRaises(ValueError):known_lock_pair(damaged)
+        finally:sys.path.remove(str(DIR))
+
+    def test_new_direct_manifest_and_actual_focus_features_refuse_tampering(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_ux_manifest,require_ux_manifest_checkout,require_ux_focus_features,UX_FOCUS_FEATURES
+            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text()
+            require_ux_manifest(manifest)
+            lf=manifest.encode('utf-8')
+            require_ux_manifest_checkout(lf,lf)
+            require_ux_manifest_checkout(lf.replace(b'\n',b'\r\n'),lf)
+            for edited in (lf.replace(b'\n',b'\r\n',1),lf+b'\n',lf.replace(b'"clock"',b'"serde"',1)):
+                with self.assertRaises(ValueError):require_ux_manifest_checkout(edited,lf)
+            for bad in (manifest.replace('features = ["clock"]','features = ["clock", "serde"]',1),
+                        manifest.replace('features = ["image-data"]','features = ["image-data", "wayland-data-control"]',1),
+                        manifest.replace('"dep:arboard"','"arboard/wayland-data-control"',1),
+                        manifest.replace('version = "=3.7.0"','version = "=3.7.1"',1)):
+                self.assertNotEqual(bad,manifest)
+                with self.assertRaises(ValueError):require_ux_manifest(bad)
+            with tempfile.TemporaryDirectory() as d:
+                graph=Path(d)/'features.txt'
+                good=''.join(f'{name} v{version}|MIT OR Apache-2.0|{",".join(features)}\n' for (name,version),features in UX_FOCUS_FEATURES.items())
+                graph.write_text(good)
+                require_ux_focus_features(graph)
+                for bad in (good.replace('image-data','image-data,wayland-data-control'),
+                            good.replace('clock,','',1),good.replace('MIT OR Apache-2.0','MIT',1),
+                            good.replace('arboard v3.7.0','arboard v3.7.1'),good.splitlines()[1]+'\n',
+                            good+'arboard v3.7.0|MIT OR Apache-2.0|image-data\n'):
+                    graph.write_text(bad)
+                    with self.assertRaises(ValueError):require_ux_focus_features(graph)
         finally:sys.path.remove(str(DIR))
 
     def test_exact_immutable_sources_and_packaged_inputs(self):
