@@ -2519,12 +2519,19 @@ fn run_legacy() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod main_ui_tests {
+    // Use the ordinary renderer-neutral session constructor even on Windows, where
+    // the historical egui test-only entry point intentionally does not exist.
+    fn app_for_signin_test() -> App {
+        #[cfg(feature = "gpui-shell")]
+        let (ui, _wake) = crate::service_ui::ServiceUi::native();
+        #[cfg(not(feature = "gpui-shell"))]
+        let ui = crate::service_ui::ServiceUi::from(&egui::Context::default());
+        App::from_services(&ui, None)
+    }
 
     #[test]
     fn remember_login_is_selected_by_default_for_a_new_sign_in() {
-        let mut app = App::new(&eframe::CreationContext::_new_kittest(
-            egui::Context::default(),
-        ));
+        let mut app = app_for_signin_test();
         assert!(app.remember_after_login);
         app.remember_after_login = false;
         app.reset_local(false);
@@ -2536,9 +2543,7 @@ mod main_ui_tests {
 
     #[test]
     fn invalid_display_name_does_not_start_registration() {
-        let mut app = App::new(&eframe::CreationContext::_new_kittest(
-            egui::Context::default(),
-        ));
+        let mut app = app_for_signin_test();
         app.endpoint_input = "http://127.0.0.1:9".into();
         app.name = "я".repeat(33);
         app.login(true);
