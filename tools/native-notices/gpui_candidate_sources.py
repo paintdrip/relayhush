@@ -103,8 +103,9 @@ def expected_graph(project=None):
     return select_row(raw_expected(project),MODEL_SCOPE)
 
 
-def bind_graph(actual,expected,notices=None):
-    require(canonical(expected)==EXPECTED,'unrecognized independent source model')
+def bind_graph(actual,expected,notices=None,*,ordinary=False):
+    pin=JAN_MODEL if ordinary and expected.get('cargo_lock_sha256')==JAN_STAGE else EXPECTED
+    require(canonical(expected)==pin,'unrecognized independent source model')
     model.compare_observed(actual,expected)
     result=select_row(actual,ACTUAL_SCOPE);other=select_row(expected,MODEL_SCOPE)
     require(all(result[k]==other[k] for k in model.FIELDS),'selected Windows source graph differs from independent projection')
@@ -155,27 +156,29 @@ def open_selection(source,outer,commit):
     return outer/'prepared/source',record
 
 
-def collector_proof(source,project,provenance):
+def collector_proof(source,project,provenance,*,ordinary=False):
     require(source.resolve()==source and provenance.absolute()==provenance and provenance.name==RECORD and
             project==provenance.parent/'prepared/source','final collector requires the separately sealed three-source Cargo tree')
     commit=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
     src,record=open_selection(source,provenance.parent,commit)
     require(src==project and record==provenance,'unexpected source selection')
     value=read_json(record.read_bytes())
-    require(value['independent_source_model_sha256']==EXPECTED,'query-only model cannot authorize a final collector')
+    pin=canonical(source_expectation(source,project)) if ordinary else EXPECTED
+    require(value['independent_source_model_sha256']==pin,'query-only model cannot authorize a final collector')
     return {'stage_provenance_sha256':sha(record.read_bytes()),'staged_manifest_hashes':value['member_manifests'],
             'media_stage_proof_sha256':value['media_stage_proof_sha256'],'renderer_stage_proof_sha256':value['renderer_stage_proof_sha256']}
 
 
-def collect_selected_inventory(source,project,provenance,destination,notices):
+def collect_selected_inventory(source,project,provenance,destination,notices,*,ordinary=False):
     import inventory
     actual_windows()
-    before=collector_proof(source,project,provenance);stage=project.parent
+    before=collector_proof(source,project,provenance,ordinary=ordinary);stage=project.parent
     require(not destination.exists() and not notices.exists(),'fresh independent final source evidence required')
     original=destination.with_name('untransformed-three-source-observation.json')
     inventory.inventory(project,original,model.prepared.FEATURE,notices,source,diagnostic_renderer=stage)
-    observed=bind_graph(read_json(original.read_bytes()),raw_expected(project),notices)
-    require(collector_proof(source,project,provenance)==before,'verified source or manifests changed during actual Cargo inventory')
+    expected=source_expectation(source,project) if ordinary else raw_expected(project)
+    observed=bind_graph(read_json(original.read_bytes()),expected,notices,ordinary=ordinary)
+    require(collector_proof(source,project,provenance,ordinary=ordinary)==before,'verified source or manifests changed during actual Cargo inventory')
     with destination.open('xb') as f:f.write(stable_json(observed))
 
 
@@ -184,13 +187,7 @@ def verify_platform_input(source,outer,commit,observed):
     src,record=open_selection(source,outer,commit)
     expected=source_expectation(source,src)
     actual=read_json(observed.read_bytes())
-    if canonical(expected)==JAN_MODEL:
-        model.compare_observed(actual,expected)
-        selected=select_row(actual,ACTUAL_SCOPE)
-        projected=select_row(expected,MODEL_SCOPE)
-        require(all(selected[k]==projected[k] for k in model.FIELDS),'January selected graph differs')
-    else:
-        selected=bind_graph(actual,expected)
+    selected=bind_graph(actual,expected,ordinary=True)
     require(selected['host']==model.TARGET and selected['blockers']==[],'actual selected source inventory is blocked')
     print(f'GPUI_CANDIDATE_SOURCE_INPUT_ONLY registry={len(selected["packages"])} workspace={len(selected["workspace"])} verified_modified={len(selected["patched_packages"])} schema=2 same_source=true no_PE_package_or_clearance')
 

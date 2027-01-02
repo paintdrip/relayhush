@@ -32,7 +32,12 @@ class JanuarySourceTest(unittest.TestCase):
                 selected.bind_graph({},expected)
             changed=copy.deepcopy(expected)
             changed.update(host=selected.model.TARGET,scope=selected.model.RAW_SCOPE,blockers=[])
+            selected.bind_graph(changed,expected,ordinary=True)
+            with self.assertRaises(ValueError):
+                selected.bind_graph(changed,expected)
             changed['packages'][0]['features']=['unexpected']
+            with self.assertRaises(ValueError):
+                selected.bind_graph(changed,expected,ordinary=True)
             with self.assertRaises(ValueError):
                 selected.model.compare_observed(changed,expected)
             lock.write_bytes(data+b' ')
