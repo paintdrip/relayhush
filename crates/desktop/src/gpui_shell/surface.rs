@@ -31,6 +31,24 @@ fn heading(key: &'static str, label: impl Into<SharedString>, sz: f32) -> Statef
         .line_height(px(sz + 7.))
         .child(label)
 }
+fn settings_group(key: &'static str, label: &'static str, p: Colors) -> Stateful<Div> {
+    div()
+        .id(format!("group-{key}"))
+        .role(Role::Group)
+        .aria_label(label)
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            heading(key, label, 18.)
+                .pb(px(7.))
+                .border_b_1()
+                .border_color(rgb(p.line)),
+        )
+}
 fn initial(name: &str) -> String {
     name.trim()
         .chars()
@@ -114,6 +132,8 @@ fn btn(
     let over = id.clone();
     let down = id.clone();
     let activated = id.clone();
+    let semantic_action = intent.clone();
+    let owner = cx.entity().downgrade();
     #[cfg(feature = "voice")]
     let call_key = matches!(
         id.as_ref(),
@@ -176,6 +196,15 @@ fn btn(
             pulse(&activated, c);
             s.action(intent.clone(), w, c)
         }));
+    // Settings groups scroll. Invoke this named action directly rather than
+    // dispatching a synthetic pointer at a potentially clipped row centre.
+    if matches!(look, Look::Setting) {
+        b = b.on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            let _ = owner.update(cx, |shell, cx| {
+                shell.action(semantic_action.clone(), window, cx)
+            });
+        });
+    }
     b = match look {
         Look::Primary => b
             .bg(rgb(p.accent))
@@ -198,7 +227,7 @@ fn btn(
             .border_color(rgb(p.danger))
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.text))),
-        Look::Flat | Look::Option | Look::Key => b
+        Look::Flat | Look::Option | Look::Setting | Look::Toggle(_) => b
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
     };
@@ -214,24 +243,29 @@ fn btn(
             .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
             .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.field })));
     }
+    if matches!(look, Look::Option | Look::Setting | Look::Toggle(_)) {
+        b = b.h_auto().min_h(px(36.)).py(px(6.)).flex_none();
+    }
     let mut content = div().flex().items_center().gap(px(8.));
     if let Some(g) = glyph {
         content = content.child(icon(g, fg, 17.));
     }
-    if matches!(look, Look::Option | Look::Key)
+    if matches!(look, Look::Option | Look::Toggle(_))
         && let Some((name, value)) = style::split_preference(&label)
     {
         let mut v = div()
+            .min_w_0()
             .max_w(gpui::relative(0.55))
-            .truncate()
+            .whitespace_normal()
             .text_size(px(13.))
             .text_color(rgb(p.subtle));
-        if matches!(look, Look::Key | Look::Option) {
+        if matches!(look, Look::Option) {
             v = v
                 .min_w(px(36.))
                 .px(px(7.))
-                .h(px(24.))
-                .line_height(px(22.))
+                .py(px(2.))
+                .min_h(px(24.))
+                .line_height(px(19.))
                 .rounded(px(4.))
                 .text_center()
                 .bg(rgb(p.field))
@@ -241,12 +275,45 @@ fn btn(
         content = content
             .w_full()
             .min_w_0()
-            .gap(px(12.))
-            .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
+            .gap(px(10.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .whitespace_normal()
+                    .child(name.to_owned()),
+            )
             .child(v.child(value.to_owned()))
             .when(matches!(look, Look::Option), |row| {
                 row.child(icon("swap", p.subtle, 14.))
             });
+        if let Look::Toggle(enabled) = look {
+            content = content.child(
+                div()
+                    .w(px(32.))
+                    .h(px(18.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(if enabled { p.accent } else { p.control }))
+                    .bg(rgb(if enabled { p.accent } else { p.field }))
+                    .px(px(2.))
+                    .flex()
+                    .items_center()
+                    .when(enabled, |e| e.justify_end())
+                    .child(div().size(px(12.)).rounded_full().bg(rgb(if enabled {
+                        p.on_accent
+                    } else {
+                        p.control
+                    }))),
+            );
+        }
+    } else if matches!(look, Look::Setting) {
+        content = content
+            .w_full()
+            .min_w_0()
+            .child(div().flex_1().min_w_0().whitespace_normal().child(label))
+            .child(icon("next", p.subtle, 16.));
     } else if !matches!(look, Look::Symbol) {
         content = content.child(div().truncate().child(label));
     }
@@ -266,7 +333,8 @@ fn btn(
 #[derive(Copy, Clone)]
 enum Look {
     Option,
-    Key,
+    Toggle(bool),
+    Setting,
     Plain,
     Flat,
     Primary,
@@ -1388,81 +1456,80 @@ impl Shell {
         let mut list = div()
             .id("option-list")
             .w_full()
-            .max_w(px(580.))
+            .max_w(px(620.))
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .child(heading(
-                "settings-appearance",
-                tr("Appearance", "Оформление"),
-                20.,
-            ))
-            .child(btn(
-                "language",
-                format!(
-                    "{}: {}",
-                    tr("Language", "Язык"),
-                    if prefs.language == Language::Russian {
-                        "Русский"
-                    } else {
-                        "English"
-                    }
-                ),
-                None,
-                Intent::Language,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .child(btn(
-                "theme",
-                format!(
-                    "{}: {}",
-                    tr("Theme", "Тема"),
-                    if prefs.dark_theme {
-                        tr("Dark", "Тёмная")
-                    } else {
-                        tr("Light", "Светлая")
-                    }
-                ),
-                None,
-                Intent::Theme,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .child(btn(
-                "motion",
-                format!(
-                    "{}: {}",
-                    relayhush_desktop::i18n::reduced_animations_label(),
-                    if prefs.reduce_motion {
-                        tr("On", "Да")
-                    } else {
-                        tr("Off", "Нет")
-                    }
-                ),
-                None,
-                Intent::Motion,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .when(self.session.account.is_some(), |e| {
-                e.child(btn(
+            .gap(px(16.));
+        if self.session.account.is_some() {
+            list = list.child(
+                settings_group("settings-profile", tr("Profile", "Профиль"), p).child(btn(
                     "settings-open-profile",
-                    tr("Edit profile photo", "Изменить фото профиля"),
+                    tr("Edit profile", "Редактировать профиль"),
                     Some("people"),
                     Intent::Pane(Pane::Profile),
                     p,
                     cx,
-                    Look::Plain,
+                    Look::Setting,
+                )),
+            );
+        }
+        list = list.child(
+            settings_group("settings-appearance", tr("Appearance", "Оформление"), p)
+                .child(btn(
+                    "language",
+                    format!(
+                        "{}: {}",
+                        tr("Language", "Язык"),
+                        if prefs.language == Language::Russian {
+                            "Русский"
+                        } else {
+                            "English"
+                        }
+                    ),
+                    None,
+                    Intent::Language,
+                    p,
+                    cx,
+                    Look::Option,
                 ))
-            })
-            .child(
-                heading("settings-application", tr("Application", "Приложение"), 20.).mt(px(14.)),
-            )
+                .child(btn(
+                    "theme",
+                    format!(
+                        "{}: {}",
+                        tr("Theme", "Тема"),
+                        if prefs.dark_theme {
+                            tr("Dark", "Тёмная")
+                        } else {
+                            tr("Light", "Светлая")
+                        }
+                    ),
+                    None,
+                    Intent::Theme,
+                    p,
+                    cx,
+                    Look::Option,
+                ))
+                .child(btn(
+                    "motion",
+                    format!(
+                        "{}: {}",
+                        relayhush_desktop::i18n::reduced_animations_label(),
+                        if prefs.reduce_motion {
+                            tr("On", "Да")
+                        } else {
+                            tr("Off", "Нет")
+                        }
+                    ),
+                    None,
+                    Intent::Motion,
+                    p,
+                    cx,
+                    Look::Toggle(prefs.reduce_motion),
+                )),
+        );
+        #[allow(unused_mut)]
+        let mut app = settings_group("settings-application", tr("Application", "Приложение"), p)
             .child(btn(
                 "updates",
                 tr("Updates", "Обновления"),
@@ -1470,60 +1537,43 @@ impl Shell {
                 Intent::Pane(Pane::Updates),
                 p,
                 cx,
-                Look::Plain,
+                Look::Setting,
             ));
         #[cfg(feature = "voice")]
+        if cfg!(windows) && self.session.account.is_some() {
+            app = app.child(btn(
+                "preview-owned-window",
+                tr("Preview a window locally", "Предпросмотр окна на этом ПК"),
+                Some("screen"),
+                Intent::Pane(Pane::Screen),
+                p,
+                cx,
+                Look::Setting,
+            ));
+        }
+        #[cfg(windows)]
         {
-            list = list.child(btn(
+            app = app
+                .child(fine(tr("Diagnostics", "Диагностика"), p).mt(px(4.)))
+                .child(fine(r"%LOCALAPPDATA%\Relayhush\diagnostics.log", p));
+        }
+        list = list.child(app);
+        let mut audio = settings_group("settings-audio", tr("Audio", "Микрофон и звук"), p);
+        #[cfg(feature = "voice")]
+        {
+            audio = audio.child(btn(
                 "voice-settings",
                 tr("Voice and audio", "Микрофон и звук"),
                 Some("headphones"),
                 Intent::Pane(Pane::Audio),
                 p,
                 cx,
-                Look::Plain,
-            ));
-            if cfg!(windows) && self.session.account.is_some() {
-                list = list.child(btn(
-                    "preview-owned-window",
-                    tr("Preview a window locally", "Предпросмотр окна на этом ПК"),
-                    Some("screen"),
-                    Intent::Pane(Pane::Screen),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-        }
-        list = list.child(
-            heading(
-                "settings-hotkeys",
-                tr("Voice shortcuts", "Горячие клавиши"),
-                20.,
-            )
-            .mt(px(12.)),
-        );
-        if cfg!(windows) {
-            list = list.child(fine(
-                tr(
-                    "Global on Windows, even while playing.",
-                    "В Windows работают и во время игры.",
-                ),
-                p,
-            ));
-        } else {
-            list = list.child(fine(
-                tr(
-                    "Global shortcuts are available on Windows.",
-                    "Глобальные сочетания доступны в Windows.",
-                ),
-                p,
+                Look::Setting,
             ));
         }
-        list = list.child(self.shortcut_editor(prefs.hotkeys, p, cx));
         let shown = prefs.call_feedback_sounds;
         let owner = cx.entity().downgrade();
-        list = list.child(
+        audio = audio.child(
             btn(
                 "call-sounds",
                 format!(
@@ -1535,11 +1585,11 @@ impl Shell {
                         tr("Off", "Выкл.")
                     }
                 ),
-                Some("voice"),
+                None,
                 Intent::Feedback(shown),
                 p,
                 cx,
-                Look::Option,
+                Look::Toggle(shown),
             )
             // GPUI 0.3's default accessibility Click dispatches a pointer at the layout
             // centre. For a clipped scroll row that can activate nothing or the wrong row.
@@ -1550,47 +1600,68 @@ impl Shell {
                 });
             }),
         );
-        #[cfg(windows)]
-        {
-            list = list
-                .child(heading("diagnostics", tr("Diagnostics", "Диагностика"), 17.).mt(px(12.)))
-                .child(fine(r"%LOCALAPPDATA%\Relayhush\diagnostics.log", p));
+        list = list.child(audio);
+        let mut hotkeys = settings_group(
+            "settings-hotkeys",
+            tr("Voice shortcuts", "Горячие клавиши"),
+            p,
+        );
+        if cfg!(windows) {
+            hotkeys = hotkeys.child(fine(
+                tr(
+                    "Global on Windows, even while playing.",
+                    "В Windows работают и во время игры.",
+                ),
+                p,
+            ));
+        } else {
+            hotkeys = hotkeys.child(fine(
+                tr(
+                    "Global shortcuts are available on Windows.",
+                    "Глобальные сочетания доступны в Windows.",
+                ),
+                p,
+            ));
         }
-        if self.session.account.is_some() {
-            list = list
-                .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))
-                .child(btn(
-                    "copy-key",
-                    tr(
-                        "Copy my private recovery key",
-                        "Скопировать личный ключ входа",
-                    ),
+        list = list.child(hotkeys.child(self.shortcut_editor(prefs.hotkeys, p, cx)));
+        if self.session.account.is_some() || self.session.remembered_origin.is_some() {
+            let mut account = settings_group("settings-account", tr("Account", "Аккаунт"), p);
+            if self.session.account.is_some() {
+                account = account
+                    .child(btn(
+                        "copy-key",
+                        tr(
+                            "Copy my private recovery key",
+                            "Скопировать личный ключ входа",
+                        ),
+                        None,
+                        Intent::CopyToken,
+                        p,
+                        cx,
+                        Look::Plain,
+                    ))
+                    .child(btn(
+                        "sign-out",
+                        tr("Sign out", "Выйти из аккаунта"),
+                        None,
+                        Intent::SignOut,
+                        p,
+                        cx,
+                        Look::Danger,
+                    ));
+            }
+            if self.session.remembered_origin.is_some() {
+                account = account.child(btn(
+                    "forget",
+                    tr("Forget saved login", "Забыть сохранённый вход"),
                     None,
-                    Intent::CopyToken,
+                    Intent::Forget,
                     p,
                     cx,
                     Look::Plain,
-                ))
-                .child(btn(
-                    "sign-out",
-                    tr("Sign out", "Выйти из аккаунта"),
-                    None,
-                    Intent::SignOut,
-                    p,
-                    cx,
-                    Look::Danger,
                 ));
-        }
-        if self.session.remembered_origin.is_some() {
-            list = list.child(btn(
-                "forget",
-                tr("Forget saved login", "Забыть сохранённый вход"),
-                None,
-                Intent::Forget,
-                p,
-                cx,
-                Look::Plain,
-            ));
+            }
+            list = list.child(account);
         }
         div()
             .id("options")

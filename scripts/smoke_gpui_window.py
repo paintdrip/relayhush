@@ -235,6 +235,28 @@ def main():
         if group_ids[0]!=group_ids[1] or group_ids[0]==room:raise RuntimeError('different owner group')
         print('GPUI_NATIVE_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',flush=True)
         click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
+        # Groups are present in the real accessibility tree, not mere paint.
+        def grouped(label, section):
+            node=target(label,'push button');parent=node.parent
+            for _ in range(10):
+                if parent is None:break
+                if parent.name==section:return node
+                parent=parent.parent
+            raise RuntimeError('Native settings action is not in its named group: '+label)
+        grouped('Edit profile','Profile')
+        grouped('Theme: Light','Appearance')
+        grouped('Updates','Application')
+        grouped('Call sounds: On','Audio')
+        grouped('Mute toggle: F9','Voice shortcuts')
+        # Enlarge vertically to retain the group list while validating narrow native geometry.
+        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
+        for label in ('Language: English','Theme: Light','Reduce motion: Off'):
+            row=grouped(label,'Appearance');b=row.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if b.width<160 or b.height<32 or b.x<0 or b.x+b.width>620:
+                raise RuntimeError('Narrow settings action escaped the owned viewport: '+label)
+        snap('settings-narrow.png')
+        print('GPUI_NATIVE_SETTINGS_GROUPS_AND_NARROW_ROWS_VERIFIED',flush=True)
+        sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         p=process([client]);wid=place_owned();target('Other sign-in options');click('Settings','push button');target('Theme: Light')

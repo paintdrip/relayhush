@@ -39,6 +39,7 @@ const DRAWINGS: &[(&str, &str)] = &[
     ("menu", "M4 6h16M4 12h16M4 18h16"),
     ("plus", "M12 4v16M4 12h16"),
     ("back", "m14 5-7 7 7 7"),
+    ("next", "m9 5 7 7-7 7"),
     ("download", "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"),
     ("mark", "M3 14v-4m4 8V6m5 15V3m5 13V8m4 5v-2"),
     ("chat", "M3 4h18v13H9l-5 4v-4H3z"),
