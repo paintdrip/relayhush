@@ -10,16 +10,18 @@ permissions:
   contents: read
 jobs:
   ordinary-win-source:
-    if: github.repository == 'paintdrip/relayhush'
+    if: github.repository == 'paintdrip/relayhush' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2022
     timeout-minutes: 45
     env:
+      EXPECTED_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -34,9 +36,9 @@ jobs:
           $baseline = Join-Path $env:RUNNER_TEMP 'relayhush-v021-baseline-source'
           $report = Join-Path $env:RUNNER_TEMP 'relayhush-v021-source-rehearsal.json'
           if ((Test-Path $baseline) -or (Test-Path $report)) { throw 'Refusing reused source rehearsal output' }
-          git worktree add --detach $baseline e9957196cde73d46ea423809f87742d39ed626f9
+          git worktree add --detach $baseline 9d18834926306ba70aa3b061d1b69ff4c4198ada
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B scripts/check_v021_source_candidate.py --root . --mode windows-host --baseline-dir $baseline --output $report
+          python -B scripts/check_v021_source_candidate.py --root . --mode windows-host --baseline-dir $baseline --expected-head "$env:EXPECTED_CANDIDATE_SHA" --output $report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain only the nonbinary source-version comparison (never package, SDK, EXE, approval or rights file)
         if: always() && !cancelled()

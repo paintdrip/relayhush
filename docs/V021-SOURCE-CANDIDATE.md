@@ -1,6 +1,6 @@
 # Relayhush v0.2.1: isolated source candidate only
 
-This version candidate starts from exact integrated development commit `e9957196cde73d46ea423809f87742d39ed626f9`. It changes only the seven workspace product versions and local source wizard caption plus this separate rehearsal machinery/documentation. The first-party compatibility crate `from_variants` remains 1.0.2. The updater already uses the compiled `CARGO_PKG_VERSION` and builds stable product names from SemVer. Existing public v0.2.0.2 is a historical unsigned 0.2.0 personal build; do not replace it or fabricate a new release link. A future stable MSI must follow [the manual transition and rollback guidance](WINDOWS-FIRST-STABLE-MIGRATION-RU.md). A source build or an updater asset name does not authorize distribution.
+This version candidate starts from the exact integrated source tree `12dd72e4121b1e70b4798da89c54a5170ac24667`, represented locally by `e9957196cde73d46ea423809f87742d39ed626f9` and in GitHub by the independently identified connector-created commit `9d18834926306ba70aa3b061d1b69ff4c4198ada`. These are the only two admitted baseline commit IDs and must match the exact same tree; an arbitrary tree-identical third commit is refused. The candidate must descend from exactly one of them. Hosted rehearsal chooses only the actual GitHub ID and explicitly checks out/verifies a same-repository PR head rather than the synthetic merge SHA, so unrelated main changes cannot be mixed into the version-only graph comparison. It changes only the seven workspace product versions and local source wizard caption plus this separate rehearsal machinery/documentation. The first-party compatibility crate `from_variants` remains 1.0.2. The updater already uses the compiled `CARGO_PKG_VERSION` and builds stable product names from SemVer. Existing public v0.2.0.2 is a historical unsigned 0.2.0 personal build; do not replace it or fabricate a new release link. A future stable MSI must follow [the manual transition and rollback guidance](WINDOWS-FIRST-STABLE-MIGRATION-RU.md). A source build or an updater asset name does not authorize distribution.
 
 ## Reproducible, fail-closed harmless rehearsal
 
@@ -11,6 +11,8 @@ With pinned Cargo 1.101.0 and two fresh local source checkouts, run:
 python -B scripts/check_v021_source_candidate.py --root .
 # Pinned compiler-source model for desktop stable-client and server sfu-gateway.
 git worktree add --detach /fresh/source-baseline e9957196cde73d46ea423809f87742d39ed626f9
+# In a GitHub clone use the actual remote commit instead:
+# git worktree add --detach /fresh/source-baseline 9d18834926306ba70aa3b061d1b69ff4c4198ada
 python -B scripts/check_v021_source_candidate.py --root . --mode cross --baseline-dir /fresh/source-baseline
 ```
 

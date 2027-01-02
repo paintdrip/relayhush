@@ -27,3 +27,21 @@ class CandidateVersion(unittest.TestCase):
     def test_nonversion_delta_must_not_be_rebound(self):
         exact_replacement(b'version=old\nlicense=MIT',b'version=new\nlicense=MIT',b'version=old',b'version=new')
         with self.assertRaises(ValueError):exact_replacement(b'version=old\nlicense=MIT',b'version=new\nlicense=other',b'version=old',b'version=new')
+
+    def test_only_the_two_explicit_commit_ids_with_the_same_exact_tree_are_admitted(self):
+        from check_v021_source_candidate import require_base_identity,BASE_LOCAL,BASE_REMOTE,BASE_TREE
+        require_base_identity(BASE_LOCAL,BASE_TREE)
+        require_base_identity(BASE_REMOTE,BASE_TREE)
+        for bad in ((BASE_LOCAL,'0'*40),(BASE_REMOTE,'1'*40),('2'*40,BASE_TREE)):
+            with self.assertRaises(ValueError):require_base_identity(*bad)
+
+    def test_hosted_pr_requires_the_exact_owned_pr_head_not_synthetic_merge_sha(self):
+        from check_v021_source_candidate import require_hosted_head
+        head='1'*40;merge='2'*40
+        event={'pull_request':{'head':{'sha':head,'repo':{'full_name':'paintdrip/relayhush'}}}}
+        require_hosted_head(head,'pull_request',event,merge)
+        with self.assertRaises(ValueError):require_hosted_head(merge,'pull_request',event,merge)
+        bad={'pull_request':{'head':{'sha':head,'repo':{'full_name':'untrusted/fork'}}}}
+        with self.assertRaises(ValueError):require_hosted_head(head,'pull_request',bad,merge)
+        with self.assertRaises(ValueError):require_hosted_head(head,'workflow_dispatch',{},merge)
+        require_hosted_head(head,'workflow_dispatch',{},head)

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -11,7 +12,9 @@ import sys
 import tempfile
 import tomllib
 
-BASE='e9957196cde73d46ea423809f87742d39ed626f9'
+BASE_LOCAL='e9957196cde73d46ea423809f87742d39ed626f9'
+BASE_REMOTE='9d18834926306ba70aa3b061d1b69ff4c4198ada'
+BASE_TREE='12dd72e4121b1e70b4798da89c54a5170ac24667'
 BASE_LOCK='757c3fc36d60c783c39eca19e9cd1cbd88e3888d987289ffeafbd1015ddd20db'
 OLD='0.2.0'
 NEW='0.2.1'
@@ -56,17 +59,50 @@ def clean_head(root):
     return head
 
 
-def check_source(root):
+def require_base_identity(commit,tree):
+    require(commit in (BASE_LOCAL,BASE_REMOTE) and tree==BASE_TREE,'baseline commit/tree is not either exact reviewed source root')
+
+
+def require_hosted_head(head,event_name,event,github_sha):
+    require(re.fullmatch('[a-f0-9]{40}',head),'invalid hosted head commit')
+    if event_name=='pull_request':
+        pull=event.get('pull_request',{}); source=pull.get('head',{})
+        require(source.get('repo',{}).get('full_name')=='paintdrip/relayhush' and source.get('sha')==head,'hosted checkout is not the exact same-repository PR head (merge SHA refused)')
+    elif event_name=='workflow_dispatch':
+        require(github_sha==head,'hosted dispatch checkout differs from the selected commit')
+    else:
+        raise ValueError('unsupported hosted source rehearsal event')
+
+
+def choose_baseline(root,head,hosted):
+    valid=[]
+    for commit in (BASE_LOCAL,BASE_REMOTE):
+        result=subprocess.run(['git','-C',str(root),'rev-parse','--verify',commit+'^{commit}'],capture_output=True,check=False,text=True)
+        if result.returncode!=0:continue
+        require(result.stdout.strip()==commit,'baseline commit ID changed')
+        require_base_identity(commit,git(root,'rev-parse',commit+'^{tree}').decode().strip())
+        if subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',commit,head],check=False,capture_output=True).returncode==0:valid.append(commit)
+    require(len(valid)==1,'candidate must descend from exactly one accepted byte-identical baseline')
+    require(not hosted or valid==[BASE_REMOTE],'hosted rehearsal requires the exact GitHub baseline commit')
+    return valid[0]
+
+
+def check_source(root,*,hosted=False,expected_head=None):
     head=clean_head(root)
-    require(subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',BASE,head],check=False,capture_output=True).returncode==0,'candidate must descend from exact integrated baseline')
-    changed=set(git(root,'diff','--name-only',BASE,head).decode().splitlines())
+    if expected_head is not None:require(head==expected_head,'checkout differs from expected candidate head SHA')
+    if hosted:
+        require(expected_head is not None,'expected hosted head SHA is required')
+        with Path(os.environ['GITHUB_EVENT_PATH']).open(encoding='utf-8') as f:event=json.load(f)
+        require_hosted_head(head,os.environ.get('GITHUB_EVENT_NAME'),event,os.environ.get('GITHUB_SHA'))
+    base=choose_baseline(root,head,hosted)
+    changed=set(git(root,'diff','--name-only',base,head).decode().splitlines())
     require(changed==DELTA,'candidate has an unexpected/missing source delta or changes a protected historical file: '+','.join(sorted(changed^DELTA)))
     blob=lambda rev,path:git(root,'show',rev+':'+path)
-    old_lock=blob(BASE,'Cargo.lock');new_lock=blob(head,'Cargo.lock')
+    old_lock=blob(base,'Cargo.lock');new_lock=blob(head,'Cargo.lock')
     require(digest(old_lock)==BASE_LOCK and project_lock(new_lock)==old_lock,'new Cargo.lock is not an exact product-version-only projection')
-    exact_replacement(blob(BASE,'Cargo.toml'),blob(head,'Cargo.toml'),b'[workspace.package]\nversion = "0.2.0"',b'[workspace.package]\nversion = "0.2.1"')
+    exact_replacement(blob(base,'Cargo.toml'),blob(head,'Cargo.toml'),b'[workspace.package]\nversion = "0.2.0"',b'[workspace.package]\nversion = "0.2.1"')
     before='Relayhush 0.2.0 собирается на этом компьютере'.encode();after='Relayhush 0.2.1 собирается на этом компьютере'.encode()
-    exact_replacement(blob(BASE,'tools/voice-setup/Wizard.cs'),blob(head,'tools/voice-setup/Wizard.cs'),before,after)
+    exact_replacement(blob(base,'tools/voice-setup/Wizard.cs'),blob(head,'tools/voice-setup/Wizard.cs'),before,after)
     require(tomllib.loads(blob(head,'Cargo.toml').decode())['workspace']['package']['version']==NEW,'manifest product version differs')
     require(b'const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION")' in blob(head,'crates/desktop/src/update_ui.rs'),'desktop updater version source is not the package version')
     require(b'env!("CARGO_PKG_VERSION")' in blob(head,'crates/desktop/src/main.rs'),'desktop self-check version source is missing')
@@ -80,8 +116,8 @@ def check_source(root):
       'scripts/build_verified_member_packages.py':b"PUBLIC_FILES={'relayhush-0.2.0-windows-x64-client.msi','relayhush-0.2.0-windows-x64-client.zip'}",
     }
     for path,marker in legacy.items():
-        require(blob(head,path)==blob(BASE,path) and marker in blob(head,path),'historical protected scope was changed')
-    return {'schema':'relayhush-v021-source-preflight-v1','source_commit':head,'baseline_commit':BASE,'baseline_lock_sha256':BASE_LOCK,'candidate_lock_sha256':digest(new_lock),'projected_lock_sha256':digest(project_lock(new_lock)),'product_version':NEW,'publisher_asset_names_expected_only':list(ASSET_NAMES),'historical_gate_unchanged':True,'native_release_ready':False,'native_release_blockers':list(BLOCKERS),'source_graph':{'status':'NOT_RUN'}}
+        require(blob(head,path)==blob(base,path) and marker in blob(head,path),'historical protected scope was changed')
+    return {'schema':'relayhush-v021-source-preflight-v1','source_commit':head,'baseline_commit':base,'baseline_tree':BASE_TREE,'baseline_lock_sha256':BASE_LOCK,'candidate_lock_sha256':digest(new_lock),'projected_lock_sha256':digest(project_lock(new_lock)),'product_version':NEW,'publisher_asset_names_expected_only':list(ASSET_NAMES),'historical_gate_unchanged':True,'native_release_ready':False,'native_release_blockers':list(BLOCKERS),'source_graph':{'status':'NOT_RUN'}}
 
 
 def metadata(root,expected,offline):
@@ -115,8 +151,10 @@ def graph(root,member,features,version,offline):
     return normalize_graph(subprocess.check_output(cmd,cwd=root,text=True,encoding='utf-8'),version)
 
 
-def compare_source_graphs(root,baseline,mode,offline):
-    require(clean_head(baseline)==BASE,'wrong exact baseline checkout')
+def compare_source_graphs(root,baseline,mode,offline,base):
+    actual=clean_head(baseline)
+    require(actual==base,'wrong exact baseline checkout')
+    require_base_identity(actual,git(baseline,'rev-parse','HEAD^{tree}').decode().strip())
     cargo=subprocess.check_output(['cargo','-Vv'],text=True,encoding='utf-8')
     require(re.search(r'^cargo 1\.101\.0\b',cargo),'pinned Cargo 1.101.0 required')
     if mode=='windows-host':
@@ -140,10 +178,10 @@ def compare_source_graphs(root,baseline,mode,offline):
 
 
 def main():
-    a=argparse.ArgumentParser(description=__doc__);a.add_argument('--root',type=Path,required=True);a.add_argument('--mode',choices=('manifest','cross','windows-host'),default='manifest');a.add_argument('--baseline-dir',type=Path);a.add_argument('--offline',action='store_true');a.add_argument('--output',type=Path);opt=a.parse_args()
-    result=check_source(opt.root.resolve())
+    a=argparse.ArgumentParser(description=__doc__);a.add_argument('--root',type=Path,required=True);a.add_argument('--mode',choices=('manifest','cross','windows-host'),default='manifest');a.add_argument('--baseline-dir',type=Path);a.add_argument('--offline',action='store_true');a.add_argument('--expected-head');a.add_argument('--output',type=Path);opt=a.parse_args()
+    result=check_source(opt.root.resolve(),hosted=os.environ.get('GITHUB_ACTIONS')=='true',expected_head=opt.expected_head)
     if opt.mode!='manifest':
-        require(opt.baseline_dir is not None,'exact baseline checkout path required');result['source_graph']=compare_source_graphs(opt.root.resolve(),opt.baseline_dir.resolve(),opt.mode,opt.offline)
+        require(opt.baseline_dir is not None,'exact baseline checkout path required');result['source_graph']=compare_source_graphs(opt.root.resolve(),opt.baseline_dir.resolve(),opt.mode,opt.offline,result['baseline_commit'])
     text=json.dumps(result,indent=2,sort_keys=True,ensure_ascii=True)+'\n'
     if opt.output:
         with opt.output.open('x',encoding='utf-8') as f:f.write(text)
