@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$VerifyChatAttachments,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$VerifyChatAttachments,[switch]$VerifyChatPaperclip,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
 $shortcutProblem=$false
@@ -127,8 +127,9 @@ public static class RelayGpuiWindow {
 if($CheckOwnedWgc -and (!$RequireVoice -or !$ServerExecutable)){throw 'WGC fixture requires the authenticated real native client'}
 $ownedPattern=$null
 if($ServerExecutable -and $env:GITHUB_ACTIONS -ne 'true'){throw 'Interactive fixture is gated to an ephemeral Actions runner'}
-if($VerifyChatAttachments){
-  # WinForms Clipboard.SetImage requires STA. Never interact with an actual user's clipboard.
+if($VerifyChatPaperclip -and ($VerifyChatAttachments -or $VerifyUnicodeClipboard -or $VerifyUnavailableUpdates -or $MeasureOwnedFamily -or $VerifyShortcutEditor -or $RequireVoice -or $RequireGain -or $CheckOwnedWgc -or $ExpectLegacyWindowRefusal)){throw 'The supplemental paperclip probe must run independently'}
+if($VerifyChatAttachments -or $VerifyChatPaperclip){
+  # WinForms Clipboard.SetImage requires STA; the independent file picker also uses STA UIA. Never interact with an actual user's clipboard.
   # https://learn.microsoft.com/dotnet/api/system.windows.forms.clipboard.setimage
   if(!$ServerExecutable -or $env:GITHUB_ACTIONS -ne 'true'){throw 'Attachment fixture requires a disposable hosted loopback client and server'}
   if([Threading.Thread]::CurrentThread.GetApartmentState().ToString() -ne 'STA'){throw 'Attachment clipboard fixture requires an explicit STA PowerShell process'}
@@ -176,7 +177,7 @@ try {
   Measure-OwnedFootprint $p 'fresh-window-idle'
   if($ServerExecutable){
     Add-Type -AssemblyName System.Windows.Forms,UIAutomationTypes
-    if($VerifyChatAttachments){Add-Type -AssemblyName System.Drawing}
+    if($VerifyChatAttachments -or $VerifyChatPaperclip){Add-Type -AssemblyName System.Drawing}
     function FindOwn([string]$label,[string]$controlType){
       $nameCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
       $until=(Get-Date).AddSeconds(14)
@@ -558,10 +559,10 @@ try {
       Confirm-ComposerFocused
       KeysOwn '^v'
     }
-    function Confirm-SyntheticImagePreview {
+    function Confirm-SyntheticImagePreview([switch]$FromPicker) {
       # Stable native image role (English counterpart: Attachment image preview).
       $null=FindOwn 'Предпросмотр изображения' 'ControlType.Image'
-      Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_IMAGE_ROLE'
+      if($FromPicker){Write-Host 'WINDOWS_GPUI_SYNTHETIC_PICKER_PREVIEW_IMAGE_ROLE'}else{Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_IMAGE_ROLE'}
       # The matching visible native text is a separately named Label/Text,
       # not an image description or inferred generic container.
       # English: PNG attachment preview · <1 KB
@@ -585,7 +586,7 @@ try {
         Write-Host ('WINDOWS_GPUI_SYNTHETIC_CAPTION_NAME_CATEGORIES Exact='+$counts.Exact+' Empty='+$counts.Empty+' Other='+$counts.Other)
         throw
       }
-      Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_CAPTION_ROLE'
+      if($FromPicker){Write-Host 'WINDOWS_GPUI_SYNTHETIC_PICKER_PREVIEW_CAPTION_ROLE'}else{Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_CAPTION_ROLE'}
       $null=FindOwn 'Отправить изображение' 'ControlType.Button'
       $null=FindOwn 'Отмена' 'ControlType.Button'
       $until=(Get-Date).AddSeconds(10);$confirmed=$false
@@ -729,6 +730,17 @@ try {
     $sent=$false;$until=(Get-Date).AddSeconds(12)
     do {$list=RequestFixture ($path+'/messages') $owner $null; $sent=@($list|Where-Object {$_.name -eq 'Rook' -and $_.text -eq 'On my way.'}).Count -eq 1;if(!$sent){Start-Sleep -Milliseconds 150}}while(!$sent -and (Get-Date) -lt $until)
     if(!$sent){throw 'Authenticated message from the real GPUI client did not reach the private server'}
+    if($VerifyChatPaperclip){
+      # Only the supplemental push-only diagnostic takes this path. The default
+      # ordinary workbench continues through the existing clipboard/other checks.
+      . (Join-Path $PSScriptRoot 'smoke_gpui_windows_paperclip.ps1')
+      Test-OwnedAttachmentPaperclip
+      Confirm-HeldBytes
+      if(-not [RelayGpuiWindow]::Close($h,$p.Id) -or -not $p.WaitForExit(10000) -or $p.ExitCode -ne 0){throw 'Paperclip probe did not close the exact member normally'}
+      Confirm-HeldBytes
+      Write-Host 'WINDOWS_GPUI_OWNED_PAPERCLIP_ACCEPTANCE_PASS (ordinary development source only)'
+      return
+    }
     if($VerifyUnicodeClipboard){
       # Entirely invented test value on this disposable hosted Windows profile. The member app
       # must paste, select and copy using its actual field; the private server is independent.
