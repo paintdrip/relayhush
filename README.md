@@ -35,6 +35,8 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 
 **Native UX improvements.** [Русская карта изменений, проверок и ограничений](docs/2027-01-02-UX-ACCEPTANCE-RU.md) covers the new sign-in, PNG crop and display names, shortcut controls, compact chat actions and paperclip/Ctrl+V image previews, capture and private friend status. On [Windows Server 2022](https://github.com/paintdrip/relayhush/actions/runs/53238911062/job/164869343083), the ordinary client normalized a real OS clipboard bitmap, showed the colored PNG and its caption locally, and sent exactly one message only after explicit confirmation. [Native paperclip selection](https://github.com/paintdrip/relayhush/actions/runs/53240123364/job/164873201947) independently exercised the real file dialog and checked all delivered fixture pixels after explicit send. Neither run is a physical Windows installation. File-path metadata is never inserted as text. Legacy reaction data and endpoint remain compatible; reaction controls and rendering are removed from the current client interface. Pinned messages use a compact amber strip with a real history jump, including explicitly opened earlier pinned context on a compatible server. See [chat metadata](docs/CHAT-METADATA.md). Deploying a new client by itself does not install these server capabilities. Native GPUI (including stable-client) presents local calendar timestamps; the historical no-GPUI text diagnostic retains its explicitly labelled UTC clock and does not add Chrono to its separately reviewed graph.
 
+Link-only r1 ended at INSPECT after custom desktop/server links; keep the run immutable. The r2 diagnostic uses distinct server CRT evidence and bounded inspection substage/type reporting, not relaxed gates. See [the updated link-only evidence and limits](docs/V021-PRIVATE-LINK-ONLY.md).
+
 ## Features
 
 - **Private groups and direct messages.** Join by invitation, organize text and voice channels, add friends and share profile photos with authorized contacts.
@@ -112,6 +114,8 @@ Administrators configure TLS, restricted LiveKit signaling, authorized ICE/media
 No public server has been provisioned, and the project does not claim audited end-to-end encryption or a turnkey public host.
 
 ## Verification and release readiness
+
+Separate conditional [v0.2.1 custom link-only harness](docs/V021-PRIVATE-LINK-ONLY.md): local source preparation only, no run, executable export, runtime or distribution clearance. Historical release gates remain unchanged.
 
 Media-affecting same-repository pull requests run the existing [production two-peer and control-authorized labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merge, with read-only scope and no artifact export. Their historical main-push checks remain separate. A path-trigger change is not a native runtime pass or a distribution approval.
 
