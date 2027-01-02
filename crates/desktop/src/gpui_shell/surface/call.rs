@@ -131,7 +131,20 @@ impl Shell {
                     .aria_label(format!("{}: {name}", tr("Watch screen", "Смотреть экран")))
                     .bg(rgb(p.field))
                     .border_color(rgb(p.line))
-                    .h(px(48.)),
+                    .w(px(tile_width))
+                    .h(px((tile_height * 0.68).max(100.)))
+                    .flex_col()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .child(
+                        div()
+                            .bg(rgb(0xb73535))
+                            .text_color(rgb(0xffffff))
+                            .rounded(px(5.))
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .child(tr("WATCH", "СМОТРЕТЬ")),
+                    ),
                 );
             }
             if s.voice.shell_sharing_live() {
@@ -145,7 +158,20 @@ impl Shell {
                         cx,
                         Look::Selected,
                     )
-                    .h(px(48.)),
+                    .w(px(tile_width))
+                    .h(px((tile_height * 0.68).max(100.)))
+                    .flex_col()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .when_some(self.local_preview.image(), |tile, image| {
+                        tile.child(
+                            gpui::img(image)
+                                .min_h_0()
+                                .flex_1()
+                                .w_full()
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
+                    }),
                 );
             }
         }
@@ -194,7 +220,18 @@ impl Shell {
                         .font_weight(FontWeight::MEDIUM)
                         .child(name.clone()),
                 );
+                let speaking = connected
+                    && if peer {
+                        s.peer.shell_speaking(own)
+                    } else {
+                        s.voice.shell_speaking((!own).then_some(*id))
+                    };
+                if speaking {
+                    tag = tag.child(icon("voice", p.live, 16.));
+                }
                 let tile = div()
+                    .border(px(3.))
+                    .border_color(rgb(if speaking { p.live } else { color }))
                     .relative()
                     .flex()
                     .flex_none()

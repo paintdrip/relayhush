@@ -1554,6 +1554,22 @@ impl VoiceSession {
     }
 
     /// Current remote SFU identities (excludes the local participant).
+    /// Use the SFU voice activity notifications. No new track or subscription.
+    pub fn speaking(&self) -> (bool, Vec<String>) {
+        if !self.is_connected() {
+            return (false, Vec::new());
+        }
+        let local = !self.is_muted() && self.room.local_participant().is_speaking();
+        let remote = self
+            .room
+            .remote_participants()
+            .into_iter()
+            .filter(|(_, participant)| participant.is_speaking())
+            .map(|(id, _)| id.as_str().to_owned())
+            .take(100)
+            .collect();
+        (local, remote)
+    }
     pub fn participants(&self) -> Vec<String> {
         let mut identities: Vec<_> = self
             .room

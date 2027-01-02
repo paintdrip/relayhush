@@ -2608,7 +2608,14 @@ impl Shell {
                     );
                 }
                 let targets = self.session.platform.shell_targets();
-                let mut grid = div().flex().flex_wrap().items_start().gap(px(8.));
+                let space = (self.call_width - 56.).max(200.);
+                let card = if space >= 560. {
+                    ((space - 12.) / 2.).min(520.)
+                } else {
+                    space.min(520.)
+                };
+                let image_height = (card - 18.) * 9. / 16.;
+                let mut grid = div().w_full().flex().flex_wrap().items_start().gap(px(12.));
                 let mut count = 0;
                 for (n, t) in targets
                     .into_iter()
@@ -2628,7 +2635,7 @@ impl Shell {
                             .id("local-window-preview")
                             .role(Role::Image)
                             .aria_label(tr("Local preview", "Локальный предпросмотр"))
-                            .h(px(120.))
+                            .h(px(image_height))
                             .w_full()
                             .bg(rgb(p.rail))
                             .child(
@@ -2639,8 +2646,9 @@ impl Shell {
                             .into_any_element()
                     } else {
                         div()
-                            .h(px(76.))
-                            .rounded(px(4.))
+                            .h(px(image_height))
+                            .w_full()
+                            .rounded(px(8.))
                             .bg(rgb(p.rail))
                             .flex()
                             .items_center()
@@ -2653,7 +2661,7 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(7.))
-                            .w(px(208.))
+                            .w(px(card))
                             .min_w_0()
                             .rounded(px(7.))
                             .border_1()
@@ -2697,8 +2705,8 @@ impl Shell {
                             cx,
                             Look::Plain,
                         )
-                        .w(px(208.))
-                        .h(px(164.))
+                        .w(px(card))
+                        .h(px(image_height + 52.))
                         .p(px(8.))
                         .flex_col()
                         .items_start()
@@ -2891,7 +2899,17 @@ impl Render for Shell {
                 self.local_preview.update(g, f);
             }
         } else {
-            self.local_preview.update(None, None);
+            if self.pane == Pane::Conversation
+                && self.call_here()
+                && !self.call_chat
+                && self.session.voice.shell_sharing_live()
+            {
+                let (g, f) = self.session.platform.shell_frames(true);
+                self.local_preview.update(g, f);
+            } else {
+                self.session.platform.hide_preview();
+                self.local_preview.update(None, None);
+            }
             self.remote_preview.update(None, None);
         }
         let layout = self.window_layout(w);
@@ -3021,6 +3039,17 @@ impl Render for Shell {
         if self.session.avatars.shell_has_crop() {
             return root.child(self.crop_dialog(p, cx));
         }
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Screen
+            && self.screen_native_fullscreen
+            && self
+                .screen_focus
+                .as_ref()
+                .is_some_and(|f| f.fullscreen_owned)
+            && self.session.account.is_some()
+        {
+            return root.child(self.screen_viewer(p, cx));
+        }
         let mut header = div()
             .h(px(44.))
             .flex_none()
@@ -3046,7 +3075,7 @@ impl Render for Shell {
                 Intent::Pane(Pane::Updates),
                 p,
                 cx,
-                Look::Plain,
+                Look::Primary,
             ));
         }
         if !signed || layout != Layout::Columns {

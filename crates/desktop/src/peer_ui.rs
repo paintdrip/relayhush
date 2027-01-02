@@ -255,6 +255,17 @@ impl PeerUi {
         }
     }
     #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_speaking(&self, own: bool) -> bool {
+        self.status.is_some_and(|s| {
+            s.state == State::Connected
+                && if own {
+                    !s.muted && s.speaking.0
+                } else {
+                    s.speaking.1
+                }
+        })
+    }
+    #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_state(&self) -> (bool, bool, bool) {
         self.status
             .map(|s| (s.muted, s.deafened, s.state == State::Connected))
@@ -410,6 +421,7 @@ impl PeerUi {
                 self.worker = Some(w);
                 self.room = Some(room);
                 self.status = Some(Status {
+                    speaking: (false, false),
                     state: State::Waiting,
                     muted: true,
                     deafened: false,
