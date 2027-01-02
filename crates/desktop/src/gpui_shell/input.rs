@@ -32,12 +32,97 @@ actions!(
     ]
 );
 
+#[derive(Clone)]
+pub(super) enum ImagePasteData {
+    Png(std::sync::Arc<Vec<u8>>),
+    OwnedBitmap(std::sync::Arc<Vec<u8>>),
+    #[cfg(windows)]
+    NativeBitmap(super::clipboard_snapshot::ClipboardSnapshot),
+}
+pub(super) struct ChatImagePaste {
+    pub scope: super::chat_actions::ChatScope,
+    pub image: ImagePasteData,
+}
+impl gpui::EventEmitter<ChatImagePaste> for TextInput {}
+
+enum ClipboardPaste {
+    Text(String),
+    Image(ImagePasteData),
+    #[cfg(windows)]
+    NativeBitmap,
+    Empty,
+}
+fn clipboard_paste(item: Option<ClipboardItem>, image_enabled: bool) -> ClipboardPaste {
+    // The existing text behavior wins for mixed clipboard content. Never
+    // run the text insertion path twice or insert a file from its path.
+    if let Some(item) = &item {
+        let text: String = item
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                gpui::ClipboardEntry::String(string) => Some(string.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !text.is_empty() {
+            return ClipboardPaste::Text(text);
+        }
+    }
+    if !image_enabled {
+        return ClipboardPaste::Empty;
+    }
+    if let Some(item) = item {
+        // GPUI's text() also synthesizes text from ExternalPaths. Do not
+        // paste file-drop metadata or read a path as an attachment.
+        let has_paths = item
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, gpui::ClipboardEntry::ExternalPaths(_)));
+        let mut images = item.into_entries().filter_map(|entry| match entry {
+            gpui::ClipboardEntry::Image(image) => match image.format {
+                gpui::ImageFormat::Png => {
+                    Some(ImagePasteData::Png(std::sync::Arc::new(image.bytes)))
+                }
+                // Windows GPUI converts CF_DIB to already-owned BMP bytes
+                // under its native clipboard lock. Keep that event's pixels.
+                gpui::ImageFormat::Bmp => Some(ImagePasteData::OwnedBitmap(std::sync::Arc::new(
+                    image.bytes,
+                ))),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some(image) = images.next() {
+            return if images.next().is_none() {
+                ClipboardPaste::Image(image)
+            } else {
+                ClipboardPaste::Empty
+            };
+        }
+        if has_paths {
+            return ClipboardPaste::Empty;
+        }
+    }
+    // A native Windows screenshot may only offer DIB/RGBA; the explicit paste
+    // event authorizes a single native bitmap read, followed by local preview.
+    #[cfg(windows)]
+    {
+        ClipboardPaste::NativeBitmap
+    }
+    #[cfg(not(windows))]
+    {
+        ClipboardPaste::Empty
+    }
+}
 pub(super) struct TextInput {
     colors: Colors,
     max_bytes: usize,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    label: Option<SharedString>,
+    revision: u64,
+    paste_scope: Option<super::chat_actions::ChatScope>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -57,6 +142,9 @@ impl TextInput {
             focus_handle: cx.focus_handle().tab_stop(true),
             content: "".into(),
             placeholder: placeholder.to_owned().into(),
+            label: None,
+            revision: 0,
+            paste_scope: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -69,6 +157,18 @@ impl TextInput {
     }
     pub(super) fn value(&self) -> &str {
         &self.content
+    }
+    pub(super) fn paste_scope(&self) -> Option<super::chat_actions::ChatScope> {
+        self.paste_scope
+    }
+    pub(super) fn set_paste_scope(&mut self, scope: Option<super::chat_actions::ChatScope>) {
+        self.paste_scope = scope;
+    }
+    pub(super) fn set_label(&mut self, label: &str) {
+        self.label = Some(label.to_owned().into());
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
     pub(super) fn appearance(&mut self, colors: Colors, placeholder: &str) {
         self.colors = colors;
@@ -178,13 +278,39 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(
+        // Observe the station before the explicit GPUI clipboard read. Only the
+        // fallback requires this token; an owned PNG or text remains unchanged.
+        #[cfg(windows)]
+        let snapshot = self.paste_scope.and_then(|_| {
+            super::clipboard_snapshot::ClipboardSnapshot::new(
+                relayhush_platform::clipboard_sequence(),
+            )
+        });
+        match clipboard_paste(cx.read_from_clipboard(), self.paste_scope.is_some()) {
+            ClipboardPaste::Text(text) => self.replace_text_in_range(
                 None,
                 &text.replace("\r\n", " ").replace(['\r', '\n'], " "),
                 window,
                 cx,
-            );
+            ),
+            ClipboardPaste::Image(image) => {
+                if let Some(scope) = self.paste_scope {
+                    cx.emit(ChatImagePaste { scope, image });
+                }
+            }
+            #[cfg(windows)]
+            ClipboardPaste::NativeBitmap => {
+                if let Some(scope) = self.paste_scope
+                    && let Some(snapshot) = snapshot
+                    && snapshot.matches(relayhush_platform::clipboard_sequence())
+                {
+                    cx.emit(ChatImagePaste {
+                        scope,
+                        image: ImagePasteData::NativeBitmap(snapshot),
+                    });
+                }
+            }
+            ClipboardPaste::Empty => {}
         }
     }
 
@@ -309,6 +435,9 @@ impl TextInput {
         self.replace_text_in_range(None, value, window, cx);
     }
     pub(super) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.content.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.content = "".into();
         self.selected_range = 0..0;
         self.selection_reversed = false;
@@ -405,9 +534,12 @@ impl EntityInputHandler for TextInput {
         {
             return;
         }
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let updated =
+            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        if updated != self.content.as_ref() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.content = updated.into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.marked_range.take();
@@ -439,9 +571,12 @@ impl EntityInputHandler for TextInput {
         {
             return;
         }
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let updated =
+            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        if updated != self.content.as_ref() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.content = updated.into();
         if !new_text.is_empty() {
             self.marked_range = Some(range.start..range.start + new_text.len());
         } else {
@@ -698,7 +833,12 @@ impl Render for TextInput {
             .flex()
             .id("native-input")
             .role(Role::TextInput)
-            .aria_label(self.placeholder.clone())
+            .aria_label(
+                self.label
+                    .clone()
+                    .unwrap_or_else(|| self.placeholder.clone()),
+            )
+            .aria_placeholder(self.placeholder.clone())
             .aria_value(self.content.clone())
             .tab_stop(true)
             .key_context("RelayText")
@@ -728,7 +868,7 @@ impl Render for TextInput {
             .items_center()
             .rounded(px(7.))
             .border_1()
-            .border_color(rgb(self.colors.line))
+            .border_color(rgb(self.colors.control))
             .focus_visible(|s| s.border_color(rgb(self.colors.accent)))
             .bg(rgb(self.colors.field))
             .text_color(rgb(self.colors.text))
@@ -807,4 +947,81 @@ fn bindings() -> [KeyBinding; 13] {
 #[test]
 fn desktop_clipboard_shortcuts_construct_before_opening_a_window() {
     assert_eq!(bindings().len(), 13);
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_text_wins_mixed_content_and_only_chat_enables_png() {
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]);
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&image)), false),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&image)), true),
+        ClipboardPaste::Image(ImagePasteData::Png(_))
+    ));
+    let mixed = ClipboardItem {
+        entries: vec![
+            gpui::ClipboardEntry::Image(image.clone()),
+            gpui::ClipboardEntry::from(String::from("fixture text")),
+        ],
+    };
+    assert!(
+        matches!(clipboard_paste(Some(mixed),true),ClipboardPaste::Text(s) if s=="fixture text")
+    );
+    let multiple = ClipboardItem {
+        entries: vec![
+            gpui::ClipboardEntry::Image(image.clone()),
+            gpui::ClipboardEntry::Image(image),
+        ],
+    };
+    assert!(matches!(
+        clipboard_paste(Some(multiple), true),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(None, false),
+        ClipboardPaste::Empty
+    ));
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_owned_bitmap_and_external_paths_only() {
+    let bitmap = gpui::Image::from_bytes(gpui::ImageFormat::Bmp, vec![1, 2, 3]);
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&bitmap)), true),
+        ClipboardPaste::Image(ImagePasteData::OwnedBitmap(_))
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&bitmap)), false),
+        ClipboardPaste::Empty
+    ));
+    let path = gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+        [std::path::PathBuf::from("fixture-private.png")]
+            .into_iter()
+            .collect(),
+    ));
+    let paths = ClipboardItem {
+        entries: vec![path.clone()],
+    };
+    assert!(matches!(
+        clipboard_paste(Some(paths.clone()), true),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(paths), false),
+        ClipboardPaste::Empty
+    ));
+    let mixed = ClipboardItem {
+        entries: vec![
+            path,
+            gpui::ClipboardEntry::Image(bitmap),
+            gpui::ClipboardEntry::from(String::from("fixture-private.png")),
+        ],
+    };
+    assert!(
+        matches!(clipboard_paste(Some(mixed), true), ClipboardPaste::Text(s) if s == "fixture-private.png")
+    );
 }

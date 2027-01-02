@@ -2,6 +2,14 @@
 
 ## GPUI member interface
 
+The Windows voice branch uses a responsive call grid with round profile photos,
+explicit microphone state on the local tile and a centered active call dock.
+The 52 px idle dock expands to 66 px while active. Keep chat accessible when
+the same conversation supports text. The audio page offers an input picker,
+a bounded local level check and the confirmed active selection during a call.
+
+In text history, use a small always-visible ⋯ disclosure beside the local timestamp for actions, not permanent toolbars under every message. The current client hides historical reactions without changing their protocol or storage. Copy/owner pin actions are shown only for the one expanded row. Put a labeled paperclip icon beside the composer and keep Ctrl+V for focused text/image paste with explicit image preview and Send. A real pin appears as a compact two-line amber-accent bar directly below the chat heading: one pin icon, short text/Photo and small count. The primary action jumps to the actual history row; the count opens a compact scoped list. An older pinned item is opened only through an explicit authorized bounded context request, with Back to latest; ordinary refresh never jumps. No empty pin button or decorative duplicate message cards.
+
 In Settings, **Voice and audio** is a local-preferences page even before the first invitation. Back and Escape return to Settings. In the opt-in game HUD, microphone-only mute and global sound-off have distinct short labels; the combined sharing status still respects hide-while-sharing.
 
 A conversation gets one owner action for invitations: **Invite → Copy invitation → Invite**. After copying, a short status explains how to invite the next person. Do not add a sharing panel, automatically request another code, or expose a private link in status text. Each action keeps the same position in both languages and themes.
@@ -198,3 +206,10 @@ The account strip is an actual “My profile” button, keeping the avatar/name 
 ### One invitation, two decisions
 
 Keep fresh group issuance in the conversation header. If the OS cannot report whether the clipboard accepted a copy, the unobtrusive action below the conversation says **Copy again / Скопировать снова**. Repeating is never a new invitation. Use the existing focusable text-button, status role and theme tokens; no persistent banner, celebratory animation or clipboard inspection.
+
+### Windows identity
+The application icon is a warm asymmetric speech silhouette enclosing the original relay pulse. Its returning tail and pale endpoint remain distinct from a generic equalizer. The smallest sizes receive a heavier stroke. Use the same mark for the running window, Explorer and member package; avoid a separate shortcut theme.
+
+
+## Native interactions: January 2027
+Use outlined secondary actions and explicit field labels before hover; keep routine channel navigation lightweight. Reserve the bright primary fill for the next positive action. Group related settings and wrap secondary text; keyboard focus must stay visible under the pointer. The hotkey editor, image crop, chat image draft and screen-source chooser separate *preview* from *commit*: selecting content never sends, records or transmits it. Use [the native acceptance map](docs/2027-01-02-UX-ACCEPTANCE-RU.md), [controls](docs/2027-01-02-controls.md), [settings](docs/2027-01-02-settings.md) and [the visual audit](docs/2027-01-02-operate-audit.md).

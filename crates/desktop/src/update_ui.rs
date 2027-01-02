@@ -1020,6 +1020,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_personal_to_stable_offer_is_manual_and_version_specific() {
+        use CornerPhase as P;
+        // The metadata test in relayhush-updater supplies 0.2.1 only to the
+        // compatible stable flavors. Feed the resulting state into the same
+        // private UI policy used by the header, without starting a worker.
+        let version = Some("0.2.1");
+        assert_eq!(corner_state(false, Status::Available, version, None), None);
+        assert_eq!(
+            corner_state(true, Status::Available, version, None),
+            Some((P::Offer, "0.2.1"))
+        );
+        assert_eq!(corner_state(true, Status::UpToDate, None, None), None);
+        for signed in [false, true] {
+            assert_eq!(
+                verified_actions(signed),
+                [Operation::OpenFolder, Operation::Discard]
+            );
+        }
+    }
+
+    #[cfg(all(feature = "voice", not(feature = "stable-client")))]
+    #[test]
+    fn actual_personal_voice_build_never_receives_stable_updater() {
+        assert_eq!(flavor(), None);
+        assert!(!supported());
+        assert_eq!(
+            corner_state(supported(), Status::Available, Some("0.2.1"), None),
+            None
+        );
+    }
+
+    #[test]
     fn updater_completion_keeps_verified_file_ownership_out_of_the_worker_mailbox() {
         use std::mem::size_of;
         assert_eq!(size_of::<PendingDownload>(), size_of::<usize>());

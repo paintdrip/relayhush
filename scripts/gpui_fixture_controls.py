@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 import pyatspi
 from gui_match_receipt import match_counts
+from gui_recovery_transfer import transfer_once
 from run_native_gui_voice_lab import Gui, LabError, api
 
 def start_private_accessibility():
@@ -18,8 +19,8 @@ def start_private_accessibility():
 def owned_control_class(key):
     # Fixed allowlist. Names, member IDs, clipboard, and arbitrary accessible text never leave the fixture.
     named={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS',
-           'Мой профиль':'OWN_PROFILE','Вставить путь к PNG':'PHOTO_PATH','Загрузить это фото':'PHOTO_CONFIRM',
-           'Удалить моё фото':'PHOTO_REMOVE','Демонстрация экрана':'SCREEN_PANEL','Экран собеседника':'SCREEN_IMAGE',
+           'Мой профиль':'OWN_PROFILE','Выбрать PNG…':'PHOTO_PICK','Сохранить фото':'PHOTO_CONFIRM',
+           'Удалить фото':'PHOTO_REMOVE','Демонстрация экрана':'SCREEN_PANEL','Экран собеседника':'SCREEN_IMAGE',
            'Перестать смотреть':'SCREEN_STOP','Назад':'BACK','Участники и громкость':'MIXER',
            'Выключить звук':'DEAFEN','Включить звук':'LISTEN','Выключить голос':'VOICE_MUTE','Включить голос':'VOICE_RESTORE',
            'Приглушить трансляцию':'STREAM_MUTE','Вернуть звук трансляции':'STREAM_RESTORE'}
@@ -41,7 +42,7 @@ class GpuiGui(Gui):
         limit=time.monotonic()+timeout
         while time.monotonic()<limit:
             if self.proc.poll() is not None:
-                raise LabError('FAIL_GPUI_CLIENT_EXIT_'+self.role.upper()+'_'+str(self.proc.returncode)+'_'+self.crash_site)
+                raise LabError('FAIL_GPUI_CLIENT_EXIT_'+self.role.upper()+'_'+str(self.proc.returncode)+'_'+self.crash_receipt())
             applications=[a for a in pyatspi.Registry.getDesktop(0) if a is not None and a.get_process_id()==self.proc.pid]
             stack=applications[:]; seen=0; found=[]
             while stack and seen<1500:
@@ -82,10 +83,20 @@ class GpuiGui(Gui):
                 if actions.getName(i).lower() in ('press','click','activate') and actions.doAction(i):break
             else:raise LabError('FAIL_GPUI_OWNED_CONTROL_NOT_ACTIONABLE')
 
-    def clipboard(self,value):
+    def require_private_clipboard(self):
         # The selection belongs to this role's independent TCP-disabled Xvfb, not the host.
-        if not self.env.get('XAUTHORITY','').startswith(str(self.root)) or not Path(self.env['XAUTHORITY']).is_file():
+        authority=self.root/'Xauthority'
+        if self.env.get('XAUTHORITY')!=str(authority) or not authority.is_file() or self.env.get('DISPLAY')!={'a':':91','b':':92','c':':93'}.get(self.role):
             raise LabError('FAIL_GPUI_CLIPBOARD_ISOLATION')
+        if self.command('xdotool','getwindowpid',self.window)!=str(self.proc.pid) or self.command('xdotool','getwindowfocus')!=self.window:
+            raise LabError('FAIL_GPUI_PRIVATE_WINDOW_OWNER')
+
+    def clipboard_once(self,value,consume):
+        self.require_private_clipboard()
+        transfer_once(value,consume,self.env,self.root,LabError)
+
+    def clipboard(self,value):
+        self.require_private_clipboard()
         cp=sp.Popen(['xclip','-selection','clipboard','-in'],env=self.env,cwd=self.root,stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         cp.communicate(value.encode('utf-8'),timeout=4)
         if cp.returncode:raise LabError('FAIL_GPUI_FIXTURE_CLIPBOARD')
@@ -93,13 +104,28 @@ class GpuiGui(Gui):
     def login(self,account):
         print('GPUI_'+self.role.upper()+'_FIND_RECOVERY_OPTION',flush=True)
         self.press('Другие способы входа')
+        # Wait for the actual expanded recovery action before selecting its field.
+        # The old exact baseline had one shared invitation label; the new form has
+        # a distinct recovery origin label. Never fall back on ambiguous/failed UI.
+        self.node('Войти с ключом из буфера')
         print('GPUI_'+self.role.upper()+'_FIND_ORIGIN_FIELD',flush=True)
-        self.press('Ссылка-приглашение',editable=True); self.clipboard('http://127.0.0.1:8080')
-        self.command('xdotool','key','ctrl+a','ctrl+v')
+        origin_label='Адрес сервера или приглашение'
+        try:self.node(origin_label,editable=True,timeout=3)
+        except LabError as e:
+            if str(e)!='FAIL_GPUI_REQUIRED_OWNED_CONTROL':raise
+            origin_label='Ссылка-приглашение'
+        self.press(origin_label,editable=True)
+        self.clipboard_once('http://127.0.0.1:8080',lambda:self.command('xdotool','key','ctrl+a','ctrl+v'))
         print('GPUI_'+self.role.upper()+'_EXPECT_ORIGIN_TEXT',flush=True)
         # Check actual copy from the focused field, not the original clipboard or
         # an AT-SPI Text interface that the pinned AccessKit platform may not expose.
-        self.clipboard('relayhush-independent-copy-check')
+        sentinel='relayhush-independent-copy-check'
+        self.clipboard(sentinel)
+        until=time.monotonic()+3
+        while time.monotonic()<until:
+            if self.command('xclip','-o','-selection','clipboard',allow_empty=True)==sentinel:break
+            time.sleep(.1)
+        else:raise LabError('FAIL_GPUI_RECOVERY_COPY_SENTINEL')
         self.command('xdotool','key','ctrl+a','ctrl+c')
         end=time.monotonic()+3
         while time.monotonic()<end:
@@ -107,7 +133,7 @@ class GpuiGui(Gui):
             time.sleep(.1)
         else:raise LabError('FAIL_GPUI_RECOVERY_ORIGIN_INPUT')
         self.command('xdotool','key','End')
-        self.clipboard(account['token']); self.press('Войти с ключом из буфера')
+        self.clipboard_once(account['token'],lambda:self.press('Войти с ключом из буфера'))
         self.node('NightCrew'); self.clipboard('')
         print('GPUI_'+self.role.upper()+'_AUTHENTICATED_OWN_WINDOW',flush=True)
 

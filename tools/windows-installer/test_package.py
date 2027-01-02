@@ -113,6 +113,14 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             package.render_wix(self.payload, ['relayhush-desktop.exe'], '0.2.0-alpha.1', 'native')
 
+    def test_native_add_remove_programs_uses_artwork_not_a_binary(self):
+        names = [package.IDENTITIES['native'][1]]
+        product = ET.fromstring(package.render_wix(self.payload,names,'0.2.1','native')).find('w:Product',NS)
+        icon = product.find('w:Icon',NS)
+        self.assertEqual(Path(icon.attrib['SourceFile']).read_bytes()[:6], bytes([0,0,1,0,15,0]))
+        self.assertEqual(product.find('w:Property[@Id="ARPPRODUCTICON"]',NS).attrib['Value'], icon.attrib['Id'])
+        self.assertEqual(product.find('.//w:Shortcut',NS).attrib['Target'], '[#clientexe]')
+
     def test_intentional_failure_is_only_available_to_fixture(self):
         root = ET.fromstring(package.render_wix(self.payload, sorted(self.files), '0.2.1', 'fixture', fail_upgrade=True))
         product = root.find('w:Product', NS)

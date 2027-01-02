@@ -131,7 +131,7 @@ impl SafetyControl {
                         let _ = g.stop_app_audio_now();
                     }
                     if flags & VIEW != 0 {
-                        let _ = g.stop_viewing_now();
+                        let _ = g.cleanup_cancelled_view_now();
                     }
                 }
             }

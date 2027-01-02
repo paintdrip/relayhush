@@ -991,6 +991,25 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
     assert_eq!(s, 200);
     assert_eq!(v[0]["id"], 42);
     assert_eq!(v[0]["text"], "legacy text");
+    let (_, summary) = req(
+        &a,
+        "GET",
+        "/api/spaces/1/messages?include_pins=true",
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(summary["messages"], v);
+    assert_eq!(summary["pinned"], json!([]));
+    let (status, _) = req(
+        &a,
+        "POST",
+        "/api/spaces/1/messages/42/pin",
+        &token,
+        json!({"pinned":true}),
+    )
+    .await;
+    assert_eq!(status, 200);
     let (s, v) = req(
         &a,
         "POST",
@@ -1015,6 +1034,21 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
             .await
             .1[0]["text"],
         "legacy text"
+    );
+    let (status, summary) = req(
+        &a,
+        "GET",
+        "/api/spaces/1/messages?include_pins=true",
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(summary["messages"][0]["id"], 42);
+    assert_eq!(summary["messages"][0]["pinned"], true);
+    assert_eq!(
+        summary["pinned"],
+        json!([{"id":42,"preview":"legacy text","has_image":false}])
     );
     drop(a);
     std::fs::remove_file(p).unwrap();
@@ -1203,5 +1237,164 @@ async fn text_only_cannot_configure_or_issue_native_signaling() {
         .await
         .0,
         503
+    );
+}
+
+#[tokio::test]
+async fn profile_rename_preserves_account_and_updates_historical_messages() {
+    let a = app(Settings::memory()).unwrap();
+    let (id, alice) = register(&a, "Alice").await;
+    let (peer, bob) = register(&a, "Bob").await;
+    let (_, room) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Room"})).await;
+    let room = room["id"].as_i64().unwrap();
+    let (_, invite) = req(
+        &a,
+        "POST",
+        &format!("/api/spaces/{room}/invite"),
+        &alice,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/join",
+            &bob,
+            json!({"code":invite["code"]})
+        )
+        .await
+        .0,
+        200
+    );
+    let messages = format!("/api/spaces/{room}/messages");
+    assert_eq!(
+        req(&a, "POST", &messages, &alice, json!({"text":"hello"}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        req(&a, "PATCH", "/api/me", "", json!({"name":"New"}))
+            .await
+            .0,
+        401
+    );
+    for invalid in [" ", "bad\nname", &"x".repeat(65)] {
+        assert_eq!(
+            req(&a, "PATCH", "/api/me", &alice, json!({"name":invalid}))
+                .await
+                .0,
+            400
+        );
+    }
+    let (status, renamed) = req(
+        &a,
+        "PATCH",
+        "/api/me",
+        &alice,
+        json!({"name":"  Новое имя  ","user_id":peer}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(renamed, json!({"user_id":id,"name":"Новое имя"}));
+    assert_eq!(
+        req(&a, "GET", "/api/me", &alice, Value::Null).await.1,
+        renamed
+    );
+    assert_eq!(
+        req(&a, "GET", "/api/me", &bob, Value::Null).await.1["name"],
+        "Bob"
+    );
+    let (status, history) = req(&a, "GET", &messages, &bob, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(history[0]["user_id"], id);
+    assert_eq!(history[0]["name"], "Новое имя");
+}
+
+#[tokio::test]
+async fn desktop_presence_is_visible_only_to_confirmed_friends() {
+    async fn modern(a: &Router, path: &str, token: &str) -> (StatusCode, Value) {
+        let response = a
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("x-relayhush-presence", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+        (status, serde_json::from_slice(&data).unwrap())
+    }
+    let a = app(Settings::memory()).unwrap();
+    let (aid, alice) = register(&a, "Alice").await;
+    let (bid, bob) = register(&a, "Bob").await;
+    let (_, eve) = register(&a, "Eve").await;
+    assert_eq!(modern(&a, "/api/me", &alice).await.0, 200);
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/request",
+            &alice,
+            json!({"user_id":bid})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, incoming) = modern(&a, "/api/friends", &bob).await;
+    assert!(incoming["incoming"][0].get("online").is_none());
+    let (_, outgoing) = modern(&a, "/api/friends", &alice).await;
+    assert!(outgoing["outgoing"][0].get("online").is_none());
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/respond",
+            &bob,
+            json!({"user_id":aid,"accept":true})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, both) = modern(&a, "/api/friends", &bob).await;
+    assert_eq!(both["friends"][0]["online"], true);
+    assert!(both["friends"][0].get("last_seen").is_none());
+    let (_, back) = modern(&a, "/api/friends", &alice).await;
+    assert_eq!(back["friends"][0]["online"], true);
+    let (_, old) = req(&a, "GET", "/api/friends", &alice, Value::Null).await;
+    assert!(old["friends"][0].get("online").is_none());
+    let (_, outsider) = modern(&a, "/api/friends", &eve).await;
+    assert_eq!(outsider["friends"], json!([]));
+    assert_eq!(
+        modern(&a, "/api/friends", "A".repeat(43).as_str()).await.0,
+        401
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/block",
+            &alice,
+            json!({"user_id":bid})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, blocked) = modern(&a, "/api/friends", &alice).await;
+    assert_eq!(blocked["friends"], json!([]));
+    assert!(blocked["blocked"][0].get("online").is_none());
+    assert_eq!(
+        modern(&a, "/api/friends", &bob).await.1["friends"],
+        json!([])
     );
 }

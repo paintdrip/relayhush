@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Relayhush · reply pulse</title>
+  <path fill="#292827" stroke="#8b7965" stroke-width="3" stroke-linejoin="round" d="M37 9h54c17 0 27 10 27 27v45c0 17-11 27-27 27H55l-22 13 3-14C17 105 10 95 10 80V36C10 19 20 9 37 9Z"/>
+  <path fill="none" stroke="#efbc72" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" d="M25 62h16l12-24 17 42 13-27h18"/>
+  <circle fill="#f3dfb1" cx="101" cy="53" r="5"/>
+</svg>

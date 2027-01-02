@@ -2,16 +2,34 @@ name: GPUI member workbench
 on:
   workflow_call:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'crates/desktop/**'
       - 'Cargo.lock'
       - 'scripts/smoke_gpui_window.py'
+      - 'scripts/smoke_gpui_windows.ps1'
+      - 'scripts/test_gpui_windows_attachment_fixture.py'
+      - 'tools/native-notices/gpui_host_evidence.py'
+      - 'scripts/test_gpui_source_notices.py'
       - '.github/workflows/gpui-workbench.yml'
   workflow_dispatch:
+    inputs:
+      paired_text_footprint:
+        description: Run only the bounded same-runner baseline/candidate text footprint diagnostic
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  paired-text-footprint:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.paired_text_footprint) ||
+      (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.body, '[run-gpui-footprint-pair]'))
+    uses: ./.github/workflows/gpui-text-footprint-pair.yml
   window:
+    if: github.event.action != 'ready_for_review' && (github.event_name != 'workflow_dispatch' || !inputs.paired_text_footprint)
     strategy:
       fail-fast: false
       matrix:
@@ -58,11 +76,17 @@ jobs:
       - name: Exercise actual Linux GPUI invitation and composer; check restart and theme
         if: runner.os == 'Linux'
         run: |
-          RELAYHUSH_PRIVATE_XVFB_SCREENSHOT=1 timeout 165s dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1250x24 -nolisten tcp -noreset' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
+          RELAYHUSH_PRIVATE_XVFB_SCREENSHOT=1 timeout 225s dbus-run-session -- xvfb-run -a -s '-screen 0 2600x1800x24 -nolisten tcp -noreset' /usr/bin/python3 scripts/smoke_gpui_window.py target/debug/relayhush-desktop target/debug/relayhush-server "$RUNNER_TEMP/gpui-screens"
       - name: Verify the ordinary Windows GPUI window, invitation, chat and clean close
         if: runner.os == 'Windows' && !cancelled()
         shell: pwsh
-        run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_gpui_windows_attachment_fixture.py'
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          pwsh -NoLogo -NoProfile -File scripts/test_gpui_windows_attachment_rows.ps1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          pwsh -NoLogo -NoProfile -STA -File scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe -VerifyChatAttachments
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Retain empty first-run screen only, even if a later private action fails
         if: runner.os == 'Linux' && !cancelled() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
@@ -80,6 +104,15 @@ jobs:
             ${{ runner.temp }}/gpui-screens/join.png
             ${{ runner.temp }}/gpui-screens/conversation.png
             ${{ runner.temp }}/gpui-screens/conversation-narrow.png
+            ${{ runner.temp }}/gpui-screens/pinned-chat.png
             ${{ runner.temp }}/gpui-screens/settings-light.png
+            ${{ runner.temp }}/gpui-screens/settings-dark.png
+            ${{ runner.temp }}/gpui-screens/settings-narrow.png
+            ${{ runner.temp }}/gpui-screens/settings-light-125.png
+            ${{ runner.temp }}/gpui-screens/settings-dark-125.png
+            ${{ runner.temp }}/gpui-screens/settings-light-150.png
+            ${{ runner.temp }}/gpui-screens/settings-dark-150.png
+            ${{ runner.temp }}/gpui-screens/settings-light-200.png
+            ${{ runner.temp }}/gpui-screens/settings-dark-200.png
           if-no-files-found: error
           retention-days: 7

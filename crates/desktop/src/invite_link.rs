@@ -10,6 +10,13 @@ pub const INVALID_OR_EXPIRED: &str =
     "Invitation expired, already used, or invalid. Ask the owner for a new link";
 const MAX_LINK: usize = 2048;
 
+/// The control server validates the trimmed UTF-8 byte length, not glyph count.
+pub const INVALID_DISPLAY_NAME: &str = "Enter a name between 1 and 64 UTF-8 bytes";
+pub fn valid_display_name(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
+}
+
 // 32 random server bytes encoded URL_SAFE_NO_PAD, as issued by the server.
 fn code_ok(code: &str) -> bool {
     code.len() == 43

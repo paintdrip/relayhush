@@ -1,3 +1,8 @@
+#[cfg(feature = "voice")]
+mod call;
+mod hotkeys;
+#[cfg(all(windows, feature = "voice"))]
+mod mic_panel;
 mod updates;
 use super::*;
 use gpui::{AnyElement, ClickEvent, Div, FontWeight, Role, Stateful, svg};
@@ -15,15 +20,46 @@ fn fine(label: impl Into<SharedString>, p: Colors) -> Div {
         .text_color(rgb(p.subtle))
         .child(label.into())
 }
+fn attachment_preview_caption(bytes: usize, title: &str, kb: &str, mb: &str) -> String {
+    // Small screenshots must not present as 0.0 MB. Keep the visible and
+    // accessible caption identical, including localized units.
+    let size = if bytes < 1024 {
+        format!("<1 {kb}")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} {kb}", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} {mb}", bytes as f64 / (1024.0 * 1024.0))
+    };
+    format!("{title} · {size}")
+}
 fn heading(key: &'static str, label: impl Into<SharedString>, sz: f32) -> Stateful<Div> {
     let label = label.into();
     div()
         .id(format!("heading-{key}"))
         .role(Role::Heading)
+        .aria_label(label.clone())
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(sz))
         .line_height(px(sz + 7.))
         .child(label)
+}
+fn settings_group(key: &'static str, label: &'static str, p: Colors) -> Stateful<Div> {
+    div()
+        .id(format!("group-{key}"))
+        .role(Role::Group)
+        .aria_label(label)
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            heading(key, label, 18.)
+                .pb(px(7.))
+                .border_b_1()
+                .border_color(rgb(p.line)),
+        )
 }
 fn initial(name: &str) -> String {
     name.trim()
@@ -69,6 +105,7 @@ fn avatar(
         circle.child(
             gpui::img(image)
                 .size_full()
+                .rounded(px(width / 2.))
                 .object_fit(gpui::ObjectFit::Cover),
         )
     } else {
@@ -107,11 +144,31 @@ fn btn(
     let over = id.clone();
     let down = id.clone();
     let activated = id.clone();
+    let semantic_action = intent.clone();
+    let owner = cx.entity().downgrade();
+    #[cfg(feature = "voice")]
+    let call_key = matches!(
+        id.as_ref(),
+        "mic" | "deafen" | "participants" | "share" | "leave"
+    );
+    #[cfg(feature = "voice")]
+    let hangup = id.as_ref() == "leave";
     let fg = match look {
+        #[cfg(feature = "voice")]
+        _ if hangup => 0xffffff,
+        #[cfg(feature = "voice")]
+        _ if call_key && glyph == Some("mic-off") => p.danger,
         Look::Primary => p.on_accent,
         Look::Danger => p.danger,
         _ => p.text,
     };
+    let focus_color = if matches!(look, Look::Primary) {
+        p.on_accent
+    } else {
+        p.accent
+    };
+    #[cfg(feature = "voice")]
+    let focus_color = if hangup { 0xffffff } else { focus_color };
     let mut b = div()
         .id(id.clone())
         .focusable()
@@ -131,7 +188,7 @@ fn btn(
         .line_height(px(20.))
         .text_color(rgb(fg))
         .cursor_pointer()
-        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .focus_visible(move |s| s.border_color(rgb(focus_color)))
         .on_hover(cx.listener(move |_, inside: &bool, _, cx| {
             let previous = cx
                 .try_global::<ButtonPulse>()
@@ -151,50 +208,89 @@ fn btn(
             pulse(&activated, c);
             s.action(intent.clone(), w, c)
         }));
-    b = match look {
-        Look::Primary => b
-            .bg(rgb(p.accent))
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.opacity(0.90))
-            .active(|s| s.opacity(0.80)),
-        Look::Selected => b
-            .aria_selected(true)
-            .bg(rgb(p.hover))
-            .font_weight(FontWeight::SEMIBOLD),
-        _ => b
-            .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.line))),
-    };
+    // Settings groups scroll. Invoke this named action directly rather than
+    // dispatching a synthetic pointer at a potentially clipped row centre.
+    if matches!(look, Look::Setting | Look::Compact(_)) || id.as_ref() == "pick-chat-image" {
+        b = b.on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            let _ = owner.update(cx, |shell, cx| {
+                shell.action(semantic_action.clone(), window, cx)
+            });
+        });
+    }
+    #[cfg(not(feature = "voice"))]
+    let (call_key, hangup) = (false, false);
+    b = style_action_surface(b, look, p, call_key, hangup);
+    if matches!(look, Look::Option | Look::Setting | Look::Toggle(_)) {
+        b = b.h_auto().min_h(px(36.)).py(px(6.)).flex_none();
+    }
     let mut content = div().flex().items_center().gap(px(8.));
     if let Some(g) = glyph {
         content = content.child(icon(g, fg, 17.));
     }
-    if matches!(look, Look::Option | Look::Key)
+    if matches!(look, Look::Option | Look::Toggle(_))
         && let Some((name, value)) = style::split_preference(&label)
     {
         let mut v = div()
+            .min_w_0()
             .max_w(gpui::relative(0.55))
-            .truncate()
+            .whitespace_normal()
             .text_size(px(13.))
             .text_color(rgb(p.subtle));
-        if matches!(look, Look::Key) {
+        if matches!(look, Look::Option) {
             v = v
                 .min_w(px(36.))
                 .px(px(7.))
-                .h(px(24.))
-                .line_height(px(22.))
+                .py(px(2.))
+                .min_h(px(24.))
+                .line_height(px(19.))
                 .rounded(px(4.))
                 .text_center()
                 .bg(rgb(p.field))
                 .border_1()
-                .border_color(rgb(p.line));
+                .border_color(rgb(p.control));
         }
         content = content
             .w_full()
             .min_w_0()
-            .gap(px(12.))
-            .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
-            .child(v.child(value.to_owned()));
+            .gap(px(10.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .whitespace_normal()
+                    .child(name.to_owned()),
+            )
+            .child(v.child(value.to_owned()))
+            .when(matches!(look, Look::Option), |row| {
+                row.child(icon("swap", p.subtle, 14.))
+            });
+        if let Look::Toggle(enabled) = look {
+            content = content.child(
+                div()
+                    .w(px(32.))
+                    .h(px(18.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(if enabled { p.accent } else { p.control }))
+                    .bg(rgb(if enabled { p.accent } else { p.field }))
+                    .px(px(2.))
+                    .flex()
+                    .items_center()
+                    .when(enabled, |e| e.justify_end())
+                    .child(div().size(px(12.)).rounded_full().bg(rgb(if enabled {
+                        p.on_accent
+                    } else {
+                        p.control
+                    }))),
+            );
+        }
+    } else if matches!(look, Look::Setting) {
+        content = content
+            .w_full()
+            .min_w_0()
+            .child(div().flex_1().min_w_0().whitespace_normal().child(label))
+            .child(icon("next", p.subtle, 16.));
     } else if !matches!(look, Look::Symbol) {
         content = content.child(div().truncate().child(label));
     }
@@ -211,35 +307,240 @@ fn btn(
         b.child(content)
     }
 }
+fn pin_preview(pin: &relayhush_desktop::PinSummary) -> String {
+    let clean = pin.preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = clean.chars();
+    let mut text: String = chars.by_ref().take(96).collect();
+    if chars.next().is_some() {
+        text.pop();
+        text.push('…');
+    }
+    if pin.has_image {
+        let photo = tr("Photo", "Фото");
+        if text.is_empty() {
+            photo.into()
+        } else {
+            format!("{photo} · {text}")
+        }
+    } else if text.is_empty() {
+        tr("Message", "Сообщение").into()
+    } else {
+        text
+    }
+}
+fn pin_action(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    preview: String,
+    intent: Intent,
+    p: Colors,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    let semantic = intent.clone();
+    let owner = cx.entity().downgrade();
+    let b = div()
+        .id(id.into())
+        .focusable()
+        .tab_stop(true)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_description(preview)
+        .flex()
+        .items_center()
+        .px(px(7.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(px(13.))
+        .cursor_pointer()
+        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent.clone(), w, c)))
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+            let _ = owner.update(cx, |s, cx| s.action(semantic.clone(), w, cx));
+        });
+    style_action_surface(b, Look::Flat, p, false, false)
+}
+fn style_action_surface(
+    mut b: Stateful<Div>,
+    look: Look,
+    p: Colors,
+    call_key: bool,
+    hangup: bool,
+) -> Stateful<Div> {
+    b = match look {
+        Look::Primary => b.bg(rgb(p.accent)).font_weight(FontWeight::SEMIBOLD),
+        Look::Selected => b
+            .aria_selected(true)
+            .bg(rgb(p.hover))
+            .font_weight(FontWeight::SEMIBOLD),
+        Look::Plain | Look::Symbol => b.bg(rgb(p.field)).border_color(rgb(p.control)),
+        Look::Compact(open) => b
+            .h(px(28.))
+            .min_w(px(28.))
+            .px(px(7.))
+            .gap(px(4.))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .rounded(px(5.))
+            .bg(rgb(if open { p.hover } else { p.field }))
+            .border_color(rgb(if open { p.accent } else { p.control })),
+        Look::Danger => b.bg(rgb(p.field)).border_color(rgb(p.danger)),
+        Look::Flat | Look::Option | Look::Setting | Look::Toggle(_) => b,
+    };
+    // GPUI accepts exactly one hover style and one active style for each element.
+    // The call dock is an alternative pointer treatment, not a second decoration
+    // on an already interactive button (which panics as soon as the dock appears).
+    if call_key {
+        return b
+            .h(px(42.))
+            .w(px(if hangup { 60. } else { 44. }))
+            .px(px(0.))
+            .justify_center()
+            .rounded(px(11.))
+            .flex_none()
+            .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
+            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.field })))
+            .active(move |e| e.bg(rgb(if hangup { 0x9d3030 } else { p.line })));
+    }
+    b.hover(move |s| match look {
+        Look::Primary => s.opacity(0.90),
+        Look::Selected => s.bg(rgb(p.field)),
+        _ => s.bg(rgb(p.hover)),
+    })
+    .active(move |s| match look {
+        Look::Primary => s.opacity(0.80),
+        Look::Selected | Look::Plain | Look::Symbol | Look::Danger => s.bg(rgb(p.hover)),
+        _ => s.bg(rgb(p.line)),
+    })
+}
+
 #[derive(Copy, Clone)]
 enum Look {
     Option,
-    Key,
+    Toggle(bool),
+    Setting,
     Plain,
+    Flat,
     Primary,
     Selected,
     Symbol,
     Danger,
+    Compact(bool),
+}
+struct AttachmentHelp {
+    colors: Colors,
+    label: &'static str,
+}
+impl Render for AttachmentHelp {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.colors;
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(5.))
+            .bg(rgb(p.field))
+            .border_1()
+            .border_color(rgb(p.control))
+            .text_color(rgb(p.text))
+            .text_size(px(13.))
+            .child(self.label)
+    }
+}
+fn signin_disabled(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    reason: &'static str,
+    p: Colors,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_description(reason)
+        .h(px(36.))
+        .px(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .flex()
+        .items_center()
+        .bg(rgb(p.hover))
+        .text_color(rgb(p.subtle))
+        .child(label)
+}
+fn signin_problem(id: &'static str, message: impl Into<SharedString>, p: Colors) -> Stateful<Div> {
+    let message = message.into();
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .child(icon("warning", p.danger, 16.))
+        .child(fine(message, p).text_color(rgb(p.danger)).min_w_0())
 }
 impl Shell {
+    pub(super) fn window_layout(&self, w: &Window) -> Layout {
+        let layout = Layout::resolve(
+            w.viewport_size().width.into(),
+            self.nav,
+            self.wide_collapsed,
+        );
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Screen {
+            return Layout::ChatOnly;
+        }
+        layout
+    }
+    pub(super) fn chat_surface_visible(&self, w: &Window) -> bool {
+        let visible = self.window_layout(w).shows_chat()
+            && self.pane == Pane::Conversation
+            && self
+                .session
+                .selected
+                .is_some_and(|room| self.session.can_message(room));
+        #[cfg(feature = "voice")]
+        let visible = visible
+            && !(self.call_here()
+                && !self.call_chat
+                && (self.session.peer.active() || self.session.voice.shell_state().2));
+        visible
+    }
     fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let source = self.origin.read(cx).value().trim().to_owned();
+        let name = self.name.read(cx).value().trim().to_owned();
         let dest = SignInDestination::parse(&source);
-        let is_invite = matches!(&dest, Ok(SignInDestination::Invite(_)));
-        let eligible = (is_invite || self.advanced && dest.is_ok())
-            && !self.name.read(cx).value().trim().is_empty()
-            && !self.session.control.busy()
-            && !self.session.vault.busy();
+        let valid_source = dest
+            .as_ref()
+            .is_ok_and(|d| self.advanced || matches!(d, SignInDestination::Invite(_)));
+        let name_valid = relayhush_desktop::invite_link::valid_display_name(&name);
+        let busy = self.session.control.busy() || self.session.vault.busy();
+        let can_submit = !source.is_empty() && !name.is_empty() && !busy;
+        let saved_default = self.session.remembered_origin.is_some()
+            && self.session.vault.available()
+            && source.is_empty()
+            && name.is_empty()
+            && !self.advanced;
+        let label = if self.advanced {
+            tr(
+                "Server address or invitation",
+                "Адрес сервера или приглашение",
+            )
+        } else {
+            tr("Invitation link", "Ссылка-приглашение")
+        };
         let mut form = div()
             .w_full()
             .max_w(px(456.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(heading(
                 "join-title",
                 tr("Join your group", "Войти к своим"),
-                32.,
+                28.,
             ))
             .child(fine(
                 tr(
@@ -247,58 +548,187 @@ impl Shell {
                     "Вставьте приглашение, которое прислал друг.",
                 ),
                 p,
-            ))
+            ));
+        if let Some(origin) = self
+            .session
+            .remembered_origin
+            .as_ref()
+            .filter(|_| self.session.vault.available())
+        {
+            let caption = format!("{} {origin}", tr("Continue on", "Продолжить на"));
+            let recall = if busy {
+                signin_disabled(
+                    "recall-unavailable",
+                    tr("Continue", "Продолжить"),
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .aria_label(caption)
+                .into_any_element()
+            } else {
+                btn(
+                    "recall",
+                    tr("Continue", "Продолжить"),
+                    Some("join"),
+                    Intent::Recall,
+                    p,
+                    cx,
+                    if saved_default {
+                        Look::Primary
+                    } else {
+                        Look::Plain
+                    },
+                )
+                .when(!saved_default, |e| {
+                    e.bg(rgb(p.field)).border_color(rgb(p.line))
+                })
+                .aria_label(caption)
+                .h(px(42.))
+                .into_any_element()
+            };
+            form = form.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .my(px(6.))
+                    .child(fine(tr("Saved login", "Сохранённый вход"), p))
+                    .child(div().text_size(px(14.)).child(origin.clone()))
+                    .child(recall)
+                    .child(fine(
+                        tr(
+                            "Or sign in with a new invitation below.",
+                            "Или войдите по новому приглашению ниже.",
+                        ),
+                        p,
+                    )),
+            );
+        }
+        form = form
             .child(
                 div()
-                    .mt(px(10.))
+                    .mt(px(6.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .child(tr("Invitation link", "Ссылка-приглашение"))
-                    .child(btn(
-                        "paste-invite",
-                        tr("Paste invitation", "Вставить приглашение"),
-                        None,
-                        Intent::PasteInvite,
-                        p,
-                        cx,
-                        Look::Plain,
-                    )),
+                    .gap(px(6.))
+                    .child(label)
+                    .child(if busy {
+                        signin_disabled(
+                            "paste-invite-unavailable",
+                            tr("Paste invitation", "Вставить приглашение"),
+                            tr("Connecting…", "Подключение…"),
+                            p,
+                        )
+                        .into_any_element()
+                    } else {
+                        btn(
+                            "paste-invite",
+                            tr("Paste invitation", "Вставить приглашение"),
+                            Some("clipboard"),
+                            Intent::PasteInvite,
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line))
+                        .into_any_element()
+                    }),
             )
             .child(self.origin.clone());
-        // A pasted link must not move the next field between pointer down and up.
-        // Leave the same status line in the layout before validation, then replace its text.
-        let mut validity = div().min_h(px(17.));
-        if !source.is_empty() {
-            validity = validity.child(match &dest {
-                Ok(d) => fine(
+        // Reserve a validation line so pasting a link cannot move the next field between
+        // pointer down and pointer up. Never display a code or an unverified origin in the status.
+        let mut validity = div().min_h(px(19.));
+        if valid_source {
+            if let Ok(d) = &dest {
+                validity = validity.child(fine(
                     format!("{} {}", tr("Server:", "Сервер:"), d.endpoint().origin()),
                     p,
-                ),
-                Err(e) => fine(localized_notice(e), p).text_color(rgb(p.danger)),
-            });
+                ));
+            }
+        } else if self.signin_attempted {
+            let message = if self.advanced {
+                dest.as_ref()
+                    .err()
+                    .map(|e| localized_notice(e))
+                    .unwrap_or_else(|| {
+                        tr(
+                            "Enter a valid server address or invitation",
+                            "Введите действующий адрес сервера или приглашение",
+                        )
+                        .to_owned()
+                    })
+            } else {
+                localized_notice(relayhush_desktop::invite_link::INVALID_LINK)
+            };
+            validity = validity.child(signin_problem("invite-validation", message, p));
         }
-        form = form.child(validity);
         form = form
+            .child(validity)
             .child(div().child(tr("Display name", "Имя в чате")))
             .child(self.name.clone());
-        if self.session.vault.available() {
-            form = form.child(btn(
-                "remember",
-                if self.session.remember_after_login {
-                    tr("Remember this login: on", "Запомнить вход: да")
+        if self.signin_attempted && !name_valid {
+            form = form.child(signin_problem(
+                "name-validation",
+                if name.is_empty() {
+                    tr("Enter your display name", "Введите имя в чате").to_owned()
                 } else {
-                    tr("Remember this login: off", "Запомнить вход: нет")
+                    localized_notice(relayhush_desktop::invite_link::INVALID_DISPLAY_NAME)
                 },
-                None,
-                Intent::Remember,
                 p,
-                cx,
-                Look::Plain,
             ));
         }
-        let caption = tr("Join group", "Войти в группу");
-        form = form.child(if eligible {
+        if self.session.vault.available() {
+            let remember = self.session.remember_after_login;
+            let caption = if remember {
+                tr("Remember this login: on", "Запомнить вход: да")
+            } else {
+                tr("Remember this login: off", "Запомнить вход: нет")
+            };
+            form = form.child(if busy {
+                signin_disabled(
+                    "remember-unavailable",
+                    caption,
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                btn(
+                    "remember",
+                    caption,
+                    Some(if remember { "check" } else { "checkbox" }),
+                    Intent::Remember,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .role(Role::CheckBox)
+                .aria_toggled(remember.into())
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .into_any_element()
+            });
+            if remember
+                && self
+                    .session
+                    .remembered_origin
+                    .as_deref()
+                    .is_some_and(|saved| {
+                        dest.as_ref().is_ok_and(|d| d.endpoint().origin() != saved)
+                    })
+            {
+                form = form.child(fine(tr("The other saved server will not be overwritten. Forget that login in Settings to remember this one.", "Сохранённый вход на другой сервер не будет перезаписан. Чтобы запомнить новый, сначала забудьте предыдущий в настройках."), p));
+            }
+        }
+        let caption = if self.advanced && matches!(dest, Ok(SignInDestination::Server(_))) {
+            tr("Create account", "Создать аккаунт")
+        } else {
+            tr("Join group", "Войти в группу")
+        };
+        form = form.child(if can_submit {
             btn(
                 "enter",
                 caption,
@@ -308,70 +738,100 @@ impl Shell {
                 cx,
                 Look::Primary,
             )
-            .aria_description(tr("Invitation and name ready", "Приглашение и имя готовы"))
+            .h(px(42.))
+            .justify_center()
             .into_any_element()
         } else {
-            div()
-                .id("join-unavailable")
-                .aria_description(tr(
-                    "Enter a valid invitation and your name",
-                    "Введите действующее приглашение и своё имя",
-                ))
-                .role(Role::Button)
-                .aria_label(caption)
-                .h(px(36.))
-                .px(px(12.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .bg(rgb(p.hover))
-                .text_color(rgb(p.subtle))
-                .child(caption)
-                .into_any_element()
-        });
-        if let Some(origin) = self.session.remembered_origin.as_ref() {
-            form = form.child(btn(
-                "recall",
-                format!("{} {origin}", tr("Continue on", "Продолжить на")),
-                None,
-                Intent::Recall,
-                p,
-                cx,
-                Look::Plain,
-            ));
-        }
-        let advanced = self.advanced;
-        form = form.child(
-            div()
-                .id("server-options")
-                .role(Role::Button)
-                .aria_label(tr("Other sign-in options", "Другие способы входа"))
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .py(px(8.))
-                .text_size(px(13.))
-                .text_color(rgb(p.subtle))
-                .focus_visible(move |s| s.text_color(rgb(p.accent)))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.advanced = !s.advanced;
-                    cx.notify();
-                }))
-                .child(if advanced {
-                    tr("Hide other options", "Скрыть другие способы входа")
+            signin_disabled(
+                "join-unavailable",
+                caption,
+                if busy {
+                    tr("Connecting…", "Подключение…")
                 } else {
-                    tr("Other sign-in options", "Другие способы входа")
-                }),
-        );
-        if advanced {
-            form=form.child(fine(tr("For an existing account, enter its server address and copy your own recovery key before pressing the button.","Для существующего аккаунта укажите адрес его сервера. Сначала скопируйте личный ключ, затем нажмите кнопку."),p)).child(btn("recover",tr("Sign in with copied key","Войти с ключом из буфера"),None,Intent::Recover,p,cx,Look::Plain));
+                    tr("Enter invitation and name", "Введите приглашение и имя")
+                },
+                p,
+            )
+            .h(px(42.))
+            .justify_center()
+            .into_any_element()
+        });
+        let advanced = self.advanced;
+        let options_caption = if advanced {
+            tr("Hide other options", "Скрыть другие способы входа")
+        } else {
+            tr("Other sign-in options", "Другие способы входа")
+        };
+        if busy {
+            form = form.child(signin_disabled(
+                "server-options-unavailable",
+                options_caption,
+                tr("Connecting…", "Подключение…"),
+                p,
+            ));
+        } else {
+            form = form.child(
+                btn(
+                    "server-options",
+                    options_caption,
+                    Some("expand"),
+                    Intent::SignInOptions,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .aria_expanded(advanced),
+            );
         }
-        if self.session.control.busy() || self.session.vault.busy() {
-            form = form.child(fine(tr("Connecting…", "Подключение…"), p));
+        if advanced {
+            form = form.child(fine(tr("For an existing account, enter its server address and copy your personal recovery key before pressing the button.", "Для существующего аккаунта укажите адрес его сервера. Сначала скопируйте личный ключ, затем нажмите кнопку."), p));
+            let caption = tr("Sign in with copied key", "Войти с ключом из буфера");
+            form = form.child(if busy {
+                signin_disabled(
+                    "recover-unavailable",
+                    caption,
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                btn(
+                    "recover",
+                    caption,
+                    Some("key"),
+                    Intent::Recover,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .into_any_element()
+            });
+        }
+        if busy {
+            form = form.child(
+                fine(tr("Connecting…", "Подключение…"), p)
+                    .id("sign-in-progress")
+                    .role(Role::Status),
+            );
         }
         if !self.session.notice.is_empty() {
-            form = form
-                .child(fine(localized_notice(&self.session.notice), p).text_color(rgb(p.danger)));
+            let notice = localized_notice(&self.session.notice);
+            if self.session.notice == "Disconnected locally" {
+                form = form.child(fine(notice, p).id("signin-status").role(Role::Status));
+            } else {
+                form = form.child(
+                    signin_problem("signin-notice", notice, p)
+                        .p(px(8.))
+                        .rounded(px(7.))
+                        .bg(rgb(p.field))
+                        .border_1()
+                        .border_color(rgb(p.danger)),
+                );
+            }
         }
         div()
             .id("sign-in-scroll")
@@ -380,8 +840,9 @@ impl Shell {
             .overflow_y_scroll()
             .child(
                 div()
-                    .size_full()
-                    .min_h(px(420.))
+                    .w_full()
+                    .min_h(gpui::relative(1.))
+                    .flex_none()
                     .flex()
                     .justify_center()
                     .items_center()
@@ -490,7 +951,7 @@ impl Shell {
                 if self.session.selected == Some(r.id) {
                     Look::Selected
                 } else {
-                    Look::Plain
+                    Look::Flat
                 },
             ));
         }
@@ -518,7 +979,7 @@ impl Shell {
                     if self.session.selected == Some(ch.id) {
                         Look::Selected
                     } else {
-                        Look::Plain
+                        Look::Flat
                     },
                 ));
             }
@@ -531,7 +992,7 @@ impl Shell {
                 Intent::Channel(r.id),
                 p,
                 cx,
-                Look::Plain,
+                Look::Flat,
             ));
         }
         let dms: Vec<_> = self.session.spaces.iter().filter(|s| s.is_dm()).collect();
@@ -553,7 +1014,7 @@ impl Shell {
                 if self.session.selected == Some(ch.id) {
                     Look::Selected
                 } else {
-                    Look::Plain
+                    Look::Flat
                 },
             ));
         }
@@ -576,7 +1037,7 @@ impl Shell {
             Intent::Pane(Pane::Join),
             p,
             cx,
-            Look::Plain,
+            Look::Flat,
         ));
         let mut panel = div()
             .id("channel-navigation")
@@ -604,7 +1065,7 @@ impl Shell {
                             Intent::Nav,
                             p,
                             cx,
-                            Look::Plain,
+                            Look::Flat,
                         ))
                     }),
             )
@@ -626,7 +1087,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |e| e.bg(rgb(p.hover)))
                     .active(move |e| e.bg(rgb(p.line)))
-                    .focus_visible(move |e| e.border_1().border_color(rgb(p.accent)))
+                    .focus_visible(move |e| e.border_color(rgb(p.accent)))
                     .on_click(cx.listener(|me, _: &ClickEvent, w, c| {
                         me.action(Intent::Pane(Pane::Profile), w, c)
                     }))
@@ -636,7 +1097,7 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .px(px(12.))
-                    .border_t_1()
+                    .border_1()
                     .border_color(rgb(p.line))
                     .child(avatar(
                         "account-bar-avatar",
@@ -647,10 +1108,12 @@ impl Shell {
                     ))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .child(div().truncate().child(a.name.clone()))
                             .child(fine(format!("#{}", a.user_id), p)),
-                    ),
+                    )
+                    .child(icon("next", p.subtle, 16.)),
             );
         }
         panel.into_any_element()
@@ -672,6 +1135,10 @@ impl Shell {
             Pane::Contacts => tr("Contacts", "Контакты").into(),
             Pane::Profile => tr("My profile", "Мой профиль").into(),
             Pane::Settings => tr("Settings", "Настройки").into(),
+            #[cfg(feature = "voice")]
+            Pane::Screen if self.screen_focus.is_some() => {
+                tr("Watch a stream", "Просмотр трансляции").into()
+            }
             Pane::Screen => tr("Share your screen", "Демонстрация экрана").into(),
             Pane::Updates => tr("Updates", "Обновления").into(),
             Pane::Channel => tr("New channel", "Новый канал").into(),
@@ -701,6 +1168,28 @@ impl Shell {
             ));
         }
         header = header.child(heading("content-title", head, 18.).truncate().flex_1());
+        #[cfg(feature = "voice")]
+        if self.pane == Pane::Conversation
+            && self.call_here()
+            && self
+                .session
+                .selected
+                .is_some_and(|id| self.session.can_message(id))
+        {
+            header = header.child(btn(
+                "call-view",
+                if self.call_chat {
+                    tr("Call", "Звонок")
+                } else {
+                    tr("Chat", "Чат")
+                },
+                Some(if self.call_chat { "voice" } else { "chat" }),
+                Intent::CallLayout,
+                p,
+                cx,
+                Look::Plain,
+            ));
+        }
         if self.pane != Pane::Conversation {
             header = header.child(btn(
                 "go-back",
@@ -833,29 +1322,42 @@ impl Shell {
                 );
             }
         }
-        let repeat_invite = self.pane == Pane::Conversation
+        let invite_receipt = self
+            .session
+            .invite_copy_feedback(self.pane == Pane::Conversation);
+        let repeat_invite = invite_receipt.is_some()
             && self
                 .session
                 .current_invitation()
                 .is_some_and(|i| i.clipboard_submitted);
-        if !self.session.notice.is_empty() || repeat_invite {
+        if !self.session.notice.is_empty() {
+            let notice = localized_notice(&self.session.notice);
+            body = body.child(
+                div().px(px(16.)).py(px(5.)).child(
+                    fine(notice.clone(), p)
+                        .id("member-action-feedback")
+                        .role(Role::Status)
+                        .aria_label(notice)
+                        .min_w_0(),
+                ),
+            );
+        }
+        if let Some(receipt) = invite_receipt {
+            let text = localized_notice(receipt.message());
             let mut feedback = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .px(px(16.))
-                .py(px(5.));
-            if !self.session.notice.is_empty() {
-                let notice = localized_notice(&self.session.notice);
-                feedback = feedback.child(
-                    fine(notice.clone(), p)
-                        .id("member-action-feedback")
+                .py(px(5.))
+                .child(
+                    fine(text.clone(), p)
+                        .id("invitation-copy-feedback")
                         .role(Role::Status)
-                        .aria_label(notice)
+                        .aria_label(text)
                         .min_w_0()
                         .flex_1(),
                 );
-            }
             if repeat_invite {
                 feedback = feedback.child(btn(
                     "repeat-owner-link",
@@ -904,10 +1406,19 @@ impl Shell {
             ),
             VoiceRoomView::Connecting => (
                 tr("Connecting to voice", "Подключаемся к голосовому каналу"),
-                tr(
-                    "Waiting for the voice connection.",
-                    "Ожидаем голосовое соединение.",
-                ),
+                {
+                    #[cfg(feature = "voice")]
+                    {
+                        self.session
+                            .attempt
+                            .as_ref()
+                            .map_or("", |a| a.stage().label())
+                    }
+                    #[cfg(not(feature = "voice"))]
+                    {
+                        ""
+                    }
+                },
             ),
             VoiceRoomView::Connected => (
                 tr("Connected to voice", "На связи с голосовым каналом"),
@@ -917,6 +1428,10 @@ impl Shell {
                 ),
             ),
         };
+        #[cfg(feature = "voice")]
+        if state == VoiceRoomView::Connected {
+            return self.call_grid(p, cx);
+        }
         let panel = div()
             .id("selected-voice-room")
             .flex_1()
@@ -935,54 +1450,6 @@ impl Shell {
                     .child(heading("voice-room-state", title, 20.).aria_label(title)),
             )
             .child(fine(detail, p));
-        #[cfg(feature = "voice")]
-        let mut panel = panel;
-        #[cfg(feature = "voice")]
-        if state == VoiceRoomView::Connected {
-            let names = self.session.participant_names();
-            let roster = self.session.voice.shell_roster();
-            if !roster.is_empty() {
-                let mut people = div().flex().flex_col().gap(px(8.));
-                for (id, _) in roster {
-                    let name = names
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{} #{id}", tr("Participant", "Участник")));
-                    people = people.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(avatar(
-                                format!("voice-room-member-{id}"),
-                                &name,
-                                32.,
-                                p,
-                                self.session.avatars.shell_picture(id),
-                            ))
-                            .child(div().child(name)),
-                    );
-                }
-                panel = panel.child(people);
-            } else {
-                panel = panel.child(fine(
-                    tr(
-                        "No other connected participants.",
-                        "Других подключённых участников пока нет.",
-                    ),
-                    p,
-                ));
-            }
-            panel = panel.child(div().flex().child(btn(
-                "voice-room-open-mixer",
-                tr("Adjust individual levels", "Настроить громкость участников"),
-                Some("people"),
-                Intent::Pane(Pane::Participants),
-                p,
-                cx,
-                Look::Plain,
-            )));
-        }
         #[cfg(not(feature = "voice"))]
         let _ = cx;
         panel.into_any_element()
@@ -1009,8 +1476,285 @@ impl Shell {
                 ))
                 .into_any_element();
         };
+        #[cfg(feature = "voice")]
+        if self.call_here()
+            && !self.call_chat
+            && self.session.can_message(room)
+            && (self.session.peer.active() || self.session.voice.shell_state().2)
+        {
+            return self.call_grid(p, cx);
+        }
         if self.session.info(room).is_some_and(Space::is_voice) {
             return self.voice_room(room, p, cx);
+        }
+        let history_visible = !self
+            .session
+            .image_ui
+            .viewer
+            .as_ref()
+            .is_some_and(|view| !view.thumbnail);
+        if history_visible
+            && self.session.can_message(room)
+            && let Some(scope) = self.chat_actions.scope()
+        {
+            let pins = &self.session.pin_summaries;
+            if let Some(pin) = pins.first()
+                && let Some(key) = self.chat_actions.row(pin.id)
+            {
+                let preview = pin_preview(pin);
+                let open = self.session.pinned_open;
+                body = body.child(
+                    div()
+                        .id("pinned-message-strip")
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .border_b_1()
+                        .border_color(rgb(p.line))
+                        .child(
+                            div()
+                                .w(px(3.))
+                                .h(px(34.))
+                                .rounded(px(1.5))
+                                .bg(rgb(p.accent))
+                                .flex_none(),
+                        )
+                        .child(
+                            pin_action(
+                                "pinned-message-primary",
+                                tr("Pinned message", "Закреплённое сообщение"),
+                                preview.clone(),
+                                Intent::JumpToPin(key),
+                                p,
+                                cx,
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(44.))
+                            .gap(px(8.))
+                            .child(icon("pin", p.accent, 16.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .line_height(px(16.))
+                                            .text_color(rgb(p.accent))
+                                            .truncate()
+                                            .child(tr("Pinned message", "Закреплённое сообщение")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(px(18.))
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(preview),
+                                    ),
+                            ),
+                        )
+                        .when(self.session.pin_list_available(), |bar| {
+                            bar.child(
+                                btn(
+                                    "pinned-messages-toggle",
+                                    format!("{}", pins.len()),
+                                    Some("pin"),
+                                    Intent::PinnedMessages(scope),
+                                    p,
+                                    cx,
+                                    Look::Compact(open),
+                                )
+                                .flex_none()
+                                .aria_label(tr("All pinned messages", "Все закреплённые сообщения"))
+                                .aria_description(pins.len().to_string())
+                                .aria_expanded(open),
+                            )
+                        }),
+                );
+                if open && self.session.pin_list_available() {
+                    let mut list = div()
+                        .id("pinned-messages-list")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .bg(rgb(p.hover));
+                    if let Some(error) = &self.session.pinned_failure {
+                        list =
+                            list.child(fine(localized_notice(error), p).text_color(rgb(p.danger)));
+                    }
+                    for pin in pins {
+                        if let Some(key) = self.chat_actions.row(pin.id) {
+                            let preview = pin_preview(pin);
+                            let mut row = div()
+                                .id(format!("pinned-message-{}", pin.id))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.));
+                            row = row.child(
+                                pin_action(
+                                    format!("jump-pinned-{}", pin.id),
+                                    tr("Go to message", "Перейти к сообщению"),
+                                    preview.clone(),
+                                    Intent::JumpToPin(key),
+                                    p,
+                                    cx,
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(32.))
+                                .gap(px(8.))
+                                .child(icon("pin", p.accent, 14.))
+                                .child(div().min_w_0().flex_1().truncate().child(preview)),
+                            );
+                            if self.session.can_pin(room) {
+                                row = row.child(
+                                    btn(
+                                        format!("unpin-listed-{}", pin.id),
+                                        tr("Unpin", "Открепить"),
+                                        None,
+                                        Intent::MessageAction(
+                                            key,
+                                            None,
+                                            chat_actions::MessageCommand::Pin(false),
+                                        ),
+                                        p,
+                                        cx,
+                                        Look::Compact(false),
+                                    )
+                                    .flex_none(),
+                                );
+                            }
+                            list = list.child(row);
+                        }
+                    }
+                    body = body.child(list);
+                }
+            }
+            if self.session.pin_context.is_some()
+                || matches!(
+                    self.session.pending_request,
+                    Some(Request::PinnedContext(..))
+                )
+            {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            fine(
+                                if matches!(
+                                    self.session.pending_request,
+                                    Some(Request::PinnedContext(..))
+                                ) {
+                                    tr(
+                                        "Opening pinned message…",
+                                        "Открываем закреплённое сообщение…",
+                                    )
+                                } else {
+                                    tr("Earlier messages", "Более ранние сообщения")
+                                },
+                                p,
+                            )
+                            .flex_1(),
+                        )
+                        .child(btn(
+                            "pinned-back-latest",
+                            tr("Back to latest", "К последним"),
+                            None,
+                            Intent::PinnedLatest(scope),
+                            p,
+                            cx,
+                            Look::Compact(false),
+                        )),
+                );
+            }
+        }
+        if let Some(view) = self
+            .session
+            .image_ui
+            .viewer
+            .as_ref()
+            .filter(|v| v.room == room)
+        {
+            let mut controls = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .child(fine(
+                    if view.thumbnail {
+                        tr("Image preview", "Предпросмотр изображения")
+                    } else {
+                        tr("Image", "Изображение")
+                    },
+                    p,
+                ));
+            if view.thumbnail {
+                controls = controls.child(btn(
+                    "open-full-image",
+                    tr("Open image", "Открыть изображение"),
+                    None,
+                    Intent::ViewChatImage(room, view.id, false),
+                    p,
+                    cx,
+                    Look::Plain,
+                ));
+            }
+            controls = controls.child(btn(
+                "close-chat-image",
+                tr("Close", "Закрыть"),
+                None,
+                Intent::CloseChatImage,
+                p,
+                cx,
+                Look::Plain,
+            ));
+            let preview = gpui::img(view.image.clone())
+                .w_full()
+                .object_fit(gpui::ObjectFit::Contain);
+            if view.thumbnail {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .bg(rgb(p.hover))
+                        .child(controls)
+                        .child(preview.h(px(160.))),
+                );
+            } else {
+                // Full-resolution bytes are fetched only on explicit Open.
+                // Give this view the whole conversation region, not a tiny thumbnail.
+                body = body.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .bg(rgb(p.hover))
+                        .child(controls)
+                        .child(div().flex_1().min_h_0().child(preview.size_full())),
+                );
+                return body.into_any_element();
+            }
         }
         let mut list = div()
             .id("messages")
@@ -1022,9 +1766,17 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(14.));
-        let loading = self.session.messages.is_empty()
-            && self.session.control.busy()
-            && matches!(self.session.pending_request.as_ref(),Some(Request::Messages(id)) if *id==room);
+        let error = self.session.messages_error(room);
+        if let Some(label) = self.session.messages_error_label(room) {
+            list = list.child(
+                fine(label.clone(), p)
+                    .id("messages-error")
+                    .role(Role::Status)
+                    .aria_label(label)
+                    .text_color(rgb(p.danger)),
+            );
+        }
+        let loading = self.session.can_message(room) && self.session.messages_loading(room);
         if loading {
             let label = tr("Loading messages…", "Загружаем сообщения…");
             let mut placeholder = div()
@@ -1040,7 +1792,9 @@ impl Shell {
                     placeholder.child(div().w(px(w)).h(px(8.)).rounded(px(4.)).bg(rgb(p.hover)));
             }
             list = list.child(placeholder);
-        } else if self.session.messages.is_empty() {
+        } else if self.session.visible_messages().is_empty()
+            && (error.is_none() || self.session.messages_loaded_for == Some(room))
+        {
             list = list.child(fine(
                 if self.session.can_message(room) {
                     tr("No messages yet.", "Сообщений пока нет.")
@@ -1053,8 +1807,7 @@ impl Shell {
                 p,
             ));
         }
-        for m in &self.session.messages {
-            let minutes = m.created_at.rem_euclid(86400) / 60;
+        for m in self.session.visible_messages() {
             list = list.child(
                 div()
                     .flex()
@@ -1082,10 +1835,44 @@ impl Shell {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(m.name.clone()),
                                     )
-                                    .child(fine(
-                                        format!("{:02}:{:02} UTC", minutes / 60, minutes % 60),
-                                        p,
-                                    )),
+                                    .child(fine(crate::chat_time::label(m.created_at), p))
+                                    .when(m.pinned, |row| {
+                                        row.child(fine(tr("Pinned", "Закреплено"), p))
+                                    })
+                                    .children(
+                                        self.chat_actions
+                                            .row(m.id)
+                                            .filter(|_| {
+                                                !m.text.is_empty() || self.session.can_pin(room)
+                                            })
+                                            .map(|key| {
+                                                let open = self.chat_actions.ticket(key).is_some();
+                                                let mut trigger = btn(
+                                                    format!("message-actions-{}", m.id),
+                                                    "⋯",
+                                                    None,
+                                                    Intent::ToggleMessageActions(key),
+                                                    p,
+                                                    cx,
+                                                    Look::Compact(open),
+                                                )
+                                                .aria_label(format!(
+                                                    "{} · {}",
+                                                    tr("Message actions", "Действия сообщения"),
+                                                    m.name
+                                                ))
+                                                .aria_description(crate::chat_time::label(
+                                                    m.created_at,
+                                                ))
+                                                .aria_expanded(open);
+                                                if let Some(focus) =
+                                                    self.message_action_focus.get(&m.id)
+                                                {
+                                                    trigger = trigger.track_focus(focus);
+                                                }
+                                                trigger
+                                            }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1095,12 +1882,195 @@ impl Shell {
                                     .mt(px(2.))
                                     .line_height(px(22.))
                                     .child(m.text.clone()),
+                            )
+                            .children(m.image.as_ref().map(|image| {
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(fine(
+                                        format!(
+                                            "{} · {}×{} · {:.1} MB",
+                                            tr("PNG image", "Изображение PNG"),
+                                            image.width,
+                                            image.height,
+                                            image.bytes as f64 / (1024.0 * 1024.0)
+                                        ),
+                                        p,
+                                    ))
+                                    .child(btn(
+                                        format!("preview-image-{}", m.id),
+                                        tr("Preview", "Предпросмотр"),
+                                        None,
+                                        Intent::ViewChatImage(room, m.id, true),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ))
+                                    .child(btn(
+                                        format!("open-image-{}", m.id),
+                                        tr("Open image", "Открыть изображение"),
+                                        None,
+                                        Intent::ViewChatImage(room, m.id, false),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ))
+                            }))
+                            .children(
+                                self.chat_actions
+                                    .row(m.id)
+                                    .and_then(|key| {
+                                        self.chat_actions.ticket(key).map(|ticket| (key, ticket))
+                                    })
+                                    .map(|(key, ticket)| {
+                                        let mut actions = div()
+                                            .id(format!("message-menu-{}", m.id))
+                                            .flex()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap(px(4.))
+                                            .pt(px(4.));
+                                        if !m.text.is_empty() {
+                                            actions = actions.child(btn(
+                                                format!("copy-message-{}", m.id),
+                                                tr("Copy text", "Копировать текст"),
+                                                Some("clipboard"),
+                                                Intent::MessageAction(
+                                                    key,
+                                                    Some(ticket),
+                                                    chat_actions::MessageCommand::Copy,
+                                                ),
+                                                p,
+                                                cx,
+                                                Look::Compact(false),
+                                            ));
+                                        }
+                                        if self.session.can_pin(room) {
+                                            actions = actions.child(btn(
+                                                format!("pin-message-{}", m.id),
+                                                if m.pinned {
+                                                    tr("Unpin", "Открепить")
+                                                } else {
+                                                    tr("Pin", "Закрепить")
+                                                },
+                                                None,
+                                                Intent::MessageAction(
+                                                    key,
+                                                    Some(ticket),
+                                                    chat_actions::MessageCommand::Pin(!m.pinned),
+                                                ),
+                                                p,
+                                                cx,
+                                                Look::Compact(false),
+                                            ));
+                                        }
+                                        actions
+                                    }),
                             ),
                     ),
             );
         }
         body = body.child(list);
         if self.session.can_message(room) {
+            let uploading = self.session.image_uploading();
+            let preparing = self.session.image_ui.preparing;
+            let mut attachment = div()
+                .flex_none()
+                .px(px(16.))
+                .pt(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(6.));
+            if let Some(notice) = &self.session.image_ui.notice {
+                attachment = attachment.child(fine(notice.clone(), p).text_color(rgb(p.danger)));
+            }
+            if let Some(draft) = &self.session.image_ui.draft {
+                let caption = attachment_preview_caption(
+                    draft.png.len(),
+                    tr("PNG attachment preview", "Предпросмотр PNG-вложения"),
+                    tr("KB", "КБ"),
+                    tr("MB", "МБ"),
+                );
+                let mut preview = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("chat-attachment-preview-image")
+                            .role(Role::Image)
+                            .aria_label(tr("Attachment image preview", "Предпросмотр изображения"))
+                            .size(px(112.))
+                            .flex_none()
+                            .child(
+                                gpui::img(draft.preview.clone())
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            ),
+                    )
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            fine(caption.clone(), p)
+                                .id("chat-attachment-preview-caption")
+                                .role(Role::Label)
+                                // AccessKit's Label has text in `value`, not
+                                // `label`; UIA Name and AT-SPI Name use it.
+                                .aria_value(caption)
+                                .whitespace_normal(),
+                        ),
+                    );
+                if uploading {
+                    preview =
+                        preview.child(fine(tr("Sending image…", "Отправляем изображение…"), p));
+                } else if !preparing {
+                    preview = preview
+                        .child(btn(
+                            "send-chat-image",
+                            tr("Send image", "Отправить изображение"),
+                            None,
+                            Intent::SendChatImage(room, self.session.image_ui.generation()),
+                            p,
+                            cx,
+                            Look::Primary,
+                        ))
+                        .child(btn(
+                            "cancel-chat-image",
+                            tr("Cancel", "Отмена"),
+                            None,
+                            Intent::CancelChatImage(room, self.session.image_ui.generation()),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                }
+                attachment = attachment.child(preview);
+            }
+            if preparing {
+                attachment = attachment.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(fine(tr("Preparing preview…", "Готовим предпросмотр…"), p))
+                        .child(btn(
+                            "cancel-image-prepare",
+                            tr("Cancel", "Отмена"),
+                            None,
+                            Intent::CancelChatImage(room, self.session.image_ui.generation()),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )),
+                );
+            }
+            if preparing
+                || self.session.image_ui.draft.is_some()
+                || self.session.image_ui.notice.is_some()
+            {
+                body = body.child(attachment);
+            }
             body = body.child(
                 div()
                     .flex_none()
@@ -1109,6 +2079,53 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .child({
+                        let label = tr("Attach image", "Прикрепить изображение");
+                        let help = tr(
+                            "PNG up to 8 MB · Ctrl+V to paste an image",
+                            "PNG до 8 МБ · Ctrl+V для вставки изображения",
+                        );
+                        if preparing || uploading {
+                            div()
+                                .id("pick-chat-image")
+                                .role(Role::Button)
+                                .aria_label(label)
+                                .aria_description(tr(
+                                    "Image preparation or upload in progress",
+                                    "Идёт подготовка или отправка изображения",
+                                ))
+                                .size(px(42.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(icon("paperclip", p.subtle, 19.))
+                        } else {
+                            btn(
+                                "pick-chat-image",
+                                label,
+                                Some("paperclip"),
+                                Intent::PickChatImage(room),
+                                p,
+                                cx,
+                                Look::Symbol,
+                            )
+                            .size(px(42.))
+                            .flex_none()
+                            .justify_center()
+                            .aria_description(help)
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| AttachmentHelp {
+                                    colors: p,
+                                    label: help,
+                                })
+                                .into()
+                            })
+                        }
+                    })
                     .child(div().flex_1().min_w_0().child(self.entry.clone()))
                     .child(btn(
                         "send",
@@ -1128,81 +2145,80 @@ impl Shell {
         let mut list = div()
             .id("option-list")
             .w_full()
-            .max_w(px(580.))
+            .max_w(px(620.))
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .child(heading(
-                "settings-appearance",
-                tr("Appearance", "Оформление"),
-                20.,
-            ))
-            .child(btn(
-                "language",
-                format!(
-                    "{}: {}",
-                    tr("Language", "Язык"),
-                    if prefs.language == Language::Russian {
-                        "Русский"
-                    } else {
-                        "English"
-                    }
-                ),
-                None,
-                Intent::Language,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .child(btn(
-                "theme",
-                format!(
-                    "{}: {}",
-                    tr("Theme", "Тема"),
-                    if prefs.dark_theme {
-                        tr("Dark", "Тёмная")
-                    } else {
-                        tr("Light", "Светлая")
-                    }
-                ),
-                None,
-                Intent::Theme,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .child(btn(
-                "motion",
-                format!(
-                    "{}: {}",
-                    tr("Reduce motion", "Уменьшить движение"),
-                    if prefs.reduce_motion {
-                        tr("On", "Да")
-                    } else {
-                        tr("Off", "Нет")
-                    }
-                ),
-                None,
-                Intent::Motion,
-                p,
-                cx,
-                Look::Option,
-            ))
-            .when(self.session.account.is_some(), |e| {
-                e.child(btn(
+            .gap(px(16.));
+        if self.session.account.is_some() {
+            list = list.child(
+                settings_group("settings-profile", tr("Profile", "Профиль"), p).child(btn(
                     "settings-open-profile",
-                    tr("Edit profile photo", "Изменить фото профиля"),
+                    tr("Edit profile", "Редактировать профиль"),
                     Some("people"),
                     Intent::Pane(Pane::Profile),
                     p,
                     cx,
-                    Look::Plain,
+                    Look::Setting,
+                )),
+            );
+        }
+        list = list.child(
+            settings_group("settings-appearance", tr("Appearance", "Оформление"), p)
+                .child(btn(
+                    "language",
+                    format!(
+                        "{}: {}",
+                        tr("Language", "Язык"),
+                        if prefs.language == Language::Russian {
+                            "Русский"
+                        } else {
+                            "English"
+                        }
+                    ),
+                    None,
+                    Intent::Language,
+                    p,
+                    cx,
+                    Look::Option,
                 ))
-            })
-            .child(
-                heading("settings-application", tr("Application", "Приложение"), 20.).mt(px(14.)),
-            )
+                .child(btn(
+                    "theme",
+                    format!(
+                        "{}: {}",
+                        tr("Theme", "Тема"),
+                        if prefs.dark_theme {
+                            tr("Dark", "Тёмная")
+                        } else {
+                            tr("Light", "Светлая")
+                        }
+                    ),
+                    None,
+                    Intent::Theme,
+                    p,
+                    cx,
+                    Look::Option,
+                ))
+                .child(btn(
+                    "motion",
+                    format!(
+                        "{}: {}",
+                        relayhush_desktop::i18n::reduced_animations_label(),
+                        if prefs.reduce_motion {
+                            tr("On", "Да")
+                        } else {
+                            tr("Off", "Нет")
+                        }
+                    ),
+                    None,
+                    Intent::Motion,
+                    p,
+                    cx,
+                    Look::Toggle(prefs.reduce_motion),
+                )),
+        );
+        #[allow(unused_mut)]
+        let mut app = settings_group("settings-application", tr("Application", "Приложение"), p)
             .child(btn(
                 "updates",
                 tr("Updates", "Обновления"),
@@ -1210,89 +2226,43 @@ impl Shell {
                 Intent::Pane(Pane::Updates),
                 p,
                 cx,
-                Look::Plain,
+                Look::Setting,
             ));
         #[cfg(feature = "voice")]
+        if cfg!(windows) && self.session.account.is_some() {
+            app = app.child(btn(
+                "preview-owned-window",
+                tr("Preview a window locally", "Предпросмотр окна на этом ПК"),
+                Some("screen"),
+                Intent::Pane(Pane::Screen),
+                p,
+                cx,
+                Look::Setting,
+            ));
+        }
+        #[cfg(windows)]
         {
-            list = list.child(btn(
+            app = app
+                .child(fine(tr("Diagnostics", "Диагностика"), p).mt(px(4.)))
+                .child(fine(r"%LOCALAPPDATA%\Relayhush\diagnostics.log", p));
+        }
+        list = list.child(app);
+        let mut audio = settings_group("settings-audio", tr("Audio", "Микрофон и звук"), p);
+        #[cfg(feature = "voice")]
+        {
+            audio = audio.child(btn(
                 "voice-settings",
                 tr("Voice and audio", "Микрофон и звук"),
                 Some("headphones"),
                 Intent::Pane(Pane::Audio),
                 p,
                 cx,
-                Look::Plain,
+                Look::Setting,
             ));
-            if cfg!(windows) && self.session.account.is_some() {
-                list = list.child(btn(
-                    "preview-owned-window",
-                    tr("Preview a window locally", "Предпросмотр окна на этом ПК"),
-                    Some("screen"),
-                    Intent::Pane(Pane::Screen),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-            }
-        }
-        list = list.child(
-            heading(
-                "settings-hotkeys",
-                tr("Voice shortcuts", "Горячие клавиши"),
-                20.,
-            )
-            .mt(px(12.)),
-        );
-        if cfg!(windows) {
-            list = list.child(fine(
-                tr(
-                    "Global on Windows, even while playing.",
-                    "В Windows работают и во время игры.",
-                ),
-                p,
-            ));
-        } else {
-            list = list.child(fine(
-                tr(
-                    "Global shortcuts are available on Windows.",
-                    "Глобальные сочетания доступны в Windows.",
-                ),
-                p,
-            ));
-        }
-        for (i, key) in relayhush_desktop::HotkeyAction::ALL.into_iter().enumerate() {
-            let caption = if self.capturing == Some(key) {
-                tr(
-                    "Press a combination · Esc to cancel · Delete to clear",
-                    "Нажмите сочетание · Esc для отмены · Delete для сброса",
-                )
-                .to_string()
-            } else {
-                prefs
-                    .hotkeys
-                    .chord(key)
-                    .map(|c| c.display())
-                    .unwrap_or_else(|| tr("Not assigned", "Не назначено").into())
-            };
-            list = list.child(
-                btn(
-                    format!("hotkey-{i}"),
-                    format!("{}: {caption}", key.localized_label()),
-                    None,
-                    Intent::CaptureKey(key),
-                    p,
-                    cx,
-                    Look::Key,
-                )
-                .track_focus(&self.shortcut_rows[i]),
-            );
-        }
-        if let Some(n) = &self.key_notice {
-            list = list.child(fine(n.clone(), p).text_color(rgb(p.danger)));
         }
         let shown = prefs.call_feedback_sounds;
         let owner = cx.entity().downgrade();
-        list = list.child(
+        audio = audio.child(
             btn(
                 "call-sounds",
                 format!(
@@ -1304,11 +2274,11 @@ impl Shell {
                         tr("Off", "Выкл.")
                     }
                 ),
-                Some("voice"),
+                None,
                 Intent::Feedback(shown),
                 p,
                 cx,
-                Look::Option,
+                Look::Toggle(shown),
             )
             // GPUI 0.3's default accessibility Click dispatches a pointer at the layout
             // centre. For a clipped scroll row that can activate nothing or the wrong row.
@@ -1319,41 +2289,68 @@ impl Shell {
                 });
             }),
         );
-        if self.session.account.is_some() {
-            list = list
-                .child(heading("settings-account", tr("Account", "Аккаунт"), 20.).mt(px(14.)))
-                .child(btn(
-                    "copy-key",
-                    tr(
-                        "Copy my private recovery key",
-                        "Скопировать личный ключ входа",
-                    ),
+        list = list.child(audio);
+        let mut hotkeys = settings_group(
+            "settings-hotkeys",
+            tr("Voice shortcuts", "Горячие клавиши"),
+            p,
+        );
+        if cfg!(windows) {
+            hotkeys = hotkeys.child(fine(
+                tr(
+                    "Global on Windows, even while playing.",
+                    "В Windows работают и во время игры.",
+                ),
+                p,
+            ));
+        } else {
+            hotkeys = hotkeys.child(fine(
+                tr(
+                    "Global shortcuts are available on Windows.",
+                    "Глобальные сочетания доступны в Windows.",
+                ),
+                p,
+            ));
+        }
+        list = list.child(hotkeys.child(self.shortcut_editor(prefs.hotkeys, p, cx)));
+        if self.session.account.is_some() || self.session.remembered_origin.is_some() {
+            let mut account = settings_group("settings-account", tr("Account", "Аккаунт"), p);
+            if self.session.account.is_some() {
+                account = account
+                    .child(btn(
+                        "copy-key",
+                        tr(
+                            "Copy my private recovery key",
+                            "Скопировать личный ключ входа",
+                        ),
+                        None,
+                        Intent::CopyToken,
+                        p,
+                        cx,
+                        Look::Plain,
+                    ))
+                    .child(btn(
+                        "sign-out",
+                        tr("Sign out", "Выйти из аккаунта"),
+                        None,
+                        Intent::SignOut,
+                        p,
+                        cx,
+                        Look::Danger,
+                    ));
+            }
+            if self.session.remembered_origin.is_some() {
+                account = account.child(btn(
+                    "forget",
+                    tr("Forget saved login", "Забыть сохранённый вход"),
                     None,
-                    Intent::CopyToken,
+                    Intent::Forget,
                     p,
                     cx,
                     Look::Plain,
-                ))
-                .child(btn(
-                    "sign-out",
-                    tr("Sign out", "Выйти из аккаунта"),
-                    None,
-                    Intent::SignOut,
-                    p,
-                    cx,
-                    Look::Danger,
                 ));
-        }
-        if self.session.remembered_origin.is_some() {
-            list = list.child(btn(
-                "forget",
-                tr("Forget saved login", "Забыть сохранённый вход"),
-                None,
-                Intent::Forget,
-                p,
-                cx,
-                Look::Plain,
-            ));
+            }
+            list = list.child(account);
         }
         div()
             .id("options")
@@ -1386,6 +2383,7 @@ impl Shell {
                 s.voice.shell_state()
             };
             if active {
+                row = row.h(px(66.)).gap(px(8.));
                 let title = if s.peer.active() {
                     &s.peer_label
                 } else {
@@ -1476,6 +2474,9 @@ impl Shell {
                     cx,
                     Look::Symbol,
                 ));
+                if self.call_width > 540. {
+                    row = row.child(div().flex_1());
+                }
             } else {
                 row = row.child(fine(tr("Not in a call", "Вы не в звонке"), p).flex_1());
                 if s.selected.is_some_and(|id| s.can_call(id)) {
@@ -1505,8 +2506,16 @@ impl Shell {
         row.into_any_element()
     }
     fn screen(&mut self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(feature = "voice")]
+        if self.screen_focus.is_some() {
+            return self.screen_viewer(p, cx);
+        }
         let mut l = div()
             .id("screen-sources")
+            .role(Role::Dialog)
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .overflow_y_scroll()
             .p(px(20.))
             .flex()
@@ -1521,7 +2530,6 @@ impl Shell {
             ));
         #[cfg(feature = "voice")]
         {
-            l = self.screen_sources(l, p, cx);
             if cfg!(windows) {
                 if let Some(message) = self
                     .session
@@ -1535,13 +2543,196 @@ impl Shell {
                             .aria_label(message),
                     );
                 }
-                l = l.child(fine(
+                let preview_active = self.session.platform.shell_active_or_pending();
+                let selected_target = self.session.platform.shell_selected_target();
+                l = l.child(heading(
+                    "source-title",
+                    tr("Select a source", "Выберите источник"),
+                    19.,
+                ));
+                let mut tabs = div().flex().flex_wrap().gap(px(8.));
+                for (i, (tab, caption, glyph)) in [
+                    (
+                        ScreenSourceTab::Applications,
+                        tr("Applications", "Приложения"),
+                        "window",
+                    ),
+                    (
+                        ScreenSourceTab::Monitors,
+                        tr("Entire screen", "Весь экран"),
+                        "screen",
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    tabs = tabs.child(
+                        btn(
+                            format!("source-tab-{i}"),
+                            caption,
+                            Some(glyph),
+                            Intent::ScreenTab(tab),
+                            p,
+                            cx,
+                            if self.screen_tab == tab {
+                                Look::Selected
+                            } else {
+                                Look::Plain
+                            },
+                        )
+                        .border_color(rgb(p.line))
+                        .bg(rgb(if self.screen_tab == tab {
+                            p.hover
+                        } else {
+                            p.field
+                        })),
+                    );
+                }
+                l = l.child(tabs).child(fine(tr("Choose a tile to start its local preview. Other sources are never captured.", "Нажмите на плитку для локального предпросмотра. Остальные источники не захватываются."), p));
+                if self.screen_tab == ScreenSourceTab::Applications {
+                    l = l.child(fine(tr("Window sharing requires Windows with isolated secondary-window capture. If unavailable, capture will not start (Windows 11 24H2+ is the verified route).", "Захват окна требует поддержки изоляции окон в Windows. Если её нет, захват не начнётся (проверенный вариант Windows 11 24H2 и новее)."), p));
+                }
+                if !preview_active {
+                    l = l.child(
+                        btn(
+                            "list-windows",
+                            tr("Refresh sources", "Обновить список источников"),
+                            Some("screen"),
+                            Intent::ScreenList,
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line)),
+                    );
+                }
+                let targets = self.session.platform.shell_targets();
+                let mut grid = div().flex().flex_wrap().items_start().gap(px(8.));
+                let mut count = 0;
+                for (n, t) in targets
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, t)| self.screen_tab.accepts(t.target))
+                {
+                    count += 1;
+                    let selected = preview_active && selected_target == Some(t.target);
+                    let glyph = if matches!(t.target, relayhush_platform::CaptureTarget::Window(_))
+                    {
+                        "window"
+                    } else {
+                        "screen"
+                    };
+                    let thumbnail = if selected && let Some(image) = self.local_preview.image() {
+                        div()
+                            .id("local-window-preview")
+                            .role(Role::Image)
+                            .aria_label(tr("Local preview", "Локальный предпросмотр"))
+                            .h(px(120.))
+                            .w_full()
+                            .bg(rgb(p.rail))
+                            .child(
+                                gpui::img(image)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .h(px(76.))
+                            .rounded(px(4.))
+                            .bg(rgb(p.rail))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(glyph, if selected { p.accent } else { p.subtle }, 28.))
+                            .into_any_element()
+                    };
+                    let tile = if selected || preview_active {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(7.))
+                            .w(px(208.))
+                            .min_w_0()
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(rgb(if selected { p.accent } else { p.line }))
+                            .bg(rgb(p.field))
+                            .p(px(8.))
+                            .child(thumbnail)
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(t.name),
+                            )
+                            .child(fine(
+                                if selected {
+                                    tr(
+                                        "Selected · local preview",
+                                        "Выбрано · локальный предпросмотр",
+                                    )
+                                } else {
+                                    tr(
+                                        "Stop current preview first",
+                                        "Сначала остановите предпросмотр",
+                                    )
+                                },
+                                p,
+                            ))
+                            .into_any_element()
+                    } else {
+                        // The complete tile, not only its title, is the explicit preview action.
+                        btn(
+                            format!("target-{n}"),
+                            t.name,
+                            None,
+                            Intent::ScreenStart(t.target),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .w(px(208.))
+                        .h(px(164.))
+                        .p(px(8.))
+                        .flex_col()
+                        .items_start()
+                        .justify_between()
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line))
+                        .child(thumbnail)
+                        .into_any_element()
+                    };
+                    grid = grid.child(tile);
+                }
+                if preview_active
+                    && selected_target.is_some_and(|target| !self.screen_tab.accepts(target))
+                {
+                    l = l.child(fine(tr("The current preview belongs to the other tab. Stop it to choose another source.", "Текущий предпросмотр относится к другой вкладке. Остановите его, чтобы выбрать другой источник."), p));
+                }
+                if count == 0 {
+                    l = l.child(fine(
+                        tr(
+                            "No sources in this tab. Refresh the list.",
+                            "В этой вкладке нет источников. Обновите список.",
+                        ),
+                        p,
+                    ));
+                }
+                l = l.child(grid).child(heading(
+                    "capture-quality",
                     tr(
                         "Quality for the next share",
                         "Качество для следующей трансляции",
                     ),
-                    p,
+                    17.,
                 ));
+                let mut qualities = div().flex().flex_wrap().gap(px(8.));
                 for (i, choice) in media_view::MemberQuality::ALL.into_iter().enumerate() {
                     let caption = match choice {
                         media_view::MemberQuality::Adaptive => tr("Automatic", "Автоматически"),
@@ -1549,45 +2740,53 @@ impl Shell {
                         media_view::MemberQuality::Balanced => "720p · 30 FPS",
                     };
                     let selected = self.session.voice.shell_profile() == choice.transport();
-                    l = l.child(btn(
-                        format!("screen-quality-{i}"),
-                        caption,
-                        None,
-                        Intent::ShareQuality(choice),
+                    if preview_active {
+                        qualities = qualities.child(
+                            div()
+                                .h(px(36.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(rgb(if selected { p.accent } else { p.line }))
+                                .bg(rgb(p.field))
+                                .text_color(rgb(p.subtle))
+                                .child(caption),
+                        );
+                    } else {
+                        qualities =
+                            qualities.child(
+                                btn(
+                                    format!("screen-quality-{i}"),
+                                    caption,
+                                    None,
+                                    Intent::ShareQuality(choice),
+                                    p,
+                                    cx,
+                                    if selected {
+                                        Look::Selected
+                                    } else {
+                                        Look::Plain
+                                    },
+                                )
+                                .bg(rgb(p.field))
+                                .border_color(rgb(if selected { p.accent } else { p.line })),
+                            );
+                    }
+                }
+                l = l.child(qualities);
+                if preview_active {
+                    l = l.child(fine(
+                        tr(
+                            "Stop the current preview to change the capture quality.",
+                            "Остановите предпросмотр для изменения качества захвата.",
+                        ),
                         p,
-                        cx,
-                        if selected {
-                            Look::Selected
-                        } else {
-                            Look::Plain
-                        },
                     ));
                 }
-                l = l.child(btn(
-                    "list-windows",
-                    tr("Choose a window or monitor", "Выбрать окно или монитор"),
-                    Some("screen"),
-                    Intent::ScreenList,
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
-                for (n, t) in self
-                    .session
-                    .platform
-                    .shell_targets()
-                    .into_iter()
-                    .enumerate()
-                {
-                    l = l.child(btn(
-                        format!("target-{n}"),
-                        t.name,
-                        None,
-                        Intent::ScreenStart(t.target),
-                        p,
-                        cx,
-                        Look::Plain,
-                    ));
+                if !self.session.voice.is_sharing_requested() {
+                    l = l.child(fine(tr("Application sound starts off. You may explicitly choose one app's sound after sharing starts.", "Звук приложения при запуске выключен. После начала трансляции можно отдельно выбрать звук приложения."), p));
                 }
                 let live = self.session.voice.shell_session().is_some();
                 let sharing = self.session.voice.is_sharing_requested();
@@ -1621,6 +2820,21 @@ impl Shell {
                         Look::Danger,
                     ));
                 }
+                if !sharing {
+                    l = l.child(
+                        btn(
+                            "cancel-source",
+                            tr("Cancel", "Отмена"),
+                            Some("back"),
+                            Intent::Pane(Pane::Conversation),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line)),
+                    );
+                }
             } else {
                 l = l.child(fine(
                     tr(
@@ -1630,6 +2844,7 @@ impl Shell {
                     p,
                 ));
             }
+            l = self.screen_sources(l, p, cx);
         }
         #[cfg(not(feature = "voice"))]
         {
@@ -1644,20 +2859,46 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_chat_actions(w, cx);
+        // Resolve the requested stable ID against this exact render's child order,
+        // rather than keeping an index that a worker reply could shift before layout.
+        self.reconcile_timeline(w);
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
+        {
+            self.screen_native_fullscreen = w.is_fullscreen();
+        }
+        #[cfg(feature = "voice")]
         if self.pane == Pane::Screen && self.session.account.is_some() {
-            let (g, f) = self.session.platform.shell_frames(true);
-            self.local_preview.update(g, f);
-            let (g, f) = self.session.voice.shell_frames();
-            self.remote_preview.update(g, f);
+            if let Some(focus) = self.screen_focus.as_ref() {
+                self.local_preview.update(None, None);
+                let available = self
+                    .session
+                    .voice
+                    .shell_tracks()
+                    .0
+                    .iter()
+                    .any(|t| focus.matches(self.session.voice.shell_session(), &t.track_sid));
+                if available && !self.session.voice.shell_view_ended() {
+                    let (g, f) = self.session.voice.shell_frames();
+                    self.remote_preview.update(g, f);
+                } else {
+                    self.remote_preview.update(None, None);
+                }
+            } else {
+                self.remote_preview.update(None, None);
+                let (g, f) = self.session.platform.shell_frames(true);
+                self.local_preview.update(g, f);
+            }
         } else {
             self.local_preview.update(None, None);
             self.remote_preview.update(None, None);
         }
-        let mut layout = Layout::at(w.viewport_size().width.into(), self.nav);
-        if layout == Layout::Columns && self.wide_collapsed {
-            layout = Layout::ChatOnly;
+        let layout = self.window_layout(w);
+        #[cfg(feature = "voice")]
+        {
+            self.call_width = f32::from(w.viewport_size().width)
+                - if layout == Layout::Columns { 290. } else { 0. };
         }
         if let Some(a) = self.session.account.as_ref() {
             use std::collections::BTreeSet;
@@ -1684,9 +2925,8 @@ impl Render for Shell {
             }
             #[cfg(feature = "voice")]
             if self.pane == Pane::Participants
-                || (self.pane == Pane::Conversation
-                    && self.session.selected.is_some()
-                    && self.session.selected == self.session.call_space)
+                || (self.pane == Pane::Screen && self.screen_focus.is_some())
+                || (self.pane == Pane::Conversation && self.call_here())
             {
                 ids.extend(
                     self.session
@@ -1726,20 +2966,61 @@ impl Render for Shell {
                 "DejaVu Sans"
             })
             .capture_key_down(cx.listener(|s, e, w, cx| s.capture(e, w, cx)))
+            .on_modifiers_changed(
+                cx.listener(|s, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    if s.capturing.is_some() {
+                        s.shortcut_modifiers = event.modifiers;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
             .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
             .on_action(cx.listener(|s, _: &CancelShortcut, w, cx| {
                 s.cancel_capture();
-                s.key_notice = None;
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Escape, w, cx| {
-                s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                if s.session.avatars.shell_has_crop() {
+                    s.action(Intent::AvatarCancel, w, cx);
+                    return;
+                }
+                #[cfg(feature = "voice")]
+                if s.screen_escape(w, cx) {
+                    return;
+                }
+                if s.pane == Pane::Conversation && s.session.image_navigation_active() {
+                    s.action(Intent::CloseChatImage, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                } else if s.session.pinned_open {
+                    s.session.pinned_open = false;
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if (s.session.pin_context.is_some()
+                    || matches!(s.session.pending_request, Some(Request::PinnedContext(..))))
+                    && let Some(scope) = s.chat_actions.scope()
+                {
+                    s.action(Intent::PinnedLatest(scope), w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                } else if s.chat_actions.open_row().is_some() {
+                    s.close_chat_actions(w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                } else {
+                    s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                }
             }));
+        if self.session.avatars.shell_has_crop() {
+            return root.child(self.crop_dialog(p, cx));
+        }
         let mut header = div()
             .h(px(44.))
             .flex_none()
@@ -1787,7 +3068,7 @@ impl Render for Shell {
                 cx,
             ));
         }
-        if !signed || layout != Layout::NavigationOnly {
+        if !signed || layout.shows_chat() {
             center = center.child(self.content(p, cx));
         }
         let mut root = root.child(header).child(center);
@@ -1802,3 +3083,65 @@ mod contacts;
 #[cfg(feature = "voice")]
 mod native_media;
 mod profile;
+
+#[cfg(test)]
+mod action_surface_regression {
+    use super::*;
+    #[test]
+    fn attachment_caption_is_localized_and_never_rounds_a_tiny_png_to_zero_mb() {
+        for (title, kb, mb) in [
+            ("PNG attachment preview", "KB", "MB"),
+            ("Предпросмотр PNG-вложения", "КБ", "МБ"),
+        ] {
+            assert_eq!(
+                attachment_preview_caption(117, title, kb, mb),
+                format!("{title} · <1 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1023, title, kb, mb),
+                format!("{title} · <1 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1536, title, kb, mb),
+                format!("{title} · 1.5 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1024 * 1024, title, kb, mb),
+                format!("{title} · 1.0 {mb}")
+            );
+        }
+    }
+    #[test]
+    fn actual_gpui_call_buttons_register_pointer_styles_only_once() {
+        for dark in [true, false] {
+            for look in [
+                Look::Flat,
+                Look::Option,
+                Look::Setting,
+                Look::Toggle(true),
+                Look::Compact(false),
+                Look::Compact(true),
+                Look::Plain,
+                Look::Symbol,
+                Look::Danger,
+                Look::Selected,
+                Look::Primary,
+            ] {
+                for (id, call_key, hangup) in [
+                    ("ordinary", false, false),
+                    ("mic", true, false),
+                    ("leave", true, true),
+                ] {
+                    // Real GPUI Elements immediately reject a second hover/active registration.
+                    let _button = style_action_surface(
+                        div().id(id),
+                        look,
+                        Colors::for_dark(dark),
+                        call_key,
+                        hangup,
+                    );
+                }
+            }
+        }
+    }
+}

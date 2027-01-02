@@ -1,6 +1,6 @@
 use relayhush_desktop::{
     Endpoint,
-    invite_link::{Invitation, SignInDestination},
+    invite_link::{Invitation, SignInDestination, valid_display_name},
 };
 const CODE: &str = "qR0VO1XU_Xuc8KxH5X7FDE8mQZpBHHtloWQ3_fg5UlM";
 #[test]
@@ -60,4 +60,14 @@ fn dangerous_and_ambiguous_inputs_never_yield_a_network_request() {
     }
     assert_eq!(Invitation::join_code_for(&e, CODE).unwrap(), CODE);
     assert!(Invitation::from_code(&e, "bad").is_err());
+}
+
+#[test]
+fn display_name_uses_the_control_servers_trimmed_utf8_byte_limit() {
+    assert!(valid_display_name(&"A".repeat(64)));
+    assert!(valid_display_name(&format!("  {}  ", "я".repeat(32))));
+    assert!(!valid_display_name(&"я".repeat(33)));
+    assert!(!valid_display_name("  "));
+    assert!(!valid_display_name("name\nother"));
+    assert!(Invitation::parse("https://example.invalid/invite#…").is_err());
 }

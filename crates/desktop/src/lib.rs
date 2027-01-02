@@ -1,7 +1,10 @@
 //! Native client state and bounded asynchronous HTTP transport.
+pub mod chat_attachment;
 pub mod device_choice;
+pub mod hotkey_editor;
 pub mod i18n;
 pub mod invite_link;
+pub mod presence;
 pub use i18n::{
     Language, hotkey_label, language, localized_error, localized_notice, set_language, tr,
 };
@@ -52,11 +55,20 @@ pub use control_error::{AuthDisposition, ControlError};
 pub enum Request {
     Register(String),
     Me,
+    Presence,
+    Rename(String),
     Spaces,
     Create(String),
     Join(String),
     Invite(i64),
     Messages(i64),
+    ChatSnapshot(i64),
+    PinnedMessages(i64),
+    PinnedContext(i64, i64),
+    Reaction(i64, i64, String, bool),
+    PinMessage(i64, i64, bool),
+    SendImage(i64, std::sync::Arc<Vec<u8>>),
+    FetchImage(i64, i64, bool),
     Send(i64, String),
     CallJoin(i64),
     CallHeartbeat(i64, String),
@@ -90,6 +102,11 @@ impl Controller {
         let ticket = Ticket(self.generation);
         self.pending = Some(ticket);
         Some(ticket)
+    }
+    /// Reserve an independent low-priority ticket without making normal controls busy.
+    pub fn background_ticket(&mut self) -> Ticket {
+        self.generation = self.generation.wrapping_add(1);
+        Ticket(self.generation)
     }
     pub fn select_space(&mut self, id: i64) {
         if self.selected != Some(id) {
@@ -157,6 +174,8 @@ pub struct Friend {
     pub user_id: i64,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub online: Option<bool>,
 }
 #[derive(Clone, Default, Deserialize)]
 pub struct FriendList {
@@ -167,13 +186,96 @@ pub struct FriendList {
     pub blocked: Vec<Friend>,
 }
 
-#[derive(Clone, Deserialize)]
+pub const REACTION_EMOJI: &[&str] = &["👍", "❤️", "😂", "🎉", "😮"];
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub count: u64,
+    pub mine: bool,
+}
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Message {
     pub id: i64,
     pub user_id: i64,
     pub name: String,
     pub text: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub image: Option<chat_attachment::ImageAttachment>,
+}
+/// Bounded, room-authorized metadata for the compact pin bar; never image bytes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct PinSummary {
+    pub id: i64,
+    pub preview: String,
+    pub has_image: bool,
+}
+impl PinSummary {
+    pub fn from_message(message: &Message) -> Self {
+        let preview = message
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut chars = preview.chars();
+        let mut preview: String = chars.by_ref().take(96).collect();
+        if chars.next().is_some() {
+            preview.pop();
+            preview.push('…');
+        }
+        Self {
+            id: message.id,
+            preview,
+            has_image: message.image.is_some(),
+        }
+    }
+}
+/// Opt-in to the existing history GET; an older server can still return its array.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum ChatSnapshot {
+    Current {
+        messages: Vec<Message>,
+        pinned: Vec<PinSummary>,
+    },
+    Legacy(Vec<Message>),
+}
+impl ChatSnapshot {
+    pub fn into_parts(self) -> (Vec<Message>, Option<Vec<PinSummary>>) {
+        match self {
+            Self::Current { messages, pinned } => {
+                let mut ids = std::collections::BTreeSet::new();
+                let pinned = pinned
+                    .into_iter()
+                    .filter(|pin| pin.id > 0 && ids.insert(pin.id))
+                    .take(30)
+                    .collect();
+                (messages, Some(pinned))
+            }
+            Self::Legacy(messages) => (messages, None),
+        }
+    }
+}
+#[derive(Deserialize)]
+pub struct PinnedContext {
+    pub anchor_id: i64,
+    pub messages: Vec<Message>,
+}
+impl PinnedContext {
+    pub fn valid_for(&self, id: i64) -> bool {
+        self.anchor_id == id
+            && self.messages.len() <= 41
+            && self.messages.windows(2).all(|pair| pair[0].id < pair[1].id)
+            && self
+                .messages
+                .iter()
+                .any(|message| message.id == id && message.pinned)
+    }
 }
 #[derive(Deserialize)]
 pub struct Invite {
@@ -190,10 +292,18 @@ pub struct CallToken {
 }
 pub enum Reply {
     Account(Account),
+    Presence,
+    Renamed(Account),
     Spaces(Vec<Space>),
     Space(Space),
     Invite(Invite),
     Messages(Vec<Message>),
+    ChatSnapshot(ChatSnapshot),
+    PinnedMessages(Vec<Message>),
+    PinnedContext(PinnedContext),
+    MessageChanged(Message),
+    SentImage(Message),
+    FetchedImage(chat_attachment::ImagePixels),
     Sent(Message),
     CallJoined(CallLease),
     CallHeartbeat,
@@ -211,6 +321,7 @@ struct Job {
     request: Request,
     endpoint: Endpoint,
     token: Option<String>,
+    background: bool,
 }
 pub struct Worker {
     send: SyncSender<Job>,
@@ -218,7 +329,7 @@ pub struct Worker {
 }
 impl Worker {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
-        let (send, recv) = mpsc::sync_channel::<Job>(1);
+        let (send, recv) = mpsc::sync_channel::<Job>(2);
         let (out, results) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
             let agent = ureq::Agent::new_with_config(
@@ -252,19 +363,86 @@ impl Worker {
                 request,
                 endpoint,
                 token,
+                background: false,
             })
             .map_err(|_| "Request queue is busy; try again")
     }
+    /// A single bounded background read shares the existing worker. A foreground
+    /// request can occupy the second queue slot; it never becomes a disabled control.
+    pub fn try_background(
+        &self,
+        ticket: Ticket,
+        request: Request,
+        endpoint: Endpoint,
+        token: String,
+    ) -> Result<(), &'static str> {
+        if !matches!(
+            request,
+            Request::Presence | Request::Friends | Request::Spaces
+        ) {
+            return Err("Unsupported background request");
+        }
+        self.send
+            .try_send(Job {
+                ticket,
+                request,
+                endpoint,
+                token: Some(token),
+                background: true,
+            })
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "Request queue is busy; try again",
+                mpsc::TrySendError::Disconnected(_) => {
+                    "Control worker unavailable; restart the app"
+                }
+            })
+    }
 }
 fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
+    match &job.request {
+        Request::SendImage(room, png) => {
+            return chat_attachment::upload(agent, &job.endpoint, job.token.as_deref(), *room, png)
+                .map(Reply::SentImage);
+        }
+        Request::FetchImage(room, id, thumb) => {
+            return chat_attachment::download(
+                agent,
+                &job.endpoint,
+                job.token.as_deref(),
+                *room,
+                *id,
+                *thumb,
+            )
+            .map(Reply::FetchedImage);
+        }
+        _ => {}
+    }
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
-        Request::Me => ("/api/me".into(), None),
+        Request::Me | Request::Presence => ("/api/me".into(), None),
+        Request::Rename(name) => ("/api/me".into(), Some(json!({"name":name}))),
         Request::Spaces => ("/api/spaces".into(), None),
         Request::Create(name) => ("/api/spaces".into(), Some(json!({"name":name}))),
         Request::Join(code) => ("/api/join".into(), Some(json!({"code":code}))),
         Request::Invite(id) => (format!("/api/spaces/{id}/invite"), Some(json!({}))),
         Request::Messages(id) => (format!("/api/spaces/{id}/messages"), None),
+        Request::ChatSnapshot(id) => (format!("/api/spaces/{id}/messages?include_pins=true"), None),
+        Request::PinnedContext(room, id) => (
+            format!("/api/spaces/{room}/messages/{id}/pinned-context"),
+            None,
+        ),
+        Request::PinnedMessages(id) => (format!("/api/spaces/{id}/messages/pinned"), None),
+        Request::Reaction(room, id, emoji, selected) => (
+            format!("/api/spaces/{room}/messages/{id}/reaction"),
+            Some(json!({"emoji":emoji,"selected":selected})),
+        ),
+        Request::PinMessage(room, id, pinned) => (
+            format!("/api/spaces/{room}/messages/{id}/pin"),
+            Some(json!({"pinned":pinned})),
+        ),
+        Request::SendImage(..) | Request::FetchImage(..) => {
+            unreachable!("binary attachment transport handled above")
+        }
         Request::Send(id, text) => (
             format!("/api/spaces/{id}/messages"),
             Some(json!({"text":text})),
@@ -308,15 +486,29 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     let addr = job.endpoint.url(&path);
     // Never put tokens in URLs or follow redirects. No network errors with raw request context are displayed.
     let mut res = if let Some(body) = body {
-        let mut req = agent.post(&addr);
+        let mut req = if matches!(job.request, Request::Rename(_)) {
+            agent.patch(&addr)
+        } else {
+            agent.post(&addr)
+        };
         if let Some(token) = &job.token {
-            req = req.header("Authorization", format!("Bearer {token}"));
+            req = req
+                .header("Authorization", format!("Bearer {token}"))
+                .header("X-Relayhush-Presence", "1");
         }
         req.send_json(body)
     } else {
         let mut req = agent.get(&addr);
+        if job.background {
+            req = req
+                .config()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build();
+        }
         if let Some(token) = &job.token {
-            req = req.header("Authorization", format!("Bearer {token}"));
+            req = req
+                .header("Authorization", format!("Bearer {token}"))
+                .header("X-Relayhush-Presence", "1");
         }
         req.call()
     }
@@ -353,10 +545,19 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     }
     match job.request {
         Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
+        Request::Presence => parse::<Account>(v).map(|_| Reply::Presence),
+        Request::Rename(_) => parse(v).map(Reply::Renamed),
         Request::Spaces => parse(v).map(Reply::Spaces),
         Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),
         Request::Invite(_) => parse(v).map(Reply::Invite),
         Request::Messages(_) => parse(v).map(Reply::Messages),
+        Request::ChatSnapshot(_) => parse(v).map(Reply::ChatSnapshot),
+        Request::PinnedContext(..) => parse(v).map(Reply::PinnedContext),
+        Request::PinnedMessages(_) => parse(v).map(Reply::PinnedMessages),
+        Request::Reaction(..) | Request::PinMessage(..) => parse(v).map(Reply::MessageChanged),
+        Request::SendImage(..) | Request::FetchImage(..) => {
+            unreachable!("binary attachment transport handled above")
+        }
         Request::Send(_, _) => parse(v).map(Reply::Sent),
         Request::Friends => parse(v).map(Reply::Friends),
         Request::OpenDm(_) => parse(v).map(Reply::Dm),
@@ -922,5 +1123,35 @@ mod localization_preference_tests {
             serde_json::from_value(serde_json::to_value(selected).unwrap()).unwrap();
         assert!(restored.reduce_motion);
         assert!(!restored.dark_theme);
+    }
+}
+
+#[cfg(test)]
+mod pin_snapshot_contract {
+    use super::*;
+
+    #[test]
+    fn missing_pin_is_not_room_denial_or_call_teardown() {
+        let requested = Request::PinnedContext(7, 12);
+        assert_eq!(
+            ControlError::Http(404).auth_disposition(Some(&requested), true, Some(7)),
+            AuthDisposition::Unchanged
+        );
+        assert_eq!(
+            ControlError::Http(403).auth_disposition(Some(&requested), true, Some(7)),
+            AuthDisposition::Call
+        );
+    }
+    #[test]
+    fn current_snapshot_retains_old_pin_summary_and_legacy_arrays_remain_readable() {
+        let current: ChatSnapshot = serde_json::from_value(serde_json::json!({"messages":[],"pinned":[{"id":9,"preview":"Old message","has_image":false},{"id":5,"preview":"","has_image":true}]})).unwrap();
+        let (history, pins) = current.into_parts();
+        assert!(history.is_empty());
+        assert_eq!(
+            pins.unwrap().iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![9, 5]
+        );
+        let legacy: ChatSnapshot = serde_json::from_value(serde_json::json!([])).unwrap();
+        assert!(legacy.into_parts().1.is_none());
     }
 }

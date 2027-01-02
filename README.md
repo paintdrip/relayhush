@@ -31,6 +31,10 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 
 <sub>Real private-fixture chat and server-verified message receipt. This screenshot is from a text-mode development build, so the bottom bar correctly shows that voice is unavailable.</sub>
 
+**Published Windows build 2.** [v0.2.0.2](https://github.com/paintdrip/relayhush/releases/tag/v0.2.0.2) contains the maintainer’s unsigned Windows x64 Setup and its SHA-256 file. This is separate from the older source ZIP above. Its [call and diagnostic notes](docs/WINDOWS-VOICE-BUILD-2-RU.md) are historical; later source changes are not in that installer. The public release notes identify the incomplete full CI and physical-headset checks. The [first manual transition to an eligible stable MSI](docs/WINDOWS-FIRST-STABLE-MIGRATION-RU.md) is separate; the historical build has no stable updater channel.
+
+**Native UX improvements.** [Русская карта изменений, проверок и ограничений](docs/2027-01-02-UX-ACCEPTANCE-RU.md) covers the new sign-in, PNG crop and display names, shortcut controls, compact chat actions and paperclip/Ctrl+V image previews, capture and private friend status. Owned BMP screenshot data can be normalized locally to PNG; the full Windows Ctrl+V preview remains under native verification. File-path metadata is never inserted as text. Legacy reaction data and endpoint remain compatible; reaction controls and rendering are removed from the current client interface. Pinned messages use a compact amber strip with a real history jump, including explicitly opened earlier pinned context on a compatible server. See [chat metadata](docs/CHAT-METADATA.md). Deploying a new client by itself does not install these server capabilities. Native GPUI (including stable-client) presents local calendar timestamps; the historical no-GPUI text diagnostic retains its explicitly labelled UTC clock and does not add Chrono to its separately reviewed graph.
+
 ## Features
 
 - **Private groups and direct messages.** Join by invitation, organize text and voice channels, add friends and share profile photos with authorized contacts.
@@ -39,6 +43,12 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 - **Your local mix.** Adjust a person's voice or shared-app audio independently, without changing another listener's mix. Deafen takes priority and restoring listening never reopens your microphone.
 - **A native workbench.** Dark and light Gruvbox themes, Russian by default, saved English, keyboard controls, reduced motion and a version-aware update action. An optional Windows game HUD does not inject into the game.
 - **Self-hosted.** A private Relayhush control server, LiveKit SFU and authenticated TURN relay. No public hosted account service is required.
+
+**Voice messages and transcription:** not implemented. Existing private PNG
+attachments are separate. The [offline Opus feasibility probe and proposed
+opt-in architecture](docs/VOICE-NOTES-FEASIBILITY-RU.md) do not establish the
+physical Windows gaming or server load budget required to enable recording,
+playback or ASR.
 
 The source wizard uses the upstream WebRTC SDK. Its build lacks the custom per-track volume bridge and packaged MSI/portable updates. See [verification and limitations](#verification-and-release-readiness).
 
@@ -103,6 +113,14 @@ No public server has been provisioned, and the project does not claim audited en
 
 ## Verification and release readiness
 
+The links below are historical development runs on their own source snapshots,
+not a test verdict for the latest candidate or a ready Windows installer.
+The [dated UX acceptance ledger](docs/2027-01-02-UX-ACCEPTANCE-RU.md#фактические-проверки-и-границы-доказательств)
+distinguishes the e5bf731/b3f731 passes and failures from later source changes.
+In particular, the prior [Windows PNG paste check](https://github.com/paintdrip/relayhush/actions/runs/53233451848/job/164851701575)
+did not pass on that snapshot; the [prepared Windows source lock rejection](https://github.com/paintdrip/relayhush/actions/runs/53233451866/job/164852912696)
+is not an installer result. Fresh exact-candidate evidence is required.
+
 | Development evidence | Result |
 | --- | --- |
 | Native GPUI on Windows Server 2022 and 2025 | [Actual ordinary windows, settings, chat and native control checks](https://github.com/paintdrip/relayhush/actions/runs/52711711352) |
@@ -137,3 +155,5 @@ The default test server binds loopback. Native voice source builds are developer
 | [Changelog](CHANGELOG.md) · [Release history](docs/RELEASE-RECORD.md) | Changes and verified releases |
 
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. Relayhush is an independent project, unaffiliated with Discord.
+
+The Windows GPUI source build includes the original [Relayhush application icon](docs/WINDOWS-BRAND.md) at title bar, taskbar and Explorer sizes.

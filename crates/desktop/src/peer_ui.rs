@@ -280,6 +280,10 @@ impl PeerUi {
     pub fn room(&self) -> Option<i64> {
         self.room
     }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn take_shell_error(&mut self) -> Option<String> {
+        self.error.take()
+    }
     pub fn active(&self) -> bool {
         self.worker.is_some()
     }
@@ -348,6 +352,7 @@ impl PeerUi {
         if self.active() {
             return;
         }
+        crate::panic_receipt::set_phase(crate::panic_receipt::Phase::PeerStart);
         self.error = None;
         self.group_required = false;
         self.direct = false;

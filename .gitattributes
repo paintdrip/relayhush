@@ -38,3 +38,6 @@ scripts/windows_gpui_owned_pattern.cs -text
 
 # Reconstruct the independent prepared-GPUI registry model from exact source metadata.
 tools/native-notices/gpui-prepared-source-model.json -text
+
+# Original RGBA application icon, pinned by source archive guard.
+crates/desktop/assets/relayhush.ico -text

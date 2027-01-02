@@ -12,7 +12,7 @@ const MAX: u64 = 128 * 1024;
 fn allowed(k: &str) -> bool {
     matches!(
         k,
-        "relayhush-preferences-v1" | "relayhush-participant-mixes-v1"
+        "relayhush-microphone-v1" | "relayhush-preferences-v1" | "relayhush-participant-mixes-v1"
     ) || k == crate::session_store::KEY
 }
 fn plain_file(meta: &std::fs::Metadata) -> bool {
@@ -205,4 +205,117 @@ fn personal_profile_moves_with_an_exact_marker_and_excludes_secrets() {
     assert_eq!(values.len(), 1);
     assert_eq!(values["relayhush-preferences-v1"], "ok");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn manual_first_install_keeps_personal_preferences_and_requires_explicit_new_profile() {
+    use crate::participant_mix_ui::{Mix, MixScope, ParticipantMixer};
+    use relayhush_desktop::{Language, Preferences};
+    use std::path::Path;
+
+    // Model two distinct Windows locations in one disposable directory;
+    // never mutate the process's APPDATA or access the credential vault.
+    let root = std::env::temp_dir().join(format!(
+        "rh-manual-profile-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    struct Remove(std::path::PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    std::fs::create_dir(&root).unwrap();
+    let _remove = Remove(root.clone());
+    let old = root.join("personal");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(
+        old.join("Relayhush.local.txt"),
+        b"relayhush-local-portable-v1\n",
+    )
+    .unwrap();
+    let old_file = personal_settings(&old).unwrap();
+    let new_file = root.join("AppData/Roaming/Relayhush/gpui-preferences-v1.json");
+    fn store(v: Values) -> Store {
+        Store {
+            new_personal_profile: false,
+            values: v,
+            last: Values::new(),
+            tx: None,
+            worker: None,
+        }
+    }
+    fn prefs(path: &Path) -> Preferences {
+        eframe::get_value::<Preferences>(
+            &store(read(path).unwrap_or_default()),
+            "relayhush-preferences-v1",
+        )
+        .unwrap_or_default()
+        .checked()
+    }
+
+    // Public build 2 uses these unchanged v1 keys and RON values in JSON.
+    // The old hotkeys did not have modifier masks.
+    let mut previous = store(Values::new());
+    previous.set_string(
+        "relayhush-preferences-v1",
+        "(language:English,dark_theme:false,hotkeys:(keys:(119,120,121,122)),push_to_talk:true)"
+            .into(),
+    );
+    previous.set_string("relayhush-microphone-v1", "fixture-device".into());
+    previous.set_string(crate::session_store::KEY, "https://previous.invalid".into());
+    let local = MixScope::new("https://previous.invalid", 11).unwrap();
+    let mut mix = ParticipantMixer::default();
+    let choice = Mix {
+        voice_gain: 35,
+        ..Mix::default()
+    };
+    assert!(mix.set(&local, 22, choice));
+    eframe::set_value(&mut previous, "relayhush-participant-mixes-v1", &mix);
+    write(&old_file, &previous.values).unwrap();
+    let original = std::fs::read(&old_file).unwrap();
+    assert_eq!(prefs(&old_file).language, Language::English);
+    assert!(!prefs(&old_file).dark_theme);
+    assert!(prefs(&old_file).push_to_talk);
+    let restored: ParticipantMixer = eframe::get_value(
+        &store(read(&old_file).unwrap()),
+        "relayhush-participant-mixes-v1",
+    )
+    .unwrap();
+    let restored = restored.checked();
+    assert_eq!(restored.get(&local, 22), choice);
+    assert_eq!(
+        restored.get(&MixScope::new("https://other.invalid", 11).unwrap(), 22),
+        Mix::default()
+    );
+    assert_eq!(
+        restored.get(&MixScope::new("https://previous.invalid", 12).unwrap(), 22),
+        Mix::default()
+    );
+
+    // A fresh stable preferences location has no inherited device, server,
+    // account association, or remote mix. Recreate only explicit UI choices.
+    assert!(!new_file.exists());
+    assert!(prefs(&new_file).dark_theme);
+    let mut fresh = store(Values::new());
+    let new_prefs = Preferences {
+        language: Language::English,
+        dark_theme: false,
+        ..Preferences::default()
+    };
+    eframe::set_value(&mut fresh, "relayhush-preferences-v1", &new_prefs);
+    write(&new_file, &fresh.values).unwrap();
+    let actual = read(&new_file).unwrap();
+    assert_eq!(actual.len(), 1);
+    assert!(!actual.contains_key(crate::session_store::KEY));
+    assert!(!actual.contains_key("relayhush-microphone-v1"));
+    assert!(!actual.contains_key("relayhush-participant-mixes-v1"));
+    assert_eq!(prefs(&new_file).language, Language::English);
+    assert!(!prefs(&new_file).dark_theme);
+    assert_eq!(std::fs::read(&old_file).unwrap(), original);
+    assert!(personal_settings(&old).is_some());
 }

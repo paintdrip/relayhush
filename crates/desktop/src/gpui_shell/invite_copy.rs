@@ -1,13 +1,24 @@
 //! An OS receipt, not a successful function call, can retire a one-use invitation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Receipt {
+pub(crate) enum Receipt {
     Confirmed,
     Refused,
     Unconfirmed,
 }
+impl Receipt {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::Confirmed => "Invitation copied. Create a new one for the next person.",
+            Self::Refused => "Couldn't copy the invitation. Try Copy invitation again.",
+            Self::Unconfirmed => {
+                "Clipboard result not confirmed. If the link doesn’t paste, choose Copy again."
+            }
+        }
+    }
+}
 /// `None` from the backend means its public API did not report whether it succeeded.
 /// A user can retry the same in-memory invite; this function never reads a clipboard.
-pub(super) fn write_ready<T>(
+pub(crate) fn write_ready<T>(
     ready: &mut Option<T>,
     write: impl FnOnce(&T) -> Option<bool>,
 ) -> Option<Receipt> {

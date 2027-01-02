@@ -86,6 +86,7 @@ enum Command {
         String,
         u64,
         Vec<(String, relayhush_media::ParticipantMix)>,
+        crate::Attempt,
     ),
     Unmute(UnmutePermit),
     Mute,
@@ -120,6 +121,7 @@ struct State {
     sharing: bool,
     screens: Vec<RemoteScreen>,
     watching: bool,
+    view_outcome: Option<(u64, bool)>,
     participants: Vec<String>,
     mix_acks: Vec<(String, Mix, bool, u64)>,
     noise: String,
@@ -583,28 +585,58 @@ impl VoiceUi {
                     };
                     let mut error = None;
                     match cmd {
-                        Command::Connect(url, token, id, initial) => {
+                        Command::Connect(url, token, id, initial, attempt) => {
                             if !epochs.current(id) {
                                 continue;
                             }
                             if let Some((s, _)) = session.take() {
                                 let _ = s.disconnect().await;
                             }
-                            match VoiceSession::connect_with_participant_mix(&url, &token, initial).await {
+                            use relayhush_media::ConnectStage;
+                            let progress = |step| {
+                                attempt.set(match step {
+                                    ConnectStage::Audio => crate::Stage::Audio,
+                                    ConnectStage::Signaling => crate::Stage::Signaling,
+                                });
+                                ctx.request_repaint();
+                            };
+                            match VoiceSession::connect_with_progress(&url, &token, initial, progress).await {
                                 Ok(s) if epochs.current(id) => {
+                                    attempt.set(crate::Stage::Devices);
+                                    ctx.request_repaint();
+                                    // Native device enumeration must not hold the UI state lock.
+                                    let inputs = s.recording_devices();
+                                    let outputs = s.playout_devices();
+                                    let hardware_video = s.hardware_video_available();
+                                    let processing = s.audio_processing_capabilities();
+                                    if !epochs.current(id) {
+                                        let _ = s.disconnect().await;
+                                        continue;
+                                    }
                                     let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                    if !epochs.current(id) {
+                                        drop(q);
+                                        let _ = s.disconnect().await;
+                                        continue;
+                                    }
                                     q.guard = Some(s.mute_handle());
                                     q.session_epoch = Some(id);
                                     q.device_choice.begin(id);
-                                    q.inputs = s.recording_devices();
-                                    q.outputs = s.playout_devices();q.hardware_video=s.hardware_video_available();q.processing=Some(s.audio_processing_capabilities());
+                                    q.inputs = inputs;
+                                    q.outputs = outputs;
+                                    q.hardware_video = hardware_video;
+                                    q.processing = Some(processing);
                                     drop(q);
                                     session = Some((s, id));
                                 }
                                 Ok(s) => {
                                     let _ = s.disconnect().await;
                                 }
-                                Err(e) => error = Some(e.to_string()),
+                                Err(e) => {
+                                    if !epochs.current(id) { continue; }
+                                    crate::diagnostics::voice::media_error(&e);
+                                    error = Some(e.to_string());
+                                }
                             }
                         }
                         Command::Stop => {
@@ -670,6 +702,7 @@ impl VoiceUi {
                                                 Direction::Input => s.select_recording_device(&device_id).await,
                                                 Direction::Output => s.select_playout_device(&device_id),
                                             };
+                                            if let Err(ref cause)=result { crate::diagnostics::voice::media_error(cause); }
                                             if epochs.current(requested) && s.is_connected() {
                                                 shared.lock().unwrap_or_else(|e| e.into_inner()).device_choice.ack(
                                                     requested, direction, &device_id, result.is_ok()
@@ -696,17 +729,24 @@ impl VoiceUi {
                                         if !watch_worker.current(generation) {
                                             continue;
                                         }
-                                        match s.open_screen_receiver_with_permit(&id, permit).await
-                                        {
+                                        let result = s.open_screen_receiver_with_permit(&id, permit).await;
+                                        let current = watch_worker.current(generation);
+                                        let accepted = result.is_ok() && current;
+                                        let result = match result {
                                             Ok(r) => {
-                                                if watch_worker.current(generation) {
-                                                    receiver =
-                                                        Some((r, generation, Instant::now()));
+                                                if current {
+                                                    receiver = Some((r, generation, Instant::now()));
                                                 }
                                                 Ok(())
                                             }
                                             Err(e) => Err(e),
+                                        };
+                                        // A reader must never see a successful ack before the corresponding receiver state.
+                                        if let Ok(mut q) = shared.lock() {
+                                            q.view_outcome = Some((generation, accepted));
+                                            q.watching = receiver.is_some();
                                         }
+                                        result
                                     }
                                     Command::ParticipantMix(identity, mix, requested) => {
                                         let applied=requested==*id && s.is_connected() && s.set_participant_mix(&identity,mix.into()).is_ok();
@@ -755,6 +795,7 @@ impl VoiceUi {
                         q.inputs.clear();
                         q.outputs.clear();
                         q.screens.clear();
+                        q.view_outcome = None;
                         q.participants.clear();
                         q.mix_acks.clear();
                         q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.app_listen_ack=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
@@ -802,11 +843,15 @@ impl VoiceUi {
             *at = Instant::now();
         }
     }
+    pub fn worker_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
     pub fn connect(
         &mut self,
         url: String,
         token: String,
         initial: Vec<(String, relayhush_media::ParticipantMix)>,
+        attempt: crate::Attempt,
     ) {
         self.refresh_auth();
         self.stop();
@@ -815,7 +860,7 @@ impl VoiceUi {
             q.pending = true;
             q.error = None;
         }
-        if !self.send(Command::Connect(url, token, id, initial)) {
+        if !self.send(Command::Connect(url, token, id, initial, attempt)) {
             self.stop();
             if let Ok(mut q) = self.state.lock() {
                 q.error = Some("Voice worker busy".into());
@@ -1100,9 +1145,9 @@ impl VoiceUi {
         }
     }
     #[cfg(feature = "gpui-shell")]
-    pub(super) fn shell_watch(&mut self, sid: String, epoch: u64) {
-        if self.shell_session() != Some(epoch) || self.watch_active.is_some() {
-            return;
+    pub(super) fn shell_watch(&mut self, sid: String, epoch: u64) -> bool {
+        if self.shell_session() != Some(epoch) {
+            return false;
         }
         let permit = self.state.lock().ok().and_then(|s| {
             s.screens
@@ -1112,12 +1157,35 @@ impl VoiceUi {
                 .flatten()
         });
         if let Some(permit) = permit {
+            // New explicit consent replaces the old viewing permit. Old frames
+            // and queued starts become obsolete before the worker unsubscribes.
             let generation = self.watch_epoch.next();
             self.watch_active = Some(generation);
-            if !self.send(Command::Watch(sid, permit, generation)) {
-                self.stop_view();
+            if let Ok(mut slot) = self.remote.lock() {
+                *slot = None;
             }
+            if self.send(Command::Watch(sid, permit, generation)) {
+                return true;
+            }
+            self.stop_view();
         }
+        false
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_view_ended(&self) -> bool {
+        let Some(generation) = self.watch_active else {
+            return true;
+        };
+        self.state.lock().map_or(true, |s| {
+            s.view_outcome
+                .is_some_and(|(id, accepted)| id == generation && (!accepted || !s.watching))
+        })
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_sharing_live(&self) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.connected && s.sharing && s.session_epoch.is_some_and(|e| self.epoch.current(e))
+        })
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_frames(&mut self) -> (Option<u64>, Option<relayhush_platform::Frame>) {

@@ -64,6 +64,34 @@ fn all_cues_have_distinct_bounded_non_tonal_waveforms() {
 }
 
 #[test]
+fn feedback_stays_quiet_without_an_abrupt_edge_or_a_harsh_sample_step() {
+    for cue in [Cue::Mute, Cue::Unmute, Cue::Deafen, Cue::Undeafen] {
+        let wave = cue.wave();
+        let (pcm16, leftover) = wave[44..].as_chunks::<2>();
+        assert!(leftover.is_empty(), "{cue:?}: incomplete PCM16 sample");
+        let samples: Vec<i32> = pcm16
+            .iter()
+            .map(|&pair| i32::from(i16::from_le_bytes(pair)))
+            .collect();
+        let peak = samples.iter().map(|n| n.abs()).max().unwrap();
+        let step = samples
+            .windows(2)
+            .map(|p| (p[1] - p[0]).abs())
+            .max()
+            .unwrap();
+        let rms2 = samples.iter().map(|n| i64::from(*n).pow(2)).sum::<i64>() / samples.len() as i64;
+        assert!(peak <= 3000, "{cue:?}: peak {peak}"); // below -20.7 dBFS
+        assert!(step <= 1300, "{cue:?}: sharp edge {step}");
+        assert!(rms2 < 850 * 850, "{cue:?}: sustained energy too large");
+        assert!(samples[..48].iter().all(|n| n.abs() < 150)); // soft first 2 ms
+        assert_eq!(
+            (*samples.first().unwrap(), *samples.last().unwrap()),
+            (0, 0)
+        );
+    }
+}
+
+#[test]
 fn unsupported_build_never_claims_playback() {
     use relayhush_platform::call_cues::CallCues;
     if !CallCues::supported() {

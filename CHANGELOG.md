@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased · member UX and private chat
+- Native Windows icon, clearer sign-in, stable empty/loading states, readable buttons and settings, explicit editable hotkeys, softer local call feedback.
+- PNG crop before upload, self-service display name, group-owned pins and exact text copying in compact message actions, paperclip/Ctrl+V screenshot attachments with explicit preview, and human-readable local time. Legacy reaction records and endpoint remain compatible but invisible in the current client.
+- Explicit screen-source selection, focused stream viewer, and friends-only bounded presence. See [the verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) for platform scope and remaining acceptance checks.
+- Fixed a reproducible native GPUI call-dock panic: call controls registered two hover styles when joining a room or starting a direct call. Runtime WAN and end-user installer verification remain separate.
+- Voice notes and speech-to-text are **not shipped**: no recording controls or ASR service were included without a demonstrated resource budget.
+
+## 0.2.0.2 · maintainer Windows build
+- [Published tag and release notes](https://github.com/paintdrip/relayhush/releases/tag/v0.2.0.2) separately provide an unsigned x64 installer and checksum. This release predates the new UX.
+
 ## 0.2.0 — 2026-12-31 · source release
 
 - Extract the [source ZIP](https://github.com/paintdrip/relayhush/releases/download/v0.2.0/relayhush-0.2.0-source.zip) and open `SETUP-VOICE-WINDOWS.cmd` to build the GPUI client locally. The new **Проверить и открыть** action verifies and launches an existing build without downloading the SDK again.

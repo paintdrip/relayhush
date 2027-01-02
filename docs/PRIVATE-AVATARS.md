@@ -1,16 +1,15 @@
 # Private profile avatars
 
-In Settings → Account & appearance → Profile avatar (Настройки → Аккаунт и
-оформление → Аватар профиля), drag a local PNG into the profile controls or
-paste its full local path. On Windows, **Choose file… / Выбрать файл…**
-opens the native system PNG file dialog and fills the selected path; nothing is
-uploaded by the dialog itself, and cancellation leaves the previous selection
-and avatar unchanged. Click **Upload avatar / Загрузить аватар**.
-**Remove avatar / Удалить аватар** restores initials. In this alpha, JPEG,
-SVG, remote image URLs and other file types are intentionally unsupported.
-Use a PNG up to 2 MiB, at most 2048 × 2048 pixels; the server center-crops
-to a 128 × 128 static raster. Nothing uploads when merely selecting a path.
-The path is cleared on success and never persisted, logged or sent to the server.
+In the native GPUI member, open **My profile / Мой профиль**, choose one local
+PNG, adjust the square crop inside its circular preview, and select **Save photo /
+Сохранить фото**. Canceling leaves the saved picture untouched. The file-picker
+does not upload by itself. There is no pasted-path or drag-and-drop action in
+the native profile. **Remove photo** is separate and restores initials.
+
+Input is limited to 2 MiB and 2048 × 2048 pixels. The cropped result is a
+128 × 128 static PNG. The local path is not persisted, logged or sent.
+The [profile flow and verification](PROFILE-EDITING.md) also cover changing
+the signed-in member’s display name without changing their identity.
 
 Avatars appear in the account/profile, friend contacts, message authors, and
 known authenticated peer or SFU user identities in the voice UI. Unknown
@@ -42,7 +41,7 @@ operators still control SQLite WAL, snapshots and backups, and this does not
 promise forensic erasure or end-to-end encryption.
 
 The desktop uses two bounded background workers and a memory-only cache of at
-most 128 entries (128×128 image content). The normal GPUI member retains one native image for each authorized picture; the explicit legacy fallback retains only its own egui texture. A received picture does not allocate both. Cached images expire after 12 seconds;
+most 128 entries (128×128 image content). The normal GPUI member retains one native image for each authorized picture; the explicit legacy fallback retains only its own egui texture. A received picture does not allocate both. Unchanged decoded pixels retain their existing render texture. Refresh begins after six seconds while the current authorized texture is still valid. The hard deadline remains twelve seconds;
 the app never displays expired textures while refreshing. Current account,
 endpoint or observed relationship changes clear the cache, stale responses
 cannot restore it, sign-out clears paths/images, and no credentials are

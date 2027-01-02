@@ -7,7 +7,9 @@ use relayhush_desktop::invite_link::{
     INVALID_LINK, INVALID_OR_EXPIRED, Invitation, SignInDestination,
 };
 use relayhush_desktop::{
-    Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
+    Account, Controller, Endpoint, FriendList, Message, PinSummary, PinnedContext, Reply, Request,
+    Space, Ticket, Worker,
+    presence::{Refresh, Schedule},
 };
 use std::time::{Duration, Instant};
 #[cfg(feature = "gpui-shell")]
@@ -15,10 +17,13 @@ mod gpui_shell;
 #[cfg(any(test, all(windows, feature = "stable-client")))]
 mod portable_terms;
 const LOCAL_DEV_ORIGIN: &str = "http://127.0.0.1:8080";
+mod diagnostics;
 mod icons;
 #[cfg(feature = "isolated-media-evidence")]
 mod isolated_media_evidence;
 mod motion;
+#[cfg(feature = "voice")]
+mod panic_receipt;
 mod service_ui;
 #[cfg(all(
     windows,
@@ -32,6 +37,9 @@ mod layout;
 mod session_store;
 use layout::SettingsPage;
 mod avatar_ui;
+#[cfg(feature = "gpui-shell")]
+mod chat_image_ui;
+mod chat_time;
 #[cfg(any(test, feature = "voice"))]
 mod participant_mix_ui;
 mod platform_ui;
@@ -46,6 +54,8 @@ mod update_ui;
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "voice")]
 mod voice_ui;
+#[cfg(feature = "voice")]
+use diagnostics::voice::{Attempt, Stage};
 #[cfg(feature = "voice")]
 use voice_ui::VoiceUi;
 #[cfg(feature = "voice")]
@@ -64,13 +74,22 @@ enum SpaceDialog {
     Channel(i64),
 }
 
+fn presence_label(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => tr("Online", "В сети"),
+        Some(false) => tr("Offline", "Не в сети"),
+        None => tr("Unknown", "Неизвестно"),
+    }
+}
 fn denied_current_messages(
     request: Option<&Request>,
     status: Option<u16>,
     selected: Option<i64>,
 ) -> bool {
-    matches!(status, Some(403 | 404))
-        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room))
+    (matches!(status, Some(403 | 404))
+        && matches!(request,Some(Request::Messages(room) | Request::ChatSnapshot(room)) if selected==Some(*room)))
+        || (status == Some(403)
+            && matches!(request,Some(Request::SendImage(room,_) | Request::FetchImage(room,..) | Request::PinnedContext(room,_) | Request::PinnedMessages(room)) if selected==Some(*room)))
 }
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
     active == Some(expected)
@@ -93,6 +112,14 @@ impl PreparedGroupInvite {
         group.is_some_and(|group| group.id == self.group_id && group.can_invite())
             && endpoint == Some(self.link.endpoint())
     }
+}
+
+#[cfg(feature = "gpui-shell")]
+struct InviteCopyFeedback {
+    group_id: i64,
+    endpoint: Endpoint,
+    account_id: i64,
+    receipt: gpui_shell::invite_copy::Receipt,
 }
 
 struct App {
@@ -124,12 +151,30 @@ struct App {
     friend_input: String,
     selected: Option<i64>,
     messages: Vec<Message>,
+    messages_loaded_for: Option<i64>,
+    messages_failure: Option<(i64, String)>,
+    pinned_open: bool,
+    pinned_loaded: bool,
+    pinned_messages: Vec<Message>,
+    pinned_failure: Option<String>,
+    pin_summaries: Vec<PinSummary>,
+    pin_snapshot_known: bool,
+    pin_context: Option<PinnedContext>,
+    pin_jump: Option<i64>,
+    #[cfg(feature = "gpui-shell")]
+    local_sent: Option<(i64, i64)>,
+    #[cfg(feature = "gpui-shell")]
+    image_ui: chat_image_ui::ImageUi,
     draft: String,
     new_space: String,
     join_code: String,
     invite: Option<PreparedGroupInvite>,
+    #[cfg(feature = "gpui-shell")]
+    invite_copy_feedback: Option<InviteCopyFeedback>,
     notice: String,
     next_poll: Instant,
+    presence: Schedule,
+    background_request: Option<(Ticket, Request)>,
     settings: bool,
     settings_page: SettingsPage,
     navigation_open: bool,
@@ -140,6 +185,8 @@ struct App {
     participant_mixer: participant_mix_ui::ParticipantMixer,
     #[cfg(feature = "voice")]
     voice: VoiceUi,
+    #[cfg(feature = "voice")]
+    attempt: Option<Attempt>,
     #[cfg(feature = "voice")]
     peer: PeerUi,
     #[cfg(feature = "voice")]
@@ -211,7 +258,7 @@ impl App {
             endpoint_input: remembered_origin.clone().unwrap_or_default(),
             vault: session_store::Store::spawn(ctx.clone()),
             remembered_origin,
-            remember_after_login: false,
+            remember_after_login: true,
             pending_invite: None,
             endpoint: None,
             name: String::new(),
@@ -228,12 +275,30 @@ impl App {
             friend_input: String::new(),
             selected: None,
             messages: Vec::new(),
+            messages_loaded_for: None,
+            messages_failure: None,
+            pinned_open: false,
+            pinned_loaded: false,
+            pinned_messages: Vec::new(),
+            pinned_failure: None,
+            pin_summaries: Vec::new(),
+            pin_snapshot_known: false,
+            pin_context: None,
+            pin_jump: None,
+            #[cfg(feature = "gpui-shell")]
+            local_sent: None,
+            #[cfg(feature = "gpui-shell")]
+            image_ui: chat_image_ui::ImageUi::default(),
             draft: String::new(),
             new_space: String::new(),
             join_code: String::new(),
             invite: None,
+            #[cfg(feature = "gpui-shell")]
+            invite_copy_feedback: None,
             notice: String::new(),
             next_poll: Instant::now(),
+            presence: Schedule::default(),
+            background_request: None,
             settings: false,
             settings_page: SettingsPage::Account,
             navigation_open: true,
@@ -252,6 +317,8 @@ impl App {
                 .checked(),
             #[cfg(feature = "voice")]
             voice: VoiceUi::new(ctx.clone(), prefs.clone()),
+            #[cfg(feature = "voice")]
+            attempt: None,
             #[cfg(feature = "voice")]
             peer: PeerUi::new(prefs.clone(), ctx.clone()),
             #[cfg(feature = "voice")]
@@ -301,15 +368,24 @@ impl App {
             let status = self.voice.hud_status().or_else(|| self.peer.hud_status());
             self.platform.update_hud(status, &self.prefs);
             let (connected, connecting, error) = self.voice.state();
-            if self.call_space.is_some()
-                && self.call_media_requested
-                && !connected
-                && !connecting
-                && error.is_some()
-            {
-                let error = error.unwrap_or_default();
+            let closed = self.voice.worker_closed();
+            let failure = self
+                .attempt
+                .as_ref()
+                .and_then(|a| a.poll(Instant::now(), connected, closed));
+            if let Some(reason) = failure.or_else(|| {
+                error.filter(|_| {
+                    self.call_space.is_some()
+                        && self.call_media_requested
+                        && !connected
+                        && !connecting
+                })
+            }) {
                 self.end_call();
-                self.notice = error;
+                if closed {
+                    self.voice = VoiceUi::new(ctx.clone(), self.prefs.clone());
+                }
+                self.notice = reason;
             }
             if let Some(id) = self.call_space
                 && Instant::now() >= self.next_heartbeat
@@ -334,16 +410,46 @@ impl App {
                 ctx.request_repaint_after(Duration::from_secs(1));
             }
         }
-        if Instant::now() >= self.next_poll && !self.control.busy() {
+        // A visible contact list shares the nickname/presence refresh; a selected
+        // DM may refresh its title. Idle sessions only probe after no recent success.
+        if !self.control.busy() && self.background_request.is_none() {
+            let now = Instant::now();
+            let active_dm = self
+                .selected
+                .is_some_and(|id| self.info(id).is_some_and(Space::is_dm));
+            if let Some(refresh) = self.presence.due(now, self.friends_open, active_dm) {
+                self.presence.attempted(refresh, now);
+                let request = match refresh {
+                    Refresh::Contacts => Request::Friends,
+                    Refresh::Spaces => Request::Spaces,
+                    Refresh::Idle => Request::Presence,
+                };
+                self.start_background(request);
+            }
+        }
+        if Instant::now() >= self.next_poll
+            && !self.control.busy()
+            && self.background_request.is_none()
+        {
             self.next_poll = Instant::now() + Duration::from_secs(2);
             if let Some(id) = self.selected
                 && self.can_message(id)
             {
-                self.start(Request::Messages(id));
+                self.start(Self::chat_snapshot_request(id));
             }
         }
-        if self.selected.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(2));
+        ctx.request_repaint_after(Duration::from_secs(2));
+    }
+    fn start_background(&mut self, request: Request) {
+        if let (Some(endpoint), Some(token)) = (self.endpoint.clone(), self.token.clone()) {
+            let ticket = self.control.background_ticket();
+            if self
+                .worker
+                .try_background(ticket, request.clone(), endpoint, token)
+                .is_ok()
+            {
+                self.background_request = Some((ticket, request));
+            }
         }
     }
     fn start(&mut self, req: Request) {
@@ -353,13 +459,34 @@ impl App {
         let Some(ticket) = self.control.begin(req.clone()) else {
             return;
         };
+        let messages_room = match &req {
+            Request::Messages(room) | Request::ChatSnapshot(room) => Some(*room),
+            _ => None,
+        };
+        // A foreground request supersedes a background snapshot; the worker's
+        // bounded 2-second background request may finish, but cannot update stale UI.
+        self.background_request = None;
+        if matches!(req, Request::Friends) {
+            self.presence.attempted(Refresh::Contacts, Instant::now());
+        } else if matches!(req, Request::Spaces) {
+            self.presence.attempted(Refresh::Spaces, Instant::now());
+        }
         self.pending_request = Some(req.clone());
         if let Err(e) = self
             .worker
             .try_request(ticket, req, endpoint, self.token.clone())
         {
             self.control.cancel();
-            self.notice = e.into();
+            self.pending_request = None;
+            if let Some(room) = messages_room {
+                // A canceled older request can occupy the bounded queue. This
+                // is not a network failure; the existing poll retries it.
+                if e != "Request queue is busy; try again" {
+                    self.fail_messages(room, e.into());
+                }
+            } else {
+                self.notice = e.into();
+            }
         }
     }
     fn connection_input(&self) -> &str {
@@ -374,6 +501,10 @@ impl App {
             return;
         }
         self.pending_invite = None;
+        if register && !relayhush_desktop::invite_link::valid_display_name(&self.name) {
+            self.notice = relayhush_desktop::invite_link::INVALID_DISPLAY_NAME.into();
+            return;
+        }
         let destination = match SignInDestination::parse(self.connection_input()) {
             Ok(v) => v,
             Err(e) => {
@@ -414,10 +545,73 @@ impl App {
             .find(|s| s.id == id)
     }
     fn current_invitation(&self) -> Option<&PreparedGroupInvite> {
+        self.account.as_ref()?;
         let group = self.parent_space.and_then(|id| self.info(id));
         self.invite
             .as_ref()
             .filter(|invite| invite.matches(group, self.endpoint.as_ref()))
+    }
+    fn clear_outbound_invite(&mut self) {
+        self.invite = None;
+        #[cfg(feature = "gpui-shell")]
+        {
+            self.invite_copy_feedback = None;
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn copy_current_invitation(
+        &mut self,
+        conversation_visible: bool,
+        write: impl FnOnce(&PreparedGroupInvite) -> Option<bool>,
+    ) {
+        use gpui_shell::invite_copy::{Receipt, write_ready};
+        if !conversation_visible {
+            return;
+        }
+        let Some(invite) = self.current_invitation() else {
+            return;
+        };
+        let Some(account) = self.account.as_ref() else {
+            return;
+        };
+        let group_id = invite.group_id;
+        let endpoint = invite.link.endpoint().clone();
+        let account_id = account.user_id;
+        if let Some(receipt) = write_ready(&mut self.invite, write) {
+            if receipt == Receipt::Unconfirmed
+                && let Some(invite) = self.invite.as_mut()
+            {
+                invite.clipboard_submitted = true;
+            }
+            self.invite_copy_feedback = Some(InviteCopyFeedback {
+                group_id,
+                endpoint,
+                account_id,
+                receipt,
+            });
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn invite_copy_feedback(
+        &self,
+        conversation_visible: bool,
+    ) -> Option<gpui_shell::invite_copy::Receipt> {
+        use gpui_shell::invite_copy::Receipt;
+        let feedback = self.invite_copy_feedback.as_ref()?;
+        if conversation_visible
+            && self
+                .account
+                .as_ref()
+                .is_some_and(|account| account.user_id == feedback.account_id)
+            && self.endpoint.as_ref() == Some(&feedback.endpoint)
+            && self.parent_space == Some(feedback.group_id)
+            && self.info(feedback.group_id).is_some_and(Space::can_invite)
+            && (feedback.receipt == Receipt::Confirmed || self.current_invitation().is_some())
+        {
+            Some(feedback.receipt)
+        } else {
+            None
+        }
     }
     fn current_name(&self, id: i64) -> String {
         self.info(id).map_or_else(
@@ -454,6 +648,324 @@ impl App {
         names.retain(|_, name| !name.trim().is_empty());
         names
     }
+    fn chat_snapshot_request(room: i64) -> Request {
+        #[cfg(feature = "gpui-shell")]
+        {
+            Request::ChatSnapshot(room)
+        }
+        #[cfg(not(feature = "gpui-shell"))]
+        {
+            Request::Messages(room)
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn visible_messages(&self) -> &[Message] {
+        self.pin_context
+            .as_ref()
+            .map_or(self.messages.as_slice(), |context| {
+                context.messages.as_slice()
+            })
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn message_text(&self, room: i64, id: i64) -> Option<&str> {
+        (self.selected == Some(room)).then_some(())?;
+        self.visible_messages()
+            .iter()
+            .chain(self.pinned_messages.iter())
+            .find(|message| message.id == id)
+            .map(|message| message.text.as_str())
+    }
+    fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.messages_loaded_for = None;
+        self.messages_failure = None;
+        self.pinned_open = false;
+        self.pinned_loaded = false;
+        self.pinned_messages.clear();
+        self.pinned_failure = None;
+        self.pin_summaries.clear();
+        self.pin_snapshot_known = false;
+        self.pin_context = None;
+        self.pin_jump = None;
+        #[cfg(feature = "gpui-shell")]
+        {
+            self.image_ui.clear();
+            self.local_sent = None;
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn image_uploading(&self) -> bool {
+        self.control.busy() && matches!(self.pending_request, Some(Request::SendImage(..)))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn begin_image_prepare(&mut self, room: i64) -> Option<u64> {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || self.account.is_none()
+            || self.image_uploading()
+            || self.image_ui.preparing
+        {
+            return None;
+        }
+        Some(self.image_ui.begin())
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn finish_image_prepare(
+        &mut self,
+        room: i64,
+        generation: u64,
+        result: Result<
+            Option<relayhush_desktop::chat_attachment::PreparedImage>,
+            relayhush_desktop::chat_attachment::ImageProblem,
+        >,
+    ) {
+        if self.selected == Some(room) && self.account.is_some() && self.can_message(room) {
+            self.image_ui.finish(generation, result);
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn send_image(&mut self, room: i64, generation: u64) {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || !self.image_ui.can_confirm(generation)
+            || self.image_uploading()
+        {
+            return;
+        }
+        if let Some(draft) = &self.image_ui.draft {
+            self.start_message_action(Request::SendImage(room, draft.png.clone()));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn message_image_exists(&self, room: i64, id: i64) -> bool {
+        self.selected == Some(room)
+            && self
+                .visible_messages()
+                .iter()
+                .chain(self.pinned_messages.iter())
+                .any(|m| m.id == id && m.image.is_some())
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn open_image(&mut self, room: i64, id: i64, thumbnail: bool) {
+        if self.message_image_exists(room, id) {
+            if self.control.busy() && matches!(self.pending_request, Some(Request::FetchImage(..)))
+            {
+                self.control.cancel();
+                self.pending_request = None;
+            }
+            self.start_message_action(Request::FetchImage(room, id, thumbnail));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn close_image(&mut self) {
+        if self.control.busy() && matches!(self.pending_request, Some(Request::FetchImage(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.image_ui.viewer = None;
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn image_navigation_active(&self) -> bool {
+        self.image_ui.viewer.is_some()
+            || (self.control.busy()
+                && matches!(self.pending_request, Some(Request::FetchImage(..))))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn leave_chat_surface(&mut self) {
+        self.close_image();
+        // Unconfirmed local drafts and delayed picker callbacks must not
+        // persist hidden. An explicitly confirmed in-flight send is not undone.
+        self.image_ui.cancel();
+        self.leave_pinned_context();
+        self.pinned_open = false;
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn can_pin(&self, room: i64) -> bool {
+        let Some(info) = self.info(room) else {
+            return false;
+        };
+        !info.is_dm()
+            && !info.is_voice()
+            && (info.can_manage
+                || (info.is_text()
+                    && self
+                        .parent_space
+                        .and_then(|parent| self.info(parent))
+                        .is_some_and(|group| group.is_group() && group.can_manage)))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn start_message_action(&mut self, req: Request) {
+        if self.control.busy()
+            && matches!(
+                self.pending_request,
+                Some(Request::Messages(_) | Request::ChatSnapshot(_) | Request::PinnedMessages(_))
+            )
+        {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        if self.control.busy() {
+            self.notice = "Request queue is busy; try again".into();
+            return;
+        }
+        self.start(req);
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn pin_message(&mut self, room: i64, message: i64, pinned: bool) {
+        if self.selected != Some(room) || !self.can_pin(room) {
+            return;
+        }
+        let changed = self
+            .visible_messages()
+            .iter()
+            .chain(self.pinned_messages.iter())
+            .find(|m| m.id == message)
+            .is_some_and(|m| m.pinned != pinned)
+            || (!pinned && self.pin_summaries.iter().any(|m| m.id == message));
+        if changed {
+            self.start_message_action(Request::PinMessage(room, message, pinned));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn pin_list_available(&self) -> bool {
+        self.pin_summaries.len() > 1
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn toggle_pins(&mut self, room: i64) {
+        if self.selected != Some(room) || !self.can_message(room) || !self.pin_list_available() {
+            return;
+        }
+        self.pinned_open = !self.pinned_open;
+        self.pinned_failure = None;
+        if self.pinned_open && !self.pin_snapshot_known {
+            self.start_message_action(Request::PinnedMessages(room));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn jump_to_pin(&mut self, room: i64, id: i64) {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || !self.pin_summaries.iter().any(|m| m.id == id)
+        {
+            return;
+        }
+        if self.control.busy() && matches!(self.pending_request, Some(Request::PinnedContext(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.pinned_open = false;
+        self.pinned_failure = None;
+        if self.visible_messages().iter().any(|m| m.id == id) {
+            self.pin_jump = Some(id);
+        } else if self.messages.iter().any(|m| m.id == id) {
+            self.pin_context = None;
+            self.pin_jump = Some(id);
+        } else {
+            self.start_message_action(Request::PinnedContext(room, id));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn leave_pinned_context(&mut self) {
+        if self.control.busy() && matches!(self.pending_request, Some(Request::PinnedContext(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.pin_context = None;
+        self.pin_jump = None;
+    }
+    fn accept_pinned_context(&mut self, room: i64, id: i64, context: PinnedContext) {
+        if self.selected == Some(room)
+            && self.account.is_some()
+            && self.can_message(room)
+            && self.pin_summaries.iter().any(|m| m.id == id)
+        {
+            if context.valid_for(id) {
+                self.pin_context = Some(context);
+                self.pin_jump = Some(id);
+            } else {
+                self.notice = tr(
+                    "Pinned message unavailable",
+                    "Закреплённое сообщение недоступно",
+                )
+                .into();
+            }
+        }
+    }
+    fn reconcile_pins(&mut self, pins: Vec<PinSummary>) {
+        self.pin_summaries = pins;
+        if self.pin_summaries.len() <= 1 {
+            self.pinned_open = false;
+        }
+        if self
+            .pin_context
+            .as_ref()
+            .is_some_and(|ctx| !self.pin_summaries.iter().any(|m| m.id == ctx.anchor_id))
+        {
+            self.pin_context = None;
+            self.pin_jump = None;
+            #[cfg(feature = "gpui-shell")]
+            {
+                self.image_ui.viewer = None;
+            }
+        }
+        if self
+            .pin_jump
+            .is_some_and(|id| !self.pin_summaries.iter().any(|m| m.id == id))
+        {
+            self.pin_jump = None;
+        }
+        if let Some(context) = &mut self.pin_context {
+            for m in &mut context.messages {
+                m.pinned = self.pin_summaries.iter().any(|p| p.id == m.id);
+            }
+        }
+    }
+    fn messages_error(&self, room: i64) -> Option<&str> {
+        self.messages_failure.as_ref().and_then(|(id, reason)| {
+            (self.selected == Some(room) && *id == room).then_some(reason.as_str())
+        })
+    }
+    fn messages_error_label(&self, room: i64) -> Option<String> {
+        let reason = self.messages_error(room)?;
+        let localized = localized_notice(reason);
+        if reason == "Control worker unavailable; restart the app" {
+            return Some(localized);
+        }
+        Some(format!(
+            "{localized} · {}",
+            tr("Retrying automatically", "Повторяем автоматически")
+        ))
+    }
+    fn fail_messages(&mut self, room: i64, reason: String) {
+        if self.selected == Some(room) {
+            self.messages_failure = Some((room, reason));
+        }
+    }
+    fn messages_loading(&self, room: i64) -> bool {
+        self.selected == Some(room)
+            && self.messages_loaded_for != Some(room)
+            && self.messages.is_empty()
+            && self.messages_error(room).is_none()
+    }
+    fn receive_messages(&mut self, room: i64, items: Vec<Message>) {
+        if self.selected != Some(room) {
+            return;
+        }
+        self.messages_loaded_for = Some(room);
+        self.messages_failure = None;
+        if self.messages != items {
+            self.messages = items;
+        }
+        #[cfg(feature = "gpui-shell")]
+        if self
+            .image_ui
+            .viewer
+            .as_ref()
+            .is_some_and(|view| !self.message_image_exists(view.room, view.id))
+        {
+            self.image_ui.viewer = None;
+        }
+    }
     fn can_message(&self, id: i64) -> bool {
         self.info(id).is_some_and(Space::can_message)
     }
@@ -487,11 +999,16 @@ impl App {
             self.dialog = None;
             self.new_channel.clear();
         }
+        // The visible selection can have been cleared by an access denial
+        // while Controller still remembers its previous room. Cancel even
+        // if reselecting that old controller room, before dropping its request.
+        self.control.cancel();
         self.control.select_space(id);
+        self.pending_request = None;
         self.selected = Some(id);
-        self.messages.clear();
+        self.clear_messages();
         self.draft.clear();
-        self.invite = None;
+        self.clear_outbound_invite();
         self.notice.clear();
         self.next_poll = Instant::now();
         if let Some(root) = self.spaces.iter().find(|s| s.id == id) {
@@ -503,7 +1020,7 @@ impl App {
             }
         }
         if self.can_message(id) {
-            self.start(Request::Messages(id));
+            self.start(Self::chat_snapshot_request(id));
         }
     }
     fn save_current_login(&mut self) {
@@ -585,7 +1102,7 @@ impl App {
         {
             self.vault.forget(e.clone());
         }
-        self.remember_after_login = false;
+        self.remember_after_login = true;
         #[cfg(feature = "voice")]
         {
             self.clear_group_call(user_signout);
@@ -600,16 +1117,18 @@ impl App {
         self.token_input.clear();
         self.pending_invite = None;
         self.join_code.clear();
-        self.messages.clear();
+        self.clear_messages();
         self.spaces.clear();
         self.channels.clear();
         self.parent_space = None;
         self.friends = FriendList::default();
+        self.presence = Schedule::default();
+        self.background_request = None;
         self.friends_open = false;
         self.friend_input.clear();
         self.selected = None;
         self.draft.clear();
-        self.invite = None;
+        self.clear_outbound_invite();
         self.notice = "Disconnected locally".into();
         self.settings = false;
         self.settings_page = SettingsPage::Account;
@@ -620,12 +1139,25 @@ impl App {
     }
     fn results(&mut self) {
         while let Ok((id, result)) = self.worker.results.try_recv() {
-            if !self.control.accept(id) {
+            let background = self
+                .background_request
+                .as_ref()
+                .is_some_and(|(ticket, _)| *ticket == id);
+            let pending = if background {
+                self.background_request.take().map(|(_, request)| request)
+            } else if self.control.accept(id) {
+                self.pending_request.take()
+            } else {
                 continue;
+            };
+            if result.is_ok() {
+                self.presence.success(Instant::now());
             }
-            let pending = self.pending_request.take();
             match result {
                 Err(e) => {
+                    if let Some(req) = &pending {
+                        diagnostics::failure(req, e);
+                    }
                     #[cfg(feature = "voice")]
                     let active_room = self.call_space;
                     #[cfg(not(feature = "voice"))]
@@ -633,13 +1165,15 @@ impl App {
                     // This may coincide with losing the active call. Clear a
                     // denied displayed message thread before either short-circuit,
                     // never a different thread the user has just opened.
-                    if denied_current_messages(pending.as_ref(), e.status(), self.selected) {
-                        self.messages.clear();
+                    let denied_messages =
+                        denied_current_messages(pending.as_ref(), e.status(), self.selected);
+                    if denied_messages {
+                        self.clear_messages();
                         self.draft.clear();
                         self.selected = None;
                         self.parent_space = None;
                         self.channels.clear();
-                        self.invite = None;
+                        self.clear_outbound_invite();
                     }
                     match e.auth_disposition(pending.as_ref(), self.token.is_some(), active_room) {
                         AuthDisposition::Session => {
@@ -659,6 +1193,15 @@ impl App {
                         AuthDisposition::Unchanged => {}
                     }
 
+                    if matches!(pending, Some(Request::Friends))
+                        && matches!(e.status(), Some(403 | 404))
+                    {
+                        // A rejected/missing contact snapshot is not a transient socket loss.
+                        self.presence.invalidate_contacts();
+                    }
+                    if background {
+                        continue;
+                    } // retain a fresh snapshot through brief network loss
                     #[cfg(feature = "voice")]
                     if matches!(&pending,Some(Request::CallMembers(room)) if self.call_space==Some(*room))
                     {
@@ -684,8 +1227,74 @@ impl App {
                     ) {
                         self.end_call();
                     }
+                    #[cfg(feature = "gpui-shell")]
+                    if let Some(Request::SendImage(room, ..) | Request::FetchImage(room, ..)) =
+                        pending
+                        && !denied_messages
+                    {
+                        if self.selected == Some(room) {
+                            if matches!(pending, Some(Request::FetchImage(..))) {
+                                self.image_ui.viewer = None;
+                            }
+                            self.image_ui.notice = Some(match e.status() {
+                                Some(413) => chat_image_ui::problem(
+                                    relayhush_desktop::chat_attachment::ImageProblem::TooLarge,
+                                ),
+                                Some(400 | 415) => chat_image_ui::problem(
+                                    relayhush_desktop::chat_attachment::ImageProblem::Invalid,
+                                ),
+                                Some(507) => tr(
+                                    "Room image storage limit reached",
+                                    "Достигнут лимит хранения изображений комнаты",
+                                )
+                                .into(),
+                                _ => localized_notice(&e.to_string()),
+                            });
+                        }
+                        continue;
+                    }
+                    if let Some(Request::PinnedContext(room, id)) = pending {
+                        if self.selected == Some(room) && !denied_messages {
+                            if e.status() == Some(404) {
+                                self.pin_summaries.retain(|p| p.id != id);
+                                if self.pin_context.as_ref().is_some_and(|c| c.anchor_id == id) {
+                                    self.pin_context = None;
+                                }
+                                if self.pin_summaries.len() <= 1 {
+                                    self.pinned_open = false;
+                                }
+                            }
+                            self.pin_jump = None;
+                            self.notice = tr(
+                                "Pinned message unavailable",
+                                "Закреплённое сообщение недоступно",
+                            )
+                            .into();
+                        }
+                        continue;
+                    }
+                    if let Some(Request::PinnedMessages(room)) = pending {
+                        if self.selected == Some(room) && self.pinned_open {
+                            self.pinned_failure = Some(e.to_string());
+                            if matches!(e.status(), Some(403 | 404)) {
+                                self.pinned_messages.clear();
+                                self.pin_summaries.clear();
+                                self.pin_context = None;
+                                self.pin_jump = None;
+                                self.pinned_loaded = false;
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(Request::Messages(room) | Request::ChatSnapshot(room)) = pending
+                        && !denied_messages
+                    {
+                        self.fail_messages(room, e.to_string());
+                        continue;
+                    }
                     self.notice = e.to_string();
                 }
+                Ok(Reply::Presence) => {}
                 Ok(Reply::Account(a)) => {
                     self.notice.clear();
                     if let Some(token) = a.token.clone() {
@@ -698,8 +1307,8 @@ impl App {
                         self.avatars.open(endpoint, token, a.user_id);
                     }
                     self.account = Some(a);
-                    if self.remember_after_login {
-                        self.remember_after_login = false;
+                    let remember = std::mem::take(&mut self.remember_after_login);
+                    if remember && self.vault.available() {
                         self.save_current_login();
                     }
                     self.updates_open = false;
@@ -715,18 +1324,79 @@ impl App {
                         self.start(Request::Spaces);
                     }
                 }
+                Ok(Reply::Renamed(a)) => {
+                    // A rename must not replace the authentication state,
+                    // cancel a call or reinitialize the private avatar cache.
+                    if let Some(account) =
+                        self.account.as_mut().filter(|old| old.user_id == a.user_id)
+                    {
+                        account.name = a.name;
+                        for message in &mut self.messages {
+                            if message.user_id == account.user_id {
+                                message.name = account.name.clone();
+                            }
+                        }
+                        #[cfg(feature = "voice")]
+                        for member in &mut self.call_members {
+                            if member.user_id == account.user_id {
+                                member.name = account.name.clone();
+                            }
+                        }
+                        self.notice = tr("Display name saved", "Имя сохранено").into();
+                    }
+                }
                 Ok(Reply::Spaces(s)) => {
+                    // Active-DM nickname refresh now shares the presence schedule.
+                    // Its authorized space list must still revoke a disappeared DM.
+                    #[cfg(feature = "voice")]
+                    {
+                        let removed: Vec<_> = self
+                            .spaces
+                            .iter()
+                            .filter(|old| old.is_dm() && !s.iter().any(|new| new.id == old.id))
+                            .map(|old| old.id)
+                            .collect();
+                        if self.call_space.is_some_and(|id| removed.contains(&id)) {
+                            self.end_call();
+                        }
+                        if self.peer.room().is_some_and(|id| removed.contains(&id)) {
+                            self.peer.stop();
+                        }
+                    }
                     if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
                         self.avatars.invalidate();
                     }
+                    // An authorized DM refresh can be newer than the contact
+                    // snapshot while its pane is closed. Keep only the name in
+                    // matching known friends synchronized by stable ID; do not
+                    // grant friendship or extend presence snapshot validity.
+                    for space in s
+                        .iter()
+                        .filter(|space| space.is_dm() && !space.name.trim().is_empty())
+                    {
+                        if let Some(friend) = self
+                            .friends
+                            .friends
+                            .iter_mut()
+                            .find(|friend| Some(friend.user_id) == space.peer_user_id)
+                        {
+                            friend.name.clone_from(&space.name);
+                        }
+                    }
                     self.spaces = s;
+                    if self
+                        .parent_space
+                        .is_some_and(|id| !self.info(id).is_some_and(Space::can_invite))
+                    {
+                        self.clear_outbound_invite();
+                    }
                     if let Some(id) = self.parent_space.or(self.selected)
                         && !self.spaces.iter().any(|s| s.id == id)
                     {
                         self.selected = None;
-                        self.messages.clear();
+                        self.clear_messages();
                         self.draft.clear();
-                        self.invite = None;
+                        self.clear_outbound_invite();
                         self.channels.clear();
                         self.parent_space = None;
                     }
@@ -738,6 +1408,7 @@ impl App {
                     self.select(s.id);
                 }
                 Ok(Reply::Friends(f)) => {
+                    self.presence.contacts_received(Instant::now());
                     if self
                         .friends
                         .friends
@@ -783,12 +1454,23 @@ impl App {
                         && !self.spaces.iter().any(|s| s.id == id)
                     {
                         self.selected = None;
-                        self.messages.clear();
+                        self.clear_messages();
                         self.draft.clear();
+                    }
+                    // A current friend refresh is also authoritative for any
+                    // still-authorized existing DM title; never create a room.
+                    for space in self.spaces.iter_mut().filter(|space| space.is_dm()) {
+                        if let Some(friend) = f.friends.iter().find(|friend| {
+                            Some(friend.user_id) == space.peer_user_id
+                                && !friend.name.trim().is_empty()
+                        }) {
+                            space.name.clone_from(&friend.name);
+                        }
                     }
                     self.friends = f;
                 }
                 Ok(Reply::FriendChanged) => {
+                    self.presence.invalidate_contacts();
                     self.avatars.invalidate();
                     #[cfg(feature = "voice")]
                     if let Some(Request::FriendRemove(user) | Request::FriendBlock(user)) = pending
@@ -817,7 +1499,7 @@ impl App {
                         if let Some(id) = self.selected
                             && self.can_message(id)
                         {
-                            self.start(Request::Messages(id));
+                            self.start(Self::chat_snapshot_request(id));
                         }
                     }
                 }
@@ -846,6 +1528,7 @@ impl App {
                     {
                         match Invitation::from_code(endpoint, &v.code) {
                             Ok(link) => {
+                                self.clear_outbound_invite();
                                 self.invite = Some(PreparedGroupInvite {
                                     group_id,
                                     label: format!("{} (#{group_id})", self.current_name(group_id)),
@@ -853,24 +1536,174 @@ impl App {
                                     #[cfg(feature = "gpui-shell")]
                                     clipboard_submitted: false,
                                 });
-                                self.notice = "Invitation created".into();
+                                #[cfg(not(feature = "gpui-shell"))]
+                                {
+                                    self.notice = "Invitation created".into();
+                                }
                             }
                             Err(problem) => {
-                                self.invite = None;
+                                self.clear_outbound_invite();
                                 self.notice = problem.into();
                             }
                         }
                     }
                 }
                 Ok(Reply::Messages(items)) => {
-                    self.messages = items;
+                    if let Some(Request::Messages(room)) = pending {
+                        self.receive_messages(room, items);
+                        if self.selected == Some(room)
+                            && self.pinned_open
+                            && !self.pin_snapshot_known
+                        {
+                            self.start(Request::PinnedMessages(room));
+                        }
+                    }
+                }
+                Ok(Reply::ChatSnapshot(snapshot)) => {
+                    if let Some(Request::ChatSnapshot(room)) = pending
+                        && self.selected == Some(room)
+                        && self.can_message(room)
+                    {
+                        let (items, pins) = snapshot.into_parts();
+                        let legacy = pins.is_none();
+                        self.pin_snapshot_known = !legacy;
+                        if !legacy {
+                            self.pinned_messages.clear();
+                        }
+                        let pins = pins.unwrap_or_else(|| {
+                            items
+                                .iter()
+                                .rev()
+                                .filter(|m| m.pinned)
+                                .map(PinSummary::from_message)
+                                .collect()
+                        });
+                        self.receive_messages(room, items);
+                        self.reconcile_pins(pins);
+                        if legacy && self.pinned_open {
+                            self.start(Request::PinnedMessages(room));
+                        }
+                    }
+                }
+                Ok(Reply::PinnedMessages(items)) => {
+                    if let Some(Request::PinnedMessages(room)) = pending
+                        && self.selected == Some(room)
+                        && self.pinned_open
+                        && self.can_message(room)
+                    {
+                        self.pinned_loaded = true;
+                        self.pinned_failure = None;
+                        self.reconcile_pins(
+                            items
+                                .iter()
+                                .filter(|m| m.pinned)
+                                .map(PinSummary::from_message)
+                                .collect(),
+                        );
+                        self.pinned_messages = items;
+                    }
+                }
+                Ok(Reply::PinnedContext(context)) => {
+                    if let Some(Request::PinnedContext(room, id)) = pending {
+                        self.accept_pinned_context(room, id, context);
+                    }
+                }
+                Ok(Reply::MessageChanged(item)) => {
+                    if let Some(
+                        Request::Reaction(room, message, ..)
+                        | Request::PinMessage(room, message, ..),
+                    ) = pending
+                        && self.selected == Some(room)
+                        && item.id == message
+                    {
+                        if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message) {
+                            *existing = item.clone();
+                        }
+                        if item.pinned {
+                            if let Some(pin) =
+                                self.pin_summaries.iter_mut().find(|p| p.id == message)
+                            {
+                                *pin = PinSummary::from_message(&item);
+                            } else {
+                                self.pin_summaries
+                                    .insert(0, PinSummary::from_message(&item));
+                            }
+                        } else {
+                            self.pin_summaries.retain(|p| p.id != message);
+                            if self
+                                .pin_context
+                                .as_ref()
+                                .is_some_and(|c| c.anchor_id == message)
+                            {
+                                self.pin_context = None;
+                                self.pin_jump = None;
+                            }
+                            if self.pin_summaries.len() <= 1 {
+                                self.pinned_open = false;
+                            }
+                        }
+                        if let Some(context) = &mut self.pin_context
+                            && let Some(m) = context.messages.iter_mut().find(|m| m.id == message)
+                        {
+                            *m = item.clone();
+                        }
+                        if self.pinned_open {
+                            if item.pinned {
+                                if let Some(existing) =
+                                    self.pinned_messages.iter_mut().find(|m| m.id == message)
+                                {
+                                    *existing = item;
+                                } else {
+                                    self.pinned_messages.insert(0, item);
+                                }
+                            } else {
+                                self.pinned_messages.retain(|m| m.id != message);
+                            }
+                        }
+                        self.notice.clear();
+                        self.start(Self::chat_snapshot_request(room));
+                    }
+                }
+                Ok(Reply::SentImage(m)) => {
+                    if let Some(Request::SendImage(room, ..)) = pending
+                        && self.selected == Some(room)
+                        && m.image.is_some()
+                    {
+                        #[cfg(feature = "gpui-shell")]
+                        {
+                            self.local_sent = Some((room, m.id));
+                            self.image_ui.cancel();
+                        }
+                        if !self.messages.iter().any(|item| item.id == m.id) {
+                            self.messages.push(m);
+                        }
+                        self.notice.clear();
+                    }
+                }
+                Ok(Reply::FetchedImage(pixels)) => {
+                    #[cfg(feature = "gpui-shell")]
+                    if let Some(Request::FetchImage(room, id, thumbnail)) = pending
+                        && self.message_image_exists(room, id)
+                    {
+                        self.image_ui.open(room, id, thumbnail, pixels);
+                    }
+                    #[cfg(not(feature = "gpui-shell"))]
+                    let _ = pixels;
                 }
                 Ok(Reply::Sent(m)) => {
-                    if !self.messages.iter().any(|x| x.id == m.id) {
-                        self.messages.push(m);
+                    if let Some(Request::Send(room, _)) = pending
+                        && self.selected == Some(room)
+                    {
+                        #[cfg(feature = "gpui-shell")]
+                        {
+                            self.local_sent = Some((room, m.id));
+                        }
+                        if !self.messages.iter().any(|x| x.id == m.id) {
+                            self.messages.push(m);
+                        }
+                        self.draft.clear();
+                        self.notice.clear();
                     }
-                    self.draft.clear();
-                    self.notice.clear();
                 }
                 #[cfg(not(feature = "voice"))]
                 Ok(
@@ -893,6 +1726,9 @@ impl App {
                         && !self.call_media_requested
                     {
                         self.call_media_requested = true;
+                        if let Some(a) = &self.attempt {
+                            a.set(Stage::Access);
+                        }
                         self.start(Request::CallToken(id, lease.lease));
                     }
                 }
@@ -904,7 +1740,11 @@ impl App {
                             .as_ref()
                             .map(|scope| self.participant_mixer.initial(scope))
                             .unwrap_or_default();
-                        self.voice.connect(token.url, token.token, initial);
+                        if let Some(a) = &self.attempt {
+                            a.set(Stage::Worker);
+                            self.voice
+                                .connect(token.url, token.token, initial, a.clone());
+                        }
                     }
                 }
                 #[cfg(feature = "voice")]
@@ -949,12 +1789,22 @@ impl App {
     #[cfg(feature = "voice")]
     fn begin_call(&mut self, id: i64) {
         if self.call_space.is_none() && !self.peer.active() {
+            if self.control.busy() {
+                self.notice = "Wait for the current voice operation".into();
+                return;
+            }
+            panic_receipt::set_phase(panic_receipt::Phase::CallRequested);
+            self.notice.clear();
+            self.attempt = Some(Attempt::start());
             self.call_label = self.current_name(id);
             self.call_space = Some(id);
             self.call_lease = None;
             self.call_media_requested = false;
             self.next_heartbeat = Instant::now() + Duration::from_secs(25);
             self.start(Request::CallJoin(id));
+            if !self.control.busy() {
+                self.end_call();
+            }
         }
     }
     #[cfg(feature = "voice")]
@@ -963,6 +1813,9 @@ impl App {
     }
     #[cfg(feature = "voice")]
     fn clear_group_call(&mut self, notify_server: bool) {
+        if let Some(a) = self.attempt.take() {
+            a.set(Stage::Closed);
+        }
         self.call_members.clear();
         self.voice.stop();
         self.call_media_requested = false;
@@ -1348,6 +2201,9 @@ impl App {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(&f.name).strong());
                                 theme::muted(ui, &format!("#{}", f.user_id));
+                                ui.label(presence_label(
+                                    self.presence.known(Instant::now(), f.online),
+                                ));
                             });
                             if ui
                                 .add(icons::primary(
@@ -1548,7 +2404,7 @@ impl App {
                                 ctx.request_repaint();
                             }
                             let mut reduce_motion=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion;
-                            if ui.checkbox(&mut reduce_motion,tr("Reduce motion","Уменьшить движение")).changed(){
+                            if ui.checkbox(&mut reduce_motion,relayhush_desktop::i18n::reduced_animations_label()).changed(){
                                 self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion=reduce_motion;
                                 self.appearance_dirty=true;
                                 motion::set_reduced(ctx,reduce_motion);
@@ -1708,6 +2564,8 @@ impl eframe::App for App {
                                 self.pending_request,
                                 Some(
                                     Request::Messages(_)
+                                        | Request::ChatSnapshot(_)
+                                        | Request::PinnedMessages(_)
                                         | Request::Friends
                                         | Request::Spaces
                                         | Request::Channels(_)
@@ -2204,11 +3062,14 @@ impl eframe::App for App {
                 .show(ui,|ui|{
                     ui.set_width(ui.available_width());
                     ui.add_space(8.0);
-                    if self.messages.is_empty(){
+                    if let Some(label) = self.messages_error_label(id) {
+                        ui.colored_label(p.danger, label);
+                    }
+                    if self.messages.is_empty() && (self.messages_error(id).is_none()
+                        || self.messages_loaded_for == Some(id)){
                         ui.add_space(16.0);
                         ui.vertical(|ui|{
-                            let pending=self.control.busy()&&matches!(self.pending_request,Some(Request::Messages(target)) if target==id);
-                            if motion::loading_visual(pending,true,false)==motion::LoadingVisual::Skeleton {
+                            if self.can_message(id) && self.messages_loading(id) {
                                 motion::skeleton(ui,tr("Loading conversation…","Загрузка переписки…"),3);
                             }else{
                                 ui.label(RichText::new(tr("The beginning of a conversation","Начало разговора")).size(19.0).strong());
@@ -2223,8 +3084,10 @@ impl eframe::App for App {
                                 ui.set_max_width(layout::message_measure(ui.available_width()));
                                 ui.horizontal_wrapped(|ui|{
                                     ui.label(RichText::new(&m.name).strong().color(p.text));
-                                    let minute=m.created_at.div_euclid(60).rem_euclid(1440);
-                                    ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(12.0).color(p.muted));
+                                    ui.label(RichText::new(chat_time::label(m.created_at)).size(12.0).color(p.muted));
+                                    if ui.small_button(tr("Copy text", "Копировать текст")).clicked() {
+                                        ui.ctx().copy_text(m.text.clone());
+                                    }
                                 });
                                 ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
                             });
@@ -2301,6 +3164,11 @@ impl eframe::App for App {
     }
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(feature = "voice")]
+    {
+        panic_receipt::install_from_env();
+        diagnostics::voice::init_tls();
+    }
     #[cfg(feature = "isolated-media-evidence")]
     {
         let args: Vec<_> = std::env::args().skip(1).collect();
@@ -2419,6 +3287,139 @@ fn run_legacy() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod main_ui_tests {
+    // Use the ordinary renderer-neutral session constructor even on Windows, where
+    // the historical egui test-only entry point intentionally does not exist.
+    fn app_for_signin_test() -> App {
+        #[cfg(feature = "gpui-shell")]
+        let (ui, _wake) = crate::service_ui::ServiceUi::native();
+        #[cfg(not(feature = "gpui-shell"))]
+        let ui = crate::service_ui::ServiceUi::from(&egui::Context::default());
+        App::from_services(&ui, None)
+    }
+
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn pin_state_requires_current_authorized_id_and_only_explicit_jump() {
+        let mut app = app_for_signin_test();
+        let room = 9;
+        app.account = Some(Account {
+            user_id: 1,
+            name: "Owner".into(),
+            token: None,
+        });
+        app.spaces.push(Space {
+            id: room,
+            name: "Fixture".into(),
+            kind: "text".into(),
+            peer_user_id: None,
+            can_manage: true,
+        });
+        app.selected = Some(room);
+        let message = |id, pinned| Message {
+            id,
+            user_id: 1,
+            name: "Fixture".into(),
+            text: format!("message {id}"),
+            created_at: id,
+            reactions: vec![],
+            pinned,
+            image: None,
+        };
+        app.receive_messages(room, vec![message(5, true), message(6, false)]);
+        let current = PinSummary::from_message(&app.messages[0]);
+        let older = PinSummary::from_message(&message(2, true));
+        app.reconcile_pins(vec![]);
+        assert!(!app.pin_list_available());
+        app.reconcile_pins(vec![current.clone()]);
+        assert!(!app.pin_list_available());
+        app.toggle_pins(room);
+        assert!(!app.pinned_open);
+        app.reconcile_pins(vec![]);
+        app.jump_to_pin(room, 5);
+        assert!(app.pin_jump.is_none());
+        app.reconcile_pins(vec![older.clone(), current.clone()]);
+        assert!(app.pin_list_available());
+        assert!(app.pin_jump.is_none()); // normal refresh never jumps
+        app.jump_to_pin(room + 1, 5);
+        assert!(app.pin_jump.is_none());
+        app.jump_to_pin(room, 5);
+        assert_eq!(app.pin_jump.take(), Some(5));
+        app.reconcile_pins(vec![current.clone(), older.clone()]);
+        assert!(app.pin_jump.is_none());
+        app.accept_pinned_context(
+            room + 1,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true)],
+            },
+        );
+        assert!(app.pin_context.is_none());
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, false)],
+            },
+        );
+        assert!(app.pin_context.is_none());
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true), message(3, false)],
+            },
+        );
+        assert_eq!(app.pin_jump.take(), Some(2));
+        assert_eq!(app.visible_messages()[0].id, 2);
+        app.receive_messages(room, vec![message(7, false)]);
+        assert!(
+            app.local_sent.is_none(),
+            "same/account history poll is not a local send receipt"
+        );
+        app.reconcile_pins(vec![older.clone()]);
+        assert_eq!(app.visible_messages()[0].id, 2);
+        assert!(app.pin_jump.is_none());
+        app.reconcile_pins(vec![]);
+        assert!(app.pin_context.is_none() && app.pin_jump.is_none());
+        assert_eq!(app.visible_messages()[0].id, 7);
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true)],
+            },
+        );
+        assert!(app.pin_context.is_none()); // late callback cannot resurrect removed anchor
+        app.clear_messages();
+        assert!(app.pin_summaries.is_empty() && app.pin_context.is_none());
+    }
+
+    #[test]
+    fn remember_login_is_selected_by_default_for_a_new_sign_in() {
+        let mut app = app_for_signin_test();
+        assert!(app.remember_after_login);
+        app.remember_after_login = false;
+        app.reset_local(false);
+        assert!(
+            app.remember_after_login,
+            "a new signed-out form starts with the default"
+        );
+    }
+
+    #[test]
+    fn invalid_display_name_does_not_start_registration() {
+        let mut app = app_for_signin_test();
+        app.endpoint_input = "http://127.0.0.1:9".into();
+        app.name = "я".repeat(33);
+        app.login(true);
+        assert!(!app.control.busy());
+        assert!(app.endpoint.is_none());
+        assert!(!app.notice.is_empty());
+    }
 
     #[test]
     fn outbound_invite_belongs_to_this_owner_group_and_actual_server() {
@@ -2450,6 +3451,69 @@ mod main_ui_tests {
         group.can_manage = true;
         group.kind = "dm".into();
         assert!(!item.matches(Some(&group), Some(&ep)));
+    }
+    #[test]
+    #[cfg(feature = "gpui-shell")]
+    fn copied_invitation_feedback_never_leaves_the_authorized_conversation() {
+        use crate::gpui_shell::invite_copy::Receipt;
+        let mut app = app_for_signin_test();
+        let endpoint = Endpoint::parse("https://one.invalid").unwrap();
+        app.endpoint = Some(endpoint.clone());
+        app.account = Some(Account {
+            user_id: 11,
+            name: "Fixture".into(),
+            token: None,
+        });
+        app.spaces = vec![Space {
+            id: 7,
+            name: "Owned".into(),
+            kind: "space".into(),
+            can_manage: true,
+            peer_user_id: None,
+        }];
+        app.parent_space = Some(7);
+        let prepared = || PreparedGroupInvite {
+            group_id: 7,
+            label: "Owned".into(),
+            link: Invitation::from_code(&endpoint, &"a".repeat(43)).unwrap(),
+            clipboard_submitted: false,
+        };
+        app.invite = Some(prepared());
+        app.notice = "Other important error".into();
+        app.copy_current_invitation(false, |_| panic!("settings must not copy"));
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.copy_current_invitation(true, |_| Some(false));
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Refused));
+        assert!(app.current_invitation().is_some());
+        assert_eq!(app.invite_copy_feedback(false), None);
+        app.copy_current_invitation(true, |_| None);
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Unconfirmed));
+        assert!(app.current_invitation().unwrap().clipboard_submitted);
+        assert_eq!(app.invite_copy_feedback(false), None);
+        app.parent_space = Some(8);
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.parent_space = Some(7);
+        app.endpoint = Some(Endpoint::parse("https://other.invalid").unwrap());
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.endpoint = Some(endpoint.clone());
+        app.spaces[0].can_manage = false;
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.spaces[0].can_manage = true;
+        app.copy_current_invitation(true, |_| Some(true));
+        assert_eq!(app.invite_copy_feedback(true), Some(Receipt::Confirmed));
+        assert!(app.current_invitation().is_none());
+        assert_eq!(app.invite_copy_feedback(false), None);
+        assert_eq!(app.notice, "Other important error");
+        app.account.as_mut().unwrap().user_id = 12;
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.account.as_mut().unwrap().user_id = 11;
+        app.clear_outbound_invite();
+        app.invite = Some(prepared());
+        assert_eq!(app.invite_copy_feedback(true), None);
+        app.copy_current_invitation(true, |_| None);
+        app.reset_local(false);
+        assert_eq!(app.invite_copy_feedback(true), None);
+        assert!(app.current_invitation().is_none());
     }
     use super::*;
 
@@ -2518,6 +3582,7 @@ mod main_ui_tests {
         app.friends.friends.push(relayhush_desktop::Friend {
             user_id: 71,
             name: "Fixture contact".into(),
+            online: Some(true),
         });
         app.selected = Some(4);
         app.start(Request::CallMembers(4));
@@ -2530,6 +3595,488 @@ mod main_ui_tests {
             app.call_space.is_none() && app.call_lease.is_none() && app.call_members.is_empty()
         );
         assert_eq!(app.notice, "Your sign-in expired. Sign in again.");
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn empty_history_remains_initialized_until_room_changes() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        assert!(app.messages_loading(3));
+        app.receive_messages(3, vec![]);
+        assert!(!app.messages_loading(3));
+        app.receive_messages(3, vec![]);
+        assert!(!app.messages_loading(3));
+        app.select(4);
+        assert!(app.messages_loading(4));
+        app.receive_messages(3, vec![]);
+        assert!(app.messages_loading(4));
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn copy_uses_only_exact_visible_message_text() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        app.receive_messages(
+            3,
+            vec![Message {
+                id: 8,
+                user_id: 42,
+                name: "Fixture author".into(),
+                text: "строка 1\nстрока 2".into(),
+                created_at: 4,
+                reactions: vec![],
+                pinned: false,
+                image: None,
+            }],
+        );
+        assert_eq!(app.message_text(3, 8), Some("строка 1\nстрока 2"));
+        assert!(app.message_text(9, 8).is_none());
+        assert!(app.message_text(3, 99).is_none());
+        app.select(4);
+        assert!(app.message_text(3, 8).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn reselecting_previously_denied_room_cancels_the_old_controller_ticket() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.select(3);
+        // Membership denial can deselect the visible room while the controller
+        // still remembers its previous selected ID.
+        app.selected = None;
+        let request = Request::Messages(9);
+        let ticket = app.control.begin(request.clone()).unwrap();
+        app.pending_request = Some(request);
+        app.select(3);
+        assert!(app.pending_request.is_none() && !app.control.accept(ticket));
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn leaving_conversation_drops_image_view_and_invalidates_late_fetch_and_draft() {
+        use relayhush_desktop::chat_attachment::{ImagePixels, PreparedImage};
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        let prepare = app.image_ui.begin();
+        app.image_ui.finish(
+            prepare,
+            Ok(Some(PreparedImage {
+                png: std::sync::Arc::new(vec![1]),
+                preview: ImagePixels {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 255],
+                },
+            })),
+        );
+        app.image_ui.open(
+            3,
+            8,
+            false,
+            ImagePixels {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+        );
+        let request = Request::FetchImage(3, 8, false);
+        let ticket = app.control.begin(request.clone()).unwrap();
+        app.pending_request = Some(request);
+        assert!(app.image_ui.viewer.is_some() && app.image_ui.draft.is_some());
+        app.leave_chat_surface();
+        assert!(app.image_ui.viewer.is_none() && app.image_ui.draft.is_none());
+        assert!(!app.control.accept(ticket) && app.pending_request.is_none());
+        app.image_ui.finish(
+            prepare,
+            Err(relayhush_desktop::chat_attachment::ImageProblem::Invalid),
+        );
+        assert!(app.image_ui.notice.is_none());
+        assert_eq!(app.selected, Some(3)); // settings/profile can retain same text room
+    }
+    #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
+    #[test]
+    fn actual_two_desktop_workers_synchronize_reactions_and_pins() {
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                })
+        });
+        let endpoint = Endpoint::parse(&format!("http://{}", listener.recv().unwrap())).unwrap();
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let (second_ui, _second_events) = crate::service_ui::ServiceUi::native();
+        let mut owner = App::from_services(&ui, None);
+        let mut member = App::from_services(&second_ui, None);
+        owner.endpoint = Some(endpoint.clone());
+        member.endpoint = Some(endpoint.clone());
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        owner.start(Request::Register("Fixture owner".into()));
+        complete(&mut owner);
+        member.start(Request::Register("Fixture member".into()));
+        complete(&mut member);
+        owner.start(Request::Create("Fixture group".into()));
+        complete(&mut owner);
+        let room = owner.selected.unwrap();
+        owner.start(Request::Invite(room));
+        complete(&mut owner);
+        let code = owner
+            .invite
+            .as_ref()
+            .unwrap()
+            .link
+            .code_on(&endpoint)
+            .unwrap();
+        member.start(Request::Join(code));
+        complete(&mut member);
+        assert_eq!(member.selected, Some(room));
+        owner.start(Request::Send(room, "Fixture message".into()));
+        complete(&mut owner);
+        let id = owner.messages[0].id;
+        assert_eq!(owner.local_sent.take(), Some((room, id)));
+        member.start(Request::Messages(room));
+        complete(&mut member);
+        assert_eq!(member.messages[0].id, id);
+        owner.start_message_action(Request::Reaction(room, id, "👍".into(), true));
+        complete(&mut owner);
+        assert!(owner.messages[0].reactions[0].mine);
+        member.start(Request::Messages(room));
+        complete(&mut member);
+        assert_eq!(member.messages[0].reactions[0].count, 1);
+        assert!(!member.messages[0].reactions[0].mine);
+        member.start_message_action(Request::Reaction(room, id, "👍".into(), true));
+        complete(&mut member);
+        owner.start(Request::Messages(room));
+        complete(&mut owner);
+        assert_eq!(owner.messages[0].reactions[0].count, 2);
+        member.start_message_action(Request::Reaction(room, id, "👍".into(), false));
+        complete(&mut member);
+        owner.start(Request::Messages(room));
+        complete(&mut owner);
+        assert_eq!(owner.messages[0].reactions[0].count, 1);
+        assert!(owner.can_pin(room) && !member.can_pin(room));
+        owner.pin_message(room, id, true);
+        complete(&mut owner);
+        member.start(Request::ChatSnapshot(room));
+        complete(&mut member);
+        assert_eq!(member.pin_summaries[0].id, id);
+        member.toggle_pins(room);
+        complete(&mut member);
+        owner.pin_message(room, id, false);
+        complete(&mut owner);
+        member.start(Request::ChatSnapshot(room));
+        complete(&mut member);
+        assert!(member.pin_summaries.is_empty() && !member.messages[0].pinned);
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
+    #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
+    #[test]
+    fn actual_image_draft_does_not_send_until_confirmed_and_opens_authorized_pixels() {
+        use image::{ExtendedColorType, ImageEncoder};
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                })
+        });
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.endpoint =
+            Some(Endpoint::parse(&format!("http://{}", listener.recv().unwrap())).unwrap());
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Register("Fixture".into()));
+        complete(&mut app);
+        app.start(Request::Create("Fixture group".into()));
+        complete(&mut app);
+        let room = app.selected.unwrap();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&vec![128; 32 * 24 * 4], 32, 24, ExtendedColorType::Rgba8)
+            .unwrap();
+        let generation = app.begin_image_prepare(room).unwrap();
+        app.finish_image_prepare(
+            room,
+            generation,
+            relayhush_desktop::chat_attachment::prepare(&png).map(Some),
+        );
+        assert!(app.image_ui.draft.is_some());
+        let replacement = app.begin_image_prepare(room).unwrap();
+        app.finish_image_prepare(
+            room,
+            replacement,
+            relayhush_desktop::chat_attachment::prepare(&png).map(Some),
+        );
+        app.send_image(room, generation); // stale Send action cannot authorize the replacement.
+        assert!(!app.control.busy() && app.image_ui.can_confirm(replacement));
+        app.image_ui.cancel_if(generation); // stale Cancel cannot delete replacement.
+        assert!(app.image_ui.can_confirm(replacement));
+        app.start(Request::Messages(room));
+        complete(&mut app);
+        assert!(app.messages.is_empty()); // selection and preview never upload
+        app.send_image(room, replacement);
+        complete(&mut app);
+        assert!(app.image_ui.draft.is_none());
+        let item = app.messages.first().unwrap();
+        assert_eq!(item.image.as_ref().unwrap().width, 32);
+        let id = item.id;
+        app.open_image(room, id, true);
+        complete(&mut app);
+        assert!(
+            app.image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.id == id && v.thumbnail)
+        );
+        app.open_image(room, id, false);
+        complete(&mut app);
+        assert!(
+            app.image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.id == id && !v.thumbnail)
+        );
+        app.close_image();
+        assert!(app.image_ui.viewer.is_none());
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn history_error_is_scoped_and_recovers_without_discarding_history() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        assert!(app.messages_loading(3));
+        assert!(app.messages_error(3).is_none());
+        app.fail_messages(3, "Connection failed (check URL, server and TLS)".into());
+        assert!(!app.messages_loading(3));
+        assert!(app.messages_error(3).is_some());
+        app.notice = "an unrelated action result".into();
+        let item = Message {
+            id: 1,
+            user_id: 2,
+            name: "Fixture".into(),
+            text: "hello".into(),
+            created_at: 4,
+            reactions: vec![],
+            pinned: false,
+            image: None,
+        };
+        app.receive_messages(3, vec![item.clone()]);
+        assert!(app.messages_error(3).is_none());
+        assert_eq!(app.notice, "an unrelated action result");
+        app.fail_messages(3, "Server rejected request (HTTP 503)".into());
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].text, item.text);
+        assert!(app.messages_error(3).is_some());
+        app.select(4);
+        app.fail_messages(3, "obsolete failure".into());
+        app.receive_messages(3, vec![item]);
+        assert!(app.messages_loading(4));
+        assert!(app.messages_error(4).is_none());
+        assert!(app.messages.is_empty());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn actual_history_worker_reports_failure_then_clears_it_after_retry() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint =
+            Endpoint::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let (ready, begin) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            for (status, body) in [
+                (200, "[]"),
+                (503, ""),
+                (
+                    200,
+                    r#"[{"id":1,"user_id":2,"name":"Fixture","text":"hello","created_at":4}]"#,
+                ),
+            ] {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut request = [0; 1024];
+                assert!(client.read(&mut request).unwrap() > 0);
+                if status == 200 && body == "[]" {
+                    ready.send(()).unwrap();
+                    // The initial request remains open until the test has
+                    // inspected the actual pending UI state.
+                    proceed.recv_timeout(Duration::from_secs(3)).unwrap();
+                }
+                write!(client, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.endpoint = Some(endpoint);
+        app.token = Some("fixture".into());
+        app.selected = Some(42);
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        app.start(Request::Messages(42));
+        begin.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(app.messages_loading(42));
+        assert!(app.notice.is_empty() && app.messages_error(42).is_none());
+        release.send(()).unwrap();
+        complete(&mut app);
+        assert!(app.messages.is_empty() && !app.messages_loading(42));
+        app.start(Request::Messages(42));
+        assert!(!app.messages_loading(42));
+        complete(&mut app);
+        assert_eq!(
+            app.messages_error(42),
+            Some("Server rejected request (HTTP 503)")
+        );
+        assert!(app.notice.is_empty());
+        app.start(Request::Messages(42));
+        complete(&mut app);
+        assert!(app.messages_error(42).is_none() && app.notice.is_empty());
+        assert_eq!(app.messages[0].text, "hello");
+        worker.join().unwrap();
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn authorized_dm_and_friend_refreshes_keep_the_same_identity_name_in_sync() {
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                });
+        });
+        let endpoint = Endpoint::parse(&format!(
+            "http://{}",
+            listener.recv_timeout(Duration::from_secs(3)).unwrap()
+        ))
+        .unwrap();
+        let mut a = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        let mut b = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        a.endpoint = Some(endpoint.clone());
+        b.endpoint = Some(endpoint);
+        fn complete(app: &mut App, request: Request) {
+            app.start(request);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(!app.control.busy());
+        }
+        complete(&mut a, Request::Register("Fixture Alice".into()));
+        complete(&mut b, Request::Register("Fixture Bob".into()));
+        let aid = a.account.as_ref().unwrap().user_id;
+        let bid = b.account.as_ref().unwrap().user_id;
+        complete(&mut a, Request::FriendRequest(bid));
+        complete(&mut b, Request::FriendRespond(aid, true));
+        complete(&mut a, Request::Friends);
+        complete(&mut a, Request::OpenDm(bid));
+        let room = a.selected.unwrap();
+        assert_eq!(a.friends.friends[0].name, "Fixture Bob");
+        assert_eq!(a.info(room).unwrap().name, "Fixture Bob");
+        a.friends.friends[0].online = Some(true);
+        complete(&mut b, Request::Rename("Bob in a call".into()));
+        // Actual active-DM background refresh uses the same accepted Reply::Spaces
+        // handler; the friend snapshot and its presence authorization remain unchanged.
+        a.start_background(Request::Spaces);
+        assert!(a.background_request.is_some());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while a.background_request.is_some() && Instant::now() < deadline {
+            a.results();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(a.background_request.is_none());
+        assert_eq!(a.info(room).unwrap().name, "Bob in a call");
+        assert_eq!(a.friends.friends[0].name, "Bob in a call");
+        assert_eq!(a.friends.friends[0].user_id, bid);
+        assert_eq!(a.friends.friends[0].online, Some(true));
+        #[cfg(feature = "voice")]
+        assert_eq!(
+            a.participant_names().get(&bid).map(String::as_str),
+            Some("Bob in a call")
+        );
+        complete(&mut b, Request::Rename("Bob in contacts".into()));
+        complete(&mut a, Request::Friends);
+        assert_eq!(a.info(room).unwrap().name, "Bob in contacts");
+        assert_eq!(a.friends.friends[0].name, "Bob in contacts");
+        assert_eq!(a.info(room).unwrap().peer_user_id, Some(bid));
+        assert_eq!(a.selected, Some(room));
+        drop(a);
+        drop(b);
         stop.send(()).unwrap();
         host.join().unwrap();
     }

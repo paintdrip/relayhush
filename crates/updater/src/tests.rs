@@ -740,3 +740,118 @@ fn stable_portable_rejects_an_admin_server_a_wrong_install_marker_or_missing_not
 #[cfg(feature = "portable-provenance")]
 #[path = "publisher_scope_tests.rs"]
 mod publisher_scope;
+
+#[test]
+fn legacy_personal_and_future_stable_share_index_without_crossing_channels() {
+    // Metadata only: these are short synthetic labels used to generate the
+    // asset metadata, not installer/archive bytes or actual release hashes.
+    let old_tag = "v0.2.0.2";
+    let setup = "Relayhush-0.2.0.2-Setup-x64.exe";
+    let legacy = json!({
+        "tag_name": old_tag, "draft": false, "prerelease": false,
+        "html_url": format!("{ROOT}/tag/{old_tag}"),
+        "assets": [asset(old_tag, setup, b"synthetic legacy"),
+                   asset(old_tag, &format!("{setup}.sha256"), b"synthetic legacy checksum")]
+    });
+    let stable_tag = "v0.2.1";
+    let msi = "relayhush-0.2.1-windows-x64-client.msi";
+    let zip = "relayhush-0.2.1-windows-x64-client.zip";
+    let stable = json!({
+        "tag_name": stable_tag, "draft": false, "prerelease": false,
+        "html_url": format!("{ROOT}/tag/{stable_tag}"),
+        "assets": [asset(stable_tag, msi, b"synthetic MSI metadata"),
+                   asset(stable_tag, zip, b"synthetic ZIP metadata"),
+                   asset(stable_tag, "SHA256SUMS.txt", b"synthetic checksum metadata")]
+    });
+    let index = serde_json::to_vec(&json!([legacy, stable])).unwrap();
+    // The historical personal marker is not an official stable installation
+    // marker. Even a voice-flavor caller cannot opt into a stable channel.
+    assert_eq!(
+        BuildFlavor::from_installation_marker(b"relayhush-local-portable-v1\n"),
+        None
+    );
+    let personal = BuildFlavor::NativeVoice;
+    assert_eq!(personal.channel(), Channel::Alpha);
+    for channel in [personal.channel(), Channel::Stable] {
+        assert!(
+            select_offer(&index, "0.2.0", personal, channel)
+                .unwrap()
+                .is_none()
+        );
+    }
+    for (marker, kind, expected) in [
+        (
+            &b"relayhush-windows-x64-msi-v1\n"[..],
+            BuildFlavor::StableInstaller,
+            msi,
+        ),
+        (
+            &b"relayhush-windows-x64-portable-v1\n"[..],
+            BuildFlavor::StablePortable,
+            zip,
+        ),
+    ] {
+        let flavor = BuildFlavor::from_installation_marker(marker).unwrap();
+        assert_eq!(flavor, kind);
+        assert_eq!(flavor.channel(), Channel::Stable);
+        let offer = select_offer(&index, "0.2.0", flavor, flavor.channel())
+            .unwrap()
+            .unwrap();
+        assert_eq!(offer.version(), "0.2.1");
+        assert_eq!(offer.flavor(), flavor);
+        assert_eq!(offer.asset_name(), expected);
+        assert_eq!(
+            offer.asset.url.as_str(),
+            format!("{ROOT}/download/{stable_tag}/{expected}")
+        );
+        let asset_label: &[u8] = if flavor == BuildFlavor::StableInstaller {
+            b"synthetic MSI metadata"
+        } else {
+            b"synthetic ZIP metadata"
+        };
+        assert_eq!(offer.asset.digest, digest_hex(asset_label));
+        assert_eq!(offer.checksums.name, "SHA256SUMS.txt");
+        assert_eq!(
+            offer.checksums.url.as_str(),
+            format!("{ROOT}/download/{stable_tag}/SHA256SUMS.txt")
+        );
+        assert_eq!(
+            offer.checksums.digest,
+            digest_hex(b"synthetic checksum metadata")
+        );
+        assert!(
+            select_offer(&index, "0.2.1", flavor, flavor.channel())
+                .unwrap()
+                .is_none()
+        );
+
+        // Even a plausible-looking asset name on a four-part release cannot
+        // change its invalid SemVer tag into a stable release.
+        let mut malformed = legacy.clone();
+        let attractive = format!(
+            "relayhush-0.2.0.2-windows-x64-client.{}",
+            if flavor == BuildFlavor::StableInstaller {
+                "msi"
+            } else {
+                "zip"
+            }
+        );
+        malformed["assets"] = json!([
+            asset(old_tag, &attractive, b"inert metadata"),
+            asset(old_tag, "SHA256SUMS.txt", b"inert checksum")
+        ]);
+        let malformed_first = serde_json::to_vec(&json!([malformed, stable])).unwrap();
+        assert_eq!(
+            select_offer(&malformed_first, "0.2.0", flavor, flavor.channel())
+                .unwrap()
+                .unwrap()
+                .asset_name(),
+            expected
+        );
+        assert!(
+            select_offer(&malformed_first, "0.2.1", flavor, flavor.channel())
+                .unwrap()
+                .is_none()
+        );
+    }
+}

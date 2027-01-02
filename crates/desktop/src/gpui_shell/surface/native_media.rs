@@ -49,8 +49,12 @@ impl Shell {
             .p(px(20.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(fine(
+            .gap(px(8.));
+        #[cfg(windows)]
+        {
+            l = l.child(self.microphone_panel(p, cx));
+        }
+        l=l.child(fine(
                 tr(
                     "New calls start muted. Changing the microphone does not authorize capture.",
                     "При входе микрофон выключен. Выбор устройства не включает передачу.",
@@ -122,10 +126,17 @@ impl Shell {
                 .or_else(|| self.session.voice.shell_session().map(|e| (e, false)))
         });
         let Some((epoch, peer)) = epoch else {
-            let note = tr(
-                "System devices are used automatically. Join a call to choose a different microphone or output.",
-                "По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники.",
-            );
+            let note = if cfg!(windows) {
+                tr(
+                    "Join a call to change audio output.",
+                    "Устройство вывода можно выбрать в звонке.",
+                )
+            } else {
+                tr(
+                    "System devices are used automatically. Join a call to choose a different microphone or output.",
+                    "По умолчанию используются системные устройства. Войдите в звонок, чтобы выбрать другой микрофон или наушники.",
+                )
+            };
             return l
                 .child(
                     fine(note, p)
@@ -139,6 +150,9 @@ impl Shell {
             (Direction::Input, tr("Microphone", "Микрофон")),
             (Direction::Output, tr("Audio output", "Устройство вывода")),
         ] {
+            if cfg!(windows) && dir == Direction::Input {
+                continue;
+            }
             l = l.child(
                 heading(
                     if dir == Direction::Input {
@@ -612,64 +626,37 @@ impl Shell {
                 })
                 .unwrap_or_else(|| tr("Unknown participant", "Неизвестный участник").to_owned())
         };
-        for (key, label, image) in [
-            (
-                "local-window-preview",
-                tr("Local preview", "Локальный предпросмотр"),
-                self.local_preview.image(),
-            ),
-            (
-                "remote-screen-preview",
-                tr("Remote screen", "Экран собеседника"),
-                self.remote_preview.image(),
-            ),
-        ] {
-            if let Some(image) = image {
-                l = l.child(fine(label, p)).child(
-                    div()
-                        .id(key)
-                        .role(Role::Image)
-                        .aria_label(label)
-                        .w_full()
-                        .max_w(px(720.))
-                        .h(px(232.))
-                        .child(
-                            gpui::img(image)
-                                .size_full()
-                                .object_fit(gpui::ObjectFit::Contain),
-                        ),
-                );
-            }
-        }
         let Some(epoch) = self.session.voice.shell_session() else {
             return l;
         };
-        let (screens, audio, watching) = self.session.voice.shell_tracks();
-        if watching {
-            l = l.child(btn(
-                "stop-watching",
-                tr("Stop watching", "Перестать смотреть"),
-                Some("screen"),
-                Intent::StopView,
-                p,
-                cx,
-                Look::Plain,
+        let (screens, audio, _) = self.session.voice.shell_tracks();
+        if !screens.is_empty() {
+            l = l.child(heading(
+                "available-streams",
+                tr("Live streams", "Трансляции в эфире"),
+                17.,
             ));
-        } else {
-            for (i, track) in screens.into_iter().enumerate() {
-                l = l.child(btn(
-                    format!("watch-{i}"),
-                    format!(
-                        "{}: {}",
-                        tr("Watch screen", "Смотреть экран"),
-                        owner(&track.participant)
-                    ),
-                    Some("screen"),
-                    Intent::Watch(track.track_sid, epoch),
-                    p,
-                    cx,
-                    Look::Plain,
-                ));
+            for track in screens {
+                let caption = format!(
+                    "{}: {}",
+                    tr("Watch screen", "Смотреть экран"),
+                    owner(&track.participant)
+                );
+                let label = format!("{} · {}", tr("Live", "В эфире"), owner(&track.participant));
+                l = l.child(
+                    btn(
+                        format!("watch-{}", track.track_sid),
+                        label,
+                        Some("screen"),
+                        Intent::Watch(track.track_sid, epoch),
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .aria_label(caption)
+                    .bg(rgb(p.field))
+                    .border_color(rgb(p.line)),
+                );
             }
         }
         for (i, (track, status)) in audio.into_iter().enumerate() {
@@ -743,5 +730,300 @@ impl Shell {
             }
         }
         l
+    }
+    pub(super) fn screen_viewer(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let Some(focus) = self.screen_focus.as_ref() else {
+            return div().into_any_element();
+        };
+        let names = self.session.participant_names();
+        let owner_name = |identity: &str| {
+            crate::participant_mix_ui::remote_user(identity)
+                .map(|id| {
+                    names
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} #{id}", tr("Participant", "Участник")))
+                })
+                .unwrap_or_else(|| tr("Unknown participant", "Неизвестный участник").into())
+        };
+        let name = focus
+            .owner
+            .and_then(|id| names.get(&id).cloned())
+            .unwrap_or_else(|| tr("Participant", "Участник").into());
+        let epoch = self.session.voice.shell_session();
+        let (screens, audio, _) = self.session.voice.shell_tracks();
+        let selected = screens.iter().find(|t| focus.matches(epoch, &t.track_sid));
+        let available = selected.is_some() && !self.session.voice.shell_view_ended();
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(heading("stream-owner", name, 18.))
+                    .child(
+                        fine(
+                            if available {
+                                tr("Live", "В эфире")
+                            } else {
+                                tr(
+                                    "Stream ended or unavailable",
+                                    "Трансляция завершилась или недоступна",
+                                )
+                            },
+                            p,
+                        )
+                        .text_color(rgb(if available {
+                            p.live
+                        } else {
+                            p.subtle
+                        })),
+                    ),
+            );
+        controls = controls.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    btn(
+                        "stream-fullscreen",
+                        if self.screen_native_fullscreen {
+                            tr("Exit fullscreen", "Выйти из полноэкранного режима")
+                        } else {
+                            tr("Fullscreen", "На весь экран")
+                        },
+                        Some("screen"),
+                        Intent::ScreenFullscreen,
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .bg(rgb(p.field))
+                    .border_color(rgb(p.line)),
+                )
+                .child(
+                    btn(
+                        "stop-watching",
+                        tr("Stop watching", "Перестать смотреть"),
+                        Some("back"),
+                        Intent::StopView,
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .bg(rgb(p.field))
+                    .border_color(rgb(p.line)),
+                ),
+        );
+        let video = if available && let Some(image) = self.remote_preview.image() {
+            div()
+                .id("remote-screen-preview")
+                .role(Role::Image)
+                .aria_label(tr("Remote screen", "Экран собеседника"))
+                .size_full()
+                .child(
+                    gpui::img(image)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .child(icon("screen", p.subtle, 32.))
+                .child(fine(
+                    if available {
+                        tr("Waiting for the first frame…", "Ожидаем первый кадр…")
+                    } else {
+                        tr(
+                            "Choose another stream or return to the call.",
+                            "Выберите другую трансляцию или вернитесь к звонку.",
+                        )
+                    },
+                    p,
+                ))
+                .into_any_element()
+        };
+        let mut area = div()
+            .id("stream-viewer")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(12.))
+            .child(controls)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .bg(rgb(p.rail))
+                    .rounded(px(7.))
+                    .overflow_hidden()
+                    .child(video),
+            );
+        if let Some(e) = epoch {
+            let mut action_rows = div()
+                .id("stream-view-controls")
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .max_h(px(180.))
+                .overflow_y_scroll();
+            let mut streams = div().flex().flex_wrap().gap(px(6.)).items_center();
+            for track in &screens {
+                if focus.matches(epoch, &track.track_sid) && available {
+                    continue;
+                }
+                let caption = format!(
+                    "{}: {}",
+                    tr("Watch screen", "Смотреть экран"),
+                    owner_name(&track.participant)
+                );
+                streams = streams.child(
+                    btn(
+                        format!("switch-stream-{}", track.track_sid),
+                        caption,
+                        Some("screen"),
+                        Intent::Watch(track.track_sid.clone(), e),
+                        p,
+                        cx,
+                        Look::Plain,
+                    )
+                    .bg(rgb(p.field))
+                    .border_color(rgb(p.line)),
+                );
+            }
+            action_rows = action_rows.child(streams);
+            if let Some(selected) = selected {
+                let mut sound = div().flex().flex_wrap().gap(px(7.)).items_center();
+                // Video and app audio are separate opt-ins. Only sound from this exact publisher is offered here.
+                for (track, status) in audio
+                    .into_iter()
+                    .filter(|(track, _)| track.participant == selected.participant)
+                {
+                    if let Some((caption, on)) = stream_control(status) {
+                        let caption = format!("{caption}: {}", owner_name(&track.participant));
+                        sound = sound.child(if let Some(on) = on {
+                            btn(
+                                format!("viewer-listen-{}", track.track_sid),
+                                caption,
+                                Some("headphones"),
+                                Intent::Listen(track.track_sid, e, on),
+                                p,
+                                cx,
+                                Look::Plain,
+                            )
+                            .bg(rgb(p.field))
+                            .border_color(rgb(p.line))
+                            .into_any_element()
+                        } else {
+                            fine(caption, p).into_any_element()
+                        });
+                    }
+                }
+                if available
+                    && let Some(id) = focus.owner
+                    && let Some((_, pending)) = self
+                        .session
+                        .voice
+                        .shell_roster()
+                        .into_iter()
+                        .find(|(member, _)| *member == id)
+                    && let Some(scope) = self.session.mix_scope()
+                {
+                    let mix = self.session.participant_mixer.get(&scope, id);
+                    let target = MixTarget {
+                        id,
+                        epoch: e,
+                        peer: false,
+                    };
+                    let shown = self
+                        .drag
+                        .filter(|(t, stream, _)| *t == target && *stream)
+                        .map_or(mix.stream_gain, |(_, _, gain)| gain);
+                    if relayhush_media::participant_gain_supported() {
+                        sound = sound
+                            .child(fine(tr("Stream sound", "Звук трансляции"), p))
+                            .child(self.gain_bar(
+                                target,
+                                true,
+                                media_view::GainReading {
+                                    level: shown,
+                                    pending,
+                                },
+                                tr("Stream sound", "Звук трансляции"),
+                                p,
+                                cx,
+                            ))
+                            .child(fine(format!("{shown}%"), p));
+                    }
+                    sound = sound.child(
+                        btn(
+                            "viewer-stream-mute",
+                            if mix.stream_muted {
+                                tr("Unmute stream", "Вернуть звук трансляции")
+                            } else {
+                                tr("Mute stream", "Приглушить трансляцию")
+                            },
+                            Some("headphones"),
+                            Intent::MixSet(target, true, None),
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line)),
+                    );
+                }
+                action_rows = action_rows.child(sound);
+            }
+            let roster = self.session.voice.shell_roster();
+            if !roster.is_empty() {
+                let mut people = div().flex().flex_wrap().gap(px(10.)).items_center();
+                for (id, _) in roster.iter().take(6) {
+                    let label = names
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} #{id}", tr("Participant", "Участник")));
+                    people = people.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(avatar(
+                                format!("viewer-participant-{id}"),
+                                &label,
+                                24.,
+                                p,
+                                self.session.avatars.shell_picture(*id),
+                            ))
+                            .child(fine(label, p)),
+                    );
+                }
+                if roster.len() > 6 {
+                    people = people.child(fine(format!("+{}", roster.len() - 6), p));
+                }
+                action_rows = action_rows.child(people);
+            }
+            area = area.child(action_rows);
+        }
+        area.into_any_element()
     }
 }

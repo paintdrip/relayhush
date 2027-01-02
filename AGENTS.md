@@ -1,5 +1,42 @@
 # Relayhush
 
+## 2027-01 native UX: where to resume
+Chrono 0.4.46 is optional and selected directly only by `gpui-shell`; native
+GPUI and stable-client still show local message dates. Do not select it in
+the historical no-default-features text-only/portable-provenance graph: its
+old user-visible format explicitly labels HH:mm UTC. Test both feature scopes
+with `cargo test --locked -p relayhush-desktop --bin relayhush-desktop chat_time`
+and the same command with `--no-default-features`. Verify exact full
+normal/build graphs and unchanged Cargo.lock against the unchanged text
+notice gate; see [ordinary source review](docs/2027-01-02-ordinary-direct-edge-review.md#feature-scope-narrowing).
+This is not a prepared/stable package approval.
+
+For a native UI panic on call join, do not bypass GPUI debug assertions. Build both call/control buttons and ordinary surfaces through `style_action_surface`, register hover/active once, and run `cargo test --locked -p relayhush-desktop --bin relayhush-desktop actual_gpui_call_buttons_register_pointer_styles_only_once`. The two-real-client hosted voice lab is a separate acceptance check.
+For the compact pinned-message bar, preserve the current room/account scope and stable message IDs. The GPUI timeline gets lightweight pin summaries on its existing history poll; old pinned contexts are authorized foreground-only, and release evidence must check direct scroll, older context, return, owner unpin and membership denial. See [chat metadata](docs/CHAT-METADATA.md), [design](DESIGN.md) and [GPUI ScrollHandle](https://docs.rs/gpui/0.3.0/gpui/struct.ScrollHandle.html).
+Read [the implementation/verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) before changing any of the new controls. Verify the cross-platform GPUI binary and control server together. The old public build 2 and its local testing notes are not evidence that a later executable has passed the independent Windows distribution gate. Do not upload a stock-linked personal build or skip exact source, notice, Windows package, or private WAN acceptance requirements.
+Voice notes and transcription (item 13) are deliberately deferred on the
+load condition. PNG-only attachments are already supported; do not describe
+them as nonexistent or reuse that image route as an audio upload. See
+[voice-note feasibility](docs/VOICE-NOTES-FEASIBILITY-RU.md) for the actual
+offline Opus probe and missing audio-record/player/ASR/load evidence.
+
+For observed historical results rather than planned acceptance, see [the integration evidence and limits](docs/2027-01-02-UX-ACCEPTANCE-RU.md#фактические-проверки-и-границы-доказательств) and the [same-runner text-only ABBA](docs/benchmarks/UX-2027-01-02-TEXT-PAIR-RU.md). The independently built old/new loopback control servers preserve existing synthetic records through upgrade and backup restore; rollback from a pre-upgrade backup does not restore later writes. The linked b3f731 Linux native GUI PNG/copy/cancel/send run passed, but the contemporaneous Windows run did not produce the native bitmap preview: keep the actual Windows DIB/clipboard gate separate. The e5bf731 and b3f731 two-client native voice/relay-only TURN runs passed; the earlier numeric mix run remained red despite ordinary three-client speech and 50 calibration transfers passing. These outcomes belong to those snapshots, not the current/future final source or binary; repeat the required cases after changes and preserve earlier red evidence. Old prepared Windows 2022/2025 source locks require independent re-audit; do not treat ordinary source checks or inert MSI/shader structure as native installer or release evidence.
+
+
+
+For local Windows voice recovery, read [build 2](docs/WINDOWS-VOICE-BUILD-2-RU.md).
+Run the selected GPUI voice client with the actual feature graph. Exercise the
+two-provider rustls regression, joining, a second join, stale callbacks, and
+connection failures. Log typed outcomes only. Do not start the WASAPI meter
+during enumeration, navigation, sign-in or call setup. The only capture action
+for this meter is its explicit button. The separately generated local setup
+checks the prior EXE and marker, preserves profile bytes, and saves a backup.
+These local checks do not replace the independently reviewed release gates.
+For the first manual transition from public v0.2.0.2 to a future eligible stable
+MSI, use [the migration guide](docs/WINDOWS-FIRST-STABLE-MIGRATION-RU.md).
+Do not overwrite old profiles, import server trust, read/export vault secrets,
+or change channel markers. Synthetic schema checks do not certify Windows migration.
+
 Personal Windows export (post-v0.2.0 main only) is a private copy of the
 verified held assisted GPUI client. Never publish its ZIP, SDK or linked EXE.
 Keep the five-entry allowlist, original notices, fresh output and readback
@@ -461,3 +498,9 @@ Treat global SFU deafen separately from selected-track cancellation: suppress al
 GPUI media: `gpui_shell/media_view.rs` holds only the current permitted frame; `surface.rs` draws scoped local participant mixers and opt-in tracks. Never test a share by opening a real microphone/process without current explicit input. CI UI smoke may handle only separately created fixture windows and accounts; no native binary uploads.
 
 Stable packaging deliberately selects the GPUI renderer and rejects the legacy DX12 frontend. Existing audio/codec, exact application dependency trace, binary, notice and physical/privacy gates are mandatory. The isolated GPUI media workflow uses two fresh app processes, authenticated service leases and private synthetic PulseAudio devices; never substitute workstation audio or call it real-hardware acceptance. The ordinary GPUI Windows entry got a separate process-owned HWND/UIA/WM_CLOSE check.
+
+The Windows GPUI icon is compiled by the dependency-free first-party desktop build script into ordinal group 1 (the member window class requested by the pinned GPUI Windows platform). Keep the original SVG and its 15-size ICO in `crates/desktop/assets`; `scripts/build_brand_icon.py` is design-time only. When the original artwork changes, regenerate and inspect every size before updating the single exact asset hash in the source guard. `python scripts/verify_desktop_icon.py <member-exe>` reads every raster from the actual PE; it is not installer or distribution clearance. See [runtime/resource checks](docs/WINDOWS-BRAND.md).
+
+Current chat UX: legacy reaction records and endpoints remain compatible but are not rendered or actionable in GPUI. Keep one scoped, keyboard-accessible message disclosure for text copy/owner pin and a paperclip beside the composer. Ctrl+V reads the clipboard only on explicit focused input action: text once in any field, PNG/native Windows bitmap only as a local draft in active chat. [Chat metadata and ordinary native fixture](docs/CHAT-METADATA.md).
+
+Gate chat input and message actions on the same viewport-resolved layout as the normal entry; `NavigationOnly` must revoke pending unconfirmed image/scope even when the room ID stays unchanged. Native Windows clipboard fallback captures a nonzero sequence on the explicit paste and rechecks before/within the arboard clipboard lock and after read. Never read a different known sequence or persist it. [Microsoft sequence semantics](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber).

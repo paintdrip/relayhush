@@ -292,6 +292,7 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         panic!("friends")
     };
     assert_eq!(friends.incoming[0].user_id, alice_account.user_id);
+    assert_eq!(friends.incoming[0].online, None);
     request(
         &bob,
         &mut b,
@@ -300,6 +301,45 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
         Some(&bob_token),
     )
     .unwrap();
+    // The existing worker supplies the opt-in header on authenticated requests.
+    let Reply::Friends(back) = request(
+        &alice,
+        &mut a,
+        &endpoint,
+        Request::Friends,
+        Some(&alice_token),
+    )
+    .unwrap() else {
+        panic!("friend snapshot")
+    };
+    assert_eq!(back.friends[0].online, Some(true));
+    let background = a.background_ticket();
+    assert!(!a.busy());
+    alice
+        .try_background(
+            background,
+            Request::Presence,
+            endpoint.clone(),
+            alice_token.clone(),
+        )
+        .unwrap();
+    let fg = a.begin(Request::Friends).unwrap();
+    alice
+        .try_request(
+            fg,
+            Request::Friends,
+            endpoint.clone(),
+            Some(alice_token.clone()),
+        )
+        .unwrap();
+    let (ticket, answer) = alice.results.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ticket, background);
+    assert!(matches!(answer.unwrap(), Reply::Presence));
+    assert!(!a.accept(ticket)); // background completion never accepts the foreground ticket
+    let (ticket, answer) = alice.results.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(ticket, fg);
+    assert!(a.accept(ticket));
+    assert!(matches!(answer.unwrap(), Reply::Friends(_)));
     let Reply::Dm(dm) = request(
         &alice,
         &mut a,
@@ -382,6 +422,10 @@ fn two_real_http_clients_share_invited_room_but_outsider_cannot_read() {
 
 #[test]
 fn friend_channel_wire_contract_dtos() {
+    let old: relayhush_desktop::Friend =
+        serde_json::from_str(r#"{"user_id":7,"name":"Legacy"}"#).unwrap();
+    assert_eq!(old.online, None);
+
     use relayhush_desktop::{FriendList, Space};
     let list:FriendList=serde_json::from_str(r#"{"friends":[{"user_id":7,"name":"Nora"}],"incoming":[],"outgoing":[],"blocked":[{"user_id":8}]}"#).unwrap();
     assert_eq!(list.friends[0].name, "Nora");

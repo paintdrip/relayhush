@@ -29,6 +29,11 @@ pub fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
     }
 }
 
+/// Shared by the native member UI and the historical desktop preferences.
+pub fn reduced_animations_label() -> &'static str {
+    tr("Reduce animations", "Уменьшить количество анимаций")
+}
+
 /// Format translated literals with the same dynamic values; Rust checks each format string.
 #[macro_export]
 macro_rules! tr_format {
@@ -70,6 +75,8 @@ fn russian_notice(source: &str) -> Option<String> {
         "Windows credential storage is unavailable. Use manual sign-in or try again" => {
             "Хранилище учётных данных Windows недоступно. Войдите вручную или повторите попытку"
         }
+        crate::invite_link::INVALID_DISPLAY_NAME => "Укажите имя: от 1 до 64 байт UTF-8",
+        "No recovery key in clipboard" => "Скопируйте личный ключ входа и повторите попытку",
         "Invalid server URL" => "Некорректный адрес сервера",
         "Use a server origin without credentials, path or query" => {
             "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"
@@ -78,6 +85,9 @@ fn russian_notice(source: &str) -> Option<String> {
             "Требуется HTTPS, кроме локальных серверов разработки"
         }
         "Request queue is busy; try again" => "Очередь запросов занята. Попробуйте ещё раз",
+        "Control worker unavailable; restart the app" => {
+            "Обработка запросов недоступна. Перезапустите приложение"
+        }
         "Connection failed (check URL, server and TLS)" => {
             "Не удалось подключиться (проверьте адрес, сервер и TLS)"
         }
@@ -93,8 +103,8 @@ fn russian_notice(source: &str) -> Option<String> {
         "Couldn't copy the invitation. Try Copy invitation again." => {
             "Не удалось скопировать приглашение. Нажмите «Скопировать ссылку» ещё раз."
         }
-        "If the link doesn’t paste, choose Copy again." => {
-            "Если ссылка не вставилась, нажмите «Скопировать снова»."
+        "Clipboard result not confirmed. If the link doesn’t paste, choose Copy again." => {
+            "Буфер обмена не подтвердил копирование. Если ссылка не вставилась, нажмите «Скопировать снова»."
         }
         "Invitation copied. Create a new one for the next person." => {
             "Ссылка скопирована. Для другого друга создайте новую."
@@ -142,9 +152,13 @@ fn russian_notice(source: &str) -> Option<String> {
         "another native voice session is active" | "another media session is active" => {
             "Другая медиасессия уже активна"
         }
-        "native audio devices unavailable" => "Нативные аудиоустройства недоступны",
+        "native audio devices unavailable" => {
+            "Не удалось запустить звук. Проверьте устройства ввода и вывода Windows."
+        }
         "audio device operation failed" => "Не удалось выполнить операцию с аудиоустройством",
-        "media connection failed" => "Не удалось установить медиасоединение",
+        "media connection failed" => {
+            "Нет связи с голосовым сервером. Проверьте сеть и повторите вход в канал."
+        }
         "media session is not connected" => "Медиасессия не подключена",
         "microphone requires connected, undeafened session" => {
             "Для микрофона нужно активное подключение со включённым звуком"

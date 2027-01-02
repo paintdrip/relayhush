@@ -23,7 +23,7 @@ class GpuiNotices(unittest.TestCase):
             f.write_text('toy v1.0.0|MIT \x1b[33m(*)\x1b[0m\n')
             with self.assertRaisesRegex(ValueError,'color never'):source.read_tree(f)
     def test_actual_windows_host_delta_registry_pins_and_counts(self):
-        d=json.loads((DIR/'gpui-windows-host-difference.json').read_text())
+        d=json.loads((DIR/'gpui-windows-host-difference.json').read_text(encoding='utf-8'))
         raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
         import sys
         sys.path.insert(0,str(DIR))
@@ -54,9 +54,115 @@ class GpuiNotices(unittest.TestCase):
                 with self.assertRaises(ValueError):require_package_rows(rows)
         finally:sys.path.remove(str(DIR))
 
+    def test_provider_selection_reconstructs_only_the_exact_gateway_lock(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,GATEWAY_LF,project_ux_desktop_edges
+            raw=project_ux_desktop_edges((ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n'))
+            edge=b' "relayhush-updater",\n "rustls",\n'
+            before=raw.replace(edge,b' "relayhush-updater",\n',1)
+            self.assertEqual(hashlib.sha256(before).hexdigest(),GATEWAY_LF)
+            self.assertEqual(known_lock_pair(before),known_lock_pair(raw))
+            for bad in (edge+edge,edge.replace(b'rustls',b'ring')):
+                with self.assertRaises(ValueError):known_lock_pair(raw.replace(edge,bad,1))
+        finally:sys.path.remove(str(DIR))
+
+    def test_new_direct_edges_project_only_the_exact_build2_lock(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,project_ux_desktop_edges,VOICE_TLS_LF
+            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            previous=project_ux_desktop_edges(raw)
+            self.assertEqual(hashlib.sha256(previous).hexdigest(),VOICE_TLS_LF)
+            self.assertEqual(known_lock_pair(previous),known_lock_pair(raw))
+            desktop=b'[[package]]\nname = "relayhush-desktop"\nversion = "0.2.0"\ndependencies = [\n'
+            self.assertEqual(raw.count(desktop),1)
+            anchor=desktop+b' "accesskit 0.24.1",\n "arboard",\n'
+            for damaged in (raw.replace(anchor,anchor+b' "arboard",\n',1),
+                            raw.replace(b' "arboard",\n',b' "arboard 9.9.9",\n',1),
+                            raw.replace(b'5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb',b'0'*64,1),
+                            raw+b'\n'):
+                with self.assertRaises(ValueError):known_lock_pair(damaged)
+        finally:sys.path.remove(str(DIR))
+
+    def test_new_direct_manifest_and_actual_focus_features_refuse_tampering(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_ux_manifest,require_ux_manifest_checkout,require_ux_focus_features,UX_FOCUS_FEATURES
+            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text(encoding='utf-8')
+            require_ux_manifest(manifest)
+            lf=manifest.encode('utf-8')
+            require_ux_manifest_checkout(lf,lf)
+            require_ux_manifest_checkout(lf.replace(b'\n',b'\r\n'),lf)
+            for edited in (lf.replace(b'\n',b'\r\n',1),lf+b'\n',lf.replace(b'"clock"',b'"serde"',1)):
+                with self.assertRaises(ValueError):require_ux_manifest_checkout(edited,lf)
+            for bad in (manifest.replace('features = ["clock"]','features = ["clock", "serde"]',1),
+                        manifest.replace('features = ["image-data"]','features = ["image-data", "wayland-data-control"]',1),
+                        manifest.replace('"dep:arboard"','"arboard/wayland-data-control"',1),
+                        manifest.replace('version = "=3.7.0"','version = "=3.7.1"',1)):
+                self.assertNotEqual(bad,manifest)
+                with self.assertRaises(ValueError):require_ux_manifest(bad)
+            with tempfile.TemporaryDirectory() as d:
+                graph=Path(d)/'features.txt'
+                good=''.join(f'{name} v{version}|MIT OR Apache-2.0|{",".join(features)}\n' for (name,version),features in UX_FOCUS_FEATURES.items())
+                graph.write_text(good)
+                require_ux_focus_features(graph)
+                for bad in (good.replace('image-data','image-data,wayland-data-control'),
+                            good.replace('clock,','',1),good.replace('MIT OR Apache-2.0','MIT',1),
+                            good.replace('arboard v3.7.0','arboard v3.7.1'),good.splitlines()[1]+'\n',
+                            good+'arboard v3.7.0|MIT OR Apache-2.0|image-data\n'):
+                    graph.write_text(bad)
+                    with self.assertRaises(ValueError):require_ux_focus_features(graph)
+        finally:sys.path.remove(str(DIR))
+
+    def test_legacy_chrono_scope_rejects_unconditional_alias_and_extra_selectors(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_ux_manifest
+            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text(encoding='utf-8')
+            self.assertIn('features = ["clock"], optional = true',manifest)
+            self.assertIn('"dep:chrono"',manifest)
+            require_ux_manifest(manifest)
+            for bad in (manifest.replace('features = ["clock"], optional = true','features = ["clock"]',1),
+                        manifest.replace('"dep:chrono", ','',1),
+                        manifest.replace('"dep:chrono"','"chrono/clock"',1),
+                        manifest.replace('portable-provenance = [','portable-provenance = ["dep:chrono", ',1),
+                        manifest.replace('portable-provenance = [','portable-provenance = ["chrono?/clock", ',1),
+                        manifest.replace('"dep:chrono"','"dep:chrono", "dep:chrono"',1),
+                        manifest.replace('default = ["gpui-shell"]','default = []',1),
+                        manifest.replace('stable-client = ["gpui-shell", ','stable-client = [',1),
+                        manifest.replace('[dependencies]','[dependencies]\ncalendar = { package = "chrono", version = "=0.4.46", optional = true }',1)):
+                self.assertNotEqual(bad,manifest)
+                with self.assertRaises(ValueError):require_ux_manifest(bad)
+        finally:sys.path.remove(str(DIR))
+
+    def test_legacy_chrono_absence_graph_is_not_an_empty_or_partial_graph(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_legacy_chrono_absent
+            with tempfile.TemporaryDirectory() as d:
+                graph=Path(d)/'legacy.txt'
+                good=''.join(f'{name} v0.2.0|MIT\n' for name in
+                             ('relayhush-desktop','relayhush-server','relayhush-updater','relayhush-platform'))
+                graph.write_text(good+'\nsnap v1.1.1|BSD-3-Clause\n')
+                self.assertEqual(require_legacy_chrono_absent(graph,portable=True),5)
+                graph.write_text(good)
+                self.assertEqual(require_legacy_chrono_absent(graph,portable=False),4)
+                for bad,portable in ((good+'chrono v0.4.46|MIT OR Apache-2.0\n',False),
+                                     (good,True),('',False),('relayhush-desktop v0.2.0|MIT\n',False),
+                                     (good+'snap v1.1.1|BSD-3-Clause\n',False)):
+                    graph.write_text(bad)
+                    with self.assertRaises(ValueError):require_legacy_chrono_absent(graph,portable=portable)
+        finally:sys.path.remove(str(DIR))
+
     def test_exact_immutable_sources_and_packaged_inputs(self):
-        src=json.loads((DIR/'gpui-source-delta.json').read_text())
-        all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text())['package']}
+        src=json.loads((DIR/'gpui-source-delta.json').read_text(encoding='utf-8'))
+        all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text(encoding='utf-8'))['package']}
         added=src['new_registry_sources']; keys=[(x['name'],x['version']) for x in added]
         self.assertEqual(len(keys),len(set(keys)))
         self.assertIn('not a linked-binary',src['scope'])
@@ -68,7 +174,7 @@ class GpuiNotices(unittest.TestCase):
                 self.assertRegex(i['sha256'],r'^[0-9a-f]{64}$')
                 self.assertFalse(Path(i['path']).is_absolute());self.assertNotIn('..',Path(i['path']).parts)
         gap={(r['name'],r['version']) for r in added if not r['packaged_notice_inputs']}
-        ref=json.loads((REF/'reference.json').read_text()); self.assertIn('not a component',ref['scope'])
+        ref=json.loads((REF/'reference.json').read_text(encoding='utf-8')); self.assertIn('not a component',ref['scope'])
         self.assertEqual({(r['crate'],r['version']) for r in ref['crates']},gap)
         claimed=set()
         for r in ref['crates']:

@@ -11,6 +11,8 @@ mod pcm_delivery;
 #[cfg(any(feature = "sfu", test))]
 mod pending_health;
 mod screen_delivery;
+#[cfg(any(feature = "sfu", test))]
+mod screen_wait;
 pub use participant_mix::{ParticipantMix, participant_gain_supported};
 pub use screen_delivery::LatestScreenFrame;
 use std::{
@@ -429,8 +431,8 @@ impl ScreenGeometry {
 mod sfu;
 #[cfg(feature = "sfu")]
 pub use sfu::{
-    AudioDevice, AudioProcessingCapabilities, DecodedScreenFrame, LocalVoiceState, MuteHandle,
-    RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
+    AudioDevice, AudioProcessingCapabilities, ConnectStage, DecodedScreenFrame, LocalVoiceState,
+    MuteHandle, RemoteAppAudio, RemoteScreen, ScreenReceiver, VoiceSession,
 };
 #[cfg(feature = "isolated-media-evidence")]
 pub use sfu::{DiagnosticMicReceiver, DiagnosticTransportProof};
@@ -496,6 +498,28 @@ mod intent_tests {
         assert!(receiving.accepts(later.0));
         assert!(!stop.cancels(later));
         assert!(mic.accepts(m) && outgoing.accepts(o) && video.accepts(v));
+    }
+    #[test]
+    fn screen_view_replacement_is_independent_of_old_drop_microphone_and_stream_sound() {
+        let video = IntentSignal::default();
+        let microphone = IntentSignal::default();
+        let sound = IntentSignal::default();
+        let voice = ScreenPermit::fresh().0;
+        let listening = AppAudioListenPermit::fresh().0;
+        microphone.publish(voice);
+        sound.publish(listening);
+        let old = ScreenPermit::fresh().0;
+        video.publish(old);
+        video.cancel();
+        let replacement = ScreenPermit::fresh().0;
+        video.publish(replacement);
+        video.cancel_if_current(old);
+        assert!(!video.accepts(old));
+        assert!(video.accepts(replacement));
+        assert!(microphone.accepts(voice));
+        assert!(sound.accepts(listening));
+        video.cancel_if_current(replacement);
+        assert!(!video.accepts(replacement));
     }
     #[test]
     fn lock_free_cancel_cannot_be_overwritten_by_stale_queued_intent() {

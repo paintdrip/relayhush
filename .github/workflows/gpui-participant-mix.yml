@@ -32,6 +32,10 @@ on:
       - 'scripts/headset_receipts.py'
       - 'scripts/test_headset_receipts.py'
       - 'scripts/run_native_gui_voice_lab.py'
+      - 'scripts/gpui_fixture_controls.py'
+      - 'scripts/gui_recovery_transfer.py'
+      - 'scripts/gui_owned_window.py'
+      - 'scripts/test_gui_recovery_driver.py'
       - 'tools/participant-gain/patch-manifest.json'
       - 'scripts/test_headset_voice_source.py'
       - 'crates/media/src/sfu_health_read.rs'
@@ -128,6 +132,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_gui_mix_witness.py'
           python3 -B -m unittest discover -s scripts -p 'test_gui_mix_bracket.py'
           python3 -m unittest discover -s scripts -p 'test_gui_mix_numeric.py'
+          python3 -B -m unittest discover -s scripts -p 'test_gui_recovery_driver.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
       - name: Stage reviewed upstream receiver-gain source bridge
