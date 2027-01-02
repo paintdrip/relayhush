@@ -57,3 +57,31 @@ References: [GPUI Window 0.3.0 API](https://docs.rs/gpui/0.3.0/gpui/struct.Windo
 [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture),
 [Windows capture interop](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nn-windows-graphics-capture-interop-igraphicscaptureiteminterop),
 [LiveKit track subscription](https://docs.livekit.io/transport/media/subscribe/).
+
+### Rapid close and explicit reopen of the same stream
+
+SDK 0.15.0's [set_subscribed implementation](https://docs.rs/livekit/0.15.0/src/livekit/room/publication/remote.rs.html#338)
+clears its local track on unsubscribe; the [signaling callback](https://docs.rs/livekit/0.15.0/src/livekit/room/participant/remote_participant.rs.html#428)
+dispatches asynchronous subscription updates. A desired-subscription bit is
+not an acknowledgement. On an explicit reopen of the *same* recently released
+live participant SID and screen track SID, recovery is limited to four timed
+subscription actions within the original ten-second attach deadline. This
+never runs on a first selection or a different source, stops on a valid
+attachment or consent revocation, and uses the exact selected publication.
+The old local track is still disabled and unsubscribed on release. A new
+participant lease with the same account identity is not the previous source;
+disconnect and unpublish invalidate the exact selection. Frame validation
+uses the retained participant handle and O(1) publication lookup rather
+than scanning the room. No old frame is reused; decoding starts in a fresh
+bounded SDK stream. See the [authorized media lab](AUTHORIZED-TWO-PEER-MEDIA-LAB.md)
+for the current live repair verification status.
+
+The non-SFU test build exercises the same public-to-crate asynchronous
+repair wrapper as the native caller: an already present track triggers no
+repair, and the actual production reassert/detach schedule followed by
+revocation rejects a late track without resuming it. Verify with
+`cargo test --locked -p relayhush-media --no-default-features --lib screen_wait`
+and `cargo clippy --workspace --all-targets --locked -- -D warnings`. This
+addresses the unused-wrapper lint in [PR18 ordinary CI](https://github.com/paintdrip/relayhush/actions/runs/53243600803/job/164884322045)
+without weakening any lint or changing production timing/permissions. The
+offline regression is not hosted native transport evidence.

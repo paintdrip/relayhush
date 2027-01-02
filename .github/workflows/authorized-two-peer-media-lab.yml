@@ -1,6 +1,19 @@
 name: Control-authorized production two-peer media lab
 on:
   workflow_call:
+  pull_request:
+    paths:
+      - 'crates/media/**'
+      - 'crates/desktop/src/voice_ui.rs'
+      - 'scripts/run_sfu_loopback_lab.py'
+      - 'scripts/test_run_sfu_loopback_lab.py'
+      - 'scripts/run_two_peer_media_lab.py'
+      - 'scripts/test_run_two_peer_media_lab.py'
+      - 'scripts/test_media_pr_workflow_contract.py'
+      - '.github/workflows/authorized-two-peer-media-lab.yml'
+      - 'crates/server/**'
+      - 'scripts/run_authorized_two_peer_media_lab.py'
+      - 'scripts/test_run_authorized_two_peer_media_lab.py'
   push:
     branches: [media-authorized-group-evidence-20261228]
     paths: ['scripts/run_authorized_two_peer_media_lab.py', 'scripts/test_run_authorized_two_peer_media_lab.py', '.github/workflows/authorized-two-peer-media-lab.yml']
@@ -8,7 +21,7 @@ permissions:
   contents: read
 jobs:
   isolated-authorized-two-peer:
-    if: github.ref == 'refs/heads/media-authorized-group-evidence-20261228' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.ref == 'refs/heads/media-authorized-group-evidence-20261228' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'paintdrip/relayhush' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

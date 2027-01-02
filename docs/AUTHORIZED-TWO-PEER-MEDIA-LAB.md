@@ -49,7 +49,7 @@ for SDK/Clang/SFU from the earlier isolated lab.
 
 ## Run
 
-The branch-only workflow `.github/workflows/authorized-two-peer-media-lab.yml`
+The workflow `.github/workflows/authorized-two-peer-media-lab.yml` (relevant same-repository ordinary pull requests, original designated branch and unchanged main-push CI caller)
 builds the exact Cargo test and control server compiler-artifact paths, runs
 existing and new pure verifier tests, and enters the explicit namespace
 before invoking `scripts/run_authorized_two_peer_media_lab.py`. The latter
@@ -99,3 +99,23 @@ AUTHORIZED_TWO_PEER_MEDIA_PASS (real control leases/tokens, isolated host, virtu
 ```
 
 The media sequence completed in approximately 27.5 seconds after SFU readiness. This closes the missing same-host **real control-server-authenticated SFU token-to-media** evidence for two authorized participants. It does not expand proof to three control-authorized peers or to device/WAN verification. No forced eviction of active participants is asserted.
+
+The [premerge trigger change and preserved postmerge failures](TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) apply equally here. The old runtime failures remain evidence, not a pass from the source-contract test.
+
+## Screen reselection regression — 2027-01-02 UTC
+
+Both the ordinary and authorized hosted two-peer labs on main
+`8bae82bc79ce554d7222f5f1e0f613373ba2f5a3` passed duplex voice, mute and
+selector reactivation but failed during screen replacement with
+`FAIL_PEER_EXIT_SCREEN` (run 53240557015). The
+[isolated diagnostic run 53241882801](https://github.com/paintdrip/relayhush/actions/runs/53241882801)
+narrowed this to `FAIL_PEER_SCREEN_REPLACEMENT_SELECT`: publisher remained
+running, old receiver was dropped, replacement attachment failed before
+frame validation. SDK 0.15.0 asynchronously sends subscription intent; an
+unsubscribe followed by immediate resubscribe can clear the local track
+without guaranteeing a fresh track callback. Exact wire ordering was not
+observed. The bounded, exact-source repair and deterministic cancellation
+tests address this failure mode without changing the authentic lab's timing,
+consent or frame assertions. Both real hosted labs must pass again before
+claiming this regression fixed; local model and linked unit tests are not
+a substitute for that evidence.
