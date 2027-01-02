@@ -11,6 +11,9 @@ function Confirm-HeldBytes {
   if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedDesktopSha256 -or (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ExpectedServerSha256){throw 'Held GPUI application or server bytes changed'}
 }
 Confirm-HeldBytes
+# Inspect the actual constructed app; don't execute a package to find its icon.
+& python (Join-Path $PSScriptRoot 'verify_desktop_icon.py') $exe
+if($LASTEXITCODE -ne 0){throw 'The built GPUI member EXE has no matching Windows icon'}
 # The release GUI subsystem is asynchronous in a PowerShell native pipeline.
 # Own the child and both redirected streams until its real exit; otherwise
 # stdout can be closed while the Rust process is still printing (Win32 232).

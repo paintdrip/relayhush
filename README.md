@@ -139,3 +139,5 @@ The default test server binds loopback. Native voice source builds are developer
 | [Changelog](CHANGELOG.md) · [Release history](docs/RELEASE-RECORD.md) | Changes and verified releases |
 
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. Relayhush is an independent project, unaffiliated with Discord.
+
+The Windows GPUI source build includes the original [Relayhush application icon](docs/WINDOWS-BRAND.md) at title bar, taskbar and Explorer sizes.

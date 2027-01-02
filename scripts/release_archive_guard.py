@@ -192,6 +192,22 @@ def check_png(raw, name):
     raise ValueError(f'PNG missing IEND: {name}')
 
 
+def check_brand_icon(raw, name):
+    """Only our reviewed original pixels, with no gaps, metadata or trailing payload."""
+    sizes = [16,20,24,30,32,36,40,48,60,64,72,80,96,128,256]
+    require(len(raw) >= 6 + len(sizes)*16 and raw[:6] == struct.pack('<HHH',0,1,len(sizes)), 'invalid icon header')
+    pos = 6 + len(sizes)*16
+    for i, size in enumerate(sizes):
+        w,h,n,z,planes,depth,length,offset = struct.unpack_from('<BBBBHHII',raw,6+16*i)
+        require((w or 256,h or 256,n,z,planes,depth,offset)==(size,size,0,0,1,32,pos)
+                and pos+length<=len(raw), 'invalid icon entry')
+        png = raw[pos:pos+length]
+        check_png(png,name)
+        require(struct.unpack_from('>IIBB',png,16)==(size,size,8,6),'invalid icon raster')
+        pos+=length
+    require(pos==len(raw),'trailing icon data')
+
+
 def is_notice(path):
     name = PurePosixPath(path).name.upper()
     return (collect_notices.named_notice(PurePosixPath(path))
@@ -218,7 +234,10 @@ def verify_source(archive, prefix):
                 f'unreviewed source root: {name}')
         require(not known_forbidden(path), f'forbidden source member suffix: {name}')
         raw = read_member(archive, files, name)
-        if path in GPUI_SHOWCASE_PNG:
+        if path == 'crates/desktop/assets/relayhush.ico':
+            require(hashlib.sha256(raw).hexdigest()=='476be866f97eda4578f5f3259f3e76eaa3e2f9c2bfdd4ffd01fded70fe6b837a', 'changed Windows application icon')
+            check_brand_icon(raw,name)
+        elif path in GPUI_SHOWCASE_PNG:
             require(hashlib.sha256(raw).hexdigest()==GPUI_SHOWCASE_PNG[path],f'changed GPUI showcase image: {name}')
             check_png(raw,name)
         elif path.startswith('docs/screenshots/') and path.endswith('.png'):
@@ -236,7 +255,7 @@ def verify_source(archive, prefix):
                     f'unapproved source member type: {name}')
             check_text(raw,name)
     require({prefix+'/'+p for p in ('Cargo.toml','Cargo.lock','LICENSE','README.md')} <= set(files), 'source archive missing required workspace files')
-    print(f'SOURCE_ARCHIVE_GUARD_PASS {len(files)} regular files (source/text and reviewed PNG paths only)')
+    print(f'SOURCE_ARCHIVE_GUARD_PASS {len(files)} regular files (source/text and reviewed raster paths only)')
 
 
 def strict_json(raw, label):

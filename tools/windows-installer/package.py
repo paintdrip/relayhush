@@ -266,6 +266,12 @@ def render_wix(payload, names, version, mode, fail_upgrade=False, *, terms_fixtu
     feat = add(prod, 'Feature', Id='ProductFeature', Title=name, Level='1', Absent='disallow')
     for cid in component_ids + ['shortcutComponent']:
         add(feat, 'ComponentRef', Id=cid)
+    if mode == 'native':
+        # The non-advertised shortcut targets the EXE's primary icon. ARP instead
+        # consumes an Icon table stream; supply our original icon, not the EXE.
+        icon = Path(__file__).resolve().parents[2] / 'crates/desktop/assets/relayhush.ico'
+        add(prod, 'Icon', Id='Relayhush.ico', SourceFile=str(icon))
+        add(prod, 'Property', Id='ARPPRODUCTICON', Value='Relayhush.ico')
     add(prod, 'Property', Id='ARPNOMODIFY', Value='1')
     if needs_terms:
         # No additional custom action or external code. UI passes its explicit

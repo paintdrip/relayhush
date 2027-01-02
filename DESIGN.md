@@ -204,3 +204,6 @@ The account strip is an actual “My profile” button, keeping the avatar/name 
 ### One invitation, two decisions
 
 Keep fresh group issuance in the conversation header. If the OS cannot report whether the clipboard accepted a copy, the unobtrusive action below the conversation says **Copy again / Скопировать снова**. Repeating is never a new invitation. Use the existing focusable text-button, status role and theme tokens; no persistent banner, celebratory animation or clipboard inspection.
+
+### Windows identity
+The application icon is a warm asymmetric speech silhouette enclosing the original relay pulse. Its returning tail and pale endpoint remain distinct from a generic equalizer. The smallest sizes receive a heavier stroke. Use the same mark for the running window, Explorer and member package; avoid a separate shortcut theme.
