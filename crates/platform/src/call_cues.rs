@@ -40,13 +40,14 @@ impl Cue {
     /// oscillators, pitched notes or system sound aliases. Low peak and tapered edges.
     pub fn wave(self) -> Vec<u8> {
         const RATE: u32 = 24_000;
-        // Individual transients resemble a damped click, brush, closing shutter
-        // and opening shutter, respectively. All synthesis is original.
-        let (duration_ms, bursts, brightness): (u32, &[(u32, u32)], f32) = match self {
-            Self::Mute => (58, &[(0, 40)], 0.30),
-            Self::Unmute => (79, &[(0, 50)], 0.94),
-            Self::Deafen => (116, &[(0, 34), (45, 54)], 0.21),
-            Self::Undeafen => (151, &[(0, 53), (69, 64)], 0.71),
+        // A cloth-like brush rather than a hard switch click. Closing cues settle;
+        // opening cues bloom. The double gesture identifies the headphone lane.
+        type Gesture = &'static [(u32, u32, f32)];
+        let (duration_ms, bursts, color, target_peak): (u32, Gesture, f32, f32) = match self {
+            Self::Mute => (84, &[(0, 75, 1.0)], 0.26, 2450.0),
+            Self::Unmute => (104, &[(0, 94, 1.0)], 0.38, 2650.0),
+            Self::Deafen => (150, &[(0, 64, 1.0), (74, 65, 0.50)], 0.23, 2500.0),
+            Self::Undeafen => (171, &[(0, 64, 0.52), (72, 90, 1.0)], 0.35, 2700.0),
         };
         let count = RATE * duration_ms / 1000;
         let size = count * 2;
@@ -64,30 +65,48 @@ impl Cue {
         wave.extend_from_slice(b"data");
         wave.extend_from_slice(&size.to_le_bytes());
         let mut rng = 0x7d13_5a9bu32;
-        let mut slow = 0.0f32;
-        let mut previous = 0.0f32;
+        let mut body = 0.0f32;
+        let mut softened = 0.0f32;
+        let mut baseline = 0.0f32;
+        let mut raw = Vec::with_capacity(count as usize);
+        let mut largest = 0.0f32;
         for i in 0..count {
-            // Fixed independent pseudo-random excitation; high-pass removes DC.
+            // Fixed unpitched excitation, two gentle low-pass stages and DC rejection.
             rng ^= rng << 13;
             rng ^= rng >> 17;
             rng ^= rng << 5;
             let white = (rng >> 8) as f32 / 8_388_608.0 - 1.0;
-            slow += 0.21 * (white - slow);
-            let filtered = brightness * white + (1.0 - brightness) * slow * 1.3;
-            let noise = (filtered - previous * 0.22).clamp(-1.0, 1.0);
-            previous = filtered;
+            body += color * (white - body);
+            softened += 0.22 * (body - softened);
+            baseline += 0.018 * (softened - baseline);
             let mut env = 0.0f32;
-            for &(start, length) in bursts {
+            for &(start, length, weight) in bursts {
                 let first = start * RATE / 1000;
                 let len = length * RATE / 1000;
                 if i >= first && i < first + len {
-                    let t = (i - first) as f32 / len as f32;
-                    let attack = (t / 0.09).clamp(0.0, 1.0);
-                    env = env.max(attack * (1.0 - t).powi(2));
+                    let t = (i - first) as f32 / (len - 1) as f32;
+                    let pivot = if matches!(self, Self::Unmute | Self::Undeafen) {
+                        0.41
+                    } else {
+                        0.22
+                    };
+                    let phase = if t < pivot {
+                        t / pivot
+                    } else {
+                        (1.0 - t) / (1.0 - pivot)
+                    };
+                    // Smooth onset/release with zero envelope slope at either end.
+                    let ramp = phase * phase * (3.0 - 2.0 * phase);
+                    env = env.max(weight * ramp);
                 }
             }
-            let sample = (noise * env * 10_400.0) as i16;
-            wave.extend_from_slice(&sample.to_le_bytes());
+            let sample = (softened - baseline) * env;
+            largest = largest.max(sample.abs());
+            raw.push(sample);
+        }
+        let gain = target_peak / largest.max(f32::EPSILON);
+        for value in raw {
+            wave.extend_from_slice(&((value * gain).round() as i16).to_le_bytes());
         }
         wave
     }
