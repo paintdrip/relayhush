@@ -45,6 +45,9 @@ const DRAWINGS: &[(&str, &str)] = &[
         "key",
         "M15 3a6 6 0 0 0-5.8 7.5L3 17v4h4v-3h3v-3l1.5-1.2A6 6 0 1 0 15 3zM16 8h.1",
     ),
+    ("swap", "M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"),
+    ("file", "M5 3h9l5 5v13H5zM14 3v6h5M8 16h8"),
+    ("trash", "M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 3v7m4-7v7"),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {

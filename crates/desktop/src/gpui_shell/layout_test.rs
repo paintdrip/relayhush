@@ -28,4 +28,17 @@ mod tests {
         fn lum(c:u32)->f64 {let f=|v:u32| {let a=f64::from(v&255)/255.; if a<=0.04045 {a/12.92} else {((a+0.055)/1.055).powf(2.4)}};0.2126*f(c>>16)+0.7152*f(c>>8)+0.0722*f(c)}
         for p in [Colors::for_dark(true),Colors::for_dark(false)] {for b in [p.rail,p.nav,p.canvas,p.field,p.hover] {for fg in [p.text,p.subtle] {let (l,r)=(lum(b),lum(fg)); assert!((l.max(r)+0.05)/(l.min(r)+0.05)>=4.5,"{fg:06x} on {b:06x}");}}}
     }
+    #[test]
+    fn secondary_control_boundary_is_visible_in_both_themes() {
+        fn contrast(a:u32,b:u32)->f64 {
+            let lum=|c:u32| {let f=|v:u32| {let n=f64::from(v&255)/255.; if n<=0.04045 {n/12.92} else {((n+0.055)/1.055).powf(2.4)}};0.2126*f(c>>16)+0.7152*f(c>>8)+0.0722*f(c)};
+            let (x,y)=(lum(a),lum(b));(x.max(y)+0.05)/(x.min(y)+0.05)
+        }
+        for p in [Colors::for_dark(true),Colors::for_dark(false)] {
+            for b in [p.rail,p.nav,p.canvas,p.field,p.hover] {
+                assert!(contrast(p.control,b)>=3.0,"control outline must be identifiable on {b:06x}");
+            }
+        }
+    }
+
 }

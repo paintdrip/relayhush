@@ -36,6 +36,7 @@ pub(super) struct Colors {
     pub accent: u32,
     pub on_accent: u32,
     pub line: u32,
+    pub control: u32,
     pub danger: u32,
     #[cfg(feature = "voice")]
     pub live: u32,
@@ -54,6 +55,7 @@ impl Colors {
                 accent: 0xe9b86b,
                 on_accent: 0x282828,
                 line: 0x504945,
+                control: 0x948674,
                 danger: 0xfb9281,
                 #[cfg(feature = "voice")]
                 live: 0xb8bb7a,
@@ -70,6 +72,7 @@ impl Colors {
                 accent: 0x835512,
                 on_accent: 0xfff8e8,
                 line: 0xbbae90,
+                control: 0x7f715a,
                 danger: 0x923b2c,
                 #[cfg(feature = "voice")]
                 live: 0x4e5e22,

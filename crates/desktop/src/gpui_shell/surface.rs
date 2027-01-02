@@ -129,6 +129,13 @@ fn btn(
         Look::Danger => p.danger,
         _ => p.text,
     };
+    let focus_color = if matches!(look, Look::Primary) {
+        p.on_accent
+    } else {
+        p.accent
+    };
+    #[cfg(feature = "voice")]
+    let focus_color = if hangup { 0xffffff } else { focus_color };
     let mut b = div()
         .id(id.clone())
         .focusable()
@@ -148,7 +155,7 @@ fn btn(
         .line_height(px(20.))
         .text_color(rgb(fg))
         .cursor_pointer()
-        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .focus_visible(move |s| s.border_color(rgb(focus_color)))
         .on_hover(cx.listener(move |_, inside: &bool, _, cx| {
             let previous = cx
                 .try_global::<ButtonPulse>()
@@ -177,8 +184,20 @@ fn btn(
         Look::Selected => b
             .aria_selected(true)
             .bg(rgb(p.hover))
-            .font_weight(FontWeight::SEMIBOLD),
-        _ => b
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(move |s| s.bg(rgb(p.field)))
+            .active(move |s| s.bg(rgb(p.hover))),
+        Look::Plain | Look::Symbol => b
+            .bg(rgb(p.field))
+            .border_color(rgb(p.control))
+            .hover(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.control)))
+            .active(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.text))),
+        Look::Danger => b
+            .bg(rgb(p.field))
+            .border_color(rgb(p.danger))
+            .hover(move |s| s.bg(rgb(p.hover)))
+            .active(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.text))),
+        Look::Flat | Look::Option | Look::Key => b
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
     };
@@ -192,7 +211,7 @@ fn btn(
             .rounded(px(11.))
             .flex_none()
             .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
-            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.line })));
+            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.field })));
     }
     let mut content = div().flex().items_center().gap(px(8.));
     if let Some(g) = glyph {
@@ -206,7 +225,7 @@ fn btn(
             .truncate()
             .text_size(px(13.))
             .text_color(rgb(p.subtle));
-        if matches!(look, Look::Key) {
+        if matches!(look, Look::Key | Look::Option) {
             v = v
                 .min_w(px(36.))
                 .px(px(7.))
@@ -216,14 +235,17 @@ fn btn(
                 .text_center()
                 .bg(rgb(p.field))
                 .border_1()
-                .border_color(rgb(p.line));
+                .border_color(rgb(p.control));
         }
         content = content
             .w_full()
             .min_w_0()
             .gap(px(12.))
             .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
-            .child(v.child(value.to_owned()));
+            .child(v.child(value.to_owned()))
+            .when(matches!(look, Look::Option), |row| {
+                row.child(icon("swap", p.subtle, 14.))
+            });
     } else if !matches!(look, Look::Symbol) {
         content = content.child(div().truncate().child(label));
     }
@@ -245,6 +267,7 @@ enum Look {
     Option,
     Key,
     Plain,
+    Flat,
     Primary,
     Selected,
     Symbol,
@@ -729,7 +752,7 @@ impl Shell {
                 if self.session.selected == Some(r.id) {
                     Look::Selected
                 } else {
-                    Look::Plain
+                    Look::Flat
                 },
             ));
         }
@@ -757,7 +780,7 @@ impl Shell {
                     if self.session.selected == Some(ch.id) {
                         Look::Selected
                     } else {
-                        Look::Plain
+                        Look::Flat
                     },
                 ));
             }
@@ -770,7 +793,7 @@ impl Shell {
                 Intent::Channel(r.id),
                 p,
                 cx,
-                Look::Plain,
+                Look::Flat,
             ));
         }
         let dms: Vec<_> = self.session.spaces.iter().filter(|s| s.is_dm()).collect();
@@ -792,7 +815,7 @@ impl Shell {
                 if self.session.selected == Some(ch.id) {
                     Look::Selected
                 } else {
-                    Look::Plain
+                    Look::Flat
                 },
             ));
         }
@@ -815,7 +838,7 @@ impl Shell {
             Intent::Pane(Pane::Join),
             p,
             cx,
-            Look::Plain,
+            Look::Flat,
         ));
         let mut panel = div()
             .id("channel-navigation")
@@ -843,7 +866,7 @@ impl Shell {
                             Intent::Nav,
                             p,
                             cx,
-                            Look::Plain,
+                            Look::Flat,
                         ))
                     }),
             )
