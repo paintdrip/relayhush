@@ -33,13 +33,18 @@ def main():
     client, server, output = (Path(s).resolve() for s in sys.argv[1:])
     output.mkdir(parents=True, exist_ok=True)
     measure = os.environ.get('RELAYHUSH_TEXT_PAIR_FOOTPRINT') == '1'
+    pins_only = os.environ.get('RELAYHUSH_LINUX_PINS_ONLY') == '1'
+    if measure and pins_only:
+        raise RuntimeError('independent pin diagnostic cannot stand in for measurement')
+    if pins_only and any(output.iterdir()):
+        raise RuntimeError('pin diagnostic requires a fresh output directory')
     def fingerprint(path):
         with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
-    if measure:
+    if measure or pins_only:
         if (os.environ.get('RELAYHUSH_PRIVATE_XVFB_SCREENSHOT') != '1' or
                 not re.fullmatch(r':\d+(?:\.0)?', os.environ.get('DISPLAY','')) or
                 os.environ.get('WAYLAND_DISPLAY')):
-            raise RuntimeError('paired measurement requires its own private Xvfb session')
+            raise RuntimeError('measurement or pin diagnostic requires its own private Xvfb session')
         original = {"desktop_sha256":fingerprint(client),"server_sha256":fingerprint(server),"desktop_bytes":client.stat().st_size}
         # Avoid ever querying an unrelated process using a fixture's loopback port.
         footprint.require_free_fixture_port(18745)
@@ -62,7 +67,7 @@ def main():
         env.pop('WAYLAND_DISPLAY', None)
         env.update(GPUI_X11_SCALE_FACTOR='1',RELAYHUSH_BIND='127.0.0.1:18745', RELAYHUSH_DB=str(root/'fixture.sqlite'), XDG_CONFIG_HOME=str(root/'config'), NO_AT_BRIDGE='0', LIBGL_ALWAYS_SOFTWARE='1')
         def process(args):
-            p = sp.Popen(args, cwd=root, env=env)
+            p = sp.Popen(args, cwd=root, env=env, **({'stdout':sp.DEVNULL,'stderr':sp.DEVNULL} if pins_only else {}))
             def close():
                 if p.poll() is None:
                     p.terminate()
@@ -78,7 +83,7 @@ def main():
         api(path+'/channels',{'name':'Raid room','kind':'voice'},owner)
         messages=f'/api/spaces/{text_room}/messages'
         first_message=api(messages, {'text':'Ready when you are.'}, owner)
-        if not measure:
+        if not measure and not pins_only:
             # Old clients' persisted reactions remain compatible but invisible now.
             api(f"{messages}/{first_message['id']}/reaction",{'emoji':'👍','selected':True},owner)
         invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
@@ -191,6 +196,8 @@ def main():
                     except sp.TimeoutExpired:cp.kill();cp.wait()
                 cp.stderr.close()
         def snap(filename):
+            if pins_only and filename != 'pinned-chat.png':
+                return  # exactly one synthetic owned-window raster in this diagnostic
             wid=until(owned_window,'owned window')
             dest=output/filename
             def many_colors():
@@ -256,7 +263,7 @@ def main():
         click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(messages,token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
-        if not measure:
+        if not measure and not pins_only:
             # A real persisted reaction seeded above must not turn into any visible chip.
             buttons='push button'
             attachment=target('Прикрепить изображение',buttons)
@@ -299,29 +306,30 @@ def main():
                 json.dump(payload,f,sort_keys=True,indent=2);f.write('\n')
             print('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS no_voice_or_physical_hardware',flush=True)
             return
-        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
-        before_navigation=len(api(messages,token=owner))
-        paste_fixture_image()
-        click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
-        click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
-        until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
-              'narrow navigation discards hidden draft and closes disclosure')
-        # Keeping the chat visible while collapsing the wide sidebar preserves
-        # both pending local choices. Resizing that navigation state to the
-        # narrow layout then actually hides the chat and invalidates both.
-        click('Каналы','push button');target('В чат','push button')
-        sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True);target('Написать сообщение','entry')
-        paste_fixture_image();click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
-        click('Каналы','push button');target('Отправить изображение','push button');target('Копировать текст','push button')
-        click('Каналы','push button');target('Отправить изображение','push button')
-        sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True);target('В чат','push button')
-        click('В чат','push button');target('Ready when you are.')
-        until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
-              'resize to navigation-only invalidates hidden image and message actions')
-        assert len(api(messages,token=owner))==before_navigation
-        snap('conversation-narrow.png')
-        print('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',flush=True)
-        print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
+        if not pins_only:
+            sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
+            before_navigation=len(api(messages,token=owner))
+            paste_fixture_image()
+            click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
+            click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
+            until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
+                  'narrow navigation discards hidden draft and closes disclosure')
+            # Keeping the chat visible while collapsing the wide sidebar preserves
+            # both pending local choices. Resizing that navigation state to the
+            # narrow layout then actually hides the chat and invalidates both.
+            click('Каналы','push button');target('В чат','push button')
+            sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True);target('Написать сообщение','entry')
+            paste_fixture_image();click('Действия сообщения · Rook','push button');target('Копировать текст','push button')
+            click('Каналы','push button');target('Отправить изображение','push button');target('Копировать текст','push button')
+            click('Каналы','push button');target('Отправить изображение','push button')
+            sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True);target('В чат','push button')
+            click('В чат','push button');target('Ready when you are.')
+            until(lambda:named('Отправить изображение','push button') is None and named('Копировать текст','push button') is None,
+                  'resize to navigation-only invalidates hidden image and message actions')
+            assert len(api(messages,token=owner))==before_navigation
+            snap('conversation-narrow.png')
+            print('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',flush=True)
+            print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
         # Pins are exercised in a new private synthetic channel, separately from
         # the ordinary clipboard/navigation tests above. The real server owns
@@ -529,6 +537,16 @@ def main():
             assert item['id']==mid and item['pinned'] is False
         until(strip_absent,'ordinary refresh removes final unpinned strip')
         print('GPUI_NATIVE_PIN_STRIP_OFFSCREEN_RECENT_OLD_CONTEXT_KEYBOARD_AND_SCOPE_VERIFIED',flush=True)
+        if pins_only:
+            # This is not the ordinary member/workbench gate. Finish only after
+            # all the very same shared pin assertions and an owned clean close.
+            sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True)
+            if p.wait(timeout=8)!=0 or fingerprint(client)!=original['desktop_sha256'] or fingerprint(server)!=original['server_sha256']:
+                raise RuntimeError('pin diagnostic binary changed or actual owned close failed')
+            if {entry.name for entry in output.iterdir()}!={'pinned-chat.png'}:
+                raise RuntimeError('unexpected pin diagnostic output')
+            print('GPUI_NATIVE_PINS_ONLY_DIAGNOSTIC_PASS (not full workbench, no media/package/physical claim)',flush=True)
+            return
         # The owner stays in one conversation. Every Copy must replace a fresh sentinel
         # on this private X server; never visit a clipboard URI or print a link/code.
         click('Создать группу','push button');paste('Название группы','Rook team');click('Создать','push button')
