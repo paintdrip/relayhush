@@ -27,7 +27,7 @@ fn operation(request: &Request) -> Operation {
         Rename(_) => Operation::Profile,
         Spaces | Create(_) | Channels(_) | CreateChannel(..) => Operation::Groups,
         Invite(_) | Join(_) => Operation::Invite,
-        Messages(_) => Operation::Messages,
+        Messages(_) | PinnedMessages(_) | Reaction(..) | PinMessage(..) => Operation::Messages,
         Send(..) => Operation::Send,
         CallJoin(_) => Operation::JoinCall,
         CallToken(..) => Operation::Token,

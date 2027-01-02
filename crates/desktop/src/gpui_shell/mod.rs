@@ -100,6 +100,9 @@ enum Intent {
     CreateInvite,
     CopyInvite,
     CopyMessage(i64, i64),
+    React(i64, i64, String),
+    PinMessage(i64, i64),
+    PinnedMessages(i64),
     Language,
     Theme,
     Motion,
@@ -1194,6 +1197,9 @@ impl Shell {
                     self.session.vault.forget(ep);
                 }
             }
+            Intent::React(room, message, emoji) => self.session.react(room, message, emoji),
+            Intent::PinMessage(room, message) => self.session.pin_message(room, message),
+            Intent::PinnedMessages(room) => self.session.toggle_pins(room),
             Intent::CopyMessage(room, message) => {
                 if let Some(text) = self.session.message_text(room, message) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));

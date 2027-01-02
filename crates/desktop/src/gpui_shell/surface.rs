@@ -1342,6 +1342,98 @@ impl Shell {
         if self.session.info(room).is_some_and(Space::is_voice) {
             return self.voice_room(room, p, cx);
         }
+        if self.session.can_message(room) {
+            let open = self.session.pinned_open;
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .px(px(20.))
+                    .child(btn(
+                        "pinned-messages-toggle",
+                        if open {
+                            tr("Hide pinned messages", "Скрыть закреплённые")
+                        } else {
+                            tr("Pinned messages", "Закреплённые сообщения")
+                        },
+                        None,
+                        Intent::PinnedMessages(room),
+                        p,
+                        cx,
+                        if open { Look::Selected } else { Look::Plain },
+                    )),
+            );
+            if open {
+                let mut pins = div()
+                    .id("pinned-messages-list")
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .flex_none()
+                    .px(px(20.))
+                    .py(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .bg(rgb(p.hover));
+                if let Some(error) = &self.session.pinned_failure {
+                    pins = pins.child(fine(localized_notice(error), p).text_color(rgb(p.danger)));
+                } else if !self.session.pinned_loaded {
+                    pins = pins.child(fine(
+                        tr("Loading pinned messages…", "Загружаем закреплённые…"),
+                        p,
+                    ));
+                } else if self.session.pinned_messages.is_empty() {
+                    pins = pins.child(fine(
+                        tr("No pinned messages", "Нет закреплённых сообщений"),
+                        p,
+                    ));
+                }
+                for message in &self.session.pinned_messages {
+                    let mut row = div()
+                        .id(format!("pinned-message-{}", message.id))
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(fine(
+                                    format!(
+                                        "{} · {}",
+                                        message.name,
+                                        crate::chat_time::label(message.created_at)
+                                    ),
+                                    p,
+                                ))
+                                .child(div().child(message.text.clone())),
+                        );
+                    row = row.child(btn(
+                        format!("copy-pinned-{}", message.id),
+                        tr("Copy text", "Копировать текст"),
+                        None,
+                        Intent::CopyMessage(room, message.id),
+                        p,
+                        cx,
+                        Look::Plain,
+                    ));
+                    if self.session.can_pin(room) {
+                        row = row.child(btn(
+                            format!("unpin-listed-{}", message.id),
+                            tr("Unpin", "Открепить"),
+                            None,
+                            Intent::PinMessage(room, message.id),
+                            p,
+                            cx,
+                            Look::Plain,
+                        ));
+                    }
+                    pins = pins.child(row);
+                }
+                body = body.child(pins);
+            }
+        }
         let mut list = div()
             .id("messages")
             .track_scroll(&self.scroller)
@@ -1432,15 +1524,55 @@ impl Shell {
                                     .line_height(px(22.))
                                     .child(m.text.clone()),
                             )
-                            .child(btn(
-                                format!("copy-message-{}", m.id),
-                                tr("Copy text", "Копировать текст"),
-                                None,
-                                Intent::CopyMessage(room, m.id),
-                                p,
-                                cx,
-                                Look::Plain,
-                            )),
+                            .child({
+                                let mut actions =
+                                    div().flex().flex_wrap().items_center().gap(px(3.));
+                                for emoji in relayhush_desktop::REACTION_EMOJI {
+                                    let state = m.reactions.iter().find(|r| r.emoji == *emoji);
+                                    let count = state.map_or(0, |r| r.count);
+                                    let own = state.is_some_and(|r| r.mine);
+                                    let label = if count > 0 {
+                                        format!("{emoji} {count}")
+                                    } else {
+                                        emoji.to_string()
+                                    };
+                                    actions = actions.child(btn(
+                                        format!("react-{}-{emoji}", m.id),
+                                        label,
+                                        None,
+                                        Intent::React(room, m.id, emoji.to_string()),
+                                        p,
+                                        cx,
+                                        if own { Look::Selected } else { Look::Plain },
+                                    ));
+                                }
+                                if self.session.can_pin(room) {
+                                    actions = actions.child(btn(
+                                        format!("pin-message-{}", m.id),
+                                        if m.pinned {
+                                            tr("Unpin", "Открепить")
+                                        } else {
+                                            tr("Pin", "Закрепить")
+                                        },
+                                        None,
+                                        Intent::PinMessage(room, m.id),
+                                        p,
+                                        cx,
+                                        Look::Plain,
+                                    ));
+                                } else if m.pinned {
+                                    actions = actions.child(fine(tr("Pinned", "Закреплено"), p));
+                                }
+                                actions.child(btn(
+                                    format!("copy-message-{}", m.id),
+                                    tr("Copy text", "Копировать текст"),
+                                    None,
+                                    Intent::CopyMessage(room, m.id),
+                                    p,
+                                    cx,
+                                    Look::Plain,
+                                ))
+                            }),
                     ),
             );
         }

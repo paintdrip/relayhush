@@ -132,6 +132,10 @@ struct App {
     messages: Vec<Message>,
     messages_loaded_for: Option<i64>,
     messages_failure: Option<(i64, String)>,
+    pinned_open: bool,
+    pinned_loaded: bool,
+    pinned_messages: Vec<Message>,
+    pinned_failure: Option<String>,
     draft: String,
     new_space: String,
     join_code: String,
@@ -242,6 +246,10 @@ impl App {
             messages: Vec::new(),
             messages_loaded_for: None,
             messages_failure: None,
+            pinned_open: false,
+            pinned_loaded: false,
+            pinned_messages: Vec::new(),
+            pinned_failure: None,
             draft: String::new(),
             new_space: String::new(),
             join_code: String::new(),
@@ -515,6 +523,7 @@ impl App {
         (self.selected == Some(room)).then_some(())?;
         self.messages
             .iter()
+            .chain(self.pinned_messages.iter())
             .find(|message| message.id == id)
             .map(|message| message.text.as_str())
     }
@@ -522,6 +531,85 @@ impl App {
         self.messages.clear();
         self.messages_loaded_for = None;
         self.messages_failure = None;
+        self.pinned_open = false;
+        self.pinned_loaded = false;
+        self.pinned_messages.clear();
+        self.pinned_failure = None;
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn can_pin(&self, room: i64) -> bool {
+        let Some(info) = self.info(room) else {
+            return false;
+        };
+        !info.is_dm()
+            && !info.is_voice()
+            && (info.can_manage
+                || (info.is_text()
+                    && self
+                        .parent_space
+                        .and_then(|parent| self.info(parent))
+                        .is_some_and(|group| group.is_group() && group.can_manage)))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn start_message_action(&mut self, req: Request) {
+        if self.control.busy()
+            && matches!(
+                self.pending_request,
+                Some(Request::Messages(_) | Request::PinnedMessages(_))
+            )
+        {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        if self.control.busy() {
+            self.notice = "Request queue is busy; try again".into();
+            return;
+        }
+        self.start(req);
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn react(&mut self, room: i64, message: i64, emoji: String) {
+        if self.selected != Some(room)
+            || !relayhush_desktop::REACTION_EMOJI.contains(&emoji.as_str())
+        {
+            return;
+        }
+        if let Some(item) = self
+            .messages
+            .iter()
+            .chain(self.pinned_messages.iter())
+            .find(|m| m.id == message)
+        {
+            let mine = item.reactions.iter().any(|r| r.emoji == emoji && r.mine);
+            self.start_message_action(Request::Reaction(room, message, emoji, !mine));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn pin_message(&mut self, room: i64, message: i64) {
+        if self.selected != Some(room) || !self.can_pin(room) {
+            return;
+        }
+        if let Some(item) = self
+            .messages
+            .iter()
+            .chain(self.pinned_messages.iter())
+            .find(|m| m.id == message)
+        {
+            self.start_message_action(Request::PinMessage(room, message, !item.pinned));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn toggle_pins(&mut self, room: i64) {
+        if self.selected != Some(room) || !self.can_message(room) {
+            return;
+        }
+        self.pinned_open = !self.pinned_open;
+        self.pinned_loaded = false;
+        self.pinned_failure = None;
+        self.pinned_messages.clear();
+        if self.pinned_open {
+            self.start(Request::PinnedMessages(room));
+        }
     }
     fn messages_error(&self, room: i64) -> Option<&str> {
         self.messages_failure.as_ref().and_then(|(id, reason)| {
@@ -795,6 +883,16 @@ impl App {
                     ) {
                         self.end_call();
                     }
+                    if let Some(Request::PinnedMessages(room)) = pending {
+                        if self.selected == Some(room) && self.pinned_open {
+                            self.pinned_failure = Some(e.to_string());
+                            if matches!(e.status(), Some(403 | 404)) {
+                                self.pinned_messages.clear();
+                                self.pinned_loaded = false;
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(Request::Messages(room)) = pending
                         && !denied_messages
                     {
@@ -1003,6 +1101,49 @@ impl App {
                 Ok(Reply::Messages(items)) => {
                     if let Some(Request::Messages(room)) = pending {
                         self.receive_messages(room, items);
+                        if self.selected == Some(room) && self.pinned_open {
+                            self.start(Request::PinnedMessages(room));
+                        }
+                    }
+                }
+                Ok(Reply::PinnedMessages(items)) => {
+                    if let Some(Request::PinnedMessages(room)) = pending
+                        && self.selected == Some(room)
+                        && self.pinned_open
+                    {
+                        self.pinned_loaded = true;
+                        self.pinned_failure = None;
+                        if self.pinned_messages != items {
+                            self.pinned_messages = items;
+                        }
+                    }
+                }
+                Ok(Reply::MessageChanged(item)) => {
+                    if let Some(
+                        Request::Reaction(room, message, ..)
+                        | Request::PinMessage(room, message, ..),
+                    ) = pending
+                        && self.selected == Some(room)
+                        && item.id == message
+                    {
+                        if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message) {
+                            *existing = item.clone();
+                        }
+                        if self.pinned_open {
+                            if item.pinned {
+                                if let Some(existing) =
+                                    self.pinned_messages.iter_mut().find(|m| m.id == message)
+                                {
+                                    *existing = item;
+                                } else {
+                                    self.pinned_messages.insert(0, item);
+                                }
+                            } else {
+                                self.pinned_messages.retain(|m| m.id != message);
+                            }
+                        }
+                        self.notice.clear();
+                        self.start(Request::Messages(room));
                     }
                 }
                 Ok(Reply::Sent(m)) => {
@@ -1868,6 +2009,7 @@ impl eframe::App for App {
                                 self.pending_request,
                                 Some(
                                     Request::Messages(_)
+                                        | Request::PinnedMessages(_)
                                         | Request::Friends
                                         | Request::Spaces
                                         | Request::Channels(_)
@@ -2765,6 +2907,8 @@ mod main_ui_tests {
                 name: "Fixture author".into(),
                 text: "строка 1\nстрока 2".into(),
                 created_at: 4,
+                reactions: vec![],
+                pinned: false,
             }],
         );
         assert_eq!(app.message_text(3, 8), Some("строка 1\nстрока 2"));
@@ -2791,6 +2935,8 @@ mod main_ui_tests {
             name: "Fixture".into(),
             text: "hello".into(),
             created_at: 4,
+            reactions: vec![],
+            pinned: false,
         };
         app.receive_messages(3, vec![item.clone()]);
         assert!(app.messages_error(3).is_none());

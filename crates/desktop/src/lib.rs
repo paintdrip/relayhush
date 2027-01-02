@@ -59,6 +59,9 @@ pub enum Request {
     Join(String),
     Invite(i64),
     Messages(i64),
+    PinnedMessages(i64),
+    Reaction(i64, i64, String, bool),
+    PinMessage(i64, i64, bool),
     Send(i64, String),
     CallJoin(i64),
     CallHeartbeat(i64, String),
@@ -169,6 +172,14 @@ pub struct FriendList {
     pub blocked: Vec<Friend>,
 }
 
+pub const REACTION_EMOJI: &[&str] = &["👍", "❤️", "😂", "🎉", "😮"];
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+pub struct MessageReaction {
+    pub emoji: String,
+    pub count: u64,
+    pub mine: bool,
+}
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Message {
     pub id: i64,
@@ -176,6 +187,10 @@ pub struct Message {
     pub name: String,
     pub text: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub reactions: Vec<MessageReaction>,
+    #[serde(default)]
+    pub pinned: bool,
 }
 #[derive(Deserialize)]
 pub struct Invite {
@@ -197,6 +212,8 @@ pub enum Reply {
     Space(Space),
     Invite(Invite),
     Messages(Vec<Message>),
+    PinnedMessages(Vec<Message>),
+    MessageChanged(Message),
     Sent(Message),
     CallJoined(CallLease),
     CallHeartbeat,
@@ -274,6 +291,15 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
         Request::Join(code) => ("/api/join".into(), Some(json!({"code":code}))),
         Request::Invite(id) => (format!("/api/spaces/{id}/invite"), Some(json!({}))),
         Request::Messages(id) => (format!("/api/spaces/{id}/messages"), None),
+        Request::PinnedMessages(id) => (format!("/api/spaces/{id}/messages/pinned"), None),
+        Request::Reaction(room, id, emoji, selected) => (
+            format!("/api/spaces/{room}/messages/{id}/reaction"),
+            Some(json!({"emoji":emoji,"selected":selected})),
+        ),
+        Request::PinMessage(room, id, pinned) => (
+            format!("/api/spaces/{room}/messages/{id}/pin"),
+            Some(json!({"pinned":pinned})),
+        ),
         Request::Send(id, text) => (
             format!("/api/spaces/{id}/messages"),
             Some(json!({"text":text})),
@@ -371,6 +397,8 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
         Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),
         Request::Invite(_) => parse(v).map(Reply::Invite),
         Request::Messages(_) => parse(v).map(Reply::Messages),
+        Request::PinnedMessages(_) => parse(v).map(Reply::PinnedMessages),
+        Request::Reaction(..) | Request::PinMessage(..) => parse(v).map(Reply::MessageChanged),
         Request::Send(_, _) => parse(v).map(Reply::Sent),
         Request::Friends => parse(v).map(Reply::Friends),
         Request::OpenDm(_) => parse(v).map(Reply::Dm),
