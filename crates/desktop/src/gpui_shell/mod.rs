@@ -1333,10 +1333,9 @@ impl Shell {
                 self.sync_chat_actions(cx);
                 if self.session.messages.iter().any(|m| m.id == row.message)
                     && self.chat_actions.toggle(row)
+                    && let Some(focus) = self.message_action_focus.get(&row.message)
                 {
-                    if let Some(focus) = self.message_action_focus.get(&row.message) {
-                        w.focus(focus, cx);
-                    }
+                    w.focus(focus, cx);
                 }
             }
             Intent::MessageAction(row, ticket, command) => {
