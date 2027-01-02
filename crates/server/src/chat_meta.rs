@@ -55,6 +55,75 @@ pub(super) fn pins(c: &Connection, room: i64, user: i64) -> ApiResult<Value> {
     Ok(json!(rows))
 }
 
+/// A single, room-scoped summary for the ordinary history poll. Read only a
+/// bounded UTF-8 prefix, not every full pinned message or any attachment blob.
+/// Four bytes per Unicode scalar suffice for the first 96, including NUL.
+pub(super) fn pin_summary(c: &Connection, room: i64) -> ApiResult<Value> {
+    let mut q = c.prepare(
+        "SELECT m.id,substr(CAST(m.text AS BLOB),1,384),
+                EXISTS(SELECT 1 FROM message_images i WHERE i.message=m.id)
+         FROM message_pins p JOIN messages m ON m.id=p.message
+         WHERE m.space=?1 ORDER BY p.pinned_at DESC,m.id DESC LIMIT 30",
+    )?;
+    let rows = q
+        .query_map([room], |r| {
+            // SQLite can report a zero-length BLOB slice as NULL in the
+            // bundled library; an image-only message has an empty caption.
+            let prefix: Vec<u8> = r.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default();
+            let preview: String = String::from_utf8_lossy(&prefix).chars().take(96).collect();
+            Ok(json!({"id":r.get::<_,i64>(0)?,"preview":preview,"has_image":r.get::<_,bool>(2)?}))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!(rows))
+}
+
+/// Only an exact, currently pinned anchor permits opening historical context.
+/// Both range scans use the existing (space,id) index, without OFFSET; no
+/// generic history paging or access to a different room is introduced.
+pub(super) fn pinned_context(c: &Connection, room: i64, user: i64, id: &str) -> ApiResult<Value> {
+    let id = id
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| bad("invalid message id"))?;
+    let anchor = c
+        .query_row(
+            "SELECT m.id,m.user,u.name,m.text,m.created FROM message_pins p
+         JOIN messages m ON m.id=p.message JOIN users u ON u.id=m.user
+         WHERE m.space=?1 AND m.id=?2",
+            params![room, id],
+            message_row,
+        )
+        .optional()?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "message not found"))?;
+    let mut rows = {
+        let mut q = c.prepare(
+            "SELECT m.id,m.user,u.name,m.text,m.created FROM
+             (SELECT * FROM messages WHERE space=?1 AND id<?2 ORDER BY id DESC LIMIT 20) m
+             JOIN users u ON u.id=m.user ORDER BY m.id",
+        )?;
+        let rows = q
+            .query_map(params![room, id], message_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    rows.push(anchor);
+    let mut q = c.prepare(
+        "SELECT m.id,m.user,u.name,m.text,m.created FROM
+         (SELECT * FROM messages WHERE space=?1 AND id>?2 ORDER BY id ASC LIMIT 20) m
+         JOIN users u ON u.id=m.user ORDER BY m.id",
+    )?;
+    rows.extend(
+        q.query_map(params![room, id], message_row)?
+            .collect::<Result<Vec<_>, _>>()?,
+    );
+    let messages = rows
+        .into_iter()
+        .map(|message| decorate(c, user, message))
+        .collect::<ApiResult<Vec<_>>>()?;
+    Ok(json!({"anchor_id":id,"messages":messages}))
+}
+
 fn checked_message(c: &Connection, room: i64, id: &str) -> ApiResult<i64> {
     let id = id.parse::<i64>().map_err(|_| bad("invalid message id"))?;
     c.query_row(

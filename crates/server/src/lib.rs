@@ -488,6 +488,18 @@ fn handle(
     let id = parts[3]
         .parse::<i64>()
         .map_err(|_| bad("invalid space id"))?;
+    let include_pins = method == "GET"
+        && parts[4..] == ["messages"]
+        && query.split('&').any(|part| part == "include_pins=true");
+    if id <= 0
+        && (include_pins
+            || matches!(
+                (method, &parts[4..]),
+                ("GET", ["messages", _, "pinned-context"])
+            ))
+    {
+        return Err(bad("invalid space id"));
+    }
     member(c, id, user)?;
     let child = channel(c, id)?;
     let dm = dm_pair(c, id)?.is_some();
@@ -525,9 +537,16 @@ fn handle(
                 .into_iter()
                 .map(|message| chat_meta::decorate(c, user, message))
                 .collect::<ApiResult<Vec<_>>>()?;
-            Ok(json!(rows))
+            if include_pins {
+                Ok(json!({"messages":rows,"pinned":chat_meta::pin_summary(c,id)?}))
+            } else {
+                Ok(json!(rows))
+            }
         }
         ("GET", ["messages", "pinned"]) => chat_meta::pins(c, id, user),
+        ("GET", ["messages", message, "pinned-context"]) => {
+            chat_meta::pinned_context(c, id, user, message)
+        }
         ("POST", ["messages", message, "reaction"]) => chat_meta::reaction(c, id, user, message, v),
         ("POST", ["messages", message, "pin"]) => chat_meta::pin(c, id, user, message, v, t),
         ("POST", ["messages"]) => {
