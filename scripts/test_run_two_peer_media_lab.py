@@ -41,6 +41,14 @@ class ScreenFailureEvidence(unittest.TestCase):
         diagnostic=(root/'.github/workflows/diagnostic-authorized-screen.yml').read_text(encoding='utf-8')
         self.assertIn('branches: [diagnostic/authorized-screen-20270102]',diagnostic)
         self.assertIn('contents: read',diagnostic)
+        for guard in ("github.actor == 'paintdrip'", "github.run_attempt == '1'",
+                      "toJSON(github.event.created) == 'true'", "github.event.before == '0000000000000000000000000000000000000000'",
+                      "toJSON(github.event.forced) == 'false'", "toJSON(github.event.deleted) == 'false'",
+                      "github.event.after == github.sha", "toJSON(github.event.repository.id) == '1511597455'",
+                      "toJSON(github.event.repository.owner.id) == '108071652'"):
+            self.assertIn(guard,diagnostic)
+        self.assertNotIn('workflow_dispatch',diagnostic)
+        self.assertNotIn('pull_request',diagnostic)
         self.assertNotIn('actions/upload-artifact@',diagnostic)
         self.assertEqual(ordinary[ordinary.index('    steps:'):],diagnostic[diagnostic.index('    steps:'):])
         source=(root/'crates/media/tests/two_peer_media.rs').read_text(encoding='utf-8')

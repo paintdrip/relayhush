@@ -6,7 +6,15 @@ permissions:
   contents: read
 jobs:
   isolated-authorized-two-peer:
-    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.ref == 'refs/heads/diagnostic/authorized-screen-20270102'
+    if: >-
+      github.repository == 'paintdrip/relayhush' && github.actor == 'paintdrip' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/diagnostic/authorized-screen-20270102' &&
+      github.run_attempt == '1' && toJSON(github.event.created) == 'true' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      toJSON(github.event.forced) == 'false' && toJSON(github.event.deleted) == 'false' &&
+      github.event.after == github.sha &&
+      toJSON(github.event.repository.id) == '1511597455' &&
+      toJSON(github.event.repository.owner.id) == '108071652'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
