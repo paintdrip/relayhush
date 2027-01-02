@@ -7,7 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-chrono = { version = "=0.4.46", default-features = false, features = ["clock"] }
+chrono = { version = "=0.4.46", default-features = false, features = ["clock"], optional = true }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
 relayhush-core = { path = "../core", optional = true }
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }
@@ -44,7 +44,7 @@ tokio = {version = "1",features = ["rt", "net"]}
 # The published historical text package explicitly disables defaults.
 # Ordinary source users should open the same native member UI as the prepared client.
 default = ["gpui-shell"]
-gpui-shell = ["dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel", "dep:arboard"]
+gpui-shell = ["dep:chrono", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation", "dep:async-channel", "dep:arboard"]
 windows-native-renderer = ["eframe/wgpu", "dep:wgpu"]
 stable-client = ["gpui-shell", "isolated-media-evidence", "voice-vp8-only", "portable-provenance", "relayhush-updater/stable-member-package"]
 isolated-media-evidence = ["voice-vp8-only", "relayhush-media/isolated-media-evidence"]

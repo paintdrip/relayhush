@@ -14,3 +14,56 @@ Scope: e9f46fa adds direct `chrono = 0.4.46` (`clock`, no default features) and 
 The ordinary `gpui_host_evidence.py` gate accepts only this exact complete LF current lock hash before projecting the two exact desktop edge lines; it still requires all previous historical preimages and the actual fresh 431-row Windows source graph (the exact previously approved additional core row plus the unchanged 430-row digest). It refuses extra/missing edges, archive checksum edits, duplicate/missing core row and row/declared license changes. It also checks the actual committed desktop declarations and unique `dep:arboard` activation against exact syntax; the working manifest must be identical bytes or the uniform Windows CRLF checkout. This current host record separately requires the two exact feature sets as actually returned by Windows Cargo and records only nonbinary facts. It is not approval based on the cross-model alone.
 
 Local regression tests reject tampered source-lock rows, changed selected feature subsets, unknown version/license, unapproved direct features, modified working manifest and alternate feature activation. The original 430-row artifact passed the existing canonical row validator; tampering either focal row or removing/duplicating the modeled core row failed. No source notice, archived reference, protected prepared three-source graph, binary rightsholder decision, installer or release gate was changed. The actual current Windows source host job and any separate updated exact native legal/packaging evidence remain mandatory; if the host selects any new package or focal feature, fail and obtain a fresh independently reviewed model instead of broadening the old one.
+
+## Feature scope narrowing
+
+The historical unconditional Chrono declaration above is the prior baseline,
+not the new source contract. A separate Windows text-only notice CI correctly
+refused a newly selected Chrono row. The direct dependency is now optional,
+selected only through the existing `gpui-shell` feature, with unchanged
+version/default/clock features. Default GPUI and `stable-client` both select
+GPUI; the legacy no-GPUI clock reuses the historical explicit HH:mm UTC
+presentation. This is actual dependency removal from the legacy compile graph,
+not an exemption in notice/rights policy. Neither the old archive/package
+guard, prepared/native references, workflows, nor any historical graph hash
+was changed.
+
+On pinned Rust/Cargo 1.101.0, exact integration baseline
+local `2c494ec9304972c5d7d896b855668c7b669e7143` (public integration
+[50a36bf](https://github.com/paintdrip/relayhush/commit/50a36bf))
+and separate candidate were queried locally **targeting Windows x86_64-pc-windows-msvc**
+with `--locked --offline --edges normal,build --prefix none --format '{p}|{l}|{f}'`.
+The Git LF Cargo.lock was byte-identical:
+`757c3fc36d60c783c39eca19e9cd1cbd88e3888d987289ffeafbd1015ddd20db`.
+After removing only empty Cargo root separators, local package path suffixes,
+and duplicate rows/duplicate marker, the sorted newline-terminated full rows
+are as follows (includes first-party and repeated license/version rows with
+distinct feature sets):
+
+| Selection | Baseline → narrowed | Candidate SHA-256 |
+| --- | --- | --- |
+| desktop defaults (GPUI) | 345 → 345, identical | `dda9b4d3806f56c628d81769d4db6eb46fb109240ba382d1b4b6bf6798278f25` |
+| desktop stable-client | 456 → 456, identical | `50e6f25c0dbb5f04a209c61c88e3a8e8f08265309bbdb4f5afc705ceb7f65f1d` |
+| desktop/server/updater no-defaults | 233 → 232 | `a96af36fbc6efe9e93930be22acbd4c82f317560c013ad871306b593c3ef1855` |
+| same roots + desktop/portable-provenance | 234 → 233 | `f6ae5e3e5b4c581c9538644531116bf14e3fb32f279db6cfc765e0e3caf0cc5d` |
+
+Both legacy scopes remove **only** the Chrono 0.4.46
+`alloc,clock,iana-time-zone,now,std,winapi,windows-link` row, with zero additions
+or other changed feature rows. The unchanged historical
+`collect_notices.verify_audit_graph` matched the current Linux-host
+Windows-target registry identities/licenses/Cargo.lock checksums exactly:
+227 base and 228 portable unique registry packages, with the original optional
+delta only snap. The stable graph's Chrono and arboard focus feature sets
+match their existing validator exactly. These are Linux-host cross-target
+facts, not actual Windows-linked output.
+
+Current ordinary Windows host evidence checks the exact committed optional
+declaration and unique `gpui-shell -> dep:chrono` edge (reject aliases,
+unconditional declarations, and other selectors), retains both existing stable
+focus feature checks, and independently queries the actual no-default text and
+portable graphs to reject Chrono there. Actual Windows text packaging still
+has to pass its existing exact package/notice/PE/smoke/archive checks; ordinary
+GPUI host evidence has no binary-approval capability. References:
+[Cargo optional dependency features](https://doc.rust-lang.org/cargo/reference/features.html#optional-dependencies),
+[Cargo tree feature selection](https://doc.rust-lang.org/cargo/commands/cargo-tree.html),
+[pinned Chrono Local](https://docs.rs/chrono/0.4.46/chrono/offset/struct.Local.html).

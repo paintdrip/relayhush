@@ -118,6 +118,48 @@ class GpuiNotices(unittest.TestCase):
                     with self.assertRaises(ValueError):require_ux_focus_features(graph)
         finally:sys.path.remove(str(DIR))
 
+    def test_legacy_chrono_scope_rejects_unconditional_alias_and_extra_selectors(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_ux_manifest
+            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text(encoding='utf-8')
+            self.assertIn('features = ["clock"], optional = true',manifest)
+            self.assertIn('"dep:chrono"',manifest)
+            require_ux_manifest(manifest)
+            for bad in (manifest.replace('features = ["clock"], optional = true','features = ["clock"]',1),
+                        manifest.replace('"dep:chrono", ','',1),
+                        manifest.replace('"dep:chrono"','"chrono/clock"',1),
+                        manifest.replace('portable-provenance = [','portable-provenance = ["dep:chrono", ',1),
+                        manifest.replace('portable-provenance = [','portable-provenance = ["chrono?/clock", ',1),
+                        manifest.replace('"dep:chrono"','"dep:chrono", "dep:chrono"',1),
+                        manifest.replace('default = ["gpui-shell"]','default = []',1),
+                        manifest.replace('stable-client = ["gpui-shell", ','stable-client = [',1),
+                        manifest.replace('[dependencies]','[dependencies]\ncalendar = { package = "chrono", version = "=0.4.46", optional = true }',1)):
+                self.assertNotEqual(bad,manifest)
+                with self.assertRaises(ValueError):require_ux_manifest(bad)
+        finally:sys.path.remove(str(DIR))
+
+    def test_legacy_chrono_absence_graph_is_not_an_empty_or_partial_graph(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import require_legacy_chrono_absent
+            with tempfile.TemporaryDirectory() as d:
+                graph=Path(d)/'legacy.txt'
+                good=''.join(f'{name} v0.2.0|MIT\n' for name in
+                             ('relayhush-desktop','relayhush-server','relayhush-updater','relayhush-platform'))
+                graph.write_text(good+'\nsnap v1.1.1|BSD-3-Clause\n')
+                self.assertEqual(require_legacy_chrono_absent(graph,portable=True),5)
+                graph.write_text(good)
+                self.assertEqual(require_legacy_chrono_absent(graph,portable=False),4)
+                for bad,portable in ((good+'chrono v0.4.46|MIT OR Apache-2.0\n',False),
+                                     (good,True),('',False),('relayhush-desktop v0.2.0|MIT\n',False),
+                                     (good+'snap v1.1.1|BSD-3-Clause\n',False)):
+                    graph.write_text(bad)
+                    with self.assertRaises(ValueError):require_legacy_chrono_absent(graph,portable=portable)
+        finally:sys.path.remove(str(DIR))
+
     def test_exact_immutable_sources_and_packaged_inputs(self):
         src=json.loads((DIR/'gpui-source-delta.json').read_text(encoding='utf-8'))
         all_locked={(x['name'],x['version']):x for x in tomllib.loads((ROOT/'Cargo.lock').read_text(encoding='utf-8'))['package']}

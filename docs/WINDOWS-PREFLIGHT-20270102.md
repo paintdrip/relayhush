@@ -95,7 +95,11 @@ and defaults off for local chat timestamps. The unified graph already
 contained that version and clock feature, so its original full feature
 row and notice hashes remain identical. Archive SHA
 `5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb`,
-declared MIT OR Apache-2.0.
+declared MIT OR Apache-2.0. The later source-only scope narrowing makes
+Chrono optional for GPUI, so the historical no-default-features text graph
+no longer selects it while the default GPUI and stable graph remain identical.
+See [the exact ordinary graph evidence](2027-01-02-ordinary-direct-edge-review.md#feature-scope-narrowing).
+The original pinned registry archive and prior evidence are unchanged.
 
 The Windows platform manifest separately selects the endpoints and
 device-property interfaces for the explicit microphone level test.

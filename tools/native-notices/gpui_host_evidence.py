@@ -62,7 +62,7 @@ def require_ux_manifest_checkout(working,committed):
 def require_ux_manifest(raw):
     doc=tomllib.loads(raw)
     expected={
-      ('dependencies','chrono'):{'version':'=0.4.46','default-features':False,'features':['clock']},
+      ('dependencies','chrono'):{'version':'=0.4.46','default-features':False,'features':['clock'],'optional':True},
       ("target.cfg(windows).dependencies",'arboard'):{'version':'=3.7.0','default-features':False,'features':['image-data'],'optional':True},
     }
     groups=[(key,doc.get(key,{})) for key in ('dependencies','dev-dependencies','build-dependencies')]
@@ -76,7 +76,29 @@ def require_ux_manifest(raw):
     if found!=expected:raise ValueError('Unreviewed direct arboard/chrono declaration or target scope')
     refs=[(feature,item) for feature,items in doc.get('features',{}).items() for item in items
           if item in ('arboard','chrono','dep:arboard','dep:chrono') or re.match(r'^(?:arboard|chrono)\??/',item)]
-    if refs!=[('gpui-shell','dep:arboard')]:raise ValueError('Unreviewed direct arboard/chrono feature selection')
+    if sorted(refs)!=[('gpui-shell','dep:arboard'),('gpui-shell','dep:chrono')]:
+        raise ValueError('Unreviewed direct arboard/chrono feature selection')
+    features=doc.get('features',{})
+    if features.get('default')!=['gpui-shell'] or features.get('stable-client',[]).count('gpui-shell')!=1:
+        raise ValueError('Current default and stable time presentation must select GPUI')
+
+
+def require_legacy_chrono_absent(graph,*,portable):
+    # Independent actual text selection, not an inference from the complete
+    # Cargo.lock or the stable/native tree. The historical exact notice gate
+    # continues to validate the complete registry rows separately.
+    # Cargo emits blank separators between the three explicitly selected
+    # roots. Normalize only those separators before the existing strict parser.
+    with tempfile.TemporaryDirectory() as d:
+        normalized=Path(d)/'legacy-rows.txt'
+        lines=graph.read_text(encoding='utf-8').splitlines()
+        normalized.write_text('\n'.join(line for line in lines if line!='')+'\n',encoding='utf-8')
+        rows=read_tree(normalized)
+    names={name for name,_ in rows}
+    required={'relayhush-desktop','relayhush-server','relayhush-updater','relayhush-platform'}
+    if not required<=names or 'chrono' in names or ('snap' in names)!=portable:
+        raise ValueError('Unexpected legacy text selection or chrono present')
+    return len(rows)
 
 
 def require_ux_focus_features(graph):
@@ -170,6 +192,7 @@ def record(root,store):
     known_lock_pair(committed)
     lock_hash=hashlib.sha256(committed).hexdigest()
     ux_features=None
+    legacy_rows=None
     if lock_hash==UX_DIRECT_LF:
         manifest_path='crates/desktop/Cargo.toml'
         manifest=subprocess.check_output(['git','-C',str(root),'show','HEAD:'+manifest_path])
@@ -186,6 +209,17 @@ def record(root,store):
             with feature_graph.open('wb') as f:
                 subprocess.run(['cargo','tree','--color','never','--locked','-p','relayhush-desktop','--features','stable-client','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}|{f}'],cwd=root,stdout=f,check=True)
             ux_features=require_ux_focus_features(feature_graph)
+            legacy_rows={}
+            for portable in (False,True):
+                text_graph=Path(d)/('legacy-portable.txt' if portable else 'legacy-text.txt')
+                command=['cargo','tree','--color','never','--locked','-p','relayhush-desktop',
+                         '-p','relayhush-server','-p','relayhush-updater','--no-default-features',
+                         '--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}|{l}']
+                if portable:
+                    command.extend(['--features','relayhush-desktop/portable-provenance'])
+                with text_graph.open('wb') as f:
+                    subprocess.run(command,cwd=root,stdout=f,check=True)
+                legacy_rows['portable' if portable else 'text']=require_legacy_chrono_absent(text_graph,portable=portable)
     rows=[]
     for (name,ver),lic in sorted(facts.items()):
         r=locked[name,ver];origin=r.get('source')
@@ -200,7 +234,7 @@ def record(root,store):
     report={'schema':1,'scope':'Actual Windows x64 host, Cargo normal + build dependency graph; not a linked PE, native SDK or redistribution approval',
             'features':['stable-client'],'target':TARGET,'cargo':version[1],'source_revision':git,'lock_sha256':hashlib.sha256(lock.read_bytes()).hexdigest(),'packages':rows}
     if ux_features is not None:
-        report['ordinary_direct_edge_source_review']={'projected_build2_lock_sha256':VOICE_TLS_LF,'observed_focus_features':ux_features,'scope':'Same historical Windows package identity requirement; separate actual selected arboard/chrono features; no linked output or rights approval'}
+        report['ordinary_direct_edge_source_review']={'projected_build2_lock_sha256':VOICE_TLS_LF,'observed_focus_features':ux_features,'scope':'Same historical Windows package identity requirement; separate actual selected arboard/chrono features; no linked output or rights approval','legacy_no_chrono_rows':legacy_rows}
     store.write_text(json.dumps(report,indent=2,ensure_ascii=True,sort_keys=True)+'\n',encoding='utf-8')
     print(f"GPUI_WINDOWS_SOURCE_GRAPH {len(rows)} exact packages; only nonbinary manifest data; no release clearance")
 

@@ -3,7 +3,13 @@
 Native GPUI displays system-local chat time while keeping UNIX UTC seconds on
 the wire. Same local calendar day uses HH:mm, previous calendar day uses
 Yesterday/Вчера, and older timestamps include date and time. The copy button
-copies exactly the message's text, without author, time or other metadata.
+copies exactly the message's text, without author, time or other metadata. The
+current default GPUI and stable-client both select the pinned Chrono clock via
+`gpui-shell`. The historical `--no-default-features` technical text fallback
+keeps its original explicitly labelled HH:mm UTC without a timezone library.
+It does not approximate local time using today's offset (which may be wrong
+across daylight-saving changes). UTC transport fields and copying the exact
+message are unchanged.
 
 The current native chat displays one compact, keyboard-accessible ⋯ action per eligible message for Copy text and authorized Pin/Unpin. Escape closes the local disclosure and returns focus to its trigger. The disclosure is scoped to the current account, room, message and view generation; leaving or reselecting a room invalidates old actions. Reactions are not displayed or actionable in the current client.
 

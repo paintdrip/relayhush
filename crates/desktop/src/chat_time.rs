@@ -1,7 +1,10 @@
-//! Chat timestamps remain UTC in transport; only presentation is local.
+//! Chat timestamps remain UTC in transport; GPUI presents local calendar time.
+#[cfg(feature = "gpui-shell")]
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Utc};
+#[cfg(feature = "gpui-shell")]
 use relayhush_desktop::{Language, language};
 
+#[cfg(feature = "gpui-shell")]
 pub(super) fn label(utc: i64) -> String {
     let Some(stamp) = DateTime::<Utc>::from_timestamp(utc, 0) else {
         return "—".into();
@@ -9,6 +12,7 @@ pub(super) fn label(utc: i64) -> String {
     format_local(stamp.with_timezone(&Local), Local::now(), language())
 }
 
+#[cfg(feature = "gpui-shell")]
 fn format_local<Tz: TimeZone>(stamp: DateTime<Tz>, today: DateTime<Tz>, lang: Language) -> String {
     let time = format!("{:02}:{:02}", stamp.hour(), stamp.minute());
     let date = stamp.date_naive();
@@ -41,7 +45,16 @@ fn format_local<Tz: TimeZone>(stamp: DateTime<Tz>, today: DateTime<Tz>, lang: La
     }
 }
 
-#[cfg(test)]
+// Only the historical no-GPUI technical fallback keeps its original
+// dependency-free, explicitly labelled UTC clock. Never approximate old
+// timestamps using today's timezone offset.
+#[cfg(not(feature = "gpui-shell"))]
+pub(super) fn label(utc: i64) -> String {
+    let minute = utc.div_euclid(60).rem_euclid(1440);
+    format!("{:02}:{:02} UTC", minute / 60, minute % 60)
+}
+
+#[cfg(all(test, feature = "gpui-shell"))]
 mod tests {
     use super::*;
     use chrono::{FixedOffset, TimeZone};
@@ -71,5 +84,29 @@ mod tests {
             format_local(earlier, today, Language::English),
             "2026-12-31, 22:10"
         );
+    }
+}
+
+#[cfg(all(test, not(feature = "gpui-shell")))]
+mod legacy_tests {
+    use super::label;
+
+    #[test]
+    fn legacy_utc_clock_preserves_epoch_and_midnight() {
+        assert_eq!(label(0), "00:00 UTC");
+        assert_eq!(label(-1), "23:59 UTC");
+        assert_eq!(label(-60), "23:59 UTC");
+        assert_eq!(label(86_400), "00:00 UTC");
+        assert_eq!(label(86_399), "23:59 UTC");
+    }
+
+    #[test]
+    fn legacy_utc_clock_does_not_apply_local_daylight_saving_offsets() {
+        // UTC seconds straddling a US daylight-saving transition and a
+        // repeated autumn hour are always shown as actual UTC.
+        assert_eq!(label(1_772_953_140), "06:59 UTC");
+        assert_eq!(label(1_772_953_200), "07:00 UTC");
+        assert_eq!(label(1_793_509_200), "05:00 UTC");
+        assert_eq!(label(1_793_512_800), "06:00 UTC");
     }
 }
