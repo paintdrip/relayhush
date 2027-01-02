@@ -226,7 +226,7 @@ internal sealed class VoiceWizard : Form
         TableLayoutPanel page=new TableLayoutPanel { Dock=DockStyle.Top, AutoSize=true, ColumnCount=1, Padding=new Padding(20,14,20,16) };
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100)); scroll.Controls.Add(page);
         Label title=Description("Голос и демонстрация экрана"); title.Font=new Font(Font.FontFamily,18,FontStyle.Bold); page.Controls.Add(title);
-        page.Controls.Add(Description("Relayhush 0.2.0 собирается на этом компьютере один раз. Оставьте папку на месте. Для следующего запуска нажмите «Проверить и открыть»."));
+        page.Controls.Add(Description("Relayhush 0.2.1 собирается на этом компьютере один раз. Оставьте папку на месте. Для следующего запуска нажмите «Проверить и открыть»."));
         page.Controls.Add(Description("Для первой сборки нужны PowerShell 7.2+ x64, Rust 1.101.0 MSVC x64 и Build Tools с компонентом «Разработка классических приложений на C++» и Windows SDK. Освободите около 15 ГБ."));
         FlowLayoutPanel links=Row(); page.Controls.Add(links);
         Link(links,"PowerShell 7",delegate{OpenOfficial("https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows");});
