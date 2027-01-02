@@ -1431,7 +1431,7 @@ impl Shell {
                 "motion",
                 format!(
                     "{}: {}",
-                    tr("Reduce motion", "Уменьшить движение"),
+                    relayhush_desktop::i18n::reduced_animations_label(),
                     if prefs.reduce_motion {
                         tr("On", "Да")
                     } else {

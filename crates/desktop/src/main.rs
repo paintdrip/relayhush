@@ -1647,7 +1647,7 @@ impl App {
                                 ctx.request_repaint();
                             }
                             let mut reduce_motion=self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion;
-                            if ui.checkbox(&mut reduce_motion,tr("Reduce motion","Уменьшить движение")).changed(){
+                            if ui.checkbox(&mut reduce_motion,relayhush_desktop::i18n::reduced_animations_label()).changed(){
                                 self.prefs.lock().unwrap_or_else(|e|e.into_inner()).reduce_motion=reduce_motion;
                                 self.appearance_dirty=true;
                                 motion::set_reduced(ctx,reduce_motion);

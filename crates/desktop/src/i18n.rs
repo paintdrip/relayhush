@@ -29,6 +29,11 @@ pub fn tr<'a>(en: &'a str, ru: &'a str) -> &'a str {
     }
 }
 
+/// Shared by the native member UI and the historical desktop preferences.
+pub fn reduced_animations_label() -> &'static str {
+    tr("Reduce animations", "Уменьшить количество анимаций")
+}
+
 /// Format translated literals with the same dynamic values; Rust checks each format string.
 #[macro_export]
 macro_rules! tr_format {
