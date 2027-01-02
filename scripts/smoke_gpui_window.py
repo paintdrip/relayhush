@@ -99,7 +99,9 @@ def main():
                 n=stack.pop();result.append(n);stack.extend(c for c in n if c is not None)
             return result
         def named(label,role=None):
-            for n in walk():
+            # The pinned fixture renders the full latest 100 messages. Keep
+            # the search bounded and owned, but include navigation after its timeline.
+            for n in walk(2400):
                 if n.name == label and (not role or n.getRoleName() == role): return n
             return None
         def target(label, role=None):
@@ -373,7 +375,11 @@ def main():
         # exceed the bounded pin excerpt. Check actual native screen geometry
         # against the timeline (strip/header above, composer below).
         def full_message(label):
-            matches = [node for node in walk(2400) if node.name == label]
+            # GPUI Role::Paragraph maps directly to AT-SPI Paragraph in
+            # pinned accesskit_atspi_common 0.19.1. A pin button/label cannot
+            # count as the original timeline paragraph, even if its name matches.
+            matches = [node for node in walk(2400) if node.name == label and
+                       node.getRoleName() == 'paragraph']
             return matches[0] if len(matches) == 1 else None
         def bounds(node):
             return node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
@@ -427,8 +433,22 @@ def main():
         assert old_id not in current and {first_id,second_id,latest_id}<=current
         empty=api(pin_messages+'?include_pins=true',token=owner)
         assert isinstance(empty,dict) and empty['messages']==raw and empty['pinned']==[]
+        # The preceding layout regression deliberately leaves wide navigation
+        # collapsed. Resizing does not discard that preference. Reveal the real
+        # sidebar, then explicitly reselect the group to refresh the authorized
+        # channel list: the owner created this channel after Rook's initial load.
+        assert any(row['id']==pin_room and row['name']=='Вечер пятницы' and row['kind']=='text'
+                   for row in api(path+'/channels',token=owner)), 'owner-created text channel missing from server list'
+        until(lambda: owned_dimensions(wid)==(1100,730),'restored owned wide viewport')
+        target('Написать сообщение','entry')
+        if named('Night shift','push button') is None:
+            click('Каналы','push button')
+        target('Night shift','push button')
+        click('Night shift','push button')
+        target('Вечер пятницы','push button')
         click('Вечер пятницы','push button')
         until(visible(latest_text),'latest genuine timeline message visible before pinning')
+        print('GPUI_NATIVE_PIN_FIXTURE_CHANNEL_REACHED_AFTER_GROUP_REFRESH',flush=True)
         assert strip_absent(), 'empty room history has a pinned strip or retired pinned button'
         assert visible_message(first_text) is None and visible_message(second_text) is None
         # Server-owned permission: actual owner pins the three existing IDs;

@@ -43,6 +43,19 @@ class LinuxFixtureContract(unittest.TestCase):
         self.assertLess(smoke.index('y_after-y_before'),smoke.index("snap('pinned-chat.png')"))
         self.assertIn('runner.temp }}/gpui-screens/pinned-chat.png',workflow)
 
+    def test_pin_channel_is_reached_through_real_navigation_after_collapsed_resize(self):
+        smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
+        pin_phase=smoke[smoke.index('pin_room = api'):]
+        # The previous narrow/wide case intentionally leaves the sidebar closed.
+        # The owner creates this channel after the member cached the group list.
+        self.assertIn("if named('Night shift','push button') is None:",pin_phase)
+        self.assertIn("click('Каналы','push button')",pin_phase)
+        self.assertLess(pin_phase.index("click('Каналы','push button')"),pin_phase.index("click('Night shift','push button')"))
+        self.assertLess(pin_phase.index("click('Night shift','push button')"),pin_phase.index("click('Вечер пятницы','push button')"))
+        self.assertIn("api(path+'/channels',token=owner)",pin_phase)
+        self.assertIn("node.getRoleName() == 'paragraph'",pin_phase)
+        self.assertIn("abs(y_after-y_before)<=3",pin_phase)
+
     def test_resize_hides_only_real_chat_surface(self):
         smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
         self.assertIn('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',smoke)
