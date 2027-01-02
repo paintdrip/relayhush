@@ -39,11 +39,15 @@ def validate_trial(value):
     return value
 
 
-def compare(trials, baseline, candidate, baseline_lock, candidate_lock):
+def compare(trials, baseline, candidate, baseline_lock, candidate_lock, baseline_desktop_sha, candidate_desktop_sha):
     require(baseline==BASE_SHA and isinstance(candidate,str) and COMMIT.fullmatch(candidate) and candidate!=baseline,'wrong source roots')
     require(all(isinstance(x,str) and SHA.fullmatch(x) for x in (baseline_lock,candidate_lock)),'invalid Cargo.lock hashes')
+    require(all(isinstance(x,str) and SHA.fullmatch(x) for x in (baseline_desktop_sha,candidate_desktop_sha)) and baseline_desktop_sha!=candidate_desktop_sha,'distinct held desktop hashes required')
     require(type(trials) is dict and set(trials)==set(TRIALS),'missing/extra ABBA trial')
     observations={k:validate_trial(trials[k]) for k in TRIALS}
+    held={'baseline':baseline_desktop_sha,'candidate':candidate_desktop_sha}
+    for key,value in observations.items():
+        require(value['desktop_sha256']==held[key.split('-',1)[1]],'trial differs from independently held pre-ABBA desktop hash')
     for first,second in ((TRIALS[0],TRIALS[3]),(TRIALS[1],TRIALS[2])):
         for field in ('desktop_sha256','server_sha256','desktop_bytes'):
             require(observations[first][field]==observations[second][field],'same-source executable changed between trials')
@@ -58,7 +62,7 @@ def compare(trials, baseline, candidate, baseline_lock, candidate_lock):
                   'paired_delta_candidate_minus_baseline':[round(b-a,3) for a,b in zip(baseline_values,candidate_values)],
                   'median_delta_candidate_minus_baseline':round(statistics.median(candidate_values)-statistics.median(baseline_values),3)}
     return {'schema':1,'baseline_commit':baseline,'candidate_commit':candidate,
-            'baseline_lock_sha256':baseline_lock,'candidate_lock_sha256':candidate_lock,'trials':observations,
+            'baseline_lock_sha256':baseline_lock,'candidate_lock_sha256':candidate_lock,'held_desktop_sha256':held,'trials':observations,
             'measurement_scope':'owned desktop PID only, text-only virtual X11, software graphics, private synthetic account, ABBA; no voice, share, hardware GPU or physical PC estimate',
             'summary':summary}
 
@@ -67,6 +71,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('trial_root',type=Path);p.add_argument('baseline');p.add_argument('candidate');p.add_argument('output',type=Path)
     p.add_argument('--baseline-lock',required=True);p.add_argument('--candidate-lock',required=True)
+    p.add_argument('--baseline-desktop-sha',required=True);p.add_argument('--candidate-desktop-sha',required=True)
     a=p.parse_args()
     require({x.name for x in a.trial_root.iterdir()}==set(TRIALS),'unexpected trial directory inventory')
     trials={}
@@ -74,7 +79,7 @@ def main():
         path=a.trial_root/trial/'footprint.json'
         require(path.is_file() and not path.is_symlink() and path.stat().st_size<=16384,'missing/untrusted aggregate')
         trials[trial]=json.loads(path.read_text(encoding='utf-8'))
-    result=compare(trials,a.baseline,a.candidate,a.baseline_lock,a.candidate_lock)
+    result=compare(trials,a.baseline,a.candidate,a.baseline_lock,a.candidate_lock,a.baseline_desktop_sha,a.candidate_desktop_sha)
     with a.output.open('x',encoding='utf-8') as f:json.dump(result,f,indent=2,sort_keys=True,allow_nan=False);f.write('\n')
     print('### Same-runner GPUI text-only diagnostic (two AB/BA pairs)')
     print('No call, stream, GPU/VRAM, physical gaming or installer-size measurement.')

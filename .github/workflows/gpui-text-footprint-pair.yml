@@ -24,21 +24,33 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers libx11-dev libgl1-mesa-dev xvfb xclip xdotool imagemagick python3-pyatspi at-spi2-core dbus-x11 fonts-dejavu-core
-      - name: Hold both exact text-only binaries, sharing the ordinary dependency build directory
+      - name: Hold both exact text-only binaries from independent fresh build directories
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$BASE_SHA" "$GITHUB_SHA"
           git worktree add --detach "$RUNNER_TEMP/relayhush-pair-baseline" "$BASE_SHA"
           test "$(git -C "$RUNNER_TEMP/relayhush-pair-baseline" rev-parse HEAD)" = "$BASE_SHA"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/relayhush-pair-target"
+          rustc --version | grep -E '^rustc 1\.101\.0 '
+          cargo --version | grep -E '^cargo 1\.101\.0 '
           for variant in baseline candidate; do
             source="$GITHUB_WORKSPACE"
             if [[ "$variant" == baseline ]]; then source="$RUNNER_TEMP/relayhush-pair-baseline"; fi
-            (cd "$source"; cargo build --locked -p relayhush-desktop -p relayhush-server)
-            mkdir "$RUNNER_TEMP/relayhush-pair-$variant-bin"
-            cp "$CARGO_TARGET_DIR/debug/relayhush-desktop" "$CARGO_TARGET_DIR/debug/relayhush-server" "$RUNNER_TEMP/relayhush-pair-$variant-bin/"
-            cp "$source/Cargo.lock" "$RUNNER_TEMP/relayhush-pair-$variant-bin/Cargo.lock"
+            # Equal package names/versions are not a safe cross-checkout cache key.
+            # Pin both Cargo 1.101 target and intermediate build dirs per source.
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/relayhush-pair-$variant-target"
+            export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
+            test ! -e "$CARGO_TARGET_DIR"
+            (cd "$source"; cargo build --locked -p relayhush-desktop -p relayhush-server; git diff --exit-code -- Cargo.lock)
+            bin="$RUNNER_TEMP/relayhush-pair-$variant-bin"
+            mkdir "$bin"
+            cp "$CARGO_TARGET_DIR/debug/relayhush-desktop" "$CARGO_TARGET_DIR/debug/relayhush-server" "$bin/"
+            cp "$source/Cargo.lock" "$bin/Cargo.lock"
+            cmp "$CARGO_TARGET_DIR/debug/relayhush-desktop" "$bin/relayhush-desktop"
+            sha256sum "$bin/relayhush-desktop" | cut -d' ' -f1 > "$bin/desktop.sha256"
+            # Keep only verified copies, never clean the other variant's stage.
+            (cd "$source"; cargo clean --target-dir "$CARGO_TARGET_DIR")
+            test "$(sha256sum "$bin/relayhush-desktop" | cut -d' ' -f1)" = "$(cat "$bin/desktop.sha256")"
           done
           python3 -B -m unittest discover -s scripts -p 'test_gui_lab_footprint.py'
       - name: ABBA on one runner, separate Xvfb and private synthetic accounts per trial
@@ -47,6 +59,13 @@ jobs:
           # Neither an actual microphone, a voice call, a screen source nor a public service is used.
           root="$RUNNER_TEMP/relayhush-pair-trials"
           mkdir "$root"
+          baseline_bin="$RUNNER_TEMP/relayhush-pair-baseline-bin"
+          candidate_bin="$RUNNER_TEMP/relayhush-pair-candidate-bin"
+          baseline_desktop_sha=$(sha256sum "$baseline_bin/relayhush-desktop" | cut -d' ' -f1)
+          candidate_desktop_sha=$(sha256sum "$candidate_bin/relayhush-desktop" | cut -d' ' -f1)
+          test "$baseline_desktop_sha" = "$(cat "$baseline_bin/desktop.sha256")"
+          test "$candidate_desktop_sha" = "$(cat "$candidate_bin/desktop.sha256")"
+          test "$baseline_desktop_sha" != "$candidate_desktop_sha" || { echo 'Distinct desktop bytes required before any A/B trial' >&2; exit 1; }
           for trial in 1-baseline 2-candidate 3-candidate 4-baseline; do
             variant="${trial#*-}"
             bin="$RUNNER_TEMP/relayhush-pair-$variant-bin"
@@ -54,11 +73,15 @@ jobs:
               timeout 120s dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1250x24 -nolisten tcp -noreset' \
               /usr/bin/python3 -B scripts/smoke_gpui_window.py "$bin/relayhush-desktop" "$bin/relayhush-server" "$root/$trial"
           done
+          test "$(sha256sum "$baseline_bin/relayhush-desktop" | cut -d' ' -f1)" = "$baseline_desktop_sha"
+          test "$(sha256sum "$candidate_bin/relayhush-desktop" | cut -d' ' -f1)" = "$candidate_desktop_sha"
           mkdir "$RUNNER_TEMP/relayhush-pair-report"
           python3 -B scripts/compare_gpui_text_footprint_pair.py "$root" \
             "$BASE_SHA" "$GITHUB_SHA" "$RUNNER_TEMP/relayhush-pair-report/report.json" \
             --baseline-lock "$(sha256sum "$RUNNER_TEMP/relayhush-pair-baseline-bin/Cargo.lock" | cut -d' ' -f1)" \
             --candidate-lock "$(sha256sum "$RUNNER_TEMP/relayhush-pair-candidate-bin/Cargo.lock" | cut -d' ' -f1)" \
+            --baseline-desktop-sha "$baseline_desktop_sha" \
+            --candidate-desktop-sha "$candidate_desktop_sha" \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the checked nonbinary aggregate, not executables or screenshots
         uses: actions/upload-artifact@v4
