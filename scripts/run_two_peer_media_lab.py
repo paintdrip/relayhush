@@ -215,6 +215,41 @@ def mark(dir, name):
     (dir / name).write_bytes(b'ok')
 
 
+# Only these exact fixture-owned marker names are inspected, never their
+# contents, raw peer logs, paths, HWNDs, track IDs or real identities. Order
+# describes the last completed explicit screen checkpoint for each role.
+SCREEN_CHECKPOINTS = {
+    'a': (('a-diag-screen-enter','ENTERED'),('a-screen-started','PUBLISHED'),
+          ('a-diag-moving-confirmed','MOVING_CONFIRMED'),('a-diag-red-accepted','RED_ACCEPTED'),
+          ('a-diag-final-accepted','FINAL_ACCEPTED'),('a-diag-consumer-verified','CONSUMER_VERIFIED'),
+          ('a-diag-health-verified','HEALTH_VERIFIED'),('a-screen-stopped','STOPPED')),
+    'b': (('b-diag-screen-enter','ENTERED'),('b-diag-advertised','ADVERTISED'),
+          ('b-diag-invalid-refused','INVALID_REFUSED'),('b-diag-initial-selected','INITIAL_SELECTED'),
+          ('b-diag-initial-colors','INITIAL_COLORS'),('b-diag-new-permit','NEW_PERMIT'),
+          ('b-diag-old-revoked','OLD_REVOKED'),('b-diag-old-dropped','OLD_DROPPED'),
+          ('b-diag-replacement-selected','REPLACEMENT_SELECTED'),('b-diag-stale-cleaned','STALE_CLEANED'),
+          ('b-diag-replacement-frame','REPLACEMENT_FRAME'),('b-moving-verified','MOVING_VERIFIED'),
+          ('b-final-green-decoded','FINAL_GREEN_DECODED'),('b-diag-stop-issued','STOP_ISSUED'),
+          ('b-diag-stop-revoked','STOP_REVOKED'),('b-screen-verified','VERIFIED'),
+          ('b-screen-unpublished','UNPUBLISHED')),
+}
+
+
+def report_screen_diagnostic(dir,children):
+    # Tags are assigned only by our synthetic peer launcher. Duplicates or
+    # unrecognized roles do not become diagnostic identities.
+    for role, checkpoints in SCREEN_CHECKPOINTS.items():
+        matching=[child for child in children[:12] if getattr(child,'rh_lab_role',None)==role]
+        if len(matching)!=1:continue
+        latest='NOT_ENTERED'
+        for leaf,label in checkpoints:
+            path=dir/leaf
+            if path.is_file() and not path.is_symlink():latest=label
+        result=matching[0].poll()
+        process='RUNNING' if result is None else 'EXIT_ZERO' if result==0 else 'SIGNAL' if result<0 else 'EXIT_NONZERO'
+        print('TWO_PEER_SCREEN_DIAGNOSTIC role='+role.upper()+' stage='+latest+' process='+process,flush=True)
+
+
 def wait_markers(dir, names, children, stage):
     from headset_receipts import report_private_children
     deadline = time.monotonic() + 40
@@ -223,6 +258,7 @@ def wait_markers(dir, names, children, stage):
             return
         for child in children:
             if child.poll() is not None:
+                if stage=='SCREEN':report_screen_diagnostic(dir,children)
                 report_private_children(children)
                 if hasattr(child, 'rh_private_log'):
                     with child.rh_private_log.open('rb') as log:
@@ -232,11 +268,18 @@ def wait_markers(dir, names, children, stage):
                                         (b'select virtual mic', 'INPUT_SELECT'), (b'select virtual output', 'OUTPUT_SELECT'),
                                         (b'publish virtual mic', 'MIC_PUBLISH'), (b'production mute', 'MIC_MUTE'),
                                         (b'publish production screen', 'SCREEN_PUBLISH'), (b'explicit production screen selection', 'SCREEN_SELECT'),
-                                        (b'both changing decoded remote colors', 'SCREEN_DECODE'), (b'single final green repaint was not decoded remotely', 'SCREEN_FINAL_REPAINT'), (b'production rejoin', 'REJOIN')):
+                                        (b'both changing decoded remote colors', 'SCREEN_DECODE'), (b'old view revoked', 'SCREEN_OLD_REVOKED'),
+                                        (b'new explicit selection survives stale receiver drop', 'SCREEN_REPLACEMENT_SELECT'),
+                                        (b'delayed cleanup of old view', 'SCREEN_STALE_CLEANUP'),
+                                        (b'delayed cleanup cannot cancel the replacement view', 'SCREEN_REPLACEMENT_FRAME'),
+                                        (b'last red baseline accepted', 'SCREEN_LAST_RED'), (b'final capture did not survive native backpressure', 'SCREEN_FINAL_BACKPRESSURE'),
+                                        (b'single final green repaint was not decoded remotely', 'SCREEN_FINAL_REPAINT'),
+                                        (b'cancel viewing', 'SCREEN_CANCEL'), (b'revoked receiver', 'SCREEN_REVOKED_RECEIVER'), (b'remote publication removed', 'SCREEN_UNPUBLISH'), (b'production rejoin', 'REJOIN')):
                         if hint in data:
                             raise LabError('FAIL_PEER_' + label)
                 raise LabError('FAIL_PEER_EXIT_' + stage)
         time.sleep(0.05)
+    if stage=='SCREEN':report_screen_diagnostic(dir,children)
     report_private_children(children)
     raise LabError('FAIL_PHASE_TIMEOUT_' + stage)
 
@@ -282,6 +325,7 @@ def run(archive, cargo_json, host_inode):
                         child = spawn(processes, [str(peer), 'production_session_peer', '--exact', '--ignored', '--test-threads=1'],
                                       env, root/role, stdout=log, stderr=subprocess.STDOUT)
                     child.rh_private_log = private_log
+                    child.rh_lab_role = role
                     children.append(child)
                 active = [server_proc, *children]
                 assert children[0].pid != children[1].pid

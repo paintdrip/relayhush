@@ -122,6 +122,7 @@ async fn production_session_peer() {
     }
     wait_for(dir, "reactivation-verified").await;
     if role == "a" {
+        mark(dir, "a-diag-screen-enter");
         let geometry =
             ScreenGeometry::new(WIDTH, HEIGHT, 10).expect("fixed virtual frame geometry");
         let share = session
@@ -146,6 +147,7 @@ async fn production_session_peer() {
             sleep(Duration::from_millis(125)).await;
         }
         assert!(accepted >= 2);
+        mark(dir, "a-diag-moving-confirmed");
         // The subscriber has already received moving pixels. A change-driven
         // source now produces a single final green frame, immediately after a
         // successfully delivered red frame, then NO additional callbacks.
@@ -164,6 +166,7 @@ async fn production_session_peer() {
         })
         .await
         .expect("last red baseline accepted");
+        mark(dir, "a-diag-red-accepted");
         slot.replace([8u8, 230, 24, 255].repeat((WIDTH * HEIGHT) as usize));
         assert!(
             !slot
@@ -179,13 +182,16 @@ async fn production_session_peer() {
         })
         .await
         .expect("final capture did not survive native backpressure");
+        mark(dir, "a-diag-final-accepted");
         wait_for(dir, "b-screen-verified").await;
+        mark(dir, "a-diag-consumer-verified");
 
         let screen_health = session.media_health().await.screen;
         assert!(screen_health.bytes_sent.unwrap_or(0) > 0);
         assert!(screen_health.packets_sent.unwrap_or(0) > 0);
         assert_eq!(screen_health.encoded_width, Some(WIDTH));
         assert_eq!(screen_health.encoded_height, Some(HEIGHT));
+        mark(dir, "a-diag-health-verified");
         session
             .stop_screen_share()
             .await
@@ -197,6 +203,7 @@ async fn production_session_peer() {
         );
         mark(dir, "a-screen-stopped");
     } else {
+        mark(dir, "b-diag-screen-enter");
         wait_for(dir, "a-screen-started").await;
         let screens = timeout(Duration::from_secs(15), async {
             loop {
@@ -211,11 +218,14 @@ async fn production_session_peer() {
         .expect("remote screen advertisement");
         assert_eq!(screens.len(), 1);
         assert_eq!(screens[0].participant, other);
+        mark(dir, "b-diag-advertised");
         assert!(session.open_screen_receiver("invalid-track").await.is_err());
+        mark(dir, "b-diag-invalid-refused");
         let mut receiver = session
             .open_screen_receiver(&screens[0].track_sid)
             .await
             .expect("explicit production screen selection");
+        mark(dir, "b-diag-initial-selected");
         timeout(Duration::from_secs(15), async {
             let (mut red, mut blue) = (false, false);
             while !(red && blue) {
@@ -230,12 +240,14 @@ async fn production_session_peer() {
         })
         .await
         .expect("both changing decoded remote colors");
+        mark(dir, "b-diag-initial-colors");
         // The sender is still changing frames. Replace the exact view permit
         // before the old receiver drops, then run delayed cleanup from the
         // old cancellation. Neither may revoke the newly selected receiver.
         let guard = session.mute_handle();
         guard.cancel_viewing_now();
         let next = guard.request_screen_view();
+        mark(dir, "b-diag-new-permit");
         assert!(
             receiver
                 .next_frame()
@@ -243,14 +255,18 @@ async fn production_session_peer() {
                 .expect("old view revoked")
                 .is_none()
         );
+        mark(dir, "b-diag-old-revoked");
         drop(receiver);
+        mark(dir, "b-diag-old-dropped");
         let mut receiver = session
             .open_screen_receiver_with_permit(&screens[0].track_sid, next)
             .await
             .expect("new explicit selection survives stale receiver drop");
+        mark(dir, "b-diag-replacement-selected");
         guard
             .cleanup_cancelled_view_now()
             .expect("delayed cleanup of old view");
+        mark(dir, "b-diag-stale-cleaned");
         timeout(Duration::from_secs(10), async {
             loop {
                 if let Ok(Some(frame)) = receiver.next_frame().await {
@@ -261,6 +277,7 @@ async fn production_session_peer() {
         })
         .await
         .expect("delayed cleanup cannot cancel the replacement view");
+        mark(dir, "b-diag-replacement-frame");
         mark(dir, "b-moving-verified");
         timeout(Duration::from_secs(12), async {
             loop {
@@ -281,6 +298,7 @@ async fn production_session_peer() {
             .mute_handle()
             .stop_viewing_now()
             .expect("cancel viewing");
+        mark(dir, "b-diag-stop-issued");
         assert!(
             receiver
                 .next_frame()
@@ -289,6 +307,7 @@ async fn production_session_peer() {
                 .is_none()
         );
         drop(receiver);
+        mark(dir, "b-diag-stop-revoked");
         mark(dir, "b-screen-verified");
         wait_for(dir, "a-screen-stopped").await;
         timeout(Duration::from_secs(15), async {

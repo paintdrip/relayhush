@@ -269,6 +269,7 @@ def run(archive, cargo_json, control_cargo_json, host_inode):
                         child = lab.spawn(processes, [str(peer), 'production_session_peer', '--exact', '--ignored', '--test-threads=1'],
                                       env, root/role, stdout=log, stderr=subprocess.STDOUT)
                     child.rh_private_log = private_log
+                    child.rh_lab_role = role
                     children.append(child)
                 active = [server_proc, control_proc, *children]
                 assert children[0].pid != children[1].pid
