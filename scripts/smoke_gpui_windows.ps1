@@ -562,7 +562,13 @@ try {
       # Stable native image role (English counterpart: Attachment image preview).
       $null=FindOwn 'Предпросмотр изображения' 'ControlType.Image'
       Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_IMAGE_ROLE'
-      $null=FindOwn 'Предпросмотр PNG-вложения · 0.0 MB' ''
+      # The matching visible native text is a separately named Label/Text,
+      # not an image description or inferred generic container.
+      # English: PNG attachment preview · <1 KB
+      $caption=FindOwn 'Предпросмотр PNG-вложения · <1 КБ' 'ControlType.Text'
+      $captionBounds=$caption.Current.BoundingRectangle
+      if($caption.Current.IsOffscreen -or $captionBounds.IsEmpty -or $captionBounds.Width -lt 2 -or $captionBounds.Height -lt 2){throw 'Expected visible owned image preview caption'}
+      Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_PREVIEW_CAPTION_ROLE'
       $null=FindOwn 'Отправить изображение' 'ControlType.Button'
       $null=FindOwn 'Отмена' 'ControlType.Button'
       $until=(Get-Date).AddSeconds(10);$confirmed=$false

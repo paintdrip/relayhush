@@ -178,6 +178,8 @@ def main():
                 sp.run(['xdotool','key','ctrl+v'],check=True)
                 if cp.wait(timeout=5)!=0:raise RuntimeError('private PNG content transfer failed')
                 target('Отправить изображение','push button')
+                caption=target('Предпросмотр PNG-вложения · <1 КБ','label').queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                if caption.width<2 or caption.height<2:raise RuntimeError('native PNG preview has no visible caption bounds')
                 preview=target('Предпросмотр изображения','image').queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
                 if preview.width<80 or preview.height<80:raise RuntimeError('native PNG preview has no visible image bounds')
             finally:

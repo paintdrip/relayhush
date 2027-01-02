@@ -20,6 +20,18 @@ fn fine(label: impl Into<SharedString>, p: Colors) -> Div {
         .text_color(rgb(p.subtle))
         .child(label.into())
 }
+fn attachment_preview_caption(bytes: usize, title: &str, kb: &str, mb: &str) -> String {
+    // Small screenshots must not present as 0.0 MB. Keep the visible and
+    // accessible caption identical, including localized units.
+    let size = if bytes < 1024 {
+        format!("<1 {kb}")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} {kb}", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} {mb}", bytes as f64 / (1024.0 * 1024.0))
+    };
+    format!("{title} · {size}")
+}
 fn heading(key: &'static str, label: impl Into<SharedString>, sz: f32) -> Stateful<Div> {
     let label = label.into();
     div()
@@ -1975,6 +1987,12 @@ impl Shell {
                 attachment = attachment.child(fine(notice.clone(), p).text_color(rgb(p.danger)));
             }
             if let Some(draft) = &self.session.image_ui.draft {
+                let caption = attachment_preview_caption(
+                    draft.png.len(),
+                    tr("PNG attachment preview", "Предпросмотр PNG-вложения"),
+                    tr("KB", "КБ"),
+                    tr("MB", "МБ"),
+                );
                 let mut preview = div()
                     .flex()
                     .items_center()
@@ -1992,14 +2010,15 @@ impl Shell {
                                     .object_fit(gpui::ObjectFit::Contain),
                             ),
                     )
-                    .child(div().min_w_0().flex_1().child(fine(
-                        format!(
-                            "{} · {:.1} MB",
-                            tr("PNG attachment preview", "Предпросмотр PNG-вложения"),
-                            draft.png.len() as f64 / (1024.0 * 1024.0)
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            fine(caption.clone(), p)
+                                .id("chat-attachment-preview-caption")
+                                .role(Role::Label)
+                                .aria_label(caption)
+                                .whitespace_normal(),
                         ),
-                        p,
-                    )));
+                    );
                 if uploading {
                     preview =
                         preview.child(fine(tr("Sending image…", "Отправляем изображение…"), p));
@@ -3066,6 +3085,30 @@ mod profile;
 #[cfg(test)]
 mod action_surface_regression {
     use super::*;
+    #[test]
+    fn attachment_caption_is_localized_and_never_rounds_a_tiny_png_to_zero_mb() {
+        for (title, kb, mb) in [
+            ("PNG attachment preview", "KB", "MB"),
+            ("Предпросмотр PNG-вложения", "КБ", "МБ"),
+        ] {
+            assert_eq!(
+                attachment_preview_caption(117, title, kb, mb),
+                format!("{title} · <1 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1023, title, kb, mb),
+                format!("{title} · <1 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1536, title, kb, mb),
+                format!("{title} · 1.5 {kb}")
+            );
+            assert_eq!(
+                attachment_preview_caption(1024 * 1024, title, kb, mb),
+                format!("{title} · 1.0 {mb}")
+            );
+        }
+    }
     #[test]
     fn actual_gpui_call_buttons_register_pointer_styles_only_once() {
         for dark in [true, false] {

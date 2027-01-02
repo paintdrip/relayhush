@@ -37,3 +37,12 @@ class NativeAttachmentFixture(unittest.TestCase):
         body=self.probe.split('function Get-PrivateAttachmentRows',1)[1].split('function Get-RoomSnapshot',1)[0]
         for marker in ('foreach($row in $rows)','$rows -isnot [array]','Invalid or duplicate private message identity'):
             self.assertIn(marker,body)
+
+    def test_attachment_caption_is_real_named_native_text_not_an_unnamed_div(self):
+        surface=(ROOT/'crates/desktop/src/gpui_shell/surface.rs').read_text(encoding='utf-8')
+        self.assertTrue('.id("chat-attachment-preview-caption")' in surface, "dedicated caption control missing")
+        caption=surface.split('.id("chat-attachment-preview-caption")',1)[1].split(');',1)[0]
+        self.assertIn('.role(Role::Label)',caption)
+        self.assertIn('.aria_label(caption',caption)
+        self.assertIn("FindOwn 'Предпросмотр PNG-вложения · <1 КБ' 'ControlType.Text'",self.probe)
+        self.assertIn("PNG attachment preview · <1 KB",self.probe)
