@@ -41,7 +41,7 @@ class GpuiGui(Gui):
         limit=time.monotonic()+timeout
         while time.monotonic()<limit:
             if self.proc.poll() is not None:
-                raise LabError('FAIL_GPUI_CLIENT_EXIT_'+self.role.upper()+'_'+str(self.proc.returncode)+'_'+self.crash_site)
+                raise LabError('FAIL_GPUI_CLIENT_EXIT_'+self.role.upper()+'_'+str(self.proc.returncode)+'_'+self.crash_receipt())
             applications=[a for a in pyatspi.Registry.getDesktop(0) if a is not None and a.get_process_id()==self.proc.pid]
             stack=applications[:]; seen=0; found=[]
             while stack and seen<1500:

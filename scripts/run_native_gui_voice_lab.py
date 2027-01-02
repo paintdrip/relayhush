@@ -334,6 +334,7 @@ class Gui:
                        env=self.env, cwd=self.root, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=5)
         self.env.update(DISPLAY=display, XAUTHORITY=str(authority),
+                        RELAYHUSH_PRIVATE_GUI_PANIC_RECEIPT='1',
                         XDG_DATA_HOME=str(self.root/'data'), XDG_CONFIG_HOME=str(self.root/'config'),
                         WINIT_X11_SCALE_FACTOR='1', LIBGL_ALWAYS_SOFTWARE='1')
         self.xvfb = lab.spawn(processes, ['Xvfb', display, '-screen', '0', '1600x1000x24',
@@ -353,7 +354,8 @@ class Gui:
         self.proc = lab.spawn(processes,[str(desktop)],self.env,self.root,stderr=subprocess.PIPE)
         # Store a bounded allowlisted source file + line or fixed crash class only.
         # Never retain raw post-login messages, credentials, addresses, or user content.
-        self.crash_site='UNCLASSIFIED'
+        from gui_panic_receipts import PanicReceiptReader
+        self.crash_receipts=PanicReceiptReader()
         startup = bytearray()
         retaining = threading.Event()
         retaining.set()
@@ -366,23 +368,17 @@ class Gui:
                 while True:
                     data = os.read(self.proc.stderr.fileno(),4096)
                     if not data:
+                        self.crash_receipts.finish()
                         return
                     for flag in headset_receipts.feed(data):
                         print(f'GPUI_NATIVE_HEADSET_{self.role.upper()} flags={flag}',flush=True)
-                    if b'Duplicate a11y node id' in data:
-                        self.crash_site='DUPLICATE_ACCESSIBILITY_ID'
-                        continue
-                    for pattern,code in ((rb'(?:gpui_shell/(?:input|mod|surface)|gpui_platform_linux[^: ]*/src/linux/(?:x11/)?(?:client|window)|gpui[^: ]*/src/(?:app|window))/?.*?\.rs:(\d+):\d+', 'OWN_OR_GPUI'),
-                                         (rb'(?:fatal runtime error|thread .*?panicked)', 'NATIVE_PANIC')):
-                        match=re.search(pattern,data)
-                        if match:
-                            self.crash_site=code+('_LINE_'+match.group(1).decode('ascii') if match.lastindex else '')
-                            break
+                    self.crash_receipts.feed(data)
                     if retaining.is_set() and len(startup)<65536:
                         startup.extend(data[:65536-len(startup)])
             except OSError:
                 return
         drainer = threading.Thread(target=drain,daemon=True)
+        self.crash_drain = drainer
         drainer.start()
         for _ in range(60):
             found = self.command('xdotool', 'search', '--onlyvisible', '--name', '^Relayhush$',
@@ -405,6 +401,13 @@ class Gui:
         retaining.clear()
         startup.clear()
         print('GUI_' + role.upper() + '_OWN_NATIVE_WINDOW_VISIBLE',flush=True)
+
+    def crash_receipt(self):
+        # Observe bounded EOF drain after process exit. Do not mask a failed
+        # process or let a generic later line overwrite a typed panic location.
+        if self.proc.poll() is not None:
+            self.crash_drain.join(timeout=1)
+        return self.crash_receipts.code
         self.command('xdotool', 'windowmove', self.window, '0', '0')
         self.command('xdotool', 'windowsize', self.window, '1180', '760')
         self.command('xdotool', 'windowfocus', self.window)

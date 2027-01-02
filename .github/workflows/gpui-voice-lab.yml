@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'crates/desktop/src/service_ui.rs'
+      - 'crates/desktop/src/panic_receipt.rs'
+      - 'crates/desktop/src/diagnostics.rs'
+      - 'scripts/gui_panic_receipts.py'
+      - 'scripts/test_gui_panic_receipts.py'
       - 'crates/media/src/fixed_pcm.rs'
       - 'crates/media/src/pcm_delivery.rs'
       - 'crates/desktop/src/voice_ui.rs'
@@ -102,6 +106,7 @@ jobs:
           python3 -B -m unittest discover -s scripts -p 'test_gui_sfu_pair_gate.py'
           python3 -m unittest discover -s scripts -p 'test_gui_loss_tail.py'
           python3 -m unittest discover -s scripts -p 'test_gui_readiness.py'
+          python3 -m unittest discover -s scripts -p 'test_gui_panic_receipts.py'
           python3 -m unittest discover -s scripts -p 'test_run_sfu_loopback_lab.py'
           python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
           python3 -m unittest discover -s scripts -p 'test_gpui_dm_voice.py'

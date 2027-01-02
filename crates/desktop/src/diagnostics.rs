@@ -179,6 +179,18 @@ pub mod voice {
                 return;
             }
             *stage = next;
+            use crate::panic_receipt::Phase;
+            crate::panic_receipt::set_phase(match next {
+                Stage::Joining => Phase::Joining,
+                Stage::Access => Phase::Access,
+                Stage::Worker => Phase::Worker,
+                Stage::Audio => Phase::Audio,
+                Stage::Signaling => Phase::Signaling,
+                Stage::Devices => Phase::Devices,
+                Stage::Connected => Phase::Connected,
+                Stage::Reconnecting(_) => Phase::Reconnecting,
+                Stage::Closed => Phase::Closed,
+            });
             let event = next.code();
             super::record(format!(
                 "Voice {event} +{}ms",

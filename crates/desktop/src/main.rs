@@ -20,6 +20,8 @@ mod icons;
 #[cfg(feature = "isolated-media-evidence")]
 mod isolated_media_evidence;
 mod motion;
+#[cfg(feature = "voice")]
+mod panic_receipt;
 mod service_ui;
 #[cfg(all(
     windows,
@@ -1040,6 +1042,7 @@ impl App {
                 self.notice = "Wait for the current voice operation".into();
                 return;
             }
+            panic_receipt::set_phase(panic_receipt::Phase::CallRequested);
             self.notice.clear();
             self.attempt = Some(Attempt::start());
             self.call_label = self.current_name(id);
@@ -2400,7 +2403,10 @@ impl eframe::App for App {
 }
 fn main() -> eframe::Result<()> {
     #[cfg(feature = "voice")]
-    diagnostics::voice::init_tls();
+    {
+        panic_receipt::install_from_env();
+        diagnostics::voice::init_tls();
+    }
     #[cfg(feature = "isolated-media-evidence")]
     {
         let args: Vec<_> = std::env::args().skip(1).collect();

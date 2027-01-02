@@ -1241,9 +1241,11 @@ impl Shell {
                     && self.session.call_space.is_none()
                     && !self.session.peer.active()
                 {
+                    crate::panic_receipt::set_phase(crate::panic_receipt::Phase::CallRequested);
                     self.call_chat = false;
                     let is_dm = self.session.info(id).is_some_and(Space::is_dm);
                     if is_dm {
+                        crate::panic_receipt::set_phase(crate::panic_receipt::Phase::PeerStart);
                         if let (Some(ep), Some(token), Some(account)) = (
                             &self.session.endpoint,
                             &self.session.token,

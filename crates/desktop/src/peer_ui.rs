@@ -352,6 +352,7 @@ impl PeerUi {
         if self.active() {
             return;
         }
+        crate::panic_receipt::set_phase(crate::panic_receipt::Phase::PeerStart);
         self.error = None;
         self.group_required = false;
         self.direct = false;
