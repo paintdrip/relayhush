@@ -1,6 +1,9 @@
 import re
+import sys
 import unittest
+from unittest import mock
 from pathlib import Path
+import voice_note_feasibility as v
 from voice_note_feasibility import budget, probe
 
 class VoiceNoteBudget(unittest.TestCase):
@@ -20,7 +23,14 @@ class VoiceNoteBudget(unittest.TestCase):
         self.assertIsNotNone(install)
         self.assertIn('libopus0',install.group(1).split())
         self.assertLess(install.end(),core.index("run: python -m unittest discover"))
+    def test_unsupported_platform_refuses_without_codec_or_rss_calls(self):
+        with mock.patch.object(v.sys,'platform','win32'), mock.patch.object(v,'codec') as codec, mock.patch.object(v,'rss_kib') as rss, mock.patch.object(v.time,'sleep') as sleep:
+            with self.assertRaises(v.UnsupportedPlatform):probe(seconds=1,repetitions=1)
+            codec.assert_not_called();rss.assert_not_called();sleep.assert_not_called()
     def test_actual_synthetic_codec_no_recording(self):
+        if sys.platform != 'linux':
+            with self.assertRaises(v.UnsupportedPlatform):probe(seconds=1,repetitions=1)
+            return
         row=probe(seconds=1, repetitions=1)
         self.assertEqual(row['frames'],50)
         self.assertEqual(row['payload_bytes'],3000)

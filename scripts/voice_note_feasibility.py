@@ -9,14 +9,22 @@ import ctypes as C
 import ctypes.util
 import json
 import random
-import resource
 import sqlite3
 import struct
+import sys
 import time
 
 RATE = 16000
 FRAME = 320
 FPS = RATE // FRAME
+
+class UnsupportedPlatform(RuntimeError):
+    """The measured Linux codec/RSS probe is not a Windows or macOS measurement."""
+
+
+def require_linux():
+    if sys.platform != 'linux':
+        raise UnsupportedPlatform('voice-note feasibility requires Linux host codec and ru_maxrss')
 
 
 def budget(seconds=60, members=8, bitrate=24000):
@@ -31,6 +39,7 @@ def budget(seconds=60, members=8, bitrate=24000):
 
 
 def codec():
+    require_linux()
     path = ctypes.util.find_library('opus')
     if not path:
         raise RuntimeError('system libopus unavailable; do not download automatically')
@@ -58,10 +67,13 @@ def codec():
 
 def rss_kib():
     # Linux process-only high water; no access to other process data.
+    require_linux()
+    import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
 def probe(seconds=60,repetitions=3):
+    require_linux()
     budget(seconds)
     if type(repetitions) is not int or not 1<=repetitions<=5:
         raise ValueError('bounded repeat count')

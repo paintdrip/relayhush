@@ -200,3 +200,5 @@ ASR оставить отдельной опцией и не добавлять 
 [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716), [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845).
 
 Для синтетического Python-теста ordinary CI на Ubuntu 24.04 явно устанавливает системный [libopus0](https://packages.ubuntu.com/noble/libs/libopus0) до запуска unittest. Это зависимость тестового хоста, не приложения, и не разрешение на встраивание/распространение codec/model. Проба не загружает зависимости сама и не пропускает тест при отсутствии библиотеки.
+
+Проба Opus/ru_maxrss намеренно только Linux: Windows и macOS проверяют арифметику бюджета и явный отказ UnsupportedPlatform до обращения к DLL, ожиданию или замеру. Это не замер Windows. Реальный encode/decode на Linux остаётся обязательным. Аналогично scripts/gui_lab_footprint.py измеряет только собственные процессы через Linux procfs/sysconf; другие ОС проверяют формулу и отказ до доступа к процессу, а Windows-замер выполняется отдельным PowerShell fixture.

@@ -2,20 +2,34 @@
 import math
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
+class UnsupportedPlatform(RuntimeError):
+    """Linux procfs process measurements are not portable host measurements."""
+
+
+def require_linux():
+    if sys.platform != 'linux':
+        raise UnsupportedPlatform('owned-process footprint requires Linux procfs and sysconf')
+
+
+def parse_proc_sample(stat, smaps):
+    # A Linux comm can contain spaces and ')' characters. Last ')' ends field 2.
+    data = stat.rsplit(')', 1)[1].split()
+    ticks = int(data[11]) + int(data[12])  # utime + stime; never include children
+    rss = [line.split() for line in smaps.splitlines() if line.startswith('Rss:')]
+    if len(rss) != 1 or len(rss[0]) != 3 or rss[0][2] != 'kB' or int(rss[0][1]) <= 0:
+        raise ValueError('missing process RSS')
+    return ticks, int(rss[0][1])
+
 
 def point(pid):
-    # A Linux comm can contain spaces and ')' characters. Last ')' ends field 2.
+    require_linux()
     root = Path('/proc') / str(int(pid))
-    data = (root / 'stat').read_text().rsplit(')', 1)[1].split()
-    ticks = int(data[11]) + int(data[12])  # utime + stime; never include children
-    rss = [line.split() for line in (root / 'smaps_rollup').read_text().splitlines()
-           if line.startswith('Rss:')]
-    if len(rss) != 1 or rss[0][2] != 'kB' or int(rss[0][1]) <= 0:
-        raise ValueError('missing process RSS')
-    return time.monotonic(), ticks, int(rss[0][1])
+    ticks, rss = parse_proc_sample((root / 'stat').read_text(), (root / 'smaps_rollup').read_text())
+    return time.monotonic(), ticks, rss
 
 
 def reduce_samples(rows, hz):
@@ -31,6 +45,7 @@ def reduce_samples(rows, hz):
 
 def phase(processes, seconds=20):
     """Call only with the fixture's live Popen children; no machine-wide scan."""
+    require_linux()
     if set(processes) != {'a', 'b'} or not 1 <= seconds <= 60:
         raise ValueError('unexpected client set or sampling window')
     rows = {role:[] for role in processes}
@@ -47,6 +62,7 @@ def phase(processes, seconds=20):
 
 def single_phase(child, seconds=20):
     """Measure one fixture-owned, live Popen desktop; never scan other processes."""
+    require_linux()
     if not isinstance(seconds, int) or not 1 <= seconds <= 60:
         raise ValueError('unexpected sampling window')
     rows = []
