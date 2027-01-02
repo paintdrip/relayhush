@@ -1,5 +1,7 @@
 # Isolated self-hosting development setup
 
+For upgrading an existing private Linux VDS after an actual stable release, see the [Russian operator runbook](SERVER-UPGRADE-RU.md). A control-server restart invalidates active calls; schedule a drained maintenance window and retain the prior executable plus consistent SQLite snapshot.
+
 Relayhush control server listens on loopback only; default port 8080. Protect its SQLite database and backups. Never make a development LiveKit instance public. For remote testing configure a TLS reverse proxy to loopback (for example Caddy/Nginx), correctly expose operator TURN/SFU media ports, and ensure the origin hostname is in its TLS certificate.
 
 1. Start a supported official LiveKit server (see https://docs.livekit.io/transport/self-hosting/ and https://github.com/livekit/livekit/releases/tag/v1.14.1 ). Configure a random project key and secret of at least 32 bytes; keep them on the server. In a private local lab bind loopback, set `node_ip: 127.0.0.1`, use development loopback candidate option only for isolated tests. For real peers configure externally reachable IP, ICE UDP and TCP/TLS according to the official self-hosting docs. Do not copy illustrative credentials into a real service.
