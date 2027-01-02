@@ -44,6 +44,12 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 - **A native workbench.** Dark and light Gruvbox themes, Russian by default, saved English, keyboard controls, reduced motion and a version-aware update action. An optional Windows game HUD does not inject into the game.
 - **Self-hosted.** A private Relayhush control server, LiveKit SFU and authenticated TURN relay. No public hosted account service is required.
 
+**Voice messages and transcription:** not implemented. Existing private PNG
+attachments are separate. The [offline Opus feasibility probe and proposed
+opt-in architecture](docs/VOICE-NOTES-FEASIBILITY-RU.md) do not establish the
+physical Windows gaming or server load budget required to enable recording,
+playback or ASR.
+
 The source wizard uses the upstream WebRTC SDK. Its build lacks the custom per-track volume bridge and packaged MSI/portable updates. See [verification and limitations](#verification-and-release-readiness).
 
 [![Actual GPUI connected voice participant view, dark Gruvbox, RU](docs/gpui-screens/voice-connected-ru.png)](docs/gpui-screens/README.md)
@@ -106,6 +112,14 @@ Administrators configure TLS, restricted LiveKit signaling, authorized ICE/media
 No public server has been provisioned, and the project does not claim audited end-to-end encryption or a turnkey public host.
 
 ## Verification and release readiness
+
+The links below are historical development runs on their own source snapshots,
+not a test verdict for the latest candidate or a ready Windows installer.
+The [dated UX acceptance ledger](docs/2027-01-02-UX-ACCEPTANCE-RU.md#фактические-проверки-и-границы-доказательств)
+distinguishes the e5bf731/b3f731 passes and failures from later source changes.
+In particular, the prior [Windows PNG paste check](https://github.com/paintdrip/relayhush/actions/runs/53233451848/job/164851701575)
+did not pass on that snapshot; the [prepared Windows source lock rejection](https://github.com/paintdrip/relayhush/actions/runs/53233451866/job/164852912696)
+is not an installer result. Fresh exact-candidate evidence is required.
 
 | Development evidence | Result |
 | --- | --- |
