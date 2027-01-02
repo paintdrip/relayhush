@@ -332,13 +332,15 @@ async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
         handle(
             &mut db,
             &mut presence,
-            desktop,
             (&state.livekit, &state.turn),
-            &method,
-            &path,
-            &query,
-            &token,
-            &value,
+            MemberRequest {
+                desktop,
+                method: &method,
+                path: &path,
+                query: &query,
+                token: &token,
+                v: &value,
+            },
         )
     })
     .await;
@@ -355,17 +357,28 @@ async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
         Err(_) => ApiError(StatusCode::INTERNAL_SERVER_ERROR, "request failed").into_response(),
     }
 }
+struct MemberRequest<'a> {
+    desktop: bool,
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    token: &'a str,
+    v: &'a Value,
+}
 fn handle(
     c: &mut Connection,
     presence: &mut presence::Presence,
-    desktop: bool,
     (lk, turn): (&Option<LiveKit>, &Option<TurnRelay>),
-    method: &str,
-    path: &str,
-    query: &str,
-    token: &str,
-    v: &Value,
+    request: MemberRequest<'_>,
 ) -> ApiResult<Value> {
+    let MemberRequest {
+        desktop,
+        method,
+        path,
+        query,
+        token,
+        v,
+    } = request;
     let t = now();
     if method == "GET" && path == "/health" {
         return Ok(json!({"status":"ok"}));

@@ -23,7 +23,11 @@ pub(super) fn problem(error: ImageProblem) -> String {
     .into()
 }
 fn render(mut image: ImagePixels) -> Option<Arc<gpui::RenderImage>> {
-    for pixel in image.rgba.chunks_exact_mut(4) {
+    let (pixels, remainder) = image.rgba.as_chunks_mut::<4>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    for pixel in pixels {
         pixel.swap(0, 2);
     }
     let pixels = image::RgbaImage::from_raw(image.width, image.height, image.rgba)?;

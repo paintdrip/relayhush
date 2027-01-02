@@ -719,15 +719,14 @@ impl App {
         if self.selected != Some(room) || !self.can_pin(room) {
             return;
         }
-        if let Some(item) = self
+        let changed = self
             .messages
             .iter()
             .chain(self.pinned_messages.iter())
             .find(|m| m.id == message)
-        {
-            if item.pinned != pinned {
-                self.start_message_action(Request::PinMessage(room, message, pinned));
-            }
+            .is_some_and(|m| m.pinned != pinned);
+        if changed {
+            self.start_message_action(Request::PinMessage(room, message, pinned));
         }
     }
     #[cfg(feature = "gpui-shell")]

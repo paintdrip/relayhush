@@ -67,9 +67,11 @@ fn all_cues_have_distinct_bounded_non_tonal_waveforms() {
 fn feedback_stays_quiet_without_an_abrupt_edge_or_a_harsh_sample_step() {
     for cue in [Cue::Mute, Cue::Unmute, Cue::Deafen, Cue::Undeafen] {
         let wave = cue.wave();
-        let samples: Vec<i32> = wave[44..]
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as i32)
+        let (pcm16, leftover) = wave[44..].as_chunks::<2>();
+        assert!(leftover.is_empty(), "{cue:?}: incomplete PCM16 sample");
+        let samples: Vec<i32> = pcm16
+            .iter()
+            .map(|&pair| i32::from(i16::from_le_bytes(pair)))
             .collect();
         let peak = samples.iter().map(|n| n.abs()).max().unwrap();
         let step = samples

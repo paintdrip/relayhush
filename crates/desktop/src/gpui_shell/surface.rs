@@ -379,22 +379,17 @@ fn signin_problem(id: &'static str, message: impl Into<SharedString>, p: Colors)
 }
 impl Shell {
     pub(super) fn chat_surface_visible(&self) -> bool {
-        if self.pane != Pane::Conversation
-            || !self
+        let visible = self.pane == Pane::Conversation
+            && self
                 .session
                 .selected
-                .is_some_and(|room| self.session.can_message(room))
-        {
-            return false;
-        }
+                .is_some_and(|room| self.session.can_message(room));
         #[cfg(feature = "voice")]
-        if self.call_here()
-            && !self.call_chat
-            && (self.session.peer.active() || self.session.voice.shell_state().2)
-        {
-            return false;
-        }
-        true
+        let visible = visible
+            && !(self.call_here()
+                && !self.call_chat
+                && (self.session.peer.active() || self.session.voice.shell_state().2));
+        visible
     }
     fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let source = self.origin.read(cx).value().trim().to_owned();
