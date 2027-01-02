@@ -794,28 +794,56 @@ def manifests(out,graph,default):
     review.check_ninja(review.read(locate(out/'obj/webrtc.ninja')))
     desk=review.read(locate(out/'obj/modules/desktop_capture/desktop_capture.ninja'));review.clean(desk,'desktop_capture.ninja');review.require(not review.MACROS.search(desk),'desktop macro')
 
-def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_diagnostic=False):
+def link_both_and_inspect(r,root,source_project,project,cargo,opts,dumpbin,msvc_link,src,target,artifact,temp,ar,map_path):
+    """Shared link input observation. Never executes either linked application."""
+    build_separate_server(r,root,project,cargo,opts,dumpbin,capture_inputs=True)
+    rust_root_info=r.run('final_rust_sysroot',['rustc','+'+RUST,'--print','sysroot'],cwd=project,seconds=30)
+    rust_root=Path(review.read(rust_root_info).strip()).resolve()
+    input_roots={'msvc':msvc_link.parents[3],'windows-sdk':(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),'clang':(src/'third_party/llvm-build/Release+Asserts').resolve(),'rust-toolchain':rust_root}
+    # Path aliases are private build inputs, never part of the public
+    # artifact. The complete review projection rehashes each RSP file.
+    review_roots={**input_roots,'desktop-target':target.resolve(),'server-target':(root/'server-cargo-target').resolve(),
+        'sdk':artifact.resolve(),'build':root.resolve(),'source':source_project.resolve(),'staged-source':project.resolve(),
+        'cargo-home':Path(r.env.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),'scratch':Path(r.env.get('TEMP',str(temp))).resolve()}
+    if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
+    held_inputs={'desktop':observe_link_inputs(r,root,'desktop',input_roots,review_roots,map_path,ar),
+                 'server':observe_link_inputs(r,root,'server',input_roots,review_roots,root/'evidence/server.map',ar)}
+    return held_inputs,review_roots
+
+def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_diagnostic=False,private_link=False):
     try:
         require(not archive_diagnostic or (not final_mode and staged_project is None),'ORDINARY_ARCHIVE_CANNOT_ENTER_FINAL_SCOPE')
-        if archive_diagnostic:source_project=verify_archive_diagnostic_checkout(os.environ,sys.platform)
+        require(not private_link or (not final_mode and not archive_diagnostic and staged_project is None),'PRIVATE_LINK_ROLE_CANNOT_ENTER_HISTORICAL_SCOPE')
+        linked_mode=final_mode or private_link
+        if private_link:
+            from v021_private_link import verify_build_handoff
+            source_project,staged_project=verify_build_handoff()
+        elif archive_diagnostic:source_project=verify_archive_diagnostic_checkout(os.environ,sys.platform)
         else:
             scope(os.environ,sys.platform,final_mode=final_mode);source_project=Path(os.environ['GITHUB_WORKSPACE']).resolve()
         temp=Path(os.environ['RUNNER_TEMP']).resolve()
         project=staged_project.resolve() if staged_project is not None else source_project
-        require(not final_mode or (staged_project is not None and project.is_dir() and project!=source_project and project.is_relative_to(source_project.parent)),'FINAL_STAGED_PARTICIPANT_SOURCE_REQUIRED')
+        require(not linked_mode or (staged_project is not None and project.is_dir() and project!=source_project and project.is_relative_to(source_project.parent)),'FINAL_STAGED_PARTICIPANT_SOURCE_REQUIRED')
         require(gib(project)>=60 and gib(temp)>=8,'FRESH_RUNNER_DISK');run_id=os.environ['GITHUB_RUN_ID'];require(re.fullmatch(r'\d+',run_id) is not None,'RUN_ID_INVALID')
         root=artifact_root(source_project,run_id,fresh=True);root.mkdir();(root/'evidence').mkdir()
         if archive_diagnostic:
             with (root/'evidence/ordinary-archive-scope.json').open('x',encoding='utf-8') as receipt:json.dump(archive_diagnostic_receipt(source_project,os.environ),receipt,sort_keys=True)
-        r=Runner(root,temp,clean_env(os.environ));
+        if private_link:
+            from v021_private_link import private_builder_env
+            r=Runner(root,temp,private_builder_env(os.environ))
+        else:r=Runner(root,temp,clean_env(os.environ));
         if absolute_deadline is not None:r.end=min(r.end,absolute_deadline)
         if archive_diagnostic:r.end=min(r.end,time.monotonic()+70*60)
         scripts=source_project/'scripts';sdk=root/'sdk';depot=root/'depot';py=Path(sys.executable)
         patch_file=source_project/'tools/native-sdk/patches/no-g722-builtins.patch';shader_check=None
-        if final_mode:
+        if linked_mode:
             from check_gpui_candidate_tools import canonical_tools
-            patch_file,shader_check=canonical_tools(source_project,project,os.environ['EXPECTED_PROJECT_SHA'])
+            revision=(__import__('v021_private_link').PRODUCT if private_link else os.environ['EXPECTED_PROJECT_SHA'])
+            patch_file,shader_check=canonical_tools(source_project,project,revision)
 
+        if private_link:
+            from v021_private_link import mark_phase
+            mark_phase('SDK')
         ar,nm,inspector_pins=inspector_preflight(r,Path(os.environ['ProgramFiles']))
         print(f'NOFFMPEG_SOURCE_PINS sdk={SDK_SHA} webrtc={WEBRTC_SHA} depot={DEPOT_SHA} deps_sha256={DEPS_SHA}',flush=True)
         checkout(r,sdk,SDK_URL,SDK_SHA,'sdk');checkout(r,depot,DEPOT_URL,DEPOT_SHA,'depot');r.run('prepare',[py,scripts/'prepare_checkout.py',sdk])
@@ -823,7 +851,7 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_d
         vswhere=locate(Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer/vswhere.exe')
         vs_out=r.run('vs_install',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath'],seconds=30)
         vs=Path(vs_out.read_text(encoding='utf-8-sig').strip());require(vs.is_dir(),'VS_NOT_FOUND')
-        if final_mode:
+        if linked_mode:
             msvc_link,msvc_dumpbin=msvc_release_tools(vs)
             msvc_link_input_preflight(r,msvc_link)
             print('NOFFMPEG_FINAL_LINK_INPUT_REPORT_SUPPORTED',flush=True)
@@ -930,31 +958,32 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_d
             require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
             require(any(line.startswith('RH_CUSTOM_TINY_RUST_BUNDLE_PROVEN ') for line in bundle_lines) and any(line.startswith('RH_CUSTOM_ARCHIVE_GRAPH_DIAGNOSTIC_COMPLETE ') for line in diagnostic_lines),'ORDINARY_CUSTOM_ARCHIVE_DIAGNOSTIC_BLOCKED')
             print('ORDINARY_CUSTOM_ARCHIVE_ONLY_PASS no_native_artifact no_desktop_server_runtime no_review_or_release',flush=True);return 0
+        if private_link:mark_phase('LINK_DESKTOP')
         target=root/'cargo-target';require(not target.exists(),'CARGO_TARGET_NOT_FRESH');r.env.update(LK_CUSTOM_WEBRTC=str(artifact.resolve()),CARGO_TARGET_DIR=str(target),CARGO_BUILD_BUILD_DIR=str(target),RUSTFLAGS='-C target-feature=+crt-static',CARGO_PROFILE_RELEASE_DEBUG='0',CARGO_INCREMENTAL='0')
         cargo=['cargo','+'+RUST];opts=['--locked','--release','--target',TARGET];map_path=root/'evidence/relayhush-desktop.map';exe=target/TARGET/'release/relayhush-desktop.exe'
-        feature_args=FINAL_FEATURE_ARGS if final_mode else 'voice-vp8-only'
+        feature_args=FINAL_FEATURE_ARGS if linked_mode else 'voice-vp8-only'
         # Preserve both frozen scopes independently of the workspace's normal renderer.
         desktop_opts=opts+['--no-default-features']
-        if final_mode:
+        if linked_mode:
             r.env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER']=str(msvc_link)
             print('NOFFMPEG_FINAL_EXPLICIT_LINKER sha256='+sha(msvc_link)+' msvc_version='+msvc_link.parents[3].name,flush=True)
 
-        if final_mode:
+        if linked_mode:
             metadata=r.run('desktop_metadata',cargo+['metadata','--locked','--format-version','1','--manifest-path',project/'crates/desktop/Cargo.toml','--no-default-features','--features',feature_args,'--filter-platform',TARGET],cwd=project,seconds=300)
             review.staged_webrtc_package_id(review.read(metadata),project)
             shutil.copy2(metadata,root/'evidence/desktop_cargo_metadata.json')
         desktop_link_args=['--message-format=json','--','-C','link-arg=/MAP:'+str(map_path)]
-        if final_mode:desktop_link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
+        if linked_mode:desktop_link_args+=['-C','save-temps=yes','-W','linker-messages','-W','linker-info','-C','link-arg=/VERBOSE:LIB','-C','link-arg=/LINKREPROFULLPATHRSP:'+str(root/'evidence/desktop_link_inputs.rsp')]
         desktop_trace=r.run('desktop_link',cargo+['rustc','-p','relayhush-desktop','--bin','relayhush-desktop','--features',feature_args]+desktop_opts+desktop_link_args,cwd=project,seconds=25*60);locate(exe);locate(map_path)
         shutil.copy2(desktop_trace,root/'evidence/desktop_artifacts.jsonl')
         found=r.run('locate_dumpbin',[vswhere,'-latest','-products','*','-version','[17.0,18.0)','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-find','VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\dumpbin.exe'],seconds=30)
-        paths=[Path(line) for line in found.read_text(encoding='utf-8-sig').splitlines() if line.strip()];require(bool(paths),'DUMPBIN_MISSING');dumpbin=msvc_dumpbin if final_mode else locate(paths[0])
+        paths=[Path(line) for line in found.read_text(encoding='utf-8-sig').splitlines() if line.strip()];require(bool(paths),'DUMPBIN_MISSING');dumpbin=msvc_dumpbin if linked_mode else locate(paths[0])
         pe=r.run('pe_headers',[dumpbin,'/HEADERS',exe],seconds=120);require(re.search(r'8664 machine \(x64\)',review.read(pe)) is not None,'PE_NOT_X64')
         deps=r.run('pe_dependents',[dumpbin,'/DEPENDENTS',exe],seconds=120);imports=r.run('pe_imports',[dumpbin,'/IMPORTS',exe],seconds=120)
         combined=root/'evidence/pe-imports-and-dependents.txt';combined.write_bytes(deps.read_bytes()+b'\n'+imports.read_bytes())
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         dlls=sorted(set(x.lower() for x in re.findall(r'(?i)\b[a-z0-9_.-]+\.dll\b',review.read(combined))));require(bool(dlls),'NO_PE_DLL_NAMES')
-        if final_mode:
+        if linked_mode:
             r.run('gpui_linked_shaders',[sys.executable,'-B',shader_check,'--target',target,'--exe',exe,'--report',root/'evidence/gpui-linked-shaders.json'],cwd=project,seconds=90)
             r.run('gpui_shader_compiler_binding',[sys.executable,'-B',source_project/'scripts/shader_compiler_binding.py',
                 '--target',target,'--exe',exe,'--trace',root/'evidence/desktop_artifacts.jsonl',
@@ -966,25 +995,21 @@ def main(*,final_mode=False,absolute_deadline=None,staged_project=None,archive_d
             print(f'NOFFMPEG_MAP_RAW_MATCHES count={map_count} reported={len(map_rows)}',flush=True)
             for row in map_rows:print('NOFFMPEG_MAP_RAW_MATCH '+json.dumps(row,ensure_ascii=True,sort_keys=True),flush=True)
         verify_args=[py,scripts/'verify_noffmpeg.py','--sdk',artifact,'--gn-deps',graph,'--gn-default-deps',default,'--gn-json',root/'evidence/gn-default.json','--llvm-ar',ar,'--llvm-nm',nm,'--source-root',src,'--gn-out',out,'--cargo-artifacts',root/'evidence/desktop_artifacts.jsonl','--cargo-target',target,'--map',map_path,'--imports',combined]
-        if final_mode:verify_args+=['--cargo-metadata',root/'evidence/desktop_cargo_metadata.json','--staged-project',project]
+        if linked_mode:verify_args+=['--cargo-metadata',root/'evidence/desktop_cargo_metadata.json','--staged-project',project]
         r.run('final_evidence_screen',verify_args,cwd=project,seconds=600)
         require(all(sha(tool)==digest for tool,digest in inspector_pins.items()),'INSPECTOR_BYTES_CHANGED')
         print('NOFFMPEG_PE_SCREENED exe_sha256='+sha(exe)+' map_sha256='+sha(map_path)+' imports_sha256='+sha(combined)+f' bytes={exe.stat().st_size}',flush=True)
+        if private_link:
+            mark_phase('LINK_SERVER')
+            held_inputs,_=link_both_and_inspect(r,root,source_project,project,cargo,opts,dumpbin,msvc_link,src,target,artifact,temp,ar,map_path)
+            mark_phase('INSPECT')
+            from v021_private_link import finish_link_only
+            finish_link_only(r,root,source_project,project,held_inputs,archive_digest,notice_digest)
+            return 0
         sc=r.run('desktop_self_check',[exe,'--self-check'],cwd=project,seconds=30);require('native voice compiled: true | OS: windows' in review.read(sc),'SELF_CHECK_MISMATCH')
         if final_mode:check_final_self_check(review.read(sc))
         if final_mode:
-            build_separate_server(r,root,project,cargo,opts,dumpbin,capture_inputs=True)
-            rust_root_info=r.run('final_rust_sysroot',['rustc','+'+RUST,'--print','sysroot'],cwd=project,seconds=30)
-            rust_root=Path(review.read(rust_root_info).strip()).resolve()
-            input_roots={'msvc':msvc_link.parents[3],'windows-sdk':(Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/Lib').resolve(),'clang':(src/'third_party/llvm-build/Release+Asserts').resolve(),'rust-toolchain':rust_root}
-            # Path aliases are private build inputs, never part of the public
-            # artifact. The complete review projection rehashes each RSP file.
-            review_roots={**input_roots,'desktop-target':target.resolve(),'server-target':(root/'server-cargo-target').resolve(),
-                'sdk':artifact.resolve(),'build':root.resolve(),'source':source_project.resolve(),'staged-source':project.resolve(),
-                'cargo-home':Path(r.env.get('CARGO_HOME',str(Path.home()/'.cargo'))).resolve(),'scratch':Path(r.env.get('TEMP',str(temp))).resolve()}
-            if temp.resolve()!=review_roots['scratch']:review_roots['runner-temp']=temp.resolve()
-            held_inputs={'desktop':observe_link_inputs(r,root,'desktop',input_roots,review_roots,map_path,ar),
-                         'server':observe_link_inputs(r,root,'server',input_roots,review_roots,root/'evidence/server.map',ar)}
+            held_inputs,review_roots=link_both_and_inspect(r,root,source_project,project,cargo,opts,dumpbin,msvc_link,src,target,artifact,temp,ar,map_path)
             import msvc_license_identity as legal
             installed_legal=legal.observe(vswhere,vs,msvc_link.parents[3],r.env)
             print('MSVC_INSTALLED_LICENSE_IDENTITY '+json.dumps(installed_legal,sort_keys=True)+' factual_only',flush=True)
