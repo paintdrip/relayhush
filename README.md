@@ -35,6 +35,8 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 
 **New native UX (development branch).** [Русская карта изменений, проверок и ограничений](docs/2027-01-02-UX-ACCEPTANCE-RU.md) covers the new sign-in, PNG crop and display names, shortcut controls, chat, capture and private friend status. Deploying a new client by itself does not install these server capabilities.
 
+**Version candidate source only (0.2.1).** This isolated branch is not a new download or a cleared native package. The old public build 2 remains distinct. Run the [version and source-only evidence rehearsal](docs/V021-SOURCE-CANDIDATE.md); the protected 0.2.0 native package contract intentionally cannot authorize this candidate.
+
 ## Features
 
 - **Private groups and direct messages.** Join by invitation, organize text and voice channels, add friends and share profile photos with authorized contacts.

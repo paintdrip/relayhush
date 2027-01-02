@@ -1,0 +1,49 @@
+name: v0.2.1 source-only Windows candidate rehearsal
+on:
+  pull_request:
+    paths:
+      - 'scripts/check_v021_source_candidate.py'
+      - 'scripts/test_v021_source_candidate.py'
+      - '.github/workflows/v021-source-candidate-rehearsal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ordinary-win-source:
+    if: github.repository == 'paintdrip/relayhush'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Validate source-only regression fixtures
+        shell: pwsh
+        run: python -B -m unittest discover -s scripts -p 'test_v021_source_candidate.py'
+      - name: Compare exact baseline and candidate ordinary source graphs on real Windows MSVC
+        shell: pwsh
+        run: |
+          $baseline = Join-Path $env:RUNNER_TEMP 'relayhush-v021-baseline-source'
+          $report = Join-Path $env:RUNNER_TEMP 'relayhush-v021-source-rehearsal.json'
+          if ((Test-Path $baseline) -or (Test-Path $report)) { throw 'Refusing reused source rehearsal output' }
+          git worktree add --detach $baseline e9957196cde73d46ea423809f87742d39ed626f9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/check_v021_source_candidate.py --root . --mode windows-host --baseline-dir $baseline --output $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain only the nonbinary source-version comparison (never package, SDK, EXE, approval or rights file)
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relayhush-v021-source-rehearsal-only
+          path: ${{ runner.temp }}/relayhush-v021-source-rehearsal.json
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: false
