@@ -216,7 +216,7 @@ impl App {
             endpoint_input: remembered_origin.clone().unwrap_or_default(),
             vault: session_store::Store::spawn(ctx.clone()),
             remembered_origin,
-            remember_after_login: false,
+            remember_after_login: true,
             pending_invite: None,
             endpoint: None,
             name: String::new(),
@@ -390,6 +390,10 @@ impl App {
             return;
         }
         self.pending_invite = None;
+        if register && !relayhush_desktop::invite_link::valid_display_name(&self.name) {
+            self.notice = relayhush_desktop::invite_link::INVALID_DISPLAY_NAME.into();
+            return;
+        }
         let destination = match SignInDestination::parse(self.connection_input()) {
             Ok(v) => v,
             Err(e) => {
@@ -601,7 +605,7 @@ impl App {
         {
             self.vault.forget(e.clone());
         }
-        self.remember_after_login = false;
+        self.remember_after_login = true;
         #[cfg(feature = "voice")]
         {
             self.clear_group_call(user_signout);
@@ -717,8 +721,8 @@ impl App {
                         self.avatars.open(endpoint, token, a.user_id);
                     }
                     self.account = Some(a);
-                    if self.remember_after_login {
-                        self.remember_after_login = false;
+                    let remember = std::mem::take(&mut self.remember_after_login);
+                    if remember && self.vault.available() {
                         self.save_current_login();
                     }
                     self.updates_open = false;
@@ -2459,6 +2463,33 @@ fn run_legacy() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod main_ui_tests {
+
+    #[test]
+    fn remember_login_is_selected_by_default_for_a_new_sign_in() {
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        assert!(app.remember_after_login);
+        app.remember_after_login = false;
+        app.reset_local(false);
+        assert!(
+            app.remember_after_login,
+            "a new signed-out form starts with the default"
+        );
+    }
+
+    #[test]
+    fn invalid_display_name_does_not_start_registration() {
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(
+            egui::Context::default(),
+        ));
+        app.endpoint_input = "http://127.0.0.1:9".into();
+        app.name = "я".repeat(33);
+        app.login(true);
+        assert!(!app.control.busy());
+        assert!(app.endpoint.is_none());
+        assert!(!app.notice.is_empty());
+    }
 
     #[test]
     fn outbound_invite_belongs_to_this_owner_group_and_actual_server() {

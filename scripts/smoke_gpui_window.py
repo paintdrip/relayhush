@@ -172,7 +172,13 @@ def main():
             return v['WIDTH'],v['HEIGHT']
         wid=place_owned();base_w,base_h=owned_dimensions(wid)
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
-        paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
+        validation='Неверное приглашение. Вставьте всю ссылку от владельца пространства'
+        paste('Ссылка-приглашение','not-an-invite');paste('Ваше имя','Rook')
+        assert named(validation) is None, 'validation appeared before the attempt to join'
+        click('Войти в группу','push button');target(validation)
+        paste('Ссылка-приглашение',invite)
+        until(lambda: named(validation) is None,'corrected invitation clears field error')
+        print('GPUI_NATIVE_SIGNIN_VALIDATION_CORRECTED',flush=True)
         until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
         click('Войти в группу','push button')
         click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)

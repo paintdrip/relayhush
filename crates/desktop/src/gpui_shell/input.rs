@@ -38,6 +38,8 @@ pub(super) struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    label: Option<SharedString>,
+    revision: u64,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -57,6 +59,8 @@ impl TextInput {
             focus_handle: cx.focus_handle().tab_stop(true),
             content: "".into(),
             placeholder: placeholder.to_owned().into(),
+            label: None,
+            revision: 0,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -69,6 +73,12 @@ impl TextInput {
     }
     pub(super) fn value(&self) -> &str {
         &self.content
+    }
+    pub(super) fn set_label(&mut self, label: &str) {
+        self.label = Some(label.to_owned().into());
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
     pub(super) fn appearance(&mut self, colors: Colors, placeholder: &str) {
         self.colors = colors;
@@ -309,6 +319,9 @@ impl TextInput {
         self.replace_text_in_range(None, value, window, cx);
     }
     pub(super) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.content.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.content = "".into();
         self.selected_range = 0..0;
         self.selection_reversed = false;
@@ -405,9 +418,12 @@ impl EntityInputHandler for TextInput {
         {
             return;
         }
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let updated =
+            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        if updated != self.content.as_ref() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.content = updated.into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.selection_reversed = false;
         self.marked_range.take();
@@ -439,9 +455,12 @@ impl EntityInputHandler for TextInput {
         {
             return;
         }
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let updated =
+            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        if updated != self.content.as_ref() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.content = updated.into();
         if !new_text.is_empty() {
             self.marked_range = Some(range.start..range.start + new_text.len());
         } else {
@@ -698,7 +717,12 @@ impl Render for TextInput {
             .flex()
             .id("native-input")
             .role(Role::TextInput)
-            .aria_label(self.placeholder.clone())
+            .aria_label(
+                self.label
+                    .clone()
+                    .unwrap_or_else(|| self.placeholder.clone()),
+            )
+            .aria_placeholder(self.placeholder.clone())
             .aria_value(self.content.clone())
             .tab_stop(true)
             .key_context("RelayText")

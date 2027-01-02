@@ -250,25 +250,75 @@ enum Look {
     Symbol,
     Danger,
 }
+fn signin_disabled(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    reason: &'static str,
+    p: Colors,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_description(reason)
+        .h(px(36.))
+        .px(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .flex()
+        .items_center()
+        .bg(rgb(p.hover))
+        .text_color(rgb(p.subtle))
+        .child(label)
+}
+fn signin_problem(id: &'static str, message: impl Into<SharedString>, p: Colors) -> Stateful<Div> {
+    let message = message.into();
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .flex()
+        .items_start()
+        .gap(px(6.))
+        .child(icon("warning", p.danger, 16.))
+        .child(fine(message, p).text_color(rgb(p.danger)).min_w_0())
+}
 impl Shell {
     fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let source = self.origin.read(cx).value().trim().to_owned();
+        let name = self.name.read(cx).value().trim().to_owned();
         let dest = SignInDestination::parse(&source);
-        let is_invite = matches!(&dest, Ok(SignInDestination::Invite(_)));
-        let eligible = (is_invite || self.advanced && dest.is_ok())
-            && !self.name.read(cx).value().trim().is_empty()
-            && !self.session.control.busy()
-            && !self.session.vault.busy();
+        let valid_source = dest
+            .as_ref()
+            .is_ok_and(|d| self.advanced || matches!(d, SignInDestination::Invite(_)));
+        let name_valid = relayhush_desktop::invite_link::valid_display_name(&name);
+        let busy = self.session.control.busy() || self.session.vault.busy();
+        let can_submit = !source.is_empty() && !name.is_empty() && !busy;
+        let saved_default = self.session.remembered_origin.is_some()
+            && self.session.vault.available()
+            && source.is_empty()
+            && name.is_empty()
+            && !self.advanced;
+        let label = if self.advanced {
+            tr(
+                "Server address or invitation",
+                "Адрес сервера или приглашение",
+            )
+        } else {
+            tr("Invitation link", "Ссылка-приглашение")
+        };
         let mut form = div()
             .w_full()
             .max_w(px(456.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(8.))
             .child(heading(
                 "join-title",
                 tr("Join your group", "Войти к своим"),
-                32.,
+                28.,
             ))
             .child(fine(
                 tr(
@@ -276,58 +326,187 @@ impl Shell {
                     "Вставьте приглашение, которое прислал друг.",
                 ),
                 p,
-            ))
+            ));
+        if let Some(origin) = self
+            .session
+            .remembered_origin
+            .as_ref()
+            .filter(|_| self.session.vault.available())
+        {
+            let caption = format!("{} {origin}", tr("Continue on", "Продолжить на"));
+            let recall = if busy {
+                signin_disabled(
+                    "recall-unavailable",
+                    tr("Continue", "Продолжить"),
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .aria_label(caption)
+                .into_any_element()
+            } else {
+                btn(
+                    "recall",
+                    tr("Continue", "Продолжить"),
+                    Some("join"),
+                    Intent::Recall,
+                    p,
+                    cx,
+                    if saved_default {
+                        Look::Primary
+                    } else {
+                        Look::Plain
+                    },
+                )
+                .when(!saved_default, |e| {
+                    e.bg(rgb(p.field)).border_color(rgb(p.line))
+                })
+                .aria_label(caption)
+                .h(px(42.))
+                .into_any_element()
+            };
+            form = form.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .my(px(6.))
+                    .child(fine(tr("Saved login", "Сохранённый вход"), p))
+                    .child(div().text_size(px(14.)).child(origin.clone()))
+                    .child(recall)
+                    .child(fine(
+                        tr(
+                            "Or sign in with a new invitation below.",
+                            "Или войдите по новому приглашению ниже.",
+                        ),
+                        p,
+                    )),
+            );
+        }
+        form = form
             .child(
                 div()
-                    .mt(px(10.))
+                    .mt(px(6.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .child(tr("Invitation link", "Ссылка-приглашение"))
-                    .child(btn(
-                        "paste-invite",
-                        tr("Paste invitation", "Вставить приглашение"),
-                        None,
-                        Intent::PasteInvite,
-                        p,
-                        cx,
-                        Look::Plain,
-                    )),
+                    .gap(px(6.))
+                    .child(label)
+                    .child(if busy {
+                        signin_disabled(
+                            "paste-invite-unavailable",
+                            tr("Paste invitation", "Вставить приглашение"),
+                            tr("Connecting…", "Подключение…"),
+                            p,
+                        )
+                        .into_any_element()
+                    } else {
+                        btn(
+                            "paste-invite",
+                            tr("Paste invitation", "Вставить приглашение"),
+                            Some("clipboard"),
+                            Intent::PasteInvite,
+                            p,
+                            cx,
+                            Look::Plain,
+                        )
+                        .bg(rgb(p.field))
+                        .border_color(rgb(p.line))
+                        .into_any_element()
+                    }),
             )
             .child(self.origin.clone());
-        // A pasted link must not move the next field between pointer down and up.
-        // Leave the same status line in the layout before validation, then replace its text.
-        let mut validity = div().min_h(px(17.));
-        if !source.is_empty() {
-            validity = validity.child(match &dest {
-                Ok(d) => fine(
+        // Reserve a validation line so pasting a link cannot move the next field between
+        // pointer down and pointer up. Never display a code or an unverified origin in the status.
+        let mut validity = div().min_h(px(19.));
+        if valid_source {
+            if let Ok(d) = &dest {
+                validity = validity.child(fine(
                     format!("{} {}", tr("Server:", "Сервер:"), d.endpoint().origin()),
                     p,
-                ),
-                Err(e) => fine(localized_notice(e), p).text_color(rgb(p.danger)),
-            });
+                ));
+            }
+        } else if self.signin_attempted {
+            let message = if self.advanced {
+                dest.as_ref()
+                    .err()
+                    .map(|e| localized_notice(e))
+                    .unwrap_or_else(|| {
+                        tr(
+                            "Enter a valid server address or invitation",
+                            "Введите действующий адрес сервера или приглашение",
+                        )
+                        .to_owned()
+                    })
+            } else {
+                localized_notice(relayhush_desktop::invite_link::INVALID_LINK)
+            };
+            validity = validity.child(signin_problem("invite-validation", message, p));
         }
-        form = form.child(validity);
         form = form
+            .child(validity)
             .child(div().child(tr("Display name", "Имя в чате")))
             .child(self.name.clone());
-        if self.session.vault.available() {
-            form = form.child(btn(
-                "remember",
-                if self.session.remember_after_login {
-                    tr("Remember this login: on", "Запомнить вход: да")
+        if self.signin_attempted && !name_valid {
+            form = form.child(signin_problem(
+                "name-validation",
+                if name.is_empty() {
+                    tr("Enter your display name", "Введите имя в чате").to_owned()
                 } else {
-                    tr("Remember this login: off", "Запомнить вход: нет")
+                    localized_notice(relayhush_desktop::invite_link::INVALID_DISPLAY_NAME)
                 },
-                None,
-                Intent::Remember,
                 p,
-                cx,
-                Look::Plain,
             ));
         }
-        let caption = tr("Join group", "Войти в группу");
-        form = form.child(if eligible {
+        if self.session.vault.available() {
+            let remember = self.session.remember_after_login;
+            let caption = if remember {
+                tr("Remember this login: on", "Запомнить вход: да")
+            } else {
+                tr("Remember this login: off", "Запомнить вход: нет")
+            };
+            form = form.child(if busy {
+                signin_disabled(
+                    "remember-unavailable",
+                    caption,
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                btn(
+                    "remember",
+                    caption,
+                    Some(if remember { "check" } else { "checkbox" }),
+                    Intent::Remember,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .role(Role::CheckBox)
+                .aria_toggled(remember.into())
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .into_any_element()
+            });
+            if remember
+                && self
+                    .session
+                    .remembered_origin
+                    .as_deref()
+                    .is_some_and(|saved| {
+                        dest.as_ref().is_ok_and(|d| d.endpoint().origin() != saved)
+                    })
+            {
+                form = form.child(fine(tr("The other saved server will not be overwritten. Forget that login in Settings to remember this one.", "Сохранённый вход на другой сервер не будет перезаписан. Чтобы запомнить новый, сначала забудьте предыдущий в настройках."), p));
+            }
+        }
+        let caption = if self.advanced && matches!(dest, Ok(SignInDestination::Server(_))) {
+            tr("Create account", "Создать аккаунт")
+        } else {
+            tr("Join group", "Войти в группу")
+        };
+        form = form.child(if can_submit {
             btn(
                 "enter",
                 caption,
@@ -337,70 +516,100 @@ impl Shell {
                 cx,
                 Look::Primary,
             )
-            .aria_description(tr("Invitation and name ready", "Приглашение и имя готовы"))
+            .h(px(42.))
+            .justify_center()
             .into_any_element()
         } else {
-            div()
-                .id("join-unavailable")
-                .aria_description(tr(
-                    "Enter a valid invitation and your name",
-                    "Введите действующее приглашение и своё имя",
-                ))
-                .role(Role::Button)
-                .aria_label(caption)
-                .h(px(36.))
-                .px(px(12.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .bg(rgb(p.hover))
-                .text_color(rgb(p.subtle))
-                .child(caption)
-                .into_any_element()
-        });
-        if let Some(origin) = self.session.remembered_origin.as_ref() {
-            form = form.child(btn(
-                "recall",
-                format!("{} {origin}", tr("Continue on", "Продолжить на")),
-                None,
-                Intent::Recall,
-                p,
-                cx,
-                Look::Plain,
-            ));
-        }
-        let advanced = self.advanced;
-        form = form.child(
-            div()
-                .id("server-options")
-                .role(Role::Button)
-                .aria_label(tr("Other sign-in options", "Другие способы входа"))
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .py(px(8.))
-                .text_size(px(13.))
-                .text_color(rgb(p.subtle))
-                .focus_visible(move |s| s.text_color(rgb(p.accent)))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.advanced = !s.advanced;
-                    cx.notify();
-                }))
-                .child(if advanced {
-                    tr("Hide other options", "Скрыть другие способы входа")
+            signin_disabled(
+                "join-unavailable",
+                caption,
+                if busy {
+                    tr("Connecting…", "Подключение…")
                 } else {
-                    tr("Other sign-in options", "Другие способы входа")
-                }),
-        );
-        if advanced {
-            form=form.child(fine(tr("For an existing account, enter its server address and copy your own recovery key before pressing the button.","Для существующего аккаунта укажите адрес его сервера. Сначала скопируйте личный ключ, затем нажмите кнопку."),p)).child(btn("recover",tr("Sign in with copied key","Войти с ключом из буфера"),None,Intent::Recover,p,cx,Look::Plain));
+                    tr("Enter invitation and name", "Введите приглашение и имя")
+                },
+                p,
+            )
+            .h(px(42.))
+            .justify_center()
+            .into_any_element()
+        });
+        let advanced = self.advanced;
+        let options_caption = if advanced {
+            tr("Hide other options", "Скрыть другие способы входа")
+        } else {
+            tr("Other sign-in options", "Другие способы входа")
+        };
+        if busy {
+            form = form.child(signin_disabled(
+                "server-options-unavailable",
+                options_caption,
+                tr("Connecting…", "Подключение…"),
+                p,
+            ));
+        } else {
+            form = form.child(
+                btn(
+                    "server-options",
+                    options_caption,
+                    Some("expand"),
+                    Intent::SignInOptions,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .aria_expanded(advanced),
+            );
         }
-        if self.session.control.busy() || self.session.vault.busy() {
-            form = form.child(fine(tr("Connecting…", "Подключение…"), p));
+        if advanced {
+            form = form.child(fine(tr("For an existing account, enter its server address and copy your personal recovery key before pressing the button.", "Для существующего аккаунта укажите адрес его сервера. Сначала скопируйте личный ключ, затем нажмите кнопку."), p));
+            let caption = tr("Sign in with copied key", "Войти с ключом из буфера");
+            form = form.child(if busy {
+                signin_disabled(
+                    "recover-unavailable",
+                    caption,
+                    tr("Connecting…", "Подключение…"),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                btn(
+                    "recover",
+                    caption,
+                    Some("key"),
+                    Intent::Recover,
+                    p,
+                    cx,
+                    Look::Plain,
+                )
+                .bg(rgb(p.field))
+                .border_color(rgb(p.line))
+                .into_any_element()
+            });
+        }
+        if busy {
+            form = form.child(
+                fine(tr("Connecting…", "Подключение…"), p)
+                    .id("sign-in-progress")
+                    .role(Role::Status),
+            );
         }
         if !self.session.notice.is_empty() {
-            form = form
-                .child(fine(localized_notice(&self.session.notice), p).text_color(rgb(p.danger)));
+            let notice = localized_notice(&self.session.notice);
+            if self.session.notice == "Disconnected locally" {
+                form = form.child(fine(notice, p).id("signin-status").role(Role::Status));
+            } else {
+                form = form.child(
+                    signin_problem("signin-notice", notice, p)
+                        .p(px(8.))
+                        .rounded(px(7.))
+                        .bg(rgb(p.field))
+                        .border_1()
+                        .border_color(rgb(p.danger)),
+                );
+            }
         }
         div()
             .id("sign-in-scroll")
@@ -409,8 +618,9 @@ impl Shell {
             .overflow_y_scroll()
             .child(
                 div()
-                    .size_full()
-                    .min_h(px(420.))
+                    .w_full()
+                    .min_h(gpui::relative(1.))
+                    .flex_none()
                     .flex()
                     .justify_center()
                     .items_center()

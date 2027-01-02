@@ -40,6 +40,10 @@ actions!(
 
 const NAVIGATION_SCOPE: &str = "RelayNavigation";
 const RECORDING_SCOPE: &str = "RelayShortcutRecording";
+// Reserved .invalid origin and an ellipsis explicitly illustrate the link format,
+// never a valid one-time invitation or a network destination.
+const INVITE_EXAMPLE: &str = "https://example.invalid/invite#…";
+const SERVER_EXAMPLE: &str = "https://example.invalid";
 
 fn shell_bindings() -> [KeyBinding; 6] {
     [
@@ -81,6 +85,7 @@ enum Intent {
     OpenDm(i64),
     NewAccount,
     PasteInvite,
+    SignInOptions,
     Recover,
     Remember,
     Recall,
@@ -205,6 +210,8 @@ struct Shell {
     shortcut_rows: [gpui::FocusHandle; 4],
     key_notice: Option<String>,
     advanced: bool,
+    signin_attempted: bool,
+    signin_revisions: (u64, u64),
     channel_parent: Option<i64>,
     channel_voice: bool,
     contact_menu: Option<i64>,
@@ -236,8 +243,11 @@ impl Shell {
         cx.set_reduce_motion(system_reduced || requested);
         cx.set_global(ButtonPulse::default());
         let p = Colors::for_dark(dark);
-        let origin =
-            cx.new(|cx| TextInput::new(tr("Invitation link", "Ссылка-приглашение"), 2048, p, cx));
+        let origin = cx.new(|cx| {
+            let mut field = TextInput::new(INVITE_EXAMPLE, 2048, p, cx);
+            field.set_label(tr("Invitation link", "Ссылка-приглашение"));
+            field
+        });
         let name = cx.new(|cx| TextInput::new(tr("Your name", "Ваше имя"), 256, p, cx));
         let entry =
             cx.new(|cx| TextInput::new(tr("Write a message", "Написать сообщение"), 8192, p, cx));
@@ -254,7 +264,23 @@ impl Shell {
             }
         })
         .detach();
-        for v in [&origin, &name, &entry, &form] {
+        for v in [&origin, &name] {
+            cx.observe(v, |s: &mut Self, _, cx| {
+                let revisions = (s.origin.read(cx).revision(), s.name.read(cx).revision());
+                if revisions != s.signin_revisions {
+                    s.signin_revisions = revisions;
+                    if s.session.account.is_none()
+                        && !s.session.control.busy()
+                        && !s.session.vault.busy()
+                    {
+                        s.session.notice.clear();
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+        }
+        for v in [&entry, &form] {
             cx.observe(v, |_, _, cx| cx.notify()).detach();
         }
         cx.spawn_in(window, async move |this, cx| {
@@ -320,6 +346,8 @@ impl Shell {
             shortcut_rows: std::array::from_fn(|_| cx.focus_handle()),
             key_notice: None,
             advanced: false,
+            signin_attempted: false,
+            signin_revisions: (0, 0),
             channel_parent: None,
             channel_voice: false,
             contact_menu: None,
@@ -464,8 +492,18 @@ impl Shell {
             self.form.update(cx, |e, c| e.reset(w, c));
             self.cancel_capture();
             self.entry.update(cx, |e, c| e.reset(w, c));
-            self.origin.update(cx, |e, c| e.reset(w, c));
+            self.origin.update(cx, |e, c| {
+                e.reset(w, c);
+                e.appearance(Colors::for_dark(self.dark), INVITE_EXAMPLE);
+                e.set_label(tr("Invitation link", "Ссылка-приглашение"));
+            });
             self.name.update(cx, |e, c| e.reset(w, c));
+            self.signin_attempted = false;
+            self.advanced = false;
+            self.signin_revisions = (
+                self.origin.read(cx).revision(),
+                self.name.read(cx).revision(),
+            );
             self.pane = Pane::Conversation;
             self.submitted = None;
             self.nav = account.is_some();
@@ -795,6 +833,12 @@ impl Shell {
                 self.switch(Pane::Conversation, w, cx);
             }
             Intent::PasteInvite => {
+                if self.session.account.is_some()
+                    || self.session.control.busy()
+                    || self.session.vault.busy()
+                {
+                    return;
+                }
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
                 match text
                     .as_deref()
@@ -805,28 +849,74 @@ impl Shell {
                         self.origin
                             .update(cx, |field, c| field.replace_all(&value, w, c));
                         self.session.notice.clear();
+                        self.signin_attempted = false;
                         let name_handle = gpui::Focusable::focus_handle(self.name.read(cx), cx);
                         w.focus(&name_handle, cx);
                     }
                     None => {
-                        self.session.notice = relayhush_desktop::invite_link::INVALID_LINK.into()
+                        self.session.notice = relayhush_desktop::invite_link::INVALID_LINK.into();
                     }
                 }
             }
+            Intent::SignInOptions => {
+                if self.session.account.is_some()
+                    || self.session.control.busy()
+                    || self.session.vault.busy()
+                {
+                    return;
+                }
+                self.advanced = !self.advanced;
+                self.signin_attempted = false;
+                self.session.notice.clear();
+                let (placeholder, label) = if self.advanced {
+                    (
+                        SERVER_EXAMPLE,
+                        tr(
+                            "Server address or invitation",
+                            "Адрес сервера или приглашение",
+                        ),
+                    )
+                } else {
+                    (INVITE_EXAMPLE, tr("Invitation link", "Ссылка-приглашение"))
+                };
+                self.origin.update(cx, |field, c| {
+                    field.appearance(Colors::for_dark(self.dark), placeholder);
+                    field.set_label(label);
+                    c.notify();
+                });
+            }
             Intent::NewAccount => {
+                if self.session.account.is_some()
+                    || self.session.control.busy()
+                    || self.session.vault.busy()
+                {
+                    return;
+                }
+                self.signin_attempted = true;
+                self.session.notice.clear();
                 self.session.endpoint_input = self.origin.read(cx).value().trim().into();
                 self.session.name = self.name.read(cx).value().trim().into();
-                let valid = SignInDestination::parse(self.session.connection_input())
+                let valid = SignInDestination::parse(&self.session.endpoint_input)
                     .is_ok_and(|d| self.advanced || matches!(d, SignInDestination::Invite(_)));
-                if valid && !self.session.name.is_empty() {
+                if valid && relayhush_desktop::invite_link::valid_display_name(&self.session.name) {
                     self.session.login(true);
+                } else if !valid {
+                    let handle = gpui::Focusable::focus_handle(self.origin.read(cx), cx);
+                    w.focus(&handle, cx);
+                } else {
+                    let handle = gpui::Focusable::focus_handle(self.name.read(cx), cx);
+                    w.focus(&handle, cx);
                 }
             }
             Intent::Recover => {
-                let raw = self.origin.read(cx).value().trim();
-                if !self.advanced {
+                if !self.advanced
+                    || self.session.account.is_some()
+                    || self.session.control.busy()
+                    || self.session.vault.busy()
+                {
                     return;
                 }
+                let raw = self.origin.read(cx).value().trim();
                 let Ok(ep) = SignInDestination::parse(raw).and_then(|d| d.for_account_recovery())
                 else {
                     self.session.notice = relayhush_desktop::invite_link::RECOVERY_LINK.into();
@@ -840,17 +930,30 @@ impl Shell {
                 {
                     self.session.token_input = token.trim().into();
                     self.session.login(false);
+                } else {
+                    self.session.notice = "No recovery key in clipboard".into();
                 }
             }
             Intent::Remember => {
-                if self.session.vault.available() {
+                if self.session.account.is_none()
+                    && self.session.vault.available()
+                    && !self.session.control.busy()
+                    && !self.session.vault.busy()
+                {
                     self.session.remember_after_login = !self.session.remember_after_login;
                 }
             }
             Intent::Recall => {
+                if self.session.account.is_some()
+                    || self.session.control.busy()
+                    || self.session.vault.busy()
+                {
+                    return;
+                }
                 if let Some(origin) = self.session.remembered_origin.clone()
                     && let Ok(ep) = relayhush_desktop::Endpoint::parse(&origin)
                 {
+                    self.session.notice.clear();
                     self.session.endpoint_input = origin;
                     self.session.vault.recall(ep);
                 }
@@ -993,7 +1096,14 @@ impl Shell {
                 drop(p);
                 let c = Colors::for_dark(self.dark);
                 for (f, n) in [
-                    (&self.origin, tr("Invitation link", "Ссылка-приглашение")),
+                    (
+                        &self.origin,
+                        if self.advanced {
+                            SERVER_EXAMPLE
+                        } else {
+                            INVITE_EXAMPLE
+                        },
+                    ),
                     (&self.name, tr("Your name", "Ваше имя")),
                     (&self.form, self.form_label(self.pane)),
                     (&self.entry, tr("Write a message", "Написать сообщение")),
@@ -1003,6 +1113,17 @@ impl Shell {
                         cx.notify()
                     });
                 }
+                self.origin.update(cx, |field, c| {
+                    field.set_label(if self.advanced {
+                        tr(
+                            "Server address or invitation",
+                            "Адрес сервера или приглашение",
+                        )
+                    } else {
+                        tr("Invitation link", "Ссылка-приглашение")
+                    });
+                    c.notify();
+                });
                 self.persist();
             }
             Intent::CheckUpdates => self.session.update.check(),

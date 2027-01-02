@@ -37,6 +37,14 @@ const DRAWINGS: &[(&str, &str)] = &[
     ("download", "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"),
     ("mark", "M3 14v-4m4 8V6m5 15V3m5 13V8m4 5v-2"),
     ("chat", "M3 4h18v13H9l-5 4v-4H3z"),
+    ("clipboard", "M8 5H5v16h14V5h-3M8 3h8v4H8zM8 11h8m-8 4h8"),
+    ("check", "M4 4h16v16H4zM7 12l3 3 7-7"),
+    ("checkbox", "M4 4h16v16H4z"),
+    ("warning", "M12 3 2 20h20zM12 9v5m0 3v.1"),
+    (
+        "key",
+        "M15 3a6 6 0 0 0-5.8 7.5L3 17v4h4v-3h3v-3l1.5-1.2A6 6 0 1 0 15 3zM16 8h.1",
+    ),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {

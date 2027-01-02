@@ -70,6 +70,8 @@ fn russian_notice(source: &str) -> Option<String> {
         "Windows credential storage is unavailable. Use manual sign-in or try again" => {
             "Хранилище учётных данных Windows недоступно. Войдите вручную или повторите попытку"
         }
+        crate::invite_link::INVALID_DISPLAY_NAME => "Укажите имя: от 1 до 64 байт UTF-8",
+        "No recovery key in clipboard" => "Скопируйте личный ключ входа и повторите попытку",
         "Invalid server URL" => "Некорректный адрес сервера",
         "Use a server origin without credentials, path or query" => {
             "Укажите только адрес сервера, без учётных данных, пути и параметров запроса"
