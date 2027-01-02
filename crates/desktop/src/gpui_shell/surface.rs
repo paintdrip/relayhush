@@ -1822,9 +1822,17 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        gpui::img(draft.preview.clone())
+                        div()
+                            .id("chat-attachment-preview-image")
+                            .role(Role::Image)
+                            .aria_label(tr("Attachment image preview", "Предпросмотр изображения"))
                             .size(px(112.))
-                            .object_fit(gpui::ObjectFit::Contain),
+                            .flex_none()
+                            .child(
+                                gpui::img(draft.preview.clone())
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            ),
                     )
                     .child(div().min_w_0().flex_1().child(fine(
                         format!(
