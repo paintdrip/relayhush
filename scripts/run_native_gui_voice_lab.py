@@ -24,6 +24,7 @@ import gui_sfu_pair_gate as pair_gate
 import run_sfu_loopback_lab as sfu
 import run_two_peer_media_lab as lab
 from run_sfu_loopback_lab import LabError
+from gui_owned_window import configure_owned_window
 
 
 def loss_window_stats(pcm):
@@ -400,6 +401,7 @@ class Gui:
             raise LabError('FAIL_GUI_WINDOW_TIMEOUT_' + role.upper())
         retaining.clear()
         startup.clear()
+        configure_owned_window(self.command,self.window,self.proc.pid,LabError)
         print('GUI_' + role.upper() + '_OWN_NATIVE_WINDOW_VISIBLE',flush=True)
 
     def crash_receipt(self):
@@ -408,10 +410,6 @@ class Gui:
         if self.proc.poll() is not None:
             self.crash_drain.join(timeout=1)
         return self.crash_receipts.code
-        self.command('xdotool', 'windowmove', self.window, '0', '0')
-        self.command('xdotool', 'windowsize', self.window, '1180', '760')
-        self.command('xdotool', 'windowfocus', self.window)
-        time.sleep(1)
 
     def command(self, *args, allow_empty=False, text_input=None):
         proc = subprocess.run(args, input=text_input, cwd=self.root, env=self.env,

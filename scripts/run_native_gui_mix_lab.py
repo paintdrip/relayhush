@@ -26,6 +26,7 @@ import gui_lab_footprint as footprint
 import run_sfu_loopback_lab as sfu
 import run_two_peer_media_lab as lab
 from run_sfu_loopback_lab import LabError
+from gui_owned_window import configure_owned_window
 
 
 def exact_binary(path, name):
@@ -286,11 +287,8 @@ class Gui:
             raise LabError('FAIL_GUI_WINDOW_TIMEOUT_' + role.upper())
         retaining.clear()
         startup.clear()
+        configure_owned_window(self.command,self.window,self.proc.pid,LabError)
         print('GUI_' + role.upper() + '_OWN_NATIVE_WINDOW_VISIBLE',flush=True)
-        self.command('xdotool', 'windowmove', self.window, '0', '0')
-        self.command('xdotool', 'windowsize', self.window, '1180', '760')
-        self.command('xdotool', 'windowfocus', self.window)
-        time.sleep(1)
 
     def command(self, *args, allow_empty=False, text_input=None):
         proc = subprocess.run(args, input=text_input, cwd=self.root, env=self.env,

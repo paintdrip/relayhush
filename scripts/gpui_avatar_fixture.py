@@ -107,7 +107,7 @@ def run(a,b,users,root):
     print('GPUI_AVATAR_DELETED_CACHED_FRIEND_PIXELS_GONE_INITIALS_RESTORED',flush=True)
 
     a.press('Отображаемое имя',editable=True)
-    a.clipboard('Morgan Rose');a.command('xdotool','key','ctrl+a','ctrl+v')
+    a.clipboard_once('Morgan Rose',lambda:a.command('xdotool','key','ctrl+a','ctrl+v'))
     a.press('Сохранить имя');a.clipboard('')
     deadline=time.monotonic()+12
     while time.monotonic()<deadline:
