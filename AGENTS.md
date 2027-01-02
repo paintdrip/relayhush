@@ -1,5 +1,9 @@
 # Relayhush
 
+## Isolated source version candidate 0.2.1
+
+Read [the source-only candidate preflight](docs/V021-SOURCE-CANDIDATE.md). It compares exact `e995719` source and Cargo graphs without compiling or packaging native media; do not mutate any historical r4 refs, approved graph/rights records, installer seals or old package names. A passing source comparison is not release approval. A further native candidate requires its own independent actual Windows graph/link/notice/toolchain review and separate explicit scope before a protected lane exists.
+
 ## 2027-01 native UX: where to resume
 Read [the implementation/verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) before changing any of the new controls. Verify the cross-platform GPUI binary and control server together. The old public build 2 and its local testing notes are not evidence that a later executable has passed the independent Windows distribution gate. Do not upload a stock-linked personal build or skip exact source, notice, Windows package, or private WAN acceptance requirements.
 
