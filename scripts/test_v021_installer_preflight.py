@@ -42,6 +42,12 @@ class V021Preflight(unittest.TestCase):
         bad=copy.deepcopy(inputs);bad[5]['kind']='relayhush-native-installer-review-v1'
         with self.assertRaises(ValueError):v.check_relationships(*bad)
         with self.assertRaisesRegex(ValueError,'AUTHENTICATED_V021'):v.require_actual_installer_admission(result)
+        # Even if the three relationship envelopes agree, a foreign executable
+        # or unrelated root file is never a permissible reviewed stage name.
+        for name in ('unexpected.exe','third-party/native/hidden.dll','unrelated.txt'):
+            bad=copy.deepcopy(inputs);bad[3][name]=pin('foreign')
+            bad[4]['stage']=copy.deepcopy(bad[3]);bad[5]['stage']=copy.deepcopy(bad[3])
+            with self.assertRaises(ValueError):v.check_relationships(*bad)
     def test_actual_held_files_stage_and_wix_rights_rechecked_without_writing_assets(self):
         _,held,_,stage,_,_,tool=self.fixture()
         with tempfile.TemporaryDirectory() as d:

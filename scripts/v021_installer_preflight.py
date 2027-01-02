@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import re
+import sys
 
 P='fcde0dd876de8e903a91bff33a4ef3dd608128fb'
 PT='846c0bb5846abd16cb7798d005db50f0ba755a09'
@@ -42,6 +43,18 @@ def package_module():
     p=ROOT/'tools/windows-installer/package.py'
     spec=importlib.util.spec_from_file_location('v021_existing_member_package',p)
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+
+def check_stage_names(stage):
+    # Reuse the production native package *path* policy, not its historical
+    # .0 selected-graph approval or its packaging entrypoint.
+    directory=ROOT/'tools/native-notices'
+    sys.path.insert(0,str(directory))
+    try:
+        import native_package_evidence as native
+    finally:sys.path.pop(0)
+    require(Path(native.__file__).resolve()==directory/'native_package_evidence.py','Wrong native package path policy source')
+    for name in stage:native.package_path(name)
+
 
 def pin(record):
     require(isinstance(record,dict) and set(record)=={'sha256','size'} and type(record['size']) is int and record['size']>0 and isinstance(record['sha256'],str) and re.fullmatch('[0-9a-f]{64}',record['sha256']),'Invalid exact held file record')
@@ -83,6 +96,7 @@ def check_relationships(scope,held,executables,stage,record,approval,tool_review
     mod=package_module()
     require(set(stage).isdisjoint({'relayhush-installation.txt','CANDIDATE-PACKAGE-MANIFEST.json'}),'Candidate already contains a derived installer marker')
     for name in stage:mod.safe_path(name)
+    check_stage_names(stage)
     require(record=={'kind':REVIEW_KIND,'scope':scope,'held':{k:held[k] for k in RECORD_REFS},'executables':executables,'stage':stage},'Wrong or legacy final review relationship')
     require(approval=={'kind':APPROVAL_KIND,'scope':scope,'held':{k:held[k] for k in APPROVAL_REFS},'executables':executables,'stage':stage,'wix_lock_sha256':WIX_LOCK,'icon_sha256':ICON_SHA},'Wrong or legacy installer approval relationship')
     require(isinstance(tool_review,dict) and set(tool_review)=={'wix_toolchain_lock_sha256','binary_streams','custom_actions','rights_proof'} and tool_review['wix_toolchain_lock_sha256']==WIX_LOCK and tool_review['binary_streams']=={} and tool_review['custom_actions']==[['LaunchClient','210','clientexe','']],'Wrong exact WiX toolchain/stream review')
@@ -97,6 +111,7 @@ def check_held_bytes(paths,expected,stage_root,stage,review_support,tool_review)
     pins(expected,HELD);require(set(paths)==HELD,'Missing held material paths')
     require(all(file_record(paths[name])==record for name,record in expected.items()),'Held material bytes replaced')
     require(len({Path(p).resolve() for p in paths.values()})==len(paths),'Aliased held material paths')
+    check_stage_names(stage)
     mod=package_module();mod.validate_payload(Path(stage_root),stage)
     proof=tool_review['rights_proof'];mod.safe_path(proof['path'])
     require(file_record(Path(review_support)/proof['path'])=={k:proof[k] for k in ('sha256','size')},'WiX rights evidence changed')
