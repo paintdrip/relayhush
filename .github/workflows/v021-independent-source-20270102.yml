@@ -1,0 +1,117 @@
+name: v0.2.1 independent Windows source-only repeat
+on:
+  push:
+    branches: [review/v021-independent-source-20270102-6ca6c0e]
+permissions:
+  contents: read
+jobs:
+  source-only-windows:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/v021-independent-source-20270102-6ca6c0e' &&
+      github.event.ref == github.ref && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == 1 &&
+      github.repository == 'paintdrip/relayhush' && github.event.repository.id == 1511597455 &&
+      github.event.repository.name == 'relayhush' && github.event.repository.full_name == 'paintdrip/relayhush' &&
+      github.event.repository.owner.login == 'paintdrip' && github.event.repository.owner.id == 108071652 &&
+      github.actor == 'paintdrip' && github.actor_id == '108071652' &&
+      github.event.sender.login == 'paintdrip' && github.event.sender.id == 108071652
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      EXPECTED_PRODUCT: 6ca6c0ee880039ce6dd05b413601ac79380b4017
+      EXPECTED_PRODUCT_TREE: b516c99532cb2f0e1f218ffd68271497dc458e50
+      EXPECTED_MERGED_PARENT: 8bae82bc79ce554d7222f5f1e0f613373ba2f5a3
+      EXPECTED_HARNESS_TREE: 77f72b6e15fd446c72320c4ceeb5d7bf08a7841c
+    steps:
+      - name: Refuse anything except authenticated first ref creation before checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/review/v021-independent-source-20270102-6ca6c0e' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_ACTOR_ID -cne '108071652' -or $env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:GITHUB_REPOSITORY_ID -cne '1511597455' -or $env:GITHUB_REPOSITORY_OWNER -cne 'paintdrip' -or $env:GITHUB_REPOSITORY_OWNER_ID -cne '108071652' -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$'){throw 'V021_SOURCE_ONLY_WRONG_CALLER_SCOPE'}
+          try{$event=(Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json -ErrorAction Stop)}catch{throw 'V021_SOURCE_ONLY_EVENT_UNAVAILABLE'}
+          if($event.ref -cne $env:GITHUB_REF -or $event.before -cne '0000000000000000000000000000000000000000' -or $event.after -cne $env:GITHUB_SHA -or $event.created -isnot [bool] -or !$event.created -or $event.deleted -isnot [bool] -or $event.deleted -or $event.forced -isnot [bool] -or $event.forced -or [string]$event.repository.id -cne '1511597455' -or $event.repository.name -cne 'relayhush' -or $event.repository.full_name -cne 'paintdrip/relayhush' -or $event.repository.owner.login -cne 'paintdrip' -or [string]$event.repository.owner.id -cne '108071652' -or $event.sender.login -cne 'paintdrip' -or [string]$event.sender.id -cne '108071652'){throw 'V021_SOURCE_ONLY_FIRST_REF_CREATE_REFUSED'}
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          path: caller
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Confirm exact reviewed selector parent and immutable public product
+        id: pins
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $head=(git -C caller rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA){throw 'V021_SOURCE_ONLY_CALLER_HEAD_MISMATCH'}
+          $harness=(git -C caller rev-parse HEAD^).Trim()
+          if($LASTEXITCODE -ne 0 -or $harness -cnotmatch '^[0-9a-f]{40}$'){throw 'V021_SOURCE_ONLY_HARNESS_IDENTITY_INVALID'}
+          $callerParents=(git -C caller rev-list --parents -n 1 $head).Trim()
+          if($LASTEXITCODE -ne 0 -or $callerParents -cne "$head $harness"){throw 'V021_SOURCE_ONLY_CALLER_MUST_BE_SINGLE_HARNESS_CHILD'}
+          $harnessTree=(git -C caller rev-parse "$harness^{tree}").Trim()
+          $harnessParents=(git -C caller rev-list --parents -n 1 $harness).Trim()
+          if($LASTEXITCODE -ne 0 -or $harnessTree -cne $env:EXPECTED_HARNESS_TREE -or $harnessParents -cne "$harness $env:EXPECTED_PRODUCT"){throw 'V021_SOURCE_ONLY_REVIEWED_HARNESS_TREE_OR_PARENT_MISMATCH'}
+          $productTree=(git -C caller rev-parse "$env:EXPECTED_PRODUCT^{tree}").Trim()
+          $productParents=(git -C caller rev-list --parents -n 1 $env:EXPECTED_PRODUCT).Trim()
+          if($LASTEXITCODE -ne 0 -or $productTree -cne $env:EXPECTED_PRODUCT_TREE -or $productParents -cne "$env:EXPECTED_PRODUCT $env:EXPECTED_MERGED_PARENT"){throw 'V021_SOURCE_ONLY_PRODUCT_PIN_MISMATCH'}
+          $changes=@(git -C caller diff --name-only $harness $head)
+          $allowed=@('.github/workflows/v021-independent-source-20270102.yml','scripts/test_v021_independent_source_caller.py')
+          if($LASTEXITCODE -ne 0 -or $changes.Count -ne $allowed.Count -or @($changes | Where-Object {$_ -cnotin $allowed}).Count){throw 'V021_SOURCE_ONLY_CALLER_CHANGED_REVIEWED_SELECTOR'}
+          "harness=$harness" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pins.outputs.harness }}
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6ca6c0ee880039ce6dd05b413601ac79380b4017
+          path: product
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Private repeated actual Windows source-only selection
+        shell: pwsh
+        env:
+          REVIEWED_HARNESS: ${{ steps.pins.outputs.harness }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $source=(Resolve-Path -LiteralPath 'product').Path
+          $harness=(Resolve-Path -LiteralPath 'harness').Path
+          $caller=(Resolve-Path -LiteralPath 'caller').Path
+          $private=(Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+          $tool=Join-Path $harness 'tools/native-notices/v021_source_selector.py'
+          $stdout=Join-Path $private "v021-source-only-unit-$env:GITHUB_RUN_ID.out"
+          $stderr=Join-Path $private "v021-source-only-unit-$env:GITHUB_RUN_ID.err"
+          if((Test-Path -LiteralPath $stdout) -or (Test-Path -LiteralPath $stderr)){throw 'V021_SOURCE_ONLY_UNIT_OUTPUT_ALREADY_EXISTS'}
+          & python -B -m unittest discover -s (Join-Path $caller 'scripts') -p 'test_v021_independent_source_caller.py' 1> $stdout 2> $stderr
+          if($LASTEXITCODE -ne 0){throw 'V021_SOURCE_ONLY_CALLER_CONTRACT_FAILED'}
+          $marker='V021_WINDOWS_TECHNICAL_SOURCE_ONLY_MATCH registry=433 workspace=8 modified=3 independent_native_requery=true no_PE_package_legal_or_release_clearance'
+          $hashes=@()
+          foreach($index in @(1,2)){
+            $work=Join-Path $private "v021-source-only-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$index"
+            $stdout="$work.stdout";$stderr="$work.stderr"
+            if((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $stdout) -or (Test-Path -LiteralPath $stderr)){throw 'V021_SOURCE_ONLY_FRESH_PRIVATE_ROOT_REQUIRED'}
+            # stdout/stderr are private local files, never printed or retained as artifacts.
+            & python -B $tool prepare-and-check-native --source $source --work $work --harness-commit $env:REVIEWED_HARNESS 1> $stdout 2> $stderr
+            if($LASTEXITCODE -ne 0){throw 'V021_SOURCE_ONLY_NATIVE_CHILD_REFUSED'}
+            if(@(Get-Content -LiteralPath $stdout | Where-Object {$_ -ceq $marker}).Count -ne 1){throw 'V021_SOURCE_ONLY_EXPECTED_REPEAT_MARKER_MISSING'}
+            $receipt=Join-Path $work 'v021-source-only-receipt.json'
+            if(!(Test-Path -LiteralPath $receipt -PathType Leaf)){throw 'V021_SOURCE_ONLY_RECEIPT_MISSING'}
+            $data=(Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json)
+            if($data.version -cne '0.2.1' -or $data.source.commit -cne $env:EXPECTED_PRODUCT -or $data.source.tree -cne $env:EXPECTED_PRODUCT_TREE -or $data.harness.commit -cne $env:REVIEWED_HARNESS -or $data.harness.tree -cne $env:EXPECTED_HARNESS_TREE -or $data.windows_host -cne 'x86_64-pc-windows-msvc' -or $data.release_clearance -isnot [bool] -or $data.release_clearance -ne $false -or @($data.native_prepared_blockers).Count -ne 0){throw 'V021_SOURCE_ONLY_RECEIPT_SCOPE_MISMATCH'}
+            $hashes+=((Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant())
+          }
+          if($hashes.Count -ne 2 -or $hashes[0] -cnotmatch '^[0-9a-f]{64}$' -or $hashes[0] -cne $hashes[1]){throw 'V021_SOURCE_ONLY_TWO_FRESH_RECEIPTS_DIFFER'}
+          Write-Host ('V021_TWO_FRESH_WINDOWS_SOURCE_ONLY_MATCH original_registry=435 prepared_registry=433 workspace=8 modified=3 receipt_sha256='+$hashes[0]+' release_clearance=false')
