@@ -1,5 +1,9 @@
 # Relayhush
 
+## 2027-01 native UX: where to resume
+Read [the implementation/verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) before changing any of the new controls. Verify the cross-platform GPUI binary and control server together. The old public build 2 and its local testing notes are not evidence that a later executable has passed the independent Windows distribution gate. Do not upload a stock-linked personal build or skip exact source, notice, Windows package, or private WAN acceptance requirements.
+
+
 For local Windows voice recovery, read [build 2](docs/WINDOWS-VOICE-BUILD-2-RU.md).
 Run the selected GPUI voice client with the actual feature graph. Exercise the
 two-provider rustls regression, joining, a second join, stale callbacks, and

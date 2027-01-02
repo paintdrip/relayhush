@@ -207,3 +207,7 @@ Keep fresh group issuance in the conversation header. If the OS cannot report wh
 
 ### Windows identity
 The application icon is a warm asymmetric speech silhouette enclosing the original relay pulse. Its returning tail and pale endpoint remain distinct from a generic equalizer. The smallest sizes receive a heavier stroke. Use the same mark for the running window, Explorer and member package; avoid a separate shortcut theme.
+
+
+## Native interactions: January 2027
+Use outlined secondary actions and explicit field labels before hover; keep routine channel navigation lightweight. Reserve the bright primary fill for the next positive action. Group related settings and wrap secondary text; keyboard focus must stay visible under the pointer. The hotkey editor, image crop, chat image draft and screen-source chooser separate *preview* from *commit*: selecting content never sends, records or transmits it. Use [the native acceptance map](docs/2027-01-02-UX-ACCEPTANCE-RU.md), [controls](docs/2027-01-02-controls.md), [settings](docs/2027-01-02-settings.md) and [the visual audit](docs/2027-01-02-operate-audit.md).

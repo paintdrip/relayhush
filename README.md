@@ -31,7 +31,9 @@ The [older Windows text-only preview](https://github.com/paintdrip/relayhush/rel
 
 <sub>Real private-fixture chat and server-verified message receipt. This screenshot is from a text-mode development build, so the bottom bar correctly shows that voice is unavailable.</sub>
 
-**Windows voice testing, local branch only.** [Сборка 2, обновление и диагностика](docs/WINDOWS-VOICE-BUILD-2-RU.md) covers the call grid, Windows microphone picker, local level test and connection diagnostics. The local installer and portable build remain outside GitHub.
+**Published Windows build 2.** [v0.2.0.2](https://github.com/paintdrip/relayhush/releases/tag/v0.2.0.2) contains the maintainer’s unsigned Windows x64 Setup and its SHA-256 file. This is separate from the older source ZIP above. Its [call and diagnostic notes](docs/WINDOWS-VOICE-BUILD-2-RU.md) are historical; later source changes are not in that installer. The public release notes identify the incomplete full CI and physical-headset checks.
+
+**New native UX (development branch).** [Русская карта изменений, проверок и ограничений](docs/2027-01-02-UX-ACCEPTANCE-RU.md) covers the new sign-in, PNG crop and display names, shortcut controls, chat, capture and private friend status. Deploying a new client by itself does not install these server capabilities.
 
 ## Features
 
