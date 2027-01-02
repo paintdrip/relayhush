@@ -193,6 +193,18 @@ def run_ordinary_stock_contained_media(project,root,desktop,server,pins,end):
 
 
 def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
+    # Historical exact .0 route retains its original FINAL_REF guard.
+    if not ordinary:
+        try:require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
+                     {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
+                      'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
+                      'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
+        except MediaEvidenceError:
+            print('RH_MEDIA_BLOCKED phase=inputs',flush=True)
+            return {key:{'status':'failed','evidence':'same-byte Windows contained media gate failed; private log retained where available'} for key in RUNTIME_KEYS}
+    return _run_contained_media_worker(project,root,desktop,server,pins,end,ordinary=ordinary)
+
+def _run_contained_media_worker(project,root,desktop,server,pins,end,*,ordinary):
     import build_noffmpeg_windows as builder
     failure={key:{'status':'failed','evidence':'same-byte Windows contained media gate failed; private log retained where available'} for key in RUNTIME_KEYS}
     private=None
@@ -201,11 +213,6 @@ def _run_contained_media(project,root,desktop,server,pins,end,*,ordinary):
     env=windows_powershell_env({k:v for k,v in env.items() if not k.upper().startswith('RELAYHUSH_')})
     phase='inputs'
     try:
-        if not ordinary:
-            require(sys.platform=='win32' and all(os.environ.get(k)==v for k,v in
-                     {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':REPO,'GITHUB_REF':FINAL_REF,
-                      'RUNNER_ENVIRONMENT':'github-hosted','RUNNER_OS':'Windows','GITHUB_RUN_ATTEMPT':'1',
-                      'GITHUB_EVENT_NAME':'push'}.items()),'EXACT_MEDIA_FINAL_HOST_SCOPE')
         project=Path(project).resolve();root=Path(root).resolve()
         desktop=regular(desktop);server=regular(server)
         require(desktop.name=='relayhush-desktop.exe' and server.name=='relayhush-server.exe'

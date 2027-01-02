@@ -115,10 +115,16 @@ def exact_checkout(project,expected):
     return {'commit':expected,'tree':git(project,'rev-parse','HEAD^{tree}'),'cargo_lock_sha256':sha(project/'Cargo.lock'),'feature_args':builder.FINAL_FEATURE_ARGS,'product_version':FINAL_VERSION}
 
 def auth_text_smoke(desktop,server,root,expected_pins):
+    return _auth_text_smoke(desktop,server,root,expected_pins,builder.check_final_self_check)
+
+def _auth_text_smoke(desktop,server,root,expected_pins,check_self,*,self_check_receipt=None):
     require_same_bytes(expected_pins,desktop,server)
     env={k:v for k,v in builder.clean_env(os.environ).items() if not k.upper().startswith('RELAYHUSH_')}
     proc=subprocess.run([desktop,'--self-check'],cwd=root,env=env,capture_output=True,check=True,timeout=30)
-    builder.check_final_self_check(proc.stdout.decode('utf-8-sig',errors='strict'))
+    check_self(proc.stdout.decode('utf-8-sig',errors='strict'))
+    if self_check_receipt is not None:
+        require(self_check_receipt==root/'evidence/desktop_self_check.stdout' and self_check_receipt.resolve()==self_check_receipt,'V021_HELD_SELF_CHECK_RECEIPT_PATH')
+        with self_check_receipt.open('xb') as f:f.write(proc.stdout)
     # Fresh process and DB, private ephemeral loopback only; no external service,
     # credentials, production account, microphone or screen permission.
     with socket.socket() as sock:
@@ -166,6 +172,9 @@ def remaining(end,seconds):
     return available
 
 def run_private_gui(project,staged,root,desktop,server,pins,end):
+    return _run_private_gui(project,root,desktop,server,pins,end,attachment_check=None)
+
+def _run_private_gui(project,root,desktop,server,pins,end,*,attachment_check):
     # The egui/DX12 witness is history, never evidence for this GPUI/D3D11 PE.
     # Check the held PEs again inside the child before first launch and after restart.
     try:
@@ -177,11 +186,15 @@ def run_private_gui(project,staged,root,desktop,server,pins,end):
         r=builder.Runner(root,Path(os.environ['RUNNER_TEMP']).resolve(),builder.clean_env(os.environ));r.end=end
         argv=['pwsh','-NoLogo','-NoProfile','-File',project/'scripts/smoke_gpui_windows.ps1','-Executable',desktop,'-ServerExecutable',server,'-RequireVoice','-RequireGain','-VerifyUnicodeClipboard','-CheckOwnedWgc','-VerifyShortcutEditor','-VerifyUnavailableUpdates','-ExpectedDesktopSha256',d,'-ExpectedServerSha256',s]
         if build<26100:argv.append('-ExpectLegacyWindowRefusal')
+        if attachment_check is not None:
+            argv.insert(argv.index('-File'),'-Sta');argv.append('-VerifyChatAttachments')
         log=r.run('final_normal_gui',argv,cwd=project,seconds=remaining(end,5*60))
         require(gpui_contract.held_report(log,desktop,server,d,s,build),'FINAL_GPUI_MEMBER_ROUTE_INCOMPLETE')
+        if attachment_check is not None:require(attachment_check(log.read_text(encoding='utf-8-sig')),'V021_HELD_ATTACHMENT_ROUTE_INCOMPLETE')
         require_same_bytes(pins,desktop,server)
         capture=('pre-26100 OS: isolated-window selection correctly refused, no pixels, publishing or wider fallback' if build<26100 else 'owned synthetic WGC selected in normal UI, both expected colors inside actual preview, gone after source close')
-        return {'status':'passed','evidence':'held GPUI desktop/server: invite, server-confirmed Unicode paste, both palettes, normal close, persisted language and rebound shortcuts, MSI/ZIP idle update channels; '+capture+'; private log SHA-256 '+sha(log)}
+        extra='; synthetic attachment preview/cancel/explicit send and one plain Ctrl+V receipt' if attachment_check is not None else ''
+        return {'status':'passed','evidence':'held GPUI desktop/server: invite, server-confirmed Unicode paste, both palettes, normal close, persisted language and rebound shortcuts, MSI/ZIP idle update channels; '+capture+extra+'; private log SHA-256 '+sha(log)}
     except (FinalError,builder.BuildError,OSError,ValueError,subprocess.SubprocessError):
         return {'status':'failed','evidence':'same-byte normal Windows GPUI member flow failed; private log retained where available'}
 

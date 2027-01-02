@@ -148,8 +148,12 @@ class Runner:
         self.disk();print(f'NOFFMPEG_PHASE_OK {label} elapsed_s={int(time.monotonic()-start)} free_gib={gib(self.root)}',flush=True);return stdout
 
 def check_final_self_check(text):
+    return _check_exact_self_check(text,'0.2.0')
+
+def _check_exact_self_check(text,version):
+    require(version in ('0.2.0','0.2.1'),'FINAL_UNKNOWN_CAPABILITY_VERSION')
     expected=(
-        'Relayhush 0.2.0 | native voice compiled: true | OS: windows | no devices accessed',
+        'Relayhush '+version+' | native voice compiled: true | OS: windows | no devices accessed',
         'Screen policy: software VP8 <=720p30 requested; not proof of an FFmpeg-free SDK.',
         'Subscriber-local voice/stream gain compiled: true',
         'Headset-only native policy compiled: true',

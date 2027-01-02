@@ -138,6 +138,8 @@ Previously failed sustained-carrier tests remain in the [full audio evidence led
 
 **Still required before a stable public native download:** exact no-FFmpeg SDK and executable/package licensing and notice audit, independent review of the actual linked objects, installer/portable verification, two physical Windows headset/capture clients across separate networks and the agreed release checks. [Native rights evidence](docs/superpowers/specs/2026-12-30-native-rights-review-design.md) · [Acceptance](docs/ACCEPTANCE.md) · [Physical checklist (RU)](docs/WINDOWS-WAN-ACCEPTANCE-RU.md).
 
+The [inactive v0.2.1 private runtime contract](docs/V021-PRIVATE-RUNTIME-ONLY.md) specifies a separate future same-held candidate job and does not change the existing release or physical acceptance gates.
+
 ## Development
 
 GPUI is the default member entry point. For a local text development session, install the pinned Rust 1.101.0 toolchain and platform prerequisites, then run in two terminals:
@@ -159,3 +161,5 @@ The default test server binds loopback. Native voice source builds are developer
 First-party source: [MIT](LICENSE). Third-party media and renderer components have separate licenses. Relayhush is an independent project, unaffiliated with Discord.
 
 The Windows GPUI source build includes the original [Relayhush application icon](docs/WINDOWS-BRAND.md) at title bar, taskbar and Explorer sizes.
+
+Source-only continuation: [one exact held v0.2.1 Windows candidate](docs/V021-HELD-ADAPTERS-RU.md). This review branch has no new activatable workflow, binary package, or distribution authority.
