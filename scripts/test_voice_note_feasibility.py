@@ -1,4 +1,6 @@
+import re
 import unittest
+from pathlib import Path
 from voice_note_feasibility import budget, probe
 
 class VoiceNoteBudget(unittest.TestCase):
@@ -11,6 +13,13 @@ class VoiceNoteBudget(unittest.TestCase):
     def test_refuses_unbounded_inputs(self):
         for args in [(61,8,24000),(0,8,24000),(60,101,24000),(60,8,64000)]:
             with self.assertRaises(ValueError):budget(*args)
+    def test_ordinary_linux_ci_provisions_system_codec_before_probe(self):
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        core=workflow.split('  core-and-desktop:',1)[1].split('  native-voice-check:',1)[0]
+        install=re.search(r"(?m)^      - if: runner\.os == 'Linux'\n        run: sudo apt-get update && sudo apt-get install -y (.+)$",core)
+        self.assertIsNotNone(install)
+        self.assertIn('libopus0',install.group(1).split())
+        self.assertLess(install.end(),core.index("run: python -m unittest discover"))
     def test_actual_synthetic_codec_no_recording(self):
         row=probe(seconds=1, repetitions=1)
         self.assertEqual(row['frames'],50)

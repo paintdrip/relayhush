@@ -24,7 +24,7 @@ jobs:
           toolchain: 1.101.0
           components: rustfmt, clippy
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libopus0
       - if: runner.os == 'Linux'
         run: python -m unittest discover -s scripts -p 'test_*.py'
       - run: cargo fmt --all -- --check
