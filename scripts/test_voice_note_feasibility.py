@@ -1,0 +1,20 @@
+import unittest
+from voice_note_feasibility import budget, probe
+
+class VoiceNoteBudget(unittest.TestCase):
+    def test_sixty_seconds_and_recipient_fanout(self):
+        v=budget(seconds=60, members=8, bitrate=24000)
+        self.assertEqual(v['payload_bytes'],180000)
+        self.assertEqual(v['pcm16_bytes'],1920000)
+        self.assertEqual(v['recipient_payload_bytes'],1260000)
+        self.assertGreater(v['framed_bytes'],v['payload_bytes'])
+    def test_refuses_unbounded_inputs(self):
+        for args in [(61,8,24000),(0,8,24000),(60,101,24000),(60,8,64000)]:
+            with self.assertRaises(ValueError):budget(*args)
+    def test_actual_synthetic_codec_no_recording(self):
+        row=probe(seconds=1, repetitions=1)
+        self.assertEqual(row['frames'],50)
+        self.assertEqual(row['payload_bytes'],3000)
+        self.assertEqual(row['decoded_samples'],16000)
+        self.assertGreater(row['output_energy'],0)
+        self.assertEqual(row['stored_and_retrieved_bytes'],3100)
