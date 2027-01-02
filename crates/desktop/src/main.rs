@@ -770,26 +770,6 @@ impl App {
         }
         self.start(req);
     }
-    // Historical protocol regression: the current GPUI no longer exposes reactions.
-    #[cfg(all(feature = "gpui-shell", test))]
-    fn react(&mut self, room: i64, message: i64, emoji: String, selected: bool) {
-        if self.selected != Some(room)
-            || !relayhush_desktop::REACTION_EMOJI.contains(&emoji.as_str())
-        {
-            return;
-        }
-        if let Some(item) = self
-            .messages
-            .iter()
-            .chain(self.pinned_messages.iter())
-            .find(|m| m.id == message)
-        {
-            let mine = item.reactions.iter().any(|r| r.emoji == emoji && r.mine);
-            if mine != selected {
-                self.start_message_action(Request::Reaction(room, message, emoji, selected));
-            }
-        }
-    }
     #[cfg(feature = "gpui-shell")]
     fn pin_message(&mut self, room: i64, message: i64, pinned: bool) {
         if self.selected != Some(room) || !self.can_pin(room) {
@@ -3455,19 +3435,19 @@ mod main_ui_tests {
         member.start(Request::Messages(room));
         complete(&mut member);
         assert_eq!(member.messages[0].id, id);
-        owner.react(room, id, "👍".into(), true);
+        owner.start_message_action(Request::Reaction(room, id, "👍".into(), true));
         complete(&mut owner);
         assert!(owner.messages[0].reactions[0].mine);
         member.start(Request::Messages(room));
         complete(&mut member);
         assert_eq!(member.messages[0].reactions[0].count, 1);
         assert!(!member.messages[0].reactions[0].mine);
-        member.react(room, id, "👍".into(), true);
+        member.start_message_action(Request::Reaction(room, id, "👍".into(), true));
         complete(&mut member);
         owner.start(Request::Messages(room));
         complete(&mut owner);
         assert_eq!(owner.messages[0].reactions[0].count, 2);
-        member.react(room, id, "👍".into(), false);
+        member.start_message_action(Request::Reaction(room, id, "👍".into(), false));
         complete(&mut member);
         owner.start(Request::Messages(room));
         complete(&mut owner);

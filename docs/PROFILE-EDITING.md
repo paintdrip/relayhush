@@ -18,7 +18,10 @@ the profile or signing out discards pending selections; a stale selection
 cannot open a crop in another login. The worker encodes a fresh canonical
 128×128 PNG capped at 128 KiB and calls the existing authenticated private
 avatar endpoint. The original source path and image metadata are not
-transmitted. Removal is a separate action. The existing bounded authorization
+transmitted. The Windows and Linux completion paths both reject obsolete picker
+responses using the same account generation and selection serial. The regression
+`replacing_a_native_avatar_pick_rejects_the_original_worker_reply` supplies an old
+reply and verifies that the replacement selection stays pending. Removal is a separate action. The existing bounded authorization
 cache, session generation and HTTP 401 handling remain in use.
 
 Display name submits authenticated `PATCH /api/me` with a name of 1–64 UTF-8

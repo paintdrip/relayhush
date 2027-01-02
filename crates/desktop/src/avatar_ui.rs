@@ -629,9 +629,7 @@ impl AvatarUi {
             };
             match answer {
                 #[cfg(feature = "gpui-shell")]
-                Answer::CropPicked { ticket, result }
-                    if ticket == (session.generation, self.crop_serial) && self.picking =>
-                {
+                Answer::CropPicked { ticket, result } if self.selection_is_current(ticket) => {
                     self.picking = false;
                     match result {
                         Ok(None) => {}
@@ -1174,4 +1172,42 @@ fn crop_preview_is_clamped_and_uses_immutable_pixels() {
     assert_eq!(crop.raster().dimensions(), (128, 128));
     assert!(Crop::decode(&png).is_none());
     assert!(Crop::decode(&vec![0; MAX_INPUT + 1]).is_none());
+}
+
+#[cfg(all(test, feature = "gpui-shell"))]
+#[test]
+fn replacing_a_native_avatar_pick_rejects_the_original_worker_reply() {
+    let (ui, _events) = crate::service_ui::ServiceUi::native();
+    let mut avatars = AvatarUi::new(ui.clone());
+    avatars.open(
+        Endpoint::parse("https://example.test").unwrap(),
+        "unused-local-fixture".into(),
+        1,
+    );
+    let stale = avatars.shell_begin_pick().unwrap();
+    avatars.shell_cancel();
+    let current = avatars.shell_begin_pick().unwrap();
+    assert_ne!(stale, current);
+    assert!(
+        avatars
+            .crop_output
+            .send(Answer::CropPicked {
+                ticket: stale,
+                result: Err(Notice::InvalidFile),
+            })
+            .is_ok()
+    );
+    assert!(!avatars.tick(&ui));
+    assert!(avatars.picking && avatars.notice.is_none());
+    assert!(
+        avatars
+            .crop_output
+            .send(Answer::CropPicked {
+                ticket: current,
+                result: Ok(None),
+            })
+            .is_ok()
+    );
+    assert!(!avatars.tick(&ui));
+    assert!(!avatars.picking && avatars.notice.is_none());
 }
