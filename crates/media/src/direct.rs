@@ -377,6 +377,26 @@ impl PeerSession {
     pub fn epoch(&self) -> &str {
         self.snapshot.epoch()
     }
+    pub(crate) async fn voice_activity(&self) -> (bool, bool) {
+        use livekit::webrtc::stats::RtcStats;
+        let mut levels = (false, false);
+        if let Ok(report) = self.pc.get_stats().await {
+            for stat in report {
+                match stat {
+                    RtcStats::MediaSource(source)
+                        if source.source.kind == "audio" && !self.is_muted() =>
+                    {
+                        levels.0 |= source.audio.audio_level > 0.025
+                    }
+                    RtcStats::InboundRtp(source) if source.stream.kind == "audio" => {
+                        levels.1 |= source.inbound.audio_level > 0.025
+                    }
+                    _ => {}
+                }
+            }
+        }
+        levels
+    }
     pub fn connection_state(&self) -> PeerConnectionState {
         self.pc.connection_state()
     }

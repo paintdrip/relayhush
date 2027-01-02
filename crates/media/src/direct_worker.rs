@@ -35,6 +35,7 @@ pub enum State {
 }
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Status {
+    pub speaking: (bool, bool),
     pub state: State,
     pub muted: bool,
     pub deafened: bool,
@@ -220,6 +221,7 @@ impl Worker {
                 worker_intent.stop();
                 // Successful terminal state is emitted even if UI is slow to receive intermediates.
                 let _ = status_send.try_send(Status {
+                    speaking: (false, false),
                     state: terminal,
                     muted: true,
                     deafened: false,
@@ -847,7 +849,17 @@ fn run(
                     return Err(());
                 }
             }
+            let speaking = match session.as_ref() {
+                Some(s) if s.connection_state() == PeerConnectionState::Connected => runtime
+                    .block_on(async {
+                        tokio::time::timeout(Duration::from_millis(30), s.voice_activity())
+                            .await
+                            .unwrap_or_default()
+                    }),
+                _ => Default::default(),
+            };
             let new = Status {
+                speaking,
                 state: match session.as_ref() {
                     None => State::Waiting,
                     Some(s) if s.connection_state() == PeerConnectionState::Connected => {
@@ -879,6 +891,7 @@ mod control_tests {
     #[test]
     fn only_confirmed_current_peer_toggle_is_feedback() {
         let before = Status {
+            speaking: (false, false),
             state: State::Connected,
             muted: false,
             deafened: false,
@@ -949,6 +962,7 @@ mod control_tests {
             intent: intent.clone(),
         };
         let observed = Status {
+            speaking: (false, false),
             state: State::Connected,
             muted: false,
             deafened: false,

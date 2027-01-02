@@ -28,6 +28,21 @@ impl Shell {
         if v.supported {
             list = list.child(fine(tr("Official GitHub releases only. No account or call data is sent. Nothing is installed automatically.",
                 "Только официальные релизы GitHub. Данные профиля и звонков не передаются. Ничего не устанавливается автоматически."), p));
+            #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+            if self.session.update.can_install() && !self.update_idle(cx) {
+                list = list.child(fine(
+                    tr(
+                        "End your call and send or clear drafts to update.",
+                        "Завершите звонок и отправьте или уберите черновик для обновления.",
+                    ),
+                    p,
+                ));
+            }
+            #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+            if self.session.update.can_install() && self.update_idle(cx) {
+                list=list.child(fine(tr("Downloads and runs temporary GitHub CLI (~15 MB) to verify the publisher. Relayhush closes for MSI setup. Review terms and confirm restart in Setup.","Для проверки издателя запустится временная GitHub CLI (~15 МБ). Relayhush закроется для установки MSI. Подтвердите условия и перезапуск в установщике."),p))
+                 .child(btn("install-msi",tr("Update and restart","Обновить и перезапустить"),Some("download"),Intent::InstallUpdate,p,cx,Look::Primary));
+            }
             if let Some(package) = v.package {
                 list = list.child(fine(package, p));
             }
@@ -114,7 +129,10 @@ impl Shell {
                 "auto-updates",
                 format!(
                     "{}: {}",
-                    tr("Check on startup", "Проверять при запуске"),
+                    tr(
+                        "On startup and every 4 hours",
+                        "При запуске и каждые 4 часа"
+                    ),
                     if automatic {
                         tr("On", "Вкл.")
                     } else {

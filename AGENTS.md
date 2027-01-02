@@ -510,3 +510,7 @@ Use the [actual Windows/Linux 9596b50 acceptance record](docs/2027-01-02-UX-ACCE
 Current chat UX: legacy reaction records and endpoints remain compatible but are not rendered or actionable in GPUI. Keep one scoped, keyboard-accessible message disclosure for text copy/owner pin and a paperclip beside the composer. Ctrl+V reads the clipboard only on explicit focused input action: text once in any field, PNG/native Windows bitmap only as a local draft in active chat. [Chat metadata and ordinary native fixture](docs/CHAT-METADATA.md).
 
 Gate chat input and message actions on the same viewport-resolved layout as the normal entry; `NavigationOnly` must revoke pending unconfirmed image/scope even when the room ID stays unchanged. Native Windows clipboard fallback captures a nonzero sequence on the explicit paste and rechecks before/within the arboard clipboard lock and after read. Never read a different known sequence or persist it. [Microsoft sequence semantics](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber).
+
+## Call and MSI changes after fcde0dd
+
+See [Windows acceptance notes](docs/CALL-AND-UPDATE-RU.md). Keep preview restricted to explicit selections. Exercise an active call, drafts, cancelled verification, MSI terms refusal and successful restart under a standard user. Integrity-only downloads must never authorize setup. Repeat frozen checks on the actual product revision before release.

@@ -30,7 +30,7 @@ pub(super) struct PublisherVerified {
     pub(super) digest: String,
     pub(super) commit: String,
     #[cfg(all(windows, target_arch = "x86_64"))]
-    _file: File,
+    pub(super) _file: File,
 }
 
 impl PublisherVerified {

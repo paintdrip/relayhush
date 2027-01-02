@@ -10,7 +10,7 @@ import final_native_candidate as final
 import final_native_review_rendezvous as public
 import prepare_gpui_candidate_sources as route
 from gpui_candidate_sources import (actual_windows,bind_graph,collector_proof,collect_selected_inventory,
-                                    expected_graph,model,path,raw_expected,read_json,require,sha)
+                                    source_expectation,model,path,read_json,require,sha)
 import native_package_evidence as native
 
 def trace_scope(actual,desktop,server):
@@ -37,18 +37,18 @@ def check_sources(source,outer,commit,observed,work):
     require(work==work.resolve() and not work.exists() and all(not work.is_relative_to(p) and not p.is_relative_to(work) for p in (source,outer)),
             'new external material audit required')
     work.mkdir();notices=work/'notices';dst=work/'selected.json'
-    collect_selected_inventory(source,src,record,dst,notices)
-    actual=read_json(dst.read_bytes());separate=bind_graph(read_json(observed.read_bytes()),raw_expected(src))
+    collect_selected_inventory(source,src,record,dst,notices,ordinary=True)
+    actual=read_json(dst.read_bytes());separate=bind_graph(read_json(observed.read_bytes()),source_expectation(source,src),ordinary=True)
     require(actual==separate,'separately collected source-only and candidate-collector input results disagree')
-    rows=public.package_rows(actual);count=notice_material(notices,actual)
+    rows=public.package_rows(actual,ordinary_january=actual["cargo_lock_sha256"]==route.selected.JAN_STAGE);count=notice_material(notices,actual)
     require(len(rows['packages'])==433 and len(rows['patched_packages'])==3 and len(rows['workspace'])==8 and not rows['blocker_count'],
             'incomplete bounded reviewer view of the actual Windows Cargo sources')
     print(f'GPUI_WINDOWS_CANDIDATE_INPUT_MATERIAL registry=433 workspace=8 modified=3 exact_notice_files={count} public_row_shape=true only_source_not_package')
 
 def check_traces(source,outer,commit,work,target,profile):
     require(profile in {'debug','release'},'exact ordinary compiler profile required')
-    actual_windows();src,record=route.selected.open_selection(source,outer,commit);collector_proof(source,src,record)
-    actual=read_json(path(work,'selected.json').read_bytes());expected=expected_graph(src)
+    actual_windows();src,record=route.selected.open_selection(source,outer,commit);collector_proof(source,src,record,ordinary=True)
+    actual=read_json(path(work,'selected.json').read_bytes());expected=route.selected.select_row(source_expectation(source,src),route.selected.MODEL_SCOPE)
     require(actual.get('scope')==route.selected.ACTUAL_SCOPE and not actual.get('blockers') and actual.get('host')==model.TARGET and
             all(actual[f]==expected[f] for f in model.FIELDS),'unverified Windows source rows for the compiler comparison')
     traces={}

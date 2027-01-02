@@ -108,9 +108,10 @@ def check(source,stage,actual_path):
     require(sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64') and not os.getenv('RUSTC') and not os.getenv('RUSTC_WRAPPER'),
             'real Windows host with its native compiler required')
     ref=read_json(REF.read_bytes())
-    require(ref['status']==STATUS and ref['baseline_file']==BASELINE and ref['baseline_sha256']==BASELINE_SHA and
-            ref['canonical_source_lock_sha256']==hashlib.sha256((source/'Cargo.lock').read_bytes()).hexdigest(),'unknown source expectation')
-    actual=read_json(actual_path.read_bytes());expected=derive(REF,stage/'source')
+    require(ref['status']==STATUS and ref['baseline_file']==BASELINE and ref['baseline_sha256']==BASELINE_SHA,
+            'unknown source expectation')
+    from gpui_candidate_sources import source_expectation
+    actual=read_json(actual_path.read_bytes());expected=source_expectation(source,stage/'source')
     for line in difference_rows(actual,expected):print('GPUI_SOURCE_DISAGREEMENT '+line,flush=True)
     compare_observed(actual,expected)
     print(f'GPUI_WINDOWS_SOURCE_EXPECTATION_MATCH registry={len(actual["packages"])} workspace={len(actual["workspace"])} verified_modified={len(actual["patched_packages"])} all_feature_license_source_rows=true no_PE_or_release')

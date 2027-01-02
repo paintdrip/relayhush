@@ -278,7 +278,9 @@ pub struct UpdateUi {
     job: Option<Job>,
     status: Status,
     startup_check: bool,
-    startup_done: bool,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    install_requested: bool,
+    next_check: Option<std::time::Instant>,
     offer: Option<Arc<Offer>>,
     verified: Option<VerifiedDownload>,
     notice: String,
@@ -292,7 +294,9 @@ impl UpdateUi {
             job: None,
             status: Status::Idle,
             startup_check: true,
-            startup_done: false,
+            #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+            install_requested: false,
+            next_check: None,
             offer: None,
             verified: None,
             notice: String::new(),
@@ -375,6 +379,86 @@ impl UpdateUi {
             CornerPhase::Retry => tr("Retry update", "Повторить"),
         };
         Some(format!("{label} {version}"))
+    }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    pub(super) fn can_install(&self) -> bool {
+        flavor() == Some(BuildFlavor::StableInstaller)
+            && !self.gate.busy()
+            && ((self.status == Status::Available
+                && portable_publisher_ui::available(self.compatible_offer()))
+                || (self.status == Status::Verified
+                    && self
+                        .verified
+                        .as_ref()
+                        .is_some_and(VerifiedDownload::signature_verified)))
+    }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    pub(super) fn request_install(&mut self) {
+        if !self.can_install() {
+            return;
+        }
+        if self.status == Status::Available {
+            self.download(DownloadChoice::PublisherWithHelperConsent);
+            self.install_requested = self.status == Status::Downloading;
+        } else if self
+            .verified
+            .as_ref()
+            .is_some_and(VerifiedDownload::signature_verified)
+        {
+            self.install_requested = true;
+        }
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    pub(super) fn install_if_ready(&mut self, idle: bool) -> bool {
+        if !self.install_requested || self.gate.busy() {
+            return false;
+        }
+        self.install_requested = false;
+        if self.status != Status::Verified {
+            return false;
+        }
+        if !idle {
+            self.notice = tr(
+                "Finish your call and send or clear drafts before installing.",
+                "Завершите звонок и отправьте или уберите черновик перед установкой.",
+            )
+            .into();
+            return false;
+        }
+        let started = (|| {
+            let package = self.verified.as_ref()?;
+            let path = package.archive_path();
+            if flavor() != Some(BuildFlavor::StableInstaller)
+                || !verified_folder_is_available(package.directory(), path)
+                || path.file_name()?.to_str()? != package.package_name()
+                || path.extension()? != "msi"
+            {
+                return None;
+            }
+            let system = relayhush_platform::system_explorer_path()
+                .ok()?
+                .parent()?
+                .join("System32");
+            // Transfer a duplicate of the deny-write/delete handle as standard input.
+            // Full Windows Installer UI retains its terms prompt and optional relaunch.
+            std::process::Command::new(system.join("msiexec.exe"))
+                .current_dir(system)
+                .arg("/i")
+                .arg(path)
+                .args(["/norestart", "MEMBER_LAUNCH=1"])
+                .stdin(package.installer_lock()?)
+                .spawn()
+                .ok()
+        })();
+        if started.is_none() {
+            self.notice = tr(
+                "Windows Installer could not start.",
+                "Не удалось запустить установщик Windows.",
+            )
+            .into();
+        }
+        started.is_some()
     }
     pub(super) fn check(&mut self) {
         if !supported() || self.gate.busy() || self.verified.is_some() {
@@ -465,6 +549,10 @@ impl UpdateUi {
     }
 
     pub(super) fn cancel(&mut self) {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+        {
+            self.install_requested = false;
+        }
         if self.gate.cancel()
             && let Some(job) = &self.job
         {
@@ -515,9 +603,10 @@ impl UpdateUi {
     }
 
     pub fn tick(&mut self, ctx: &crate::service_ui::ServiceUi) {
-        if !self.startup_done {
-            self.startup_done = true;
-            if self.startup_check && supported() {
+        let now = std::time::Instant::now();
+        if self.next_check.is_none_or(|due| now >= due) {
+            self.next_check = Some(now + std::time::Duration::from_secs(4 * 3600));
+            if self.startup_check && supported() && self.offer.is_none() {
                 self.check();
             }
         }
@@ -1190,6 +1279,17 @@ mod tests {
         assert!(!updater.gate.busy());
         updater.set_startup_check(false);
         updater.tick(&ctx);
+        assert!(
+            updater
+                .next_check
+                .is_some_and(|due| due > std::time::Instant::now())
+        );
+        #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+        {
+            updater.request_install();
+            assert!(!updater.install_requested);
+            assert!(!updater.install_if_ready(true));
+        }
         updater.set_startup_check(true);
         updater.tick(&ctx);
         assert!(updater.startup_check());

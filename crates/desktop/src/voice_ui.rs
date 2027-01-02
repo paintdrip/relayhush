@@ -123,6 +123,7 @@ struct State {
     watching: bool,
     view_outcome: Option<(u64, bool)>,
     participants: Vec<String>,
+    speakers: std::collections::BTreeMap<Option<i64>, Instant>,
     mix_acks: Vec<(String, Mix, bool, u64)>,
     noise: String,
     hardware_video: bool,
@@ -399,7 +400,7 @@ impl VoiceUi {
                             Duration::from_millis(if app_audio.is_some(){8}else if share.is_some() || receiver.is_some() {
                                 20
                             } else {
-                                250
+                                125
                             }),
                             next_call_command(&mut rx,&mut output_rx),
                         )
@@ -555,7 +556,9 @@ impl VoiceUi {
                                     let changed = q.screens != screens || stream_changed || hearing_changed;
                                     q.screens = screens;
                                     let participants = s.participants();
-                                    let changed = changed || q.participants != participants;
+                                    let (speaking, voices) = s.speaking();
+                                    let speech_changed=q.refresh_speakers(speaking, voices, Instant::now());
+                                    let changed = changed || q.participants != participants || speech_changed;
                                     q.participants = participants;
                                     q.noise = s.active_noise_processing();
                                     if let Some(e) = share_error {
@@ -797,6 +800,7 @@ impl VoiceUi {
                         q.screens.clear();
                         q.view_outcome = None;
                         q.participants.clear();
+                        q.speakers.clear();
                         q.mix_acks.clear();
                         q.noise.clear();q.app_tracks.clear();q.app_listening=None;q.app_listen_ack=None;q.processing=None;q.hardware_video=false;q.health=MediaHealth::default();
                     }
@@ -868,6 +872,9 @@ impl VoiceUi {
         }
     }
     pub fn stop(&mut self) {
+        if let Ok(mut q) = self.state.lock() {
+            q.speakers.clear();
+        }
         self.pending_mix.clear();
         self.mix_error = false;
         self.stream_action = None;
@@ -1062,6 +1069,17 @@ impl VoiceUi {
         let s = self.state.lock().ok()?;
         s.session_epoch
             .filter(|e| s.connected && self.epoch.current(*e))
+    }
+    #[cfg(feature = "gpui-shell")]
+    pub(super) fn shell_speaking(&self, remote: Option<i64>) -> bool {
+        self.state.lock().is_ok_and(|s| {
+            s.connected
+                && s.session_epoch.is_some_and(|id| self.epoch.current(id))
+                && (remote.is_some() || !s.muted)
+                && s.speakers
+                    .get(&remote)
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(600))
+        })
     }
     #[cfg(feature = "gpui-shell")]
     pub(super) fn shell_roster(&self) -> Vec<(i64, bool)> {
@@ -2104,4 +2122,38 @@ impl Drop for VoiceUi {
             .store(false, std::sync::atomic::Ordering::Release);
         self.stop();
     }
+}
+
+impl State {
+    fn refresh_speakers(&mut self, local: bool, remote: Vec<String>, now: Instant) -> bool {
+        let before = self.speakers.len();
+        let mut added = false;
+        if self.muted {
+            self.speakers.remove(&None);
+        } else if local {
+            added = self.speakers.insert(None, now).is_none();
+        }
+        for identity in remote {
+            if let Some(user) = participant_mix_ui::remote_user(&identity) {
+                added |= self.speakers.insert(Some(user), now).is_none();
+            }
+        }
+        self.speakers
+            .retain(|_, at| now.duration_since(*at) < Duration::from_millis(330));
+        added || before != self.speakers.len()
+    }
+}
+#[test]
+fn speech_border_holds_across_short_pauses_but_mute_is_immediate() {
+    let mut state = State::default();
+    let t = Instant::now();
+    assert!(state.refresh_speakers(true, vec!["user-7".into(), "system".into()], t));
+    assert_eq!(state.speakers.len(), 2);
+    assert!(!state.refresh_speakers(false, vec![], t + Duration::from_millis(180)));
+    state.muted = true;
+    assert!(state.refresh_speakers(true, vec![], t + Duration::from_millis(200)));
+    assert!(state.speakers.contains_key(&Some(7)));
+    assert!(!state.speakers.contains_key(&None));
+    assert!(state.refresh_speakers(false, vec![], t + Duration::from_millis(330)));
+    assert!(state.speakers.is_empty());
 }

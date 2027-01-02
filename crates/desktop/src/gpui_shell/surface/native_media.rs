@@ -828,10 +828,18 @@ impl Shell {
                 .id("remote-screen-preview")
                 .role(Role::Image)
                 .aria_label(tr("Remote screen", "Экран собеседника"))
+                .cursor_pointer()
+                .on_click(cx.listener(|s, _, w, c| s.action(Intent::ScreenFullscreen, w, c)))
                 .size_full()
+                .relative()
+                .overflow_hidden()
                 .child(
                     gpui::img(image)
+                        .absolute()
+                        .inset_0()
                         .size_full()
+                        .max_h_full()
+                        .max_w_full()
                         .object_fit(gpui::ObjectFit::Contain),
                 )
                 .into_any_element()
@@ -857,6 +865,14 @@ impl Shell {
                 ))
                 .into_any_element()
         };
+        if available && self.screen_native_fullscreen && focus.fullscreen_owned {
+            return div()
+                .id("stream-viewer")
+                .size_full()
+                .bg(rgb(0x000000))
+                .child(video)
+                .into_any_element();
+        }
         let mut area = div()
             .id("stream-viewer")
             .flex_1()

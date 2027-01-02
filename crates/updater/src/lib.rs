@@ -233,6 +233,19 @@ impl VerifiedDownload {
             None
         }
     }
+    /// Keep the exact publisher-verified MSI read lock alive across client exit.
+    #[cfg(all(
+        windows,
+        target_arch = "x86_64",
+        feature = "stable-member-package",
+        feature = "portable-provenance"
+    ))]
+    pub fn installer_lock(&self) -> Option<std::fs::File> {
+        if self.flavor != BuildFlavor::StableInstaller || !self.signature_verified() {
+            return None;
+        }
+        self.publisher.as_ref()?._file.try_clone().ok()
+    }
     pub fn publisher_digest(&self) -> Option<&str> {
         #[cfg(feature = "portable-provenance")]
         {
