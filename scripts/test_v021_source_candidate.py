@@ -46,7 +46,10 @@ class CandidateVersion(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as new:
             def fixture(root, version):
-                root=Path(root)
+                # Cargo emits canonical checkout paths. Resolve the fixture's
+                # existing temporary root once before constructing any IDs or
+                # metadata paths; the real validator remains exact.
+                root=Path(root).resolve(strict=True)
                 paths={name:root/'crates'/name.removeprefix('relayhush-') for name in PRODUCTS}
                 paths['from_variants']=root/'crates'/'relayhush-enum-compat'
                 packages=[]
@@ -66,7 +69,26 @@ class CandidateVersion(unittest.TestCase):
                         'resolve':{'root':None,'nodes':[{'id':p['id'],'deps':[],'dependencies':[],'features':[]} for p in packages]},
                         'workspace_root':str(root),'target_directory':str(root/'target'),
                         'build_directory':str(root/'target'),'version':1,'metadata':None}
+            # Synthetic equivalent root with '..' (portable on Windows and
+            # Unix, no symlink privilege or actual device access). The
+            # fixture must model Cargo's canonical workspace path, not its
+            # caller's lexical alias.
+            (Path(old)/'fixture_alias').mkdir()
+            alias=Path(old)/'fixture_alias'/'..'
+            self.assertEqual(alias.resolve(),Path(old).resolve())
+            self.assertEqual(normalize_metadata(fixture(alias,'0.2.0'),alias,'0.2.0'),
+                             normalize_metadata(fixture(old,'0.2.0'),Path(old),'0.2.0'))
             a=fixture(old,'0.2.0'); b=fixture(new,'0.2.1')
+            # Never accept a raw alternate manifest in incoming metadata,
+            # even if it resolves to the same lexical fixture location.
+            bad_alias=fixture(old,'0.2.0')
+            local=next(p for p in bad_alias['packages'] if p['name']=='from_variants')
+            local['manifest_path']=str(alias/'crates'/'relayhush-enum-compat'/'Cargo.toml')
+            with self.assertRaisesRegex(ValueError,'unexpected local package version or manifest path'):
+                normalize_metadata(bad_alias,alias,'0.2.0')
+            # Fixed booleans for owned synthetic temp roots only, no paths.
+            print('V021_METADATA_FIXTURE_TEMP_ROOT_ALIAS old='+str(Path(old)!=Path(old).resolve(strict=True)).lower()+
+                  ' new='+str(Path(new)!=Path(new).resolve(strict=True)).lower())
             self.assertEqual(normalize_metadata(a,Path(old),'0.2.0'),normalize_metadata(b,Path(new),'0.2.1'))
             b['packages'][-1]['features']['extra']=[]
             self.assertNotEqual(normalize_metadata(a,Path(old),'0.2.0'),normalize_metadata(b,Path(new),'0.2.1'))
