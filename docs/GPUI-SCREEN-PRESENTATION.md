@@ -75,3 +75,13 @@ uses the retained participant handle and O(1) publication lookup rather
 than scanning the room. No old frame is reused; decoding starts in a fresh
 bounded SDK stream. See the [authorized media lab](AUTHORIZED-TWO-PEER-MEDIA-LAB.md)
 for the current live repair verification status.
+
+The non-SFU test build exercises the same public-to-crate asynchronous
+repair wrapper as the native caller: an already present track triggers no
+repair, and the actual production reassert/detach schedule followed by
+revocation rejects a late track without resuming it. Verify with
+`cargo test --locked -p relayhush-media --no-default-features --lib screen_wait`
+and `cargo clippy --workspace --all-targets --locked -- -D warnings`. This
+addresses the unused-wrapper lint in [PR18 ordinary CI](https://github.com/paintdrip/relayhush/actions/runs/53243600803/job/164884322045)
+without weakening any lint or changing production timing/permissions. The
+offline regression is not hosted native transport evidence.

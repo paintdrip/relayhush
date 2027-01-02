@@ -238,11 +238,10 @@ mod tests {
         .await;
         assert_eq!(result, Ok(1));
         assert_eq!(observed.get(), 20);
-        let result = wait_with_timing(
+        let result = wait_for_track_with_repair(
             || true,
             || Some(2),
             |_| panic!("attached source must not retry"),
-            FAST,
         )
         .await;
         assert_eq!(result, Ok(2));
@@ -255,9 +254,11 @@ mod tests {
         signal.publish(permit);
         let detached = Cell::new(false);
         let actions = Cell::new(0);
+        // Test the production wrapper and actual repair timing, including its
+        // non-native test build where no SFU caller otherwise exists.
         let result = tokio::time::timeout(
-            Duration::from_millis(300),
-            wait_with_timing(
+            Duration::from_secs(5),
+            wait_for_track_with_repair(
                 || signal.accepts(permit),
                 || {
                     if detached.get() {
@@ -274,7 +275,6 @@ mod tests {
                     assert_ne!(action, RepairAction::Resume);
                     Ok(true)
                 },
-                FAST,
             ),
         )
         .await
