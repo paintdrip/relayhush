@@ -89,3 +89,36 @@
   отсутствие непрошеного восстановления входа и вход обычным способом.
   Не следует проверять миграцию на реальном пользовательском профиле
   автоматизированным инструментом или утверждать её до такого теста.
+
+### Регрессия выбора версии без сети
+
+`legacy_personal_and_future_stable_share_index_without_crossing_channels`
+передаёт один синтетический индекс без сети в штатный `select_offer`: историческая
+структура `v0.2.0.2` (личный Setup и отдельная контрольная сумма) записана первой,
+а гипотетическая `v0.2.1` содержит только имена MSI, portable ZIP и
+`SHA256SUMS.txt`. Содержимое и хеши исключительно синтетические. Проверяются
+точные URL и хеш **метаданных** файла контрольных сумм, отдельный случай
+четырёхчастного тега с правдоподобным именем стабильного пакета, отсутствие
+перехода personal в stable, выбор только подходящего формата для 0.2.0 и
+отсутствие повторного предложения для 0.2.1.
+
+`legacy_personal_to_stable_offer_is_manual_and_version_specific`
+вызывает реальные приватные UI-функции без запуска GUI, сети, загрузки или
+установщика: неподдерживаемый режим скрывает предложение, стабильный показывает
+его только при наличии версии, актуальная версия не показывает кнопку,
+и проверенная загрузка допускает только «Открыть папку» и «Удалить».
+В сборке с `voice` без `stable-client` дополнительный тест
+`actual_personal_voice_build_never_receives_stable_updater` проверяет штатный
+выбор режима без чтения либо записи установочных маркеров.
+
+```sh
+cargo test --locked -p relayhush-updater --all-features legacy_personal_and_future_stable_share_index_without_crossing_channels
+cargo test --locked -p relayhush-desktop --no-default-features --bin relayhush-desktop legacy_personal_to_stable_offer_is_manual_and_version_specific
+# Only in an already prepared, isolated native voice build environment:
+cargo test --locked -p relayhush-desktop --no-default-features --features voice --bin relayhush-desktop actual_personal_voice_build_never_receives_stable_updater
+```
+
+[SemVer](https://semver.org/), [GitHub REST releases and asset metadata](https://docs.github.com/en/rest/releases/releases#list-releases),
+[Cargo package version](https://doc.rust-lang.org/cargo/reference/manifest.html#the-version-field).
+Это регрессия исходников, не проверка опубликованного EXE, физической миграции,
+подписи, реального MSI/portable или разрешение выпустить `v0.2.1`.
