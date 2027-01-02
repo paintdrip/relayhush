@@ -1,5 +1,6 @@
 #[cfg(feature = "voice")]
 mod call;
+mod hotkeys;
 #[cfg(all(windows, feature = "voice"))]
 mod mic_panel;
 mod updates;
@@ -1515,36 +1516,7 @@ impl Shell {
                 p,
             ));
         }
-        for (i, key) in relayhush_desktop::HotkeyAction::ALL.into_iter().enumerate() {
-            let caption = if self.capturing == Some(key) {
-                tr(
-                    "Press a combination · Esc to cancel · Delete to clear",
-                    "Нажмите сочетание · Esc для отмены · Delete для сброса",
-                )
-                .to_string()
-            } else {
-                prefs
-                    .hotkeys
-                    .chord(key)
-                    .map(|c| c.display())
-                    .unwrap_or_else(|| tr("Not assigned", "Не назначено").into())
-            };
-            list = list.child(
-                btn(
-                    format!("hotkey-{i}"),
-                    format!("{}: {caption}", key.localized_label()),
-                    None,
-                    Intent::CaptureKey(key),
-                    p,
-                    cx,
-                    Look::Key,
-                )
-                .track_focus(&self.shortcut_rows[i]),
-            );
-        }
-        if let Some(n) = &self.key_notice {
-            list = list.child(fine(n.clone(), p).text_color(rgb(p.danger)));
-        }
+        list = list.child(self.shortcut_editor(prefs.hotkeys, p, cx));
         let shown = prefs.call_feedback_sounds;
         let owner = cx.entity().downgrade();
         list = list.child(
@@ -1994,13 +1966,20 @@ impl Render for Shell {
                 "DejaVu Sans"
             })
             .capture_key_down(cx.listener(|s, e, w, cx| s.capture(e, w, cx)))
+            .on_modifiers_changed(
+                cx.listener(|s, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    if s.capturing.is_some() {
+                        s.shortcut_modifiers = event.modifiers;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_action(cx.listener(|_, _: &Close, w, _| w.remove_window()))
             .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
             .on_action(cx.listener(|s, _: &Submit, w, cx| s.action(Intent::Submit, w, cx)))
             .on_action(cx.listener(|s, _: &CancelShortcut, w, cx| {
                 s.cancel_capture();
-                s.key_notice = None;
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();

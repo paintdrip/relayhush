@@ -339,26 +339,60 @@ try {
           if($null -eq $focused -or $focused.Current.ProcessId -ne $p.Id -or $focused.Current.Name -cne ($action+': '+$caption)){throw 'Refused unfocused shortcut row'}
           KeysOwn ' '
         }
-        $null=FindOwn ($action+': Press a combination · Esc to cancel · Delete to clear') 'ControlType.Button'
+        $null=FindOwn 'Waiting for keys…' ''
+      }
+      function AssertShortcutEditorClosed {
+        $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'hotkey-pending-status')
+        $until=(Get-Date).AddSeconds(6)
+        do {
+          $nodes=@($element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object {$_.Current.ProcessId -eq $p.Id})
+          if($nodes.Count -eq 0){return}
+          Start-Sleep -Milliseconds 100
+        }while((Get-Date) -lt $until -and -not $p.HasExited)
+        throw 'Owned pending shortcut editor did not close'
       }
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_ASSIGN_MIC'
       BeginOwned 'Mute toggle' 'F9';KeysOwn '^+m'
+      $null=FindOwn 'Pending: Ctrl+Shift+M' ''
+      $null=FindOwn 'Mute toggle: F9' 'ControlType.Button' # pending is not live
+      Invoke-OwnedButton 'Apply';AssertShortcutEditorClosed
+      $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
+      Invoke-OwnedButton 'Reset all shortcuts'
+      $null=FindOwn 'Mute toggle: F9' 'ControlType.Button'
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
+      BeginOwned 'Mute toggle' 'F9';KeysOwn '^+m';Invoke-OwnedButton 'Apply'
       $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_REJECT_DUPLICATE'
-      BeginOwned 'Deafen toggle' 'F10';KeysOwn '^+m'
-      $null=FindOwn 'Deafen toggle: Press a combination · Esc to cancel · Delete to clear' 'ControlType.Button'
+      BeginOwned 'Deafen toggle' 'F10';KeysOwn '^m'
+      $null=FindOwn 'Already assigned: Mute toggle' '' # primary-key conflict even with distinct modifiers
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_CANCEL_PRESERVES_BINDINGS'
-      KeysOwn '{ESC}'
+      KeysOwn '{ESC}';AssertShortcutEditorClosed
       $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
       $null=FindOwn 'Mute toggle: Ctrl+Shift+M' 'ControlType.Button'
+      BeginOwned 'Deafen toggle' 'F10';KeysOwn '^w'
+      $null=FindOwn 'Pending: Ctrl+W' ''
+      KeysOwn '{ESC}';AssertShortcutEditorClosed
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_CLEAR_ONE_BINDING'
       BeginOwned 'Deafen toggle' 'F10';KeysOwn '{DELETE}'
+      $null=FindOwn 'Pending: Not assigned' ''
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
+      KeysOwn '{ENTER}';AssertShortcutEditorClosed # explicit keyboard confirmation
       $null=FindOwn 'Deafen toggle: Not assigned' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_RECORD_APP_CLOSE_KEY_WITHOUT_CLOSING'
       BeginOwned 'Deafen toggle' 'Not assigned';KeysOwn '^w'
+      $null=FindOwn 'Pending: Ctrl+W' ''
+      Invoke-OwnedButton 'Apply';AssertShortcutEditorClosed
       $null=FindOwn 'Deafen toggle: Ctrl+W' 'ControlType.Button'
+      BeginOwned 'Deafen toggle' 'Ctrl+W';Invoke-OwnedButton 'Default'
+      $null=FindOwn 'Pending: F10' ''
+      Invoke-OwnedButton 'Apply';AssertShortcutEditorClosed
+      $null=FindOwn 'Deafen toggle: F10' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_SHORTCUT_STEP_ASSIGN_DEAFEN'
-      BeginOwned 'Deafen toggle' 'Ctrl+W';KeysOwn '^+d'
+      BeginOwned 'Deafen toggle' 'F10';KeysOwn '^+d'
+      $null=FindOwn 'Pending: Ctrl+Shift+D' ''
+      Invoke-OwnedButton 'Apply';AssertShortcutEditorClosed
       $null=FindOwn 'Deafen toggle: Ctrl+Shift+D' 'ControlType.Button'
       Write-Host 'WINDOWS_GPUI_REAL_SHORTCUT_EDITOR_CHANGED_BOTH_CONFLICT_CANCEL_CLEAR_IN_OWNED_WINDOW'
     }

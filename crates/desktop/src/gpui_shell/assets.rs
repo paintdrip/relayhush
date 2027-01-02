@@ -4,6 +4,10 @@ use std::borrow::Cow;
 pub(super) struct Assets;
 const DRAWINGS: &[(&str, &str)] = &[
     ("expand", "M6 9l6 6 6-6"),
+    (
+        "keyboard",
+        "M3 5h18v14H3zM6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 15h10",
+    ),
     ("home", "M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"),
     ("room", "M9 4 7 20m10-16-2 16M4 9h16M3 15h16"),
     ("voice", "M4 10h4l5-4v12l-5-4H4z M17 9q3 3 0 6m2-9q6 6 0 12"),

@@ -105,6 +105,12 @@ enum Intent {
     RenameProfile,
     AvatarApply(bool),
     CaptureKey(relayhush_desktop::HotkeyAction),
+    ApplyKey,
+    CancelKey,
+    ClearKey,
+    DefaultKey,
+    AlternateKey(u16),
+    ResetKeys,
     CheckUpdates,
     DownloadUpdate(DownloadChoice),
     #[cfg(feature = "portable-provenance")]
@@ -207,9 +213,9 @@ struct Shell {
     last_message: Option<(i64, i64)>,
     system_reduced: bool,
     wide_collapsed: bool,
-    capturing: Option<relayhush_desktop::HotkeyAction>,
+    capturing: Option<relayhush_desktop::hotkey_editor::ShortcutEdit>,
     shortcut_rows: [gpui::FocusHandle; 4],
-    key_notice: Option<String>,
+    shortcut_modifiers: gpui::Modifiers,
     advanced: bool,
     signin_attempted: bool,
     signin_revisions: (u64, u64),
@@ -346,7 +352,7 @@ impl Shell {
             wide_collapsed: false,
             capturing: None,
             shortcut_rows: std::array::from_fn(|_| cx.focus_handle()),
-            key_notice: None,
+            shortcut_modifiers: Default::default(),
             advanced: false,
             signin_attempted: false,
             signin_revisions: (0, 0),
@@ -381,17 +387,45 @@ impl Shell {
     }
     fn cancel_capture(&mut self) {
         self.capturing = None;
+        self.shortcut_modifiers = Default::default();
         self.session
             .prefs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .hotkey_capture = false;
     }
+    fn proposed_key(&mut self, chord: Option<relayhush_desktop::HotkeyChord>) {
+        if let Some(edit) = &mut self.capturing {
+            let bindings = self
+                .session
+                .prefs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .hotkeys;
+            edit.propose(bindings, chord);
+        }
+    }
+    fn apply_key(&mut self) {
+        let committed = self.capturing.as_mut().is_some_and(|edit| {
+            edit.apply(
+                &mut self
+                    .session
+                    .prefs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .hotkeys,
+            )
+        });
+        if committed {
+            self.cancel_capture();
+            self.persist();
+        }
+    }
     fn capture(&mut self, e: &gpui::KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        use relayhush_desktop::{HotkeyChord, HotkeyError};
-        let Some(action) = self.capturing else {
+        use relayhush_desktop::{HotkeyChord, hotkey_editor::EditError};
+        if self.capturing.is_none() {
             return;
-        };
+        }
         w.prevent_default();
         cx.stop_propagation();
         if e.is_held {
@@ -399,16 +433,15 @@ impl Shell {
         }
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-        if key == "escape" {
+        let unmodified = !m.control && !m.shift && !m.alt && !m.platform && !m.function;
+        if key == "escape" && unmodified {
             self.cancel_capture();
-            cx.notify();
+        } else if key == "enter" && unmodified {
+            self.apply_key();
+        } else if key == "delete" && unmodified {
+            self.proposed_key(None);
+        } else if matches!(key, "control" | "ctrl" | "alt" | "shift" | "cmd" | "super") {
             return;
-        }
-        if matches!(key, "control" | "ctrl" | "alt" | "shift" | "cmd" | "super") {
-            return;
-        }
-        let chord = if matches!(key, "backspace" | "delete") {
-            None
         } else {
             let code = key
                 .strip_prefix('f')
@@ -428,42 +461,15 @@ impl Shell {
                     }
                     _ => None,
                 });
-            if m.platform || m.function || code.is_none() {
-                self.key_notice =
-                    Some(tr("Unsupported shortcut", "Эта комбинация не поддерживается").into());
-                cx.notify();
-                return;
-            }
-            code.map(|k| HotkeyChord::new(k, m.control, m.shift, m.alt))
-        };
-        let outcome = self
-            .session
-            .prefs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .hotkeys
-            .assign(action, chord);
-        match outcome {
-            Ok(()) => {
-                self.cancel_capture();
-                self.key_notice = None;
-                self.persist();
-            }
-            Err(HotkeyError::Conflict(a)) => {
-                self.key_notice = Some(format!(
-                    "{}: {}",
-                    tr("Already assigned", "Уже назначено"),
-                    a.localized_label()
-                ))
-            }
-            Err(HotkeyError::Invalid) => {
-                self.key_notice = Some(
-                    tr(
-                        "Use a function key or a letter with Ctrl, Alt or Shift.",
-                        "Используйте F-клавишу или букву с Ctrl, Alt или Shift.",
-                    )
-                    .into(),
-                )
+            if m.platform || m.function || matches!(key, "escape" | "delete" | "tab" | "enter") {
+                self.capturing.as_mut().unwrap().reject(EditError::Reserved);
+            } else if let Some(k) = code {
+                self.proposed_key(Some(HotkeyChord::new(k, m.control, m.shift, m.alt)));
+            } else {
+                self.capturing
+                    .as_mut()
+                    .unwrap()
+                    .reject(EditError::Unsupported);
             }
         }
         cx.notify();
@@ -868,6 +874,9 @@ impl Shell {
                 }
             }
             Intent::CaptureKey(a) => {
+                if self.pane != Pane::Settings {
+                    return;
+                }
                 // UI Automation activation is not a mouse click and may leave a
                 // previous editor focused. Keep native input and its focus ring
                 // on the exact selected row while and after recording.
@@ -877,13 +886,36 @@ impl Shell {
                 {
                     w.focus(&self.shortcut_rows[i], cx);
                 }
-                self.capturing = Some(a);
-                self.key_notice = None;
+                self.capturing = Some(relayhush_desktop::hotkey_editor::ShortcutEdit::new(a));
+                self.shortcut_modifiers = Default::default();
                 self.session
                     .prefs
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .hotkey_capture = true;
+            }
+            Intent::ApplyKey => self.apply_key(),
+            Intent::CancelKey => self.cancel_capture(),
+            Intent::ClearKey => self.proposed_key(None),
+            Intent::DefaultKey => {
+                if let Some(edit) = self.capturing {
+                    self.proposed_key(
+                        relayhush_desktop::HotkeyBindings::default().chord(edit.action),
+                    );
+                }
+            }
+            Intent::AlternateKey(key) => self.proposed_key(Some(
+                relayhush_desktop::HotkeyChord::new(key, false, false, false),
+            )),
+            Intent::ResetKeys => {
+                if self.pane == Pane::Settings && self.capturing.is_none() {
+                    self.session
+                        .prefs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .hotkeys = Default::default();
+                    self.persist();
+                }
             }
             Intent::Room(id) => {
                 self.switch(Pane::Conversation, w, cx);

@@ -1,5 +1,6 @@
 //! Native client state and bounded asynchronous HTTP transport.
 pub mod device_choice;
+pub mod hotkey_editor;
 pub mod i18n;
 pub mod invite_link;
 pub use i18n::{
