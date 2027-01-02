@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sender-source-diagnostic-only:
-    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.event.created == true && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1 && github.ref == 'refs/heads/diagnostic/group-sender-counters-20270102'
+    if: github.repository == 'paintdrip/relayhush' && github.event.repository.id == 1511597455 && github.actor == 'paintdrip' && github.triggering_actor == 'paintdrip' && github.event_name == 'push' && github.event.created == true && github.event.forced != true && github.event.deleted != true && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1 && github.ref == 'refs/heads/diagnostic/group-sender-counters-20270102'
     runs-on: ubuntu-24.04
     timeout-minutes: 42
     env:
