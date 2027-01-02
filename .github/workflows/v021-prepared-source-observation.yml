@@ -1,0 +1,61 @@
+name: v0.2.1 prepared source observation (non-authorizing)
+on:
+  push:
+    branches: ['review/v021-prepared-source-observation-20270102']
+permissions:
+  contents: read
+jobs:
+  exact-prepared-source-observation:
+    if: github.repository == 'paintdrip/relayhush' && github.event_name == 'push' && github.ref == 'refs/heads/review/v021-prepared-source-observation-20270102'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - name: Validate strict non-authorizing source comparison fixtures
+        shell: pwsh
+        run: python -B -m unittest discover -s scripts -p 'test_v021_prepared_source_observation.py'
+      - name: Detached exact product input; fetch locked public Rust source archives only
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'relayhush-v021-product-85ce'
+          if (Test-Path $source) { throw 'Refusing reused product source checkout' }
+          git worktree add --detach $source 85ce38a8c613b4e4df7a5fd1c03fae99a90919b1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $source
+          try {
+            cargo fetch --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+      - name: Complete actual Windows prepared Rust source observation only
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'relayhush-v021-product-85ce'
+          $work = Join-Path $env:RUNNER_TEMP 'relayhush-v021-prepared-source-observation'
+          $report = Join-Path $env:RUNNER_TEMP 'relayhush-v021-prepared-source-observation.json'
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'relayhush-v021-query-target'
+          python -B scripts/rehearse_v021_prepared_source.py --source $source --work $work --output $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain at most one bounded source comparison JSON, no native evidence or package
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relayhush-v021-prepared-source-observation-ONLY
+          path: ${{ runner.temp }}/relayhush-v021-prepared-source-observation.json
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: false
