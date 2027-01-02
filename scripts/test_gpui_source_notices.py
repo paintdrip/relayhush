@@ -12,6 +12,30 @@ import unittest
 ROOT=Path(__file__).resolve().parents[1]
 DIR=ROOT / 'tools' / 'native-notices'
 REF=DIR/'gpui-referenced-notices'
+FIXTURE=ROOT/'scripts'/'fixtures'/'gpui-ux-v020'
+FIXTURE_SHA={
+    'Cargo.lock':'757c3fc36d60c783c39eca19e9cd1cbd88e3888d987289ffeafbd1015ddd20db',
+    'workspace.toml':'ad44778057cd5752a46feb67fe6b0a9993d8252ffbce8ef32a8df144e6a57146',
+    'desktop.toml':'a64c7744e62f5e822097101af7ef249ca84f5f1644ae3c542ea703333c04a303',
+}
+PRODUCTS=('appaudio','core','desktop','media','platform','server','updater')
+
+def historical_fixture(name):
+    raw=(FIXTURE/name).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=FIXTURE_SHA[name]:
+        raise AssertionError('Changed historical GPUI source fixture: '+name)
+    return raw
+
+def version_only_model(old):
+    # Derive the sole permitted *test* .1 input from independently fixed .0
+    # bytes, never by rewriting the actual checkout under review.
+    for name in PRODUCTS:
+        anchor=f'[[package]]\nname = "relayhush-{name}"\nversion = "0.2.0"\n'.encode()
+        if old.count(anchor)!=1:
+            raise AssertionError('Historical workspace package anchor differs')
+        old=old.replace(anchor,anchor.replace(b'0.2.0',b'0.2.1'),1)
+    return old
+
 spec=importlib.util.spec_from_file_location('gpui_source_delta',DIR/'gpui_source_delta.py')
 source=importlib.util.module_from_spec(spec); spec.loader.exec_module(source)
 
@@ -24,7 +48,7 @@ class GpuiNotices(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'color never'):source.read_tree(f)
     def test_actual_windows_host_delta_registry_pins_and_counts(self):
         d=json.loads((DIR/'gpui-windows-host-difference.json').read_text(encoding='utf-8'))
-        raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+        raw=historical_fixture('Cargo.lock')
         import sys
         sys.path.insert(0,str(DIR))
         try:
@@ -45,7 +69,7 @@ class GpuiNotices(unittest.TestCase):
         sys.path.insert(0,str(DIR))
         try:
             from gpui_host_evidence import known_lock_pair,require_package_rows,project_gateway_lock
-            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            raw=historical_fixture('Cargo.lock')
             base=known_lock_pair(raw)
             self.assertEqual(len(project_gateway_lock(raw))-len(base),len(b' "accesskit 0.24.1",\n'))
             for damaged in (raw.replace(b'"accesskit 0.24.1"',b'"accesskit 0.24.2"',1),raw+b'\n',base):
@@ -59,7 +83,7 @@ class GpuiNotices(unittest.TestCase):
         sys.path.insert(0,str(DIR))
         try:
             from gpui_host_evidence import known_lock_pair,GATEWAY_LF,project_ux_desktop_edges
-            raw=project_ux_desktop_edges((ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n'))
+            raw=project_ux_desktop_edges(historical_fixture('Cargo.lock'))
             edge=b' "relayhush-updater",\n "rustls",\n'
             before=raw.replace(edge,b' "relayhush-updater",\n',1)
             self.assertEqual(hashlib.sha256(before).hexdigest(),GATEWAY_LF)
@@ -73,7 +97,7 @@ class GpuiNotices(unittest.TestCase):
         sys.path.insert(0,str(DIR))
         try:
             from gpui_host_evidence import known_lock_pair,project_ux_desktop_edges,VOICE_TLS_LF
-            raw=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            raw=historical_fixture('Cargo.lock')
             previous=project_ux_desktop_edges(raw)
             self.assertEqual(hashlib.sha256(previous).hexdigest(),VOICE_TLS_LF)
             self.assertEqual(known_lock_pair(previous),known_lock_pair(raw))
@@ -92,7 +116,7 @@ class GpuiNotices(unittest.TestCase):
         sys.path.insert(0,str(DIR))
         try:
             from gpui_host_evidence import require_ux_manifest,require_ux_manifest_checkout,require_ux_focus_features,UX_FOCUS_FEATURES
-            manifest=(ROOT/'crates/desktop/Cargo.toml').read_text(encoding='utf-8')
+            manifest=historical_fixture('desktop.toml').decode('utf-8')
             require_ux_manifest(manifest)
             lf=manifest.encode('utf-8')
             require_ux_manifest_checkout(lf,lf)
@@ -158,6 +182,38 @@ class GpuiNotices(unittest.TestCase):
                                      (good+'snap v1.1.1|BSD-3-Clause\n',False)):
                     graph.write_text(bad)
                     with self.assertRaises(ValueError):require_legacy_chrono_absent(graph,portable=portable)
+        finally:sys.path.remove(str(DIR))
+
+    def test_current_version_scope_never_rebinds_historical_review(self):
+        import sys
+        sys.path.insert(0,str(DIR))
+        try:
+            from gpui_host_evidence import known_lock_pair,require_ux_manifest_checkout,UX_DIRECT_LF
+            old=historical_fixture('Cargo.lock')
+            self.assertEqual(hashlib.sha256(old).hexdigest(),UX_DIRECT_LF)
+            workspace=historical_fixture('workspace.toml')
+            desktop=historical_fixture('desktop.toml')
+            current=(ROOT/'Cargo.lock').read_bytes().replace(b'\r\n',b'\n')
+            actual=(ROOT/'Cargo.toml').read_bytes().replace(b'\r\n',b'\n')
+            version=tomllib.loads(actual.decode('utf-8'))['workspace']['package']['version']
+            self.assertIn(version,('0.2.0','0.2.1'))
+            modeled=version_only_model(old)
+            anchor=b'[workspace.package]\nversion = "0.2.0"'
+            self.assertEqual(workspace.count(anchor),1)
+            if version=='0.2.0':
+                self.assertEqual(actual,workspace)
+                self.assertEqual(current,old)
+                self.assertEqual(known_lock_pair(current),known_lock_pair(old))
+            else:
+                self.assertEqual(actual,workspace.replace(anchor,anchor.replace(b'0.2.0',b'0.2.1'),1))
+                self.assertEqual(current,modeled)
+                with self.assertRaises(ValueError):known_lock_pair(current)
+            # Even the exact version-only candidate is not historically approved.
+            for bad in (modeled,modeled+b'\n',
+                        modeled.replace(b'"arboard",',b'"arboard 9.9.9",',1),
+                        modeled.replace(b'5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb',b'0'*64,1)):
+                with self.assertRaises(ValueError):known_lock_pair(bad)
+            require_ux_manifest_checkout((ROOT/'crates/desktop/Cargo.toml').read_bytes(),desktop)
         finally:sys.path.remove(str(DIR))
 
     def test_exact_immutable_sources_and_packaged_inputs(self):

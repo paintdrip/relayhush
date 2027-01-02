@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/desktop", "crates/server", "crates/platform", "crates/media", "crates/appaudio", "crates/updater", "crates/relayhush-enum-compat"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/paintdrip/relayhush"
+rust-version = "1.101"
+
+# First-party, source-only compatibility derive for the two pinned LiveKit data crates.
+# Neither the upstream from_variants implementation nor from_variants_impl is used.
+[patch.crates-io]
+from_variants = {path="crates/relayhush-enum-compat"}

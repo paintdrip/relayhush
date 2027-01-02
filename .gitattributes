@@ -41,3 +41,6 @@ tools/native-notices/gpui-prepared-source-model.json -text
 
 # Original RGBA application icon, pinned by source archive guard.
 crates/desktop/assets/relayhush.ico -text
+
+# Historical GPUI source-review test fixtures are immutable original Git blob bytes.
+scripts/fixtures/gpui-ux-v020/** -text
