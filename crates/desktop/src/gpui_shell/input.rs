@@ -752,7 +752,7 @@ impl Render for TextInput {
             .items_center()
             .rounded(px(7.))
             .border_1()
-            .border_color(rgb(self.colors.line))
+            .border_color(rgb(self.colors.control))
             .focus_visible(|s| s.border_color(rgb(self.colors.accent)))
             .bg(rgb(self.colors.field))
             .text_color(rgb(self.colors.text))

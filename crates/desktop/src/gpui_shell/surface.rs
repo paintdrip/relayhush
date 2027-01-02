@@ -220,13 +220,13 @@ fn btn(
         Look::Plain | Look::Symbol => b
             .bg(rgb(p.field))
             .border_color(rgb(p.control))
-            .hover(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.control)))
-            .active(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.text))),
+            .hover(move |s| s.bg(rgb(p.hover)))
+            .active(move |s| s.bg(rgb(p.hover))),
         Look::Danger => b
             .bg(rgb(p.field))
             .border_color(rgb(p.danger))
             .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.hover)).border_color(rgb(p.text))),
+            .active(move |s| s.bg(rgb(p.hover))),
         Look::Flat | Look::Option | Look::Setting | Look::Toggle(_) => b
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.line))),
@@ -957,7 +957,7 @@ impl Shell {
                     .cursor_pointer()
                     .hover(move |e| e.bg(rgb(p.hover)))
                     .active(move |e| e.bg(rgb(p.line)))
-                    .focus_visible(move |e| e.border_1().border_color(rgb(p.accent)))
+                    .focus_visible(move |e| e.border_color(rgb(p.accent)))
                     .on_click(cx.listener(|me, _: &ClickEvent, w, c| {
                         me.action(Intent::Pane(Pane::Profile), w, c)
                     }))
@@ -967,7 +967,7 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .px(px(12.))
-                    .border_t_1()
+                    .border_1()
                     .border_color(rgb(p.line))
                     .child(avatar(
                         "account-bar-avatar",
@@ -978,10 +978,12 @@ impl Shell {
                     ))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .child(div().truncate().child(a.name.clone()))
                             .child(fine(format!("#{}", a.user_id), p)),
-                    ),
+                    )
+                    .child(icon("next", p.subtle, 16.)),
             );
         }
         panel.into_any_element()

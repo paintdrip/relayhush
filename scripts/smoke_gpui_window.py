@@ -234,7 +234,7 @@ def main():
             else:raise RuntimeError('one-use invitation replay was accepted')
         if group_ids[0]!=group_ids[1] or group_ids[0]==room:raise RuntimeError('different owner group')
         print('GPUI_NATIVE_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',flush=True)
-        click('Настройки','push button');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
+        click('Настройки','push button');target('Тема: Тёмная');snap('settings-dark.png');click('Тема: Тёмная','push button');click('Язык: Русский','push button');target('Theme: Light');snap('settings-light.png')
         # Groups are present in the real accessibility tree, not mere paint.
         def grouped(label, section):
             node=target(label,'push button');parent=node.parent
@@ -257,13 +257,28 @@ def main():
         snap('settings-narrow.png')
         print('GPUI_NATIVE_SETTINGS_GROUPS_AND_NARROW_ROWS_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
+        # A normal mouse click sets focus; inspect the native focus order and invoke
+        # the same theme button with Space. Never send input to another process.
+        click('Theme: Light','push button')
+        target('Theme: Dark','push button')
+        def focused(label):
+            node=named(label,'push button')
+            return node and node.getState().contains(pyatspi.STATE_FOCUSED)
+        until(lambda:focused('Theme: Dark'),'focused native theme button')
+        sp.run(['xdotool','windowfocus','--sync',wid,'key','Tab'],check=True)
+        until(lambda:focused('Reduce motion: Off'),'Tab moves to the next settings row')
+        sp.run(['xdotool','key','shift+Tab'],check=True)
+        until(lambda:focused('Theme: Dark'),'Shift+Tab returns to the native theme row')
+        sp.run(['xdotool','key','space'],check=True)
+        target('Theme: Light','push button')
+        print('GPUI_NATIVE_KEYBOARD_TAB_AND_SPACE_VERIFIED',flush=True)
         # Ordinary close: request per-window WM_DELETE_WINDOW; no process kill as successful completion.
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         p=process([client]);wid=place_owned();target('Other sign-in options');click('Settings','push button');target('Theme: Light')
         sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         # The pinned X11 platform explicitly uses GPUI_X11_SCALE_FACTOR (not a zoomed bitmap).
         # Measure actual window dimensions and use an ordinary, owned settings button at each scale.
-        for scale in (1.25,1.50):
+        for scale in (1.25,1.50,2.00):
             env['GPUI_X11_SCALE_FACTOR']=str(scale)
             p=process([client]);wid=place_owned();target('Other sign-in options')
             measured=owned_dimensions(wid)
@@ -273,6 +288,18 @@ def main():
             bounds=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
             if bounds.width<=0 or bounds.height<32:raise RuntimeError('Native preferences hit target compressed')
             print(f'GPUI_NATIVE_DPI_ACTUAL scale={scale} window={measured} row_height={bounds.height}',flush=True)
+            # Keep the actual 620x680 logical setting surface within the private
+            # display at every DPI; no scaled mockup or screenshot manipulation.
+            width,height=round(620*scale),round(680*scale)
+            sp.run(['xdotool','windowsize','--sync',wid,str(width),str(height)],check=True)
+            n=target('Theme: Light','push button')
+            b=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+            if b.width<round(160*scale) or b.height<round(32*scale) or b.x<0 or b.x+b.width>width:
+                raise RuntimeError('Native DPI settings row clipped')
+            snap(f'settings-light-{round(scale*100)}.png')
+            click('Theme: Light','push button');target('Theme: Dark','push button')
+            snap(f'settings-dark-{round(scale*100)}.png')
+            click('Theme: Dark','push button');target('Theme: Light','push button')
             sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True);assert p.wait(timeout=8)==0
         print('GPUI_NATIVE_MEMBER_PASS: origin-bound invite, actual GUI text round trip, dark/light and language persistence; no media or physical hardware claim')
 
