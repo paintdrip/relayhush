@@ -472,8 +472,18 @@ try {
     }
     function Get-PrivateAttachmentRows {
       if($ctrl.HasExited -or $p.HasExited){throw 'Private attachment fixture process exited'}
-      try{RequestFixture ($path+'/messages') $owner $null}
-      catch{throw 'The independently authorized private chat observation failed'}
+      try{
+        # Invoke-RestMethod emits a top-level JSON array as one pipeline object.
+        # Assign it first and enumerate the array explicitly, never project .id
+        # over a nested array (PowerShell would return System.Object[]).
+        $rows=RequestFixture ($path+'/messages') $owner $null
+        if($rows -isnot [array]){throw 'Expected the private room message array'}
+        $seen=[System.Collections.Generic.HashSet[long]]::new()
+        foreach($row in $rows){
+          if($row -isnot [pscustomobject] -or $null -eq $row.PSObject.Properties['id'] -or ($row.id -isnot [int] -and $row.id -isnot [long]) -or [long]$row.id -le 0 -or !$seen.Add([long]$row.id)){throw 'Invalid or duplicate private message identity'}
+          $row
+        }
+      }catch{throw 'The independently authorized private chat observation failed'}
     }
     function Get-RoomSnapshot {
       # Both clients are synthetic accounts in this independently owned loopback room.

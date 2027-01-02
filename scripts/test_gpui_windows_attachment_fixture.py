@@ -30,3 +30,10 @@ class NativeAttachmentFixture(unittest.TestCase):
         self.assertLess(test.index('Assert-RoomUnchanged $plainBaseline'),test.index("KeysOwn '{ENTER}'"))
         self.assertLess(test.index("Get-Clipboard -Raw"),test.index("KeysOwn '{ENTER}'"))
         self.assertIn('WINDOWS_GPUI_TWO_DISTINCT_FRIEND_INVITATIONS_SAME_GROUP_REPLAY_REFUSED',self.probe)
+
+    def test_exact_powershell_rest_array_contract_precedes_real_native_fixture(self):
+        self.assertIn('test_gpui_windows_attachment_rows.ps1',self.workflow)
+        self.assertLess(self.workflow.index('test_gpui_windows_attachment_rows.ps1'),self.workflow.index('-VerifyChatAttachments'))
+        body=self.probe.split('function Get-PrivateAttachmentRows',1)[1].split('function Get-RoomSnapshot',1)[0]
+        for marker in ('foreach($row in $rows)','$rows -isnot [array]','Invalid or duplicate private message identity'):
+            self.assertIn(marker,body)

@@ -83,6 +83,8 @@ jobs:
         run: |
           python -B -m unittest discover -s scripts -p 'test_gpui_windows_attachment_fixture.py'
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          pwsh -NoLogo -NoProfile -File scripts/test_gpui_windows_attachment_rows.ps1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
           pwsh -NoLogo -NoProfile -STA -File scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe -VerifyChatAttachments
           if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Retain empty first-run screen only, even if a later private action fails
