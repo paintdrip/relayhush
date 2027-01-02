@@ -60,6 +60,17 @@ impl ImageUi {
         self.draft = None;
         self.notice = None;
     }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn can_confirm(&self, generation: u64) -> bool {
+        self.generation == generation && !self.preparing && self.draft.is_some()
+    }
+    pub fn cancel_if(&mut self, generation: u64) {
+        if self.generation == generation {
+            self.cancel();
+        }
+    }
     pub fn begin(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         self.preparing = true;

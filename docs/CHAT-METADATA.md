@@ -93,3 +93,8 @@ and all transport clones are consumed/dropped. This is verified with two
 unconsumed responses, rejection of a third, drop/recovery and a held body-data
 clone. The pinned [Bytes owner API](https://docs.rs/bytes/1.12.2/bytes/struct.Bytes.html#method.from_owner)
 supports this without adding a dependency.
+
+Send and Cancel use the exact locally displayed image generation; a delayed
+activation from an older preview cannot send or erase a replacement in the same
+room. Reaction and pin buttons carry the desired state from their displayed
+label rather than blindly inverting a newer synchronized value.

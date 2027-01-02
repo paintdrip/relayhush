@@ -101,13 +101,13 @@ enum Intent {
     CreateInvite,
     CopyInvite,
     CopyMessage(i64, i64),
-    React(i64, i64, String),
-    PinMessage(i64, i64),
+    React(i64, i64, String, bool),
+    PinMessage(i64, i64, bool),
     PinnedMessages(i64),
     PickChatImage(i64),
     PasteChatImage(i64),
-    SendChatImage(i64),
-    CancelChatImage(i64),
+    SendChatImage(i64, u64),
+    CancelChatImage(i64, u64),
     ViewChatImage(i64, i64, bool),
     CloseChatImage,
     Language,
@@ -1232,14 +1232,17 @@ impl Shell {
                     self.paste_chat_image(room, w, cx);
                 }
             }
-            Intent::SendChatImage(room) => {
+            Intent::SendChatImage(room, generation) => {
                 if self.chat_surface_visible() {
-                    self.session.send_image(room);
+                    self.session.send_image(room, generation);
                 }
             }
-            Intent::CancelChatImage(room) => {
-                if self.session.selected == Some(room) && !self.session.image_uploading() {
-                    self.session.image_ui.cancel();
+            Intent::CancelChatImage(room, generation) => {
+                if self.chat_surface_visible()
+                    && self.session.selected == Some(room)
+                    && !self.session.image_uploading()
+                {
+                    self.session.image_ui.cancel_if(generation);
                 }
             }
             Intent::ViewChatImage(room, id, thumbnail) => {
@@ -1248,11 +1251,25 @@ impl Shell {
                 }
             }
             Intent::CloseChatImage => self.session.close_image(),
-            Intent::React(room, message, emoji) => self.session.react(room, message, emoji),
-            Intent::PinMessage(room, message) => self.session.pin_message(room, message),
-            Intent::PinnedMessages(room) => self.session.toggle_pins(room),
+            Intent::React(room, message, emoji, selected) => {
+                if self.chat_surface_visible() {
+                    self.session.react(room, message, emoji, selected);
+                }
+            }
+            Intent::PinMessage(room, message, pinned) => {
+                if self.chat_surface_visible() {
+                    self.session.pin_message(room, message, pinned);
+                }
+            }
+            Intent::PinnedMessages(room) => {
+                if self.chat_surface_visible() {
+                    self.session.toggle_pins(room);
+                }
+            }
             Intent::CopyMessage(room, message) => {
-                if let Some(text) = self.session.message_text(room, message) {
+                if self.chat_surface_visible()
+                    && let Some(text) = self.session.message_text(room, message)
+                {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     self.session.notice = tr("Text copied", "Текст скопирован").into();
                 }

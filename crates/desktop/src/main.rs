@@ -611,10 +611,10 @@ impl App {
         }
     }
     #[cfg(feature = "gpui-shell")]
-    fn send_image(&mut self, room: i64) {
+    fn send_image(&mut self, room: i64, generation: u64) {
         if self.selected != Some(room)
             || !self.can_message(room)
-            || self.image_ui.preparing
+            || !self.image_ui.can_confirm(generation)
             || self.image_uploading()
         {
             return;
@@ -696,7 +696,7 @@ impl App {
         self.start(req);
     }
     #[cfg(feature = "gpui-shell")]
-    fn react(&mut self, room: i64, message: i64, emoji: String) {
+    fn react(&mut self, room: i64, message: i64, emoji: String, selected: bool) {
         if self.selected != Some(room)
             || !relayhush_desktop::REACTION_EMOJI.contains(&emoji.as_str())
         {
@@ -709,11 +709,13 @@ impl App {
             .find(|m| m.id == message)
         {
             let mine = item.reactions.iter().any(|r| r.emoji == emoji && r.mine);
-            self.start_message_action(Request::Reaction(room, message, emoji, !mine));
+            if mine != selected {
+                self.start_message_action(Request::Reaction(room, message, emoji, selected));
+            }
         }
     }
     #[cfg(feature = "gpui-shell")]
-    fn pin_message(&mut self, room: i64, message: i64) {
+    fn pin_message(&mut self, room: i64, message: i64, pinned: bool) {
         if self.selected != Some(room) || !self.can_pin(room) {
             return;
         }
@@ -723,7 +725,9 @@ impl App {
             .chain(self.pinned_messages.iter())
             .find(|m| m.id == message)
         {
-            self.start_message_action(Request::PinMessage(room, message, !item.pinned));
+            if item.pinned != pinned {
+                self.start_message_action(Request::PinMessage(room, message, pinned));
+            }
         }
     }
     #[cfg(feature = "gpui-shell")]
@@ -3303,30 +3307,30 @@ mod main_ui_tests {
         member.start(Request::Messages(room));
         complete(&mut member);
         assert_eq!(member.messages[0].id, id);
-        owner.react(room, id, "👍".into());
+        owner.react(room, id, "👍".into(), true);
         complete(&mut owner);
         assert!(owner.messages[0].reactions[0].mine);
         member.start(Request::Messages(room));
         complete(&mut member);
         assert_eq!(member.messages[0].reactions[0].count, 1);
         assert!(!member.messages[0].reactions[0].mine);
-        member.react(room, id, "👍".into());
+        member.react(room, id, "👍".into(), true);
         complete(&mut member);
         owner.start(Request::Messages(room));
         complete(&mut owner);
         assert_eq!(owner.messages[0].reactions[0].count, 2);
-        member.react(room, id, "👍".into());
+        member.react(room, id, "👍".into(), false);
         complete(&mut member);
         owner.start(Request::Messages(room));
         complete(&mut owner);
         assert_eq!(owner.messages[0].reactions[0].count, 1);
         assert!(owner.can_pin(room) && !member.can_pin(room));
-        owner.pin_message(room, id);
+        owner.pin_message(room, id, true);
         complete(&mut owner);
         member.toggle_pins(room);
         complete(&mut member);
         assert_eq!(member.pinned_messages[0].id, id);
-        owner.pin_message(room, id);
+        owner.pin_message(room, id, false);
         complete(&mut owner);
         member.start(Request::Messages(room));
         complete(&mut member);
@@ -3387,10 +3391,20 @@ mod main_ui_tests {
             relayhush_desktop::chat_attachment::prepare(&png).map(Some),
         );
         assert!(app.image_ui.draft.is_some());
+        let replacement = app.begin_image_prepare(room).unwrap();
+        app.finish_image_prepare(
+            room,
+            replacement,
+            relayhush_desktop::chat_attachment::prepare(&png).map(Some),
+        );
+        app.send_image(room, generation); // stale Send action cannot authorize the replacement.
+        assert!(!app.control.busy() && app.image_ui.can_confirm(replacement));
+        app.image_ui.cancel_if(generation); // stale Cancel cannot delete replacement.
+        assert!(app.image_ui.can_confirm(replacement));
         app.start(Request::Messages(room));
         complete(&mut app);
         assert!(app.messages.is_empty()); // selection and preview never upload
-        app.send_image(room);
+        app.send_image(room, replacement);
         complete(&mut app);
         assert!(app.image_ui.draft.is_none());
         let item = app.messages.first().unwrap();
