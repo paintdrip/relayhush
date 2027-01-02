@@ -818,6 +818,10 @@ impl App {
             self.dialog = None;
             self.new_channel.clear();
         }
+        // The visible selection can have been cleared by an access denial
+        // while Controller still remembers its previous room. Cancel even
+        // if reselecting that old controller room, before dropping its request.
+        self.control.cancel();
         self.control.select_space(id);
         self.pending_request = None;
         self.selected = Some(id);
@@ -3176,6 +3180,21 @@ mod main_ui_tests {
         assert!(app.message_text(3, 99).is_none());
         app.select(4);
         assert!(app.message_text(3, 8).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn reselecting_previously_denied_room_cancels_the_old_controller_ticket() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.select(3);
+        // Membership denial can deselect the visible room while the controller
+        // still remembers its previous selected ID.
+        app.selected = None;
+        let request = Request::Messages(9);
+        let ticket = app.control.begin(request.clone()).unwrap();
+        app.pending_request = Some(request);
+        app.select(3);
+        assert!(app.pending_request.is_none() && !app.control.accept(ticket));
     }
     #[cfg(feature = "gpui-shell")]
     #[test]
