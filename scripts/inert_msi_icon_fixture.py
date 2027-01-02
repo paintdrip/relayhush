@@ -2,11 +2,23 @@
 """Inert native MSI relational fixture: no product, no installation action."""
 import ctypes as C
 import hashlib
+import re
 import sys
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+PROGRESS = ('setup', 'setup')
+
+
+def bounded_failure(case, phase, exc):
+    case = case if case in {'exact', 'same_size_swap', 'wrong_property', 'second_stream'} else 'setup'
+    phase = phase if phase in {'create', 'readback', 'independent', 'product'} else 'setup'
+    match = re.fullmatch(r'MSI database API error ([0-9]{1,10})', str(exc))
+    code = match.group(1) if match else 'none'
+    return f'INERT_MSI_ICON_FIXTURE_FAILED case={case} phase={phase} api={code}'
+
 
 ICON = 'Relayhush.ico'
 TABLES = {'Icon', 'Property'}
@@ -184,6 +196,7 @@ def verify_icon(data, expected):
 
 
 def run(product_inspector=None):
+    global PROGRESS
     expected = source_icon()
     api = DatabaseAPI()
     with tempfile.TemporaryDirectory(prefix='inert-icon-db-') as name:
@@ -191,10 +204,13 @@ def run(product_inspector=None):
             directory = Path(name) / case.name
             directory.mkdir()
             path = directory / 'fixture.db'
+            PROGRESS = (case.name, 'create')
             api.create(path, case)
+            PROGRESS = (case.name, 'readback')
             observed = api.inspect(path)
             require(observed['properties'] == {'ARPPRODUCTICON': case.property_value}, 'fixture property roundtrip')
             require(observed['icon_streams'] == {key: expected_stream(data) for key, data in case.rows}, 'fixture stream roundtrip')
+            PROGRESS = (case.name, 'independent')
             try:
                 verify_icon(observed, expected)
             except ValueError:
@@ -202,6 +218,7 @@ def run(product_inspector=None):
             else:
                 require(case.accepted, 'negative fixture accepted')
             if product_inspector is not None:
+                PROGRESS = (case.name, 'product')
                 actual = product_inspector.inspect_icon_only(path)
                 require(actual == observed, 'production and independent readback differ')
                 try:
@@ -233,6 +250,6 @@ def main(argv):
 if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
-    except (ValueError, OSError):
-        print('INERT_MSI_ICON_FIXTURE_FAILED', file=sys.stderr)
+    except (ValueError, OSError) as exc:
+        print(bounded_failure(*PROGRESS, exc), file=sys.stderr)
         sys.exit(1)

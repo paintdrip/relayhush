@@ -59,3 +59,7 @@ Official Microsoft references: [Icon table](https://learn.microsoft.com/en-us/wi
 [MsiRecordSetStreamW](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msirecordsetstreamw),
 [MsiRecordReadStream](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msirecordreadstream),
 [MsiDatabaseCommit](https://learn.microsoft.com/en-us/windows/win32/api/msiquery/nf-msiquery-msidatabasecommit).
+
+## Ordinary maintainers' Windows check
+
+The [normal icon-readback workflow](../.github/workflows/inert-msi-icon.yml) uses a five-minute Windows Server 2022 job only for same-repository PRs or main changes touching the inspector, icon, WiX source or fixture. It requires the six ordered output markers from the real API and integrated reader. A failure reports only its fixed test case/phase and the returned numeric Windows Installer API error, not paths or stream contents. This job does not approve any native package, produce a distributable, run an installation, or access the production server. The separate [future .1 installer relationships](V021-INSTALLER-PREFLIGHT.md) are non-authorizing until independently verified.

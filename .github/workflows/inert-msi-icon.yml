@@ -1,0 +1,50 @@
+name: Inert Windows Installer icon readback
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/inert-msi-icon.yml'
+      - 'crates/desktop/assets/relayhush.ico'
+      - 'scripts/*msi_icon*'
+      - 'scripts/inspect_member_msi.py'
+      - 'scripts/*v021_installer_preflight.py'
+      - 'tools/windows-installer/package.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/inert-msi-icon.yml'
+      - 'crates/desktop/assets/relayhush.ico'
+      - 'scripts/*msi_icon*'
+      - 'scripts/inspect_member_msi.py'
+      - 'scripts/*v021_installer_preflight.py'
+      - 'tools/windows-installer/package.py'
+permissions:
+  contents: read
+jobs:
+  inert-database:
+    if: github.repository == 'paintdrip/relayhush' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Read back four actual inert databases; no application, package or installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or [Environment]::OSVersion.Version.Build -ne 20348) { throw 'INERT_ICON_WRONG_HOST' }
+          $lines = @(python -B scripts/inert_msi_icon_fixture.py --actual-windows-inert-db --verify-v021-inspector)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected = @(
+            'INERT_MSI_ICON_FIXTURE_EXACT_PASS',
+            'INERT_MSI_ICON_FIXTURE_SAME_SIZE_SWAP_PASS',
+            'INERT_MSI_ICON_FIXTURE_WRONG_PROPERTY_PASS',
+            'INERT_MSI_ICON_FIXTURE_SECOND_STREAM_PASS',
+            'INERT_MSI_ICON_READBACK_ONLY_PASS_NO_PACKAGE_OR_INSTALL',
+            'INERT_MSI_ICON_V021_INSPECTOR_MATCH_PASS'
+          )
+          if ($lines.Count -ne $expected.Count) { throw 'INERT_ICON_INCOMPLETE_READBACK' }
+          for ($i=0; $i -lt $expected.Count; $i++) {
+            if ($lines[$i] -cne $expected[$i]) { throw 'INERT_ICON_INCOMPLETE_READBACK' }
+            Write-Output $lines[$i]
+          }
