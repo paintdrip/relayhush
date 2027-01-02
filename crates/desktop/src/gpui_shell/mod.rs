@@ -109,7 +109,9 @@ enum Intent {
         Option<u64>,
         chat_actions::MessageCommand,
     ),
-    PinnedMessages(i64),
+    PinnedMessages(chat_actions::ChatScope),
+    JumpToPin(chat_actions::RowKey),
+    PinnedLatest(chat_actions::ChatScope),
     PickChatImage(i64),
     SendChatImage(i64, u64),
     CancelChatImage(i64, u64),
@@ -599,6 +601,7 @@ impl Shell {
         }
         if self.last_room != self.session.selected {
             self.last_room = self.session.selected;
+            self.scroller = gpui::ScrollHandle::new();
             self.last_message = None;
             self.submitted = None;
             self.entry.update(cx, |e, c| e.reset(w, c));
@@ -615,17 +618,22 @@ impl Shell {
         let last = self
             .session
             .selected
-            .zip(self.session.messages.last().map(|m| m.id));
-        if self.last_message != last {
+            .zip(self.session.visible_messages().last().map(|m| m.id));
+        if self.session.pin_jump.is_some() {
+            self.last_message = last;
+        } else if self.last_message != last {
             let at_end = (f32::from(self.scroller.max_offset().y).abs()
                 - f32::from(self.scroller.offset().y).abs())
                 <= 32.;
             let mine = self
                 .session
-                .messages
+                .visible_messages()
                 .last()
                 .is_some_and(|m| Some(m.user_id) == account);
-            if self.pane == Pane::Conversation && (self.last_message.is_none() || at_end || mine) {
+            if self.pane == Pane::Conversation
+                && self.session.pin_context.is_none()
+                && (self.last_message.is_none() || at_end || mine)
+            {
                 self.scroller.scroll_to_bottom();
             }
             self.last_message = last;
@@ -653,6 +661,41 @@ impl Shell {
         }
         false
     }
+    /// One explicit stable-id jump, consumed once before the next layout.
+    fn apply_pin_jump(&mut self, w: &Window) -> bool {
+        let Some(id) = self.session.pin_jump.take() else {
+            return false;
+        };
+        let Some(room) = self.session.selected else {
+            return false;
+        };
+        if !self.chat_surface_visible(w)
+            || self
+                .session
+                .image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|v| !v.thumbnail)
+            || !self.session.pin_summaries.iter().any(|m| m.id == id)
+        {
+            return false;
+        }
+        if let Some(ix) = self
+            .session
+            .visible_messages()
+            .iter()
+            .position(|m| m.id == id)
+        {
+            let ix = ix + usize::from(self.session.messages_error_label(room).is_some());
+            self.scroller.scroll_to_item(ix);
+            self.last_message = self
+                .session
+                .selected
+                .zip(self.session.visible_messages().last().map(|m| m.id));
+            return true;
+        }
+        false
+    }
     fn reset_chat_actions(&mut self) {
         self.chat_actions.sync(None);
         self.message_action_focus.clear();
@@ -665,6 +708,10 @@ impl Shell {
                 || self.session.image_ui.draft.is_some())
         {
             self.session.leave_chat_surface();
+        }
+        if !surface_visible {
+            self.session.leave_pinned_context();
+            self.session.pinned_open = false;
         }
         let history_visible = surface_visible
             && !self
@@ -686,7 +733,7 @@ impl Shell {
             self.message_action_focus.clear();
         }
         if context.is_some() {
-            let messages = &self.session.messages;
+            let messages = self.session.visible_messages();
             if self
                 .chat_actions
                 .open_row()
@@ -1336,7 +1383,11 @@ impl Shell {
             Intent::CloseChatImage => self.session.close_image(),
             Intent::ToggleMessageActions(row) => {
                 self.sync_chat_actions(w, cx);
-                if self.session.messages.iter().any(|m| m.id == row.message)
+                if self
+                    .session
+                    .visible_messages()
+                    .iter()
+                    .any(|m| m.id == row.message)
                     && self.chat_actions.toggle(row)
                     && let Some(focus) = self.message_action_focus.get(&row.message)
                 {
@@ -1346,12 +1397,15 @@ impl Shell {
             Intent::MessageAction(row, ticket, command) => {
                 self.sync_chat_actions(w, cx);
                 let eligible = if ticket.is_some() {
-                    self.session.messages.iter().any(|m| m.id == row.message)
+                    self.session
+                        .visible_messages()
+                        .iter()
+                        .any(|m| m.id == row.message)
                 } else {
                     self.session.pinned_open
                         && self
                             .session
-                            .pinned_messages
+                            .pin_summaries
                             .iter()
                             .any(|m| m.id == row.message)
                 };
@@ -1375,9 +1429,26 @@ impl Shell {
                     }
                 }
             }
-            Intent::PinnedMessages(room) => {
-                if self.chat_surface_visible(w) {
-                    self.session.toggle_pins(room);
+            Intent::PinnedMessages(scope) => {
+                if self.chat_surface_visible(w) && self.chat_actions.accepts_scope(scope) {
+                    self.session.toggle_pins(scope.room);
+                }
+            }
+            Intent::JumpToPin(row) => {
+                if self.chat_surface_visible(w) && self.chat_actions.accepts_scope(row.scope) {
+                    self.chat_actions.close();
+                    self.session.jump_to_pin(row.scope.room, row.message);
+                }
+            }
+            Intent::PinnedLatest(scope) => {
+                if self.chat_surface_visible(w) && self.chat_actions.accepts_scope(scope) {
+                    self.session.leave_pinned_context();
+                    self.scroller = gpui::ScrollHandle::new();
+                    self.scroller.scroll_to_bottom();
+                    self.last_message = self
+                        .session
+                        .selected
+                        .zip(self.session.visible_messages().last().map(|m| m.id));
                 }
             }
             Intent::CopyToken => {

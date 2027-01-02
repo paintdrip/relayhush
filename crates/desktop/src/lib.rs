@@ -62,7 +62,9 @@ pub enum Request {
     Join(String),
     Invite(i64),
     Messages(i64),
+    ChatSnapshot(i64),
     PinnedMessages(i64),
+    PinnedContext(i64, i64),
     Reaction(i64, i64, String, bool),
     PinMessage(i64, i64, bool),
     SendImage(i64, std::sync::Arc<Vec<u8>>),
@@ -206,6 +208,75 @@ pub struct Message {
     #[serde(default)]
     pub image: Option<chat_attachment::ImageAttachment>,
 }
+/// Bounded, room-authorized metadata for the compact pin bar; never image bytes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct PinSummary {
+    pub id: i64,
+    pub preview: String,
+    pub has_image: bool,
+}
+impl PinSummary {
+    pub fn from_message(message: &Message) -> Self {
+        let preview = message
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut chars = preview.chars();
+        let mut preview: String = chars.by_ref().take(96).collect();
+        if chars.next().is_some() {
+            preview.pop();
+            preview.push('…');
+        }
+        Self {
+            id: message.id,
+            preview,
+            has_image: message.image.is_some(),
+        }
+    }
+}
+/// Opt-in to the existing history GET; an older server can still return its array.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum ChatSnapshot {
+    Current {
+        messages: Vec<Message>,
+        pinned: Vec<PinSummary>,
+    },
+    Legacy(Vec<Message>),
+}
+impl ChatSnapshot {
+    pub fn into_parts(self) -> (Vec<Message>, Option<Vec<PinSummary>>) {
+        match self {
+            Self::Current { messages, pinned } => {
+                let mut ids = std::collections::BTreeSet::new();
+                let pinned = pinned
+                    .into_iter()
+                    .filter(|pin| pin.id > 0 && ids.insert(pin.id))
+                    .take(30)
+                    .collect();
+                (messages, Some(pinned))
+            }
+            Self::Legacy(messages) => (messages, None),
+        }
+    }
+}
+#[derive(Deserialize)]
+pub struct PinnedContext {
+    pub anchor_id: i64,
+    pub messages: Vec<Message>,
+}
+impl PinnedContext {
+    pub fn valid_for(&self, id: i64) -> bool {
+        self.anchor_id == id
+            && self.messages.len() <= 41
+            && self.messages.windows(2).all(|pair| pair[0].id < pair[1].id)
+            && self
+                .messages
+                .iter()
+                .any(|message| message.id == id && message.pinned)
+    }
+}
 #[derive(Deserialize)]
 pub struct Invite {
     pub code: String,
@@ -227,7 +298,9 @@ pub enum Reply {
     Space(Space),
     Invite(Invite),
     Messages(Vec<Message>),
+    ChatSnapshot(ChatSnapshot),
     PinnedMessages(Vec<Message>),
+    PinnedContext(PinnedContext),
     MessageChanged(Message),
     SentImage(Message),
     FetchedImage(chat_attachment::ImagePixels),
@@ -353,6 +426,11 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
         Request::Join(code) => ("/api/join".into(), Some(json!({"code":code}))),
         Request::Invite(id) => (format!("/api/spaces/{id}/invite"), Some(json!({}))),
         Request::Messages(id) => (format!("/api/spaces/{id}/messages"), None),
+        Request::ChatSnapshot(id) => (format!("/api/spaces/{id}/messages?include_pins=true"), None),
+        Request::PinnedContext(room, id) => (
+            format!("/api/spaces/{room}/messages/{id}/pinned-context"),
+            None,
+        ),
         Request::PinnedMessages(id) => (format!("/api/spaces/{id}/messages/pinned"), None),
         Request::Reaction(room, id, emoji, selected) => (
             format!("/api/spaces/{room}/messages/{id}/reaction"),
@@ -473,6 +551,8 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
         Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),
         Request::Invite(_) => parse(v).map(Reply::Invite),
         Request::Messages(_) => parse(v).map(Reply::Messages),
+        Request::ChatSnapshot(_) => parse(v).map(Reply::ChatSnapshot),
+        Request::PinnedContext(..) => parse(v).map(Reply::PinnedContext),
         Request::PinnedMessages(_) => parse(v).map(Reply::PinnedMessages),
         Request::Reaction(..) | Request::PinMessage(..) => parse(v).map(Reply::MessageChanged),
         Request::SendImage(..) | Request::FetchImage(..) => {
@@ -1043,5 +1123,35 @@ mod localization_preference_tests {
             serde_json::from_value(serde_json::to_value(selected).unwrap()).unwrap();
         assert!(restored.reduce_motion);
         assert!(!restored.dark_theme);
+    }
+}
+
+#[cfg(test)]
+mod pin_snapshot_contract {
+    use super::*;
+
+    #[test]
+    fn missing_pin_is_not_room_denial_or_call_teardown() {
+        let requested = Request::PinnedContext(7, 12);
+        assert_eq!(
+            ControlError::Http(404).auth_disposition(Some(&requested), true, Some(7)),
+            AuthDisposition::Unchanged
+        );
+        assert_eq!(
+            ControlError::Http(403).auth_disposition(Some(&requested), true, Some(7)),
+            AuthDisposition::Call
+        );
+    }
+    #[test]
+    fn current_snapshot_retains_old_pin_summary_and_legacy_arrays_remain_readable() {
+        let current: ChatSnapshot = serde_json::from_value(serde_json::json!({"messages":[],"pinned":[{"id":9,"preview":"Old message","has_image":false},{"id":5,"preview":"","has_image":true}]})).unwrap();
+        let (history, pins) = current.into_parts();
+        assert!(history.is_empty());
+        assert_eq!(
+            pins.unwrap().iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![9, 5]
+        );
+        let legacy: ChatSnapshot = serde_json::from_value(serde_json::json!([])).unwrap();
+        assert!(legacy.into_parts().1.is_none());
     }
 }

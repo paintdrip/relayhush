@@ -28,7 +28,8 @@ fn operation(request: &Request) -> Operation {
         Rename(_) => Operation::Profile,
         Spaces | Create(_) | Channels(_) | CreateChannel(..) => Operation::Groups,
         Invite(_) | Join(_) => Operation::Invite,
-        Messages(_) | PinnedMessages(_) | Reaction(..) | PinMessage(..) => Operation::Messages,
+        Messages(_) | ChatSnapshot(_) | PinnedMessages(_) | PinnedContext(..) | Reaction(..)
+        | PinMessage(..) => Operation::Messages,
         Send(..) | SendImage(..) => Operation::Send,
         FetchImage(..) => Operation::Messages,
         CallJoin(_) => Operation::JoinCall,

@@ -295,6 +295,55 @@ fn btn(
         b.child(content)
     }
 }
+fn pin_preview(pin: &relayhush_desktop::PinSummary) -> String {
+    if pin.has_image {
+        return tr("Photo", "Фото").into();
+    }
+    let clean = pin.preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = clean.chars();
+    let mut text: String = chars.by_ref().take(96).collect();
+    if chars.next().is_some() {
+        text.pop();
+        text.push('…');
+    }
+    if text.is_empty() {
+        tr("Message", "Сообщение").into()
+    } else {
+        text
+    }
+}
+fn pin_action(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    preview: String,
+    intent: Intent,
+    p: Colors,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    let semantic = intent.clone();
+    let owner = cx.entity().downgrade();
+    let b = div()
+        .id(id.into())
+        .focusable()
+        .tab_stop(true)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_description(preview)
+        .flex()
+        .items_center()
+        .px(px(7.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(px(13.))
+        .cursor_pointer()
+        .focus_visible(move |s| s.border_color(rgb(p.accent)))
+        .on_click(cx.listener(move |s, _: &ClickEvent, w, c| s.action(intent.clone(), w, c)))
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, w, cx| {
+            let _ = owner.update(cx, |s, cx| s.action(semantic.clone(), w, cx));
+        });
+    style_action_surface(b, Look::Flat, p, false, false)
+}
 fn style_action_surface(
     mut b: Stateful<Div>,
     look: Look,
@@ -1422,117 +1471,200 @@ impl Shell {
         if self.session.info(room).is_some_and(Space::is_voice) {
             return self.voice_room(room, p, cx);
         }
-        if self.session.can_message(room) {
-            let open = self.session.pinned_open;
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .px(px(20.))
-                    .child(btn(
-                        "pinned-messages-toggle",
-                        if open {
-                            tr("Hide pinned messages", "Скрыть закреплённые")
-                        } else {
-                            tr("Pinned messages", "Закреплённые сообщения")
-                        },
-                        None,
-                        Intent::PinnedMessages(room),
-                        p,
-                        cx,
-                        if open { Look::Selected } else { Look::Plain },
-                    )),
-            );
-            if open {
-                let mut pins = div()
-                    .id("pinned-messages-list")
-                    .max_h(px(180.))
-                    .overflow_y_scroll()
-                    .flex_none()
-                    .px(px(20.))
-                    .py(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .bg(rgb(p.hover));
-                if let Some(error) = &self.session.pinned_failure {
-                    pins = pins.child(fine(localized_notice(error), p).text_color(rgb(p.danger)));
-                } else if !self.session.pinned_loaded {
-                    pins = pins.child(fine(
-                        tr("Loading pinned messages…", "Загружаем закреплённые…"),
-                        p,
-                    ));
-                } else if self.session.pinned_messages.is_empty() {
-                    pins = pins.child(fine(
-                        tr("No pinned messages", "Нет закреплённых сообщений"),
-                        p,
-                    ));
-                }
-                for message in &self.session.pinned_messages {
-                    let mut row = div()
-                        .id(format!("pinned-message-{}", message.id))
+        let history_visible = !self
+            .session
+            .image_ui
+            .viewer
+            .as_ref()
+            .is_some_and(|view| !view.thumbnail);
+        if history_visible
+            && self.session.can_message(room)
+            && let Some(scope) = self.chat_actions.scope()
+        {
+            let pins = &self.session.pin_summaries;
+            if let Some(pin) = pins.first()
+                && let Some(key) = self.chat_actions.row(pin.id)
+            {
+                let preview = pin_preview(pin);
+                let open = self.session.pinned_open;
+                body = body.child(
+                    div()
+                        .id("pinned-message-strip")
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
                         .flex()
-                        .items_start()
-                        .gap(px(8.))
+                        .items_center()
+                        .gap(px(6.))
+                        .border_b_1()
+                        .border_color(rgb(p.line))
                         .child(
                             div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(fine(
-                                    format!(
-                                        "{} · {}",
-                                        message.name,
-                                        crate::chat_time::label(message.created_at)
+                                .w(px(3.))
+                                .h(px(34.))
+                                .rounded(px(1.5))
+                                .bg(rgb(p.accent))
+                                .flex_none(),
+                        )
+                        .child(
+                            pin_action(
+                                "pinned-message-primary",
+                                tr("Pinned message", "Закреплённое сообщение"),
+                                preview.clone(),
+                                Intent::JumpToPin(key),
+                                p,
+                                cx,
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(44.))
+                            .gap(px(8.))
+                            .child(icon("pin", p.accent, 16.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .line_height(px(16.))
+                                            .text_color(rgb(p.accent))
+                                            .truncate()
+                                            .child(tr("Pinned message", "Закреплённое сообщение")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(px(18.))
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(preview),
                                     ),
-                                    p,
-                                ))
-                                .child(div().child(message.text.clone())),
-                        );
-                    if message.image.is_some() {
-                        row = row.child(btn(
-                            format!("open-pinned-image-{}", message.id),
-                            tr("Open image", "Открыть изображение"),
-                            None,
-                            Intent::ViewChatImage(room, message.id, false),
-                            p,
-                            cx,
-                            Look::Plain,
-                        ));
-                    }
-                    if !message.text.is_empty()
-                        && let Some(key) = self.chat_actions.row(message.id)
-                    {
-                        row = row.child(btn(
-                            format!("copy-pinned-{}", message.id),
-                            tr("Copy text", "Копировать текст"),
-                            None,
-                            Intent::MessageAction(key, None, chat_actions::MessageCommand::Copy),
-                            p,
-                            cx,
-                            Look::Plain,
-                        ));
-                    }
-                    if self.session.can_pin(room)
-                        && let Some(key) = self.chat_actions.row(message.id)
-                    {
-                        row = row.child(btn(
-                            format!("unpin-listed-{}", message.id),
-                            tr("Unpin", "Открепить"),
-                            None,
-                            Intent::MessageAction(
-                                key,
-                                None,
-                                chat_actions::MessageCommand::Pin(false),
                             ),
+                        )
+                        .child(
+                            btn(
+                                "pinned-messages-toggle",
+                                format!("{}", pins.len()),
+                                Some("pin"),
+                                Intent::PinnedMessages(scope),
+                                p,
+                                cx,
+                                Look::Compact(open),
+                            )
+                            .flex_none()
+                            .aria_label(tr("All pinned messages", "Все закреплённые сообщения"))
+                            .aria_description(pins.len().to_string())
+                            .aria_expanded(open),
+                        ),
+                );
+                if open {
+                    let mut list = div()
+                        .id("pinned-messages-list")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .bg(rgb(p.hover));
+                    if let Some(error) = &self.session.pinned_failure {
+                        list =
+                            list.child(fine(localized_notice(error), p).text_color(rgb(p.danger)));
+                    }
+                    for pin in pins {
+                        if let Some(key) = self.chat_actions.row(pin.id) {
+                            let preview = pin_preview(pin);
+                            let mut row = div()
+                                .id(format!("pinned-message-{}", pin.id))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.));
+                            row = row.child(
+                                pin_action(
+                                    format!("jump-pinned-{}", pin.id),
+                                    tr("Go to message", "Перейти к сообщению"),
+                                    preview.clone(),
+                                    Intent::JumpToPin(key),
+                                    p,
+                                    cx,
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(32.))
+                                .gap(px(8.))
+                                .child(icon("pin", p.accent, 14.))
+                                .child(div().min_w_0().flex_1().truncate().child(preview)),
+                            );
+                            if self.session.can_pin(room) {
+                                row = row.child(
+                                    btn(
+                                        format!("unpin-listed-{}", pin.id),
+                                        tr("Unpin", "Открепить"),
+                                        None,
+                                        Intent::MessageAction(
+                                            key,
+                                            None,
+                                            chat_actions::MessageCommand::Pin(false),
+                                        ),
+                                        p,
+                                        cx,
+                                        Look::Compact(false),
+                                    )
+                                    .flex_none(),
+                                );
+                            }
+                            list = list.child(row);
+                        }
+                    }
+                    body = body.child(list);
+                }
+            }
+            if self.session.pin_context.is_some()
+                || matches!(
+                    self.session.pending_request,
+                    Some(Request::PinnedContext(..))
+                )
+            {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .px(px(20.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            fine(
+                                if matches!(
+                                    self.session.pending_request,
+                                    Some(Request::PinnedContext(..))
+                                ) {
+                                    tr(
+                                        "Opening pinned message…",
+                                        "Открываем закреплённое сообщение…",
+                                    )
+                                } else {
+                                    tr("Earlier messages", "Более ранние сообщения")
+                                },
+                                p,
+                            )
+                            .flex_1(),
+                        )
+                        .child(btn(
+                            "pinned-back-latest",
+                            tr("Back to latest", "К последним"),
+                            None,
+                            Intent::PinnedLatest(scope),
                             p,
                             cx,
-                            Look::Plain,
-                        ));
-                    }
-                    pins = pins.child(row);
-                }
-                body = body.child(pins);
+                            Look::Compact(false),
+                        )),
+                );
             }
         }
         if let Some(view) = self
@@ -1642,7 +1774,7 @@ impl Shell {
                     placeholder.child(div().w(px(w)).h(px(8.)).rounded(px(4.)).bg(rgb(p.hover)));
             }
             list = list.child(placeholder);
-        } else if self.session.messages.is_empty()
+        } else if self.session.visible_messages().is_empty()
             && (error.is_none() || self.session.messages_loaded_for == Some(room))
         {
             list = list.child(fine(
@@ -1657,7 +1789,7 @@ impl Shell {
                 p,
             ));
         }
-        for m in &self.session.messages {
+        for m in self.session.visible_messages() {
             list = list.child(
                 div()
                     .flex()
@@ -2701,6 +2833,9 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_chat_actions(w, cx);
+        // Resolve the requested stable ID against this exact render's child order,
+        // rather than keeping an index that a worker reply could shift before layout.
+        self.apply_pin_jump(w);
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
         {
@@ -2833,6 +2968,18 @@ impl Render for Shell {
                 }
                 if s.pane == Pane::Conversation && s.session.image_navigation_active() {
                     s.action(Intent::CloseChatImage, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                } else if s.session.pinned_open {
+                    s.session.pinned_open = false;
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if (s.session.pin_context.is_some()
+                    || matches!(s.session.pending_request, Some(Request::PinnedContext(..))))
+                    && let Some(scope) = s.chat_actions.scope()
+                {
+                    s.action(Intent::PinnedLatest(scope), w, cx);
                     w.prevent_default();
                     cx.stop_propagation();
                 } else if s.chat_actions.open_row().is_some() {

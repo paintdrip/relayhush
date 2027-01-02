@@ -25,7 +25,29 @@ On older servers the client defaults missing fields to empty/false.
   conversations do not imply owner privileges.
 - `GET /api/spaces/{room}/messages/pinned` is readable by current authorized
   room members, up to 30 entries, even if a pinned item left the 100-message
-  history window. Open pin lists refresh with the existing history poll.
+  history window. The GPUI pin bar is visible only when the current history snapshot contains a
+confirmed pin. The ordinary poll opts into `?include_pins=true`, which returns
+`{messages,pinned}`: latest 100 history rows and up to 30 lightweight summaries
+ordered by pin time. No additional poll is started, no full older text/image is
+fetched merely to render the bar. Older servers continue returning the legacy
+array; in this compatibility mode loaded-history pins display and opening the
+list may use the pre-existing authorized pinned-list route. All-older pins
+require a server supporting the new snapshot contract.
+
+Click or Enter/Space on **Pinned message / Закреплённое сообщение** uses a
+stable message ID to scroll the actual history, not a copied card. The numeric
+selector **All pinned messages / Все закреплённые сообщения** shows compact
+previews and owner-only Unpin. Text previews are bounded to 96 Unicode scalar
+values and one visual line; image pins read Photo/Фото. If the confirmed target
+is outside the latest history window, its explicit activation requests
+`GET /api/spaces/{room}/messages/{id}/pinned-context`, at most 41 actual nearby
+rows and the anchor ID. Current membership and active pin must be verified by
+the server. A temporary context replaces only the timeline; **Back to latest /
+К последним** or Escape returns to the latest history. Polls update pin metadata
+without changing an anchored viewport. Removing an anchor discards its temporary
+window, and navigation, denials, invalid/mismatched responses and stale request
+tickets cannot recreate it. No arbitrary pagination, background context read,
+reaction action, or additional permission is introduced.
 
 All operations use the existing authenticated control origin, exact room
 membership and message-to-room match. An old message ID grants no access.
@@ -39,7 +61,7 @@ two fictional members, an outsider and wrong-room mutation, aggregate counts,
 idempotence, owner-only pinning and unpinning. The native desktop compiles
 with `cargo check -p relayhush-desktop --tests --offline --locked`.
 
-References: [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.Local.html),
+References: [GPUI ScrollHandle stable-child index](https://docs.rs/gpui/0.3.0/gpui/struct.ScrollHandle.html), [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.Local.html),
 [SQLite unique constraints](https://sqlite.org/lang_createtable.html#uniqueconst),
 [GPUI clipboard](https://docs.rs/gpui/0.3.0/gpui/struct.ClipboardItem.html).
 

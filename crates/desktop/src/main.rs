@@ -7,7 +7,8 @@ use relayhush_desktop::invite_link::{
     INVALID_LINK, INVALID_OR_EXPIRED, Invitation, SignInDestination,
 };
 use relayhush_desktop::{
-    Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Ticket, Worker,
+    Account, Controller, Endpoint, FriendList, Message, PinSummary, PinnedContext, Reply, Request,
+    Space, Ticket, Worker,
     presence::{Refresh, Schedule},
 };
 use std::time::{Duration, Instant};
@@ -86,9 +87,9 @@ fn denied_current_messages(
     selected: Option<i64>,
 ) -> bool {
     (matches!(status, Some(403 | 404))
-        && matches!(request,Some(Request::Messages(room)) if selected==Some(*room)))
+        && matches!(request,Some(Request::Messages(room) | Request::ChatSnapshot(room)) if selected==Some(*room)))
         || (status == Some(403)
-            && matches!(request,Some(Request::SendImage(room,_) | Request::FetchImage(room,..)) if selected==Some(*room)))
+            && matches!(request,Some(Request::SendImage(room,_) | Request::FetchImage(room,..) | Request::PinnedContext(room,_) | Request::PinnedMessages(room)) if selected==Some(*room)))
 }
 fn channel_parent_active(active: Option<i64>, expected: i64) -> bool {
     active == Some(expected)
@@ -156,6 +157,10 @@ struct App {
     pinned_loaded: bool,
     pinned_messages: Vec<Message>,
     pinned_failure: Option<String>,
+    pin_summaries: Vec<PinSummary>,
+    pin_snapshot_known: bool,
+    pin_context: Option<PinnedContext>,
+    pin_jump: Option<i64>,
     #[cfg(feature = "gpui-shell")]
     image_ui: chat_image_ui::ImageUi,
     draft: String,
@@ -274,6 +279,10 @@ impl App {
             pinned_loaded: false,
             pinned_messages: Vec::new(),
             pinned_failure: None,
+            pin_summaries: Vec::new(),
+            pin_snapshot_known: false,
+            pin_context: None,
+            pin_jump: None,
             #[cfg(feature = "gpui-shell")]
             image_ui: chat_image_ui::ImageUi::default(),
             draft: String::new(),
@@ -422,7 +431,7 @@ impl App {
             if let Some(id) = self.selected
                 && self.can_message(id)
             {
-                self.start(Request::Messages(id));
+                self.start(Self::chat_snapshot_request(id));
             }
         }
         ctx.request_repaint_after(Duration::from_secs(2));
@@ -447,7 +456,7 @@ impl App {
             return;
         };
         let messages_room = match &req {
-            Request::Messages(room) => Some(*room),
+            Request::Messages(room) | Request::ChatSnapshot(room) => Some(*room),
             _ => None,
         };
         // A foreground request supersedes a background snapshot; the worker's
@@ -635,10 +644,28 @@ impl App {
         names.retain(|_, name| !name.trim().is_empty());
         names
     }
+    fn chat_snapshot_request(room: i64) -> Request {
+        #[cfg(feature = "gpui-shell")]
+        {
+            Request::ChatSnapshot(room)
+        }
+        #[cfg(not(feature = "gpui-shell"))]
+        {
+            Request::Messages(room)
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn visible_messages(&self) -> &[Message] {
+        self.pin_context
+            .as_ref()
+            .map_or(self.messages.as_slice(), |context| {
+                context.messages.as_slice()
+            })
+    }
     #[cfg(feature = "gpui-shell")]
     fn message_text(&self, room: i64, id: i64) -> Option<&str> {
         (self.selected == Some(room)).then_some(())?;
-        self.messages
+        self.visible_messages()
             .iter()
             .chain(self.pinned_messages.iter())
             .find(|message| message.id == id)
@@ -652,6 +679,10 @@ impl App {
         self.pinned_loaded = false;
         self.pinned_messages.clear();
         self.pinned_failure = None;
+        self.pin_summaries.clear();
+        self.pin_snapshot_known = false;
+        self.pin_context = None;
+        self.pin_jump = None;
         #[cfg(feature = "gpui-shell")]
         self.image_ui.clear();
     }
@@ -702,7 +733,7 @@ impl App {
     fn message_image_exists(&self, room: i64, id: i64) -> bool {
         self.selected == Some(room)
             && self
-                .messages
+                .visible_messages()
                 .iter()
                 .chain(self.pinned_messages.iter())
                 .any(|m| m.id == id && m.image.is_some())
@@ -738,6 +769,8 @@ impl App {
         // Unconfirmed local drafts and delayed picker callbacks must not
         // persist hidden. An explicitly confirmed in-flight send is not undone.
         self.image_ui.cancel();
+        self.leave_pinned_context();
+        self.pinned_open = false;
     }
     #[cfg(feature = "gpui-shell")]
     fn can_pin(&self, room: i64) -> bool {
@@ -758,7 +791,7 @@ impl App {
         if self.control.busy()
             && matches!(
                 self.pending_request,
-                Some(Request::Messages(_) | Request::PinnedMessages(_))
+                Some(Request::Messages(_) | Request::ChatSnapshot(_) | Request::PinnedMessages(_))
             )
         {
             self.control.cancel();
@@ -776,11 +809,12 @@ impl App {
             return;
         }
         let changed = self
-            .messages
+            .visible_messages()
             .iter()
             .chain(self.pinned_messages.iter())
             .find(|m| m.id == message)
-            .is_some_and(|m| m.pinned != pinned);
+            .is_some_and(|m| m.pinned != pinned)
+            || (!pinned && self.pin_summaries.iter().any(|m| m.id == message));
         if changed {
             self.start_message_action(Request::PinMessage(room, message, pinned));
         }
@@ -791,11 +825,88 @@ impl App {
             return;
         }
         self.pinned_open = !self.pinned_open;
-        self.pinned_loaded = false;
         self.pinned_failure = None;
-        self.pinned_messages.clear();
-        if self.pinned_open {
-            self.start(Request::PinnedMessages(room));
+        if self.pinned_open && !self.pin_snapshot_known {
+            self.start_message_action(Request::PinnedMessages(room));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn jump_to_pin(&mut self, room: i64, id: i64) {
+        if self.selected != Some(room)
+            || !self.can_message(room)
+            || !self.pin_summaries.iter().any(|m| m.id == id)
+        {
+            return;
+        }
+        if self.control.busy() && matches!(self.pending_request, Some(Request::PinnedContext(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.pinned_open = false;
+        self.pinned_failure = None;
+        if self.visible_messages().iter().any(|m| m.id == id) {
+            self.pin_jump = Some(id);
+        } else if self.messages.iter().any(|m| m.id == id) {
+            self.pin_context = None;
+            self.pin_jump = Some(id);
+        } else {
+            self.start_message_action(Request::PinnedContext(room, id));
+        }
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn leave_pinned_context(&mut self) {
+        if self.control.busy() && matches!(self.pending_request, Some(Request::PinnedContext(..))) {
+            self.control.cancel();
+            self.pending_request = None;
+        }
+        self.pin_context = None;
+        self.pin_jump = None;
+    }
+    fn accept_pinned_context(&mut self, room: i64, id: i64, context: PinnedContext) {
+        if self.selected == Some(room)
+            && self.account.is_some()
+            && self.can_message(room)
+            && self.pin_summaries.iter().any(|m| m.id == id)
+        {
+            if context.valid_for(id) {
+                self.pin_context = Some(context);
+                self.pin_jump = Some(id);
+            } else {
+                self.notice = tr(
+                    "Pinned message unavailable",
+                    "Закреплённое сообщение недоступно",
+                )
+                .into();
+            }
+        }
+    }
+    fn reconcile_pins(&mut self, pins: Vec<PinSummary>) {
+        self.pin_summaries = pins;
+        if self.pin_summaries.is_empty() {
+            self.pinned_open = false;
+        }
+        if self
+            .pin_context
+            .as_ref()
+            .is_some_and(|ctx| !self.pin_summaries.iter().any(|m| m.id == ctx.anchor_id))
+        {
+            self.pin_context = None;
+            self.pin_jump = None;
+            #[cfg(feature = "gpui-shell")]
+            {
+                self.image_ui.viewer = None;
+            }
+        }
+        if self
+            .pin_jump
+            .is_some_and(|id| !self.pin_summaries.iter().any(|m| m.id == id))
+        {
+            self.pin_jump = None;
+        }
+        if let Some(context) = &mut self.pin_context {
+            for m in &mut context.messages {
+                m.pinned = self.pin_summaries.iter().any(|p| p.id == m.id);
+            }
         }
     }
     fn messages_error(&self, room: i64) -> Option<&str> {
@@ -898,7 +1009,7 @@ impl App {
             }
         }
         if self.can_message(id) {
-            self.start(Request::Messages(id));
+            self.start(Self::chat_snapshot_request(id));
         }
     }
     fn save_current_login(&mut self) {
@@ -1131,17 +1242,40 @@ impl App {
                         }
                         continue;
                     }
+                    if let Some(Request::PinnedContext(room, id)) = pending {
+                        if self.selected == Some(room) && !denied_messages {
+                            if e.status() == Some(404) {
+                                self.pin_summaries.retain(|p| p.id != id);
+                                if self.pin_context.as_ref().is_some_and(|c| c.anchor_id == id) {
+                                    self.pin_context = None;
+                                }
+                                if self.pin_summaries.is_empty() {
+                                    self.pinned_open = false;
+                                }
+                            }
+                            self.pin_jump = None;
+                            self.notice = tr(
+                                "Pinned message unavailable",
+                                "Закреплённое сообщение недоступно",
+                            )
+                            .into();
+                        }
+                        continue;
+                    }
                     if let Some(Request::PinnedMessages(room)) = pending {
                         if self.selected == Some(room) && self.pinned_open {
                             self.pinned_failure = Some(e.to_string());
                             if matches!(e.status(), Some(403 | 404)) {
                                 self.pinned_messages.clear();
+                                self.pin_summaries.clear();
+                                self.pin_context = None;
+                                self.pin_jump = None;
                                 self.pinned_loaded = false;
                             }
                         }
                         continue;
                     }
-                    if let Some(Request::Messages(room)) = pending
+                    if let Some(Request::Messages(room) | Request::ChatSnapshot(room)) = pending
                         && !denied_messages
                     {
                         self.fail_messages(room, e.to_string());
@@ -1354,7 +1488,7 @@ impl App {
                         if let Some(id) = self.selected
                             && self.can_message(id)
                         {
-                            self.start(Request::Messages(id));
+                            self.start(Self::chat_snapshot_request(id));
                         }
                     }
                 }
@@ -1406,7 +1540,36 @@ impl App {
                 Ok(Reply::Messages(items)) => {
                     if let Some(Request::Messages(room)) = pending {
                         self.receive_messages(room, items);
-                        if self.selected == Some(room) && self.pinned_open {
+                        if self.selected == Some(room)
+                            && self.pinned_open
+                            && !self.pin_snapshot_known
+                        {
+                            self.start(Request::PinnedMessages(room));
+                        }
+                    }
+                }
+                Ok(Reply::ChatSnapshot(snapshot)) => {
+                    if let Some(Request::ChatSnapshot(room)) = pending
+                        && self.selected == Some(room)
+                        && self.can_message(room)
+                    {
+                        let (items, pins) = snapshot.into_parts();
+                        let legacy = pins.is_none();
+                        self.pin_snapshot_known = !legacy;
+                        if !legacy {
+                            self.pinned_messages.clear();
+                        }
+                        let pins = pins.unwrap_or_else(|| {
+                            items
+                                .iter()
+                                .rev()
+                                .filter(|m| m.pinned)
+                                .map(PinSummary::from_message)
+                                .collect()
+                        });
+                        self.receive_messages(room, items);
+                        self.reconcile_pins(pins);
+                        if legacy && self.pinned_open {
                             self.start(Request::PinnedMessages(room));
                         }
                     }
@@ -1415,12 +1578,23 @@ impl App {
                     if let Some(Request::PinnedMessages(room)) = pending
                         && self.selected == Some(room)
                         && self.pinned_open
+                        && self.can_message(room)
                     {
                         self.pinned_loaded = true;
                         self.pinned_failure = None;
-                        if self.pinned_messages != items {
-                            self.pinned_messages = items;
-                        }
+                        self.reconcile_pins(
+                            items
+                                .iter()
+                                .filter(|m| m.pinned)
+                                .map(PinSummary::from_message)
+                                .collect(),
+                        );
+                        self.pinned_messages = items;
+                    }
+                }
+                Ok(Reply::PinnedContext(context)) => {
+                    if let Some(Request::PinnedContext(room, id)) = pending {
+                        self.accept_pinned_context(room, id, context);
                     }
                 }
                 Ok(Reply::MessageChanged(item)) => {
@@ -1433,6 +1607,34 @@ impl App {
                     {
                         if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message) {
                             *existing = item.clone();
+                        }
+                        if item.pinned {
+                            if let Some(pin) =
+                                self.pin_summaries.iter_mut().find(|p| p.id == message)
+                            {
+                                *pin = PinSummary::from_message(&item);
+                            } else {
+                                self.pin_summaries
+                                    .insert(0, PinSummary::from_message(&item));
+                            }
+                        } else {
+                            self.pin_summaries.retain(|p| p.id != message);
+                            if self
+                                .pin_context
+                                .as_ref()
+                                .is_some_and(|c| c.anchor_id == message)
+                            {
+                                self.pin_context = None;
+                                self.pin_jump = None;
+                            }
+                            if self.pin_summaries.is_empty() {
+                                self.pinned_open = false;
+                            }
+                        }
+                        if let Some(context) = &mut self.pin_context
+                            && let Some(m) = context.messages.iter_mut().find(|m| m.id == message)
+                        {
+                            *m = item.clone();
                         }
                         if self.pinned_open {
                             if item.pinned {
@@ -1448,7 +1650,7 @@ impl App {
                             }
                         }
                         self.notice.clear();
-                        self.start(Request::Messages(room));
+                        self.start(Self::chat_snapshot_request(room));
                     }
                 }
                 Ok(Reply::SentImage(m)) => {
@@ -2340,6 +2542,7 @@ impl eframe::App for App {
                                 self.pending_request,
                                 Some(
                                     Request::Messages(_)
+                                        | Request::ChatSnapshot(_)
                                         | Request::PinnedMessages(_)
                                         | Request::Friends
                                         | Request::Spaces
@@ -3072,6 +3275,96 @@ mod main_ui_tests {
         App::from_services(&ui, None)
     }
 
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn pin_state_requires_current_authorized_id_and_only_explicit_jump() {
+        let mut app = app_for_signin_test();
+        let room = 9;
+        app.account = Some(Account {
+            user_id: 1,
+            name: "Owner".into(),
+            token: None,
+        });
+        app.spaces.push(Space {
+            id: room,
+            name: "Fixture".into(),
+            kind: "text".into(),
+            peer_user_id: None,
+            can_manage: true,
+        });
+        app.selected = Some(room);
+        let message = |id, pinned| Message {
+            id,
+            user_id: 1,
+            name: "Fixture".into(),
+            text: format!("message {id}"),
+            created_at: id,
+            reactions: vec![],
+            pinned,
+            image: None,
+        };
+        app.receive_messages(room, vec![message(5, true), message(6, false)]);
+        let current = PinSummary::from_message(&app.messages[0]);
+        let older = PinSummary::from_message(&message(2, true));
+        app.reconcile_pins(vec![]);
+        app.jump_to_pin(room, 5);
+        assert!(app.pin_jump.is_none());
+        app.reconcile_pins(vec![older.clone(), current.clone()]);
+        assert!(app.pin_jump.is_none()); // normal refresh never jumps
+        app.jump_to_pin(room + 1, 5);
+        assert!(app.pin_jump.is_none());
+        app.jump_to_pin(room, 5);
+        assert_eq!(app.pin_jump.take(), Some(5));
+        app.reconcile_pins(vec![current.clone(), older.clone()]);
+        assert!(app.pin_jump.is_none());
+        app.accept_pinned_context(
+            room + 1,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true)],
+            },
+        );
+        assert!(app.pin_context.is_none());
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, false)],
+            },
+        );
+        assert!(app.pin_context.is_none());
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true), message(3, false)],
+            },
+        );
+        assert_eq!(app.pin_jump.take(), Some(2));
+        assert_eq!(app.visible_messages()[0].id, 2);
+        app.receive_messages(room, vec![message(7, false)]);
+        app.reconcile_pins(vec![older.clone()]);
+        assert_eq!(app.visible_messages()[0].id, 2);
+        assert!(app.pin_jump.is_none());
+        app.reconcile_pins(vec![]);
+        assert!(app.pin_context.is_none() && app.pin_jump.is_none());
+        assert_eq!(app.visible_messages()[0].id, 7);
+        app.accept_pinned_context(
+            room,
+            2,
+            PinnedContext {
+                anchor_id: 2,
+                messages: vec![message(2, true)],
+            },
+        );
+        assert!(app.pin_context.is_none()); // late callback cannot resurrect removed anchor
+        app.clear_messages();
+        assert!(app.pin_summaries.is_empty() && app.pin_context.is_none());
+    }
+
     #[test]
     fn remember_login_is_selected_by_default_for_a_new_sign_in() {
         let mut app = app_for_signin_test();
@@ -3455,14 +3748,16 @@ mod main_ui_tests {
         assert!(owner.can_pin(room) && !member.can_pin(room));
         owner.pin_message(room, id, true);
         complete(&mut owner);
+        member.start(Request::ChatSnapshot(room));
+        complete(&mut member);
+        assert_eq!(member.pin_summaries[0].id, id);
         member.toggle_pins(room);
         complete(&mut member);
-        assert_eq!(member.pinned_messages[0].id, id);
         owner.pin_message(room, id, false);
         complete(&mut owner);
-        member.start(Request::Messages(room));
+        member.start(Request::ChatSnapshot(room));
         complete(&mut member);
-        assert!(member.pinned_messages.is_empty() && !member.messages[0].pinned);
+        assert!(member.pin_summaries.is_empty() && !member.messages[0].pinned);
         stop.send(()).unwrap();
         host.join().unwrap();
     }

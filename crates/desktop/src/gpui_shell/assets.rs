@@ -47,6 +47,7 @@ const DRAWINGS: &[(&str, &str)] = &[
         "paperclip",
         "m21 10-10 10a5 5 0 0 1-7-7L14 3a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8",
     ),
+    ("pin", "M15 3l6 6-4 1-3 3v4l-3-3-6 7 3-7-3-3h4l3-3z"),
     ("clipboard", "M8 5H5v16h14V5h-3M8 3h8v4H8zM8 11h8m-8 4h8"),
     ("check", "M4 4h16v16H4zM7 12l3 3 7-7"),
     ("checkbox", "M4 4h16v16H4z"),
