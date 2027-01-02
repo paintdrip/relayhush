@@ -49,7 +49,7 @@ for SDK/Clang/SFU from the earlier isolated lab.
 
 ## Run
 
-The workflow `.github/workflows/authorized-two-peer-media-lab.yml` (relevant ordinary pull requests, original designated branch and unchanged main-push CI caller)
+The workflow `.github/workflows/authorized-two-peer-media-lab.yml` (relevant same-repository ordinary pull requests, original designated branch and unchanged main-push CI caller)
 builds the exact Cargo test and control server compiler-artifact paths, runs
 existing and new pure verifier tests, and enters the explicit namespace
 before invoking `scripts/run_authorized_two_peer_media_lab.py`. The latter

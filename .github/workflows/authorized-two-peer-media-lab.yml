@@ -21,7 +21,7 @@ permissions:
   contents: read
 jobs:
   isolated-authorized-two-peer:
-    if: github.ref == 'refs/heads/media-authorized-group-evidence-20261228' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'paintdrip/relayhush')
+    if: github.ref == 'refs/heads/media-authorized-group-evidence-20261228' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.repository == 'paintdrip/relayhush' && github.event.pull_request.head.repo.full_name == 'paintdrip/relayhush')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

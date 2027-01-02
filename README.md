@@ -113,7 +113,7 @@ No public server has been provisioned, and the project does not claim audited en
 
 ## Verification and release readiness
 
-Media-affecting pull requests run the existing [production two-peer and control-authorized labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merge, with read-only scope and no artifact export. Their historical main-push checks remain separate. A path-trigger change is not a native runtime pass or a distribution approval.
+Media-affecting same-repository pull requests run the existing [production two-peer and control-authorized labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merge, with read-only scope and no artifact export. Their historical main-push checks remain separate. A path-trigger change is not a native runtime pass or a distribution approval.
 
 The links below are historical development runs on their own source snapshots,
 not a test verdict for the latest candidate or a ready Windows installer.

@@ -13,7 +13,7 @@ No tokens, raw SDK errors, captured PCM, pixels, binaries or artifacts are uploa
 
 ## Reproduction
 
-Run `.github/workflows/two-peer-media-lab.yml` through a relevant ordinary pull request, its designated historical `media-network-evidence-20261228` branch, or the unchanged main-push CI caller. It fetches and SHA-256-checks exactly the same pinned Linux WebRTC, Chromium Clang and LiveKit 1.14.1 archives as the existing SFU lab before isolation. In the isolated namespace it runs `scripts/run_two_peer_media_lab.py` using an exact Cargo compiler-artifact from:
+Run `.github/workflows/two-peer-media-lab.yml` through a relevant same-repository ordinary pull request, its designated historical `media-network-evidence-20261228` branch, or the unchanged main-push CI caller. It fetches and SHA-256-checks exactly the same pinned Linux WebRTC, Chromium Clang and LiveKit 1.14.1 archives as the existing SFU lab before isolation. In the isolated namespace it runs `scripts/run_two_peer_media_lab.py` using an exact Cargo compiler-artifact from:
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_run_two_peer_media_lab.py'
@@ -68,7 +68,10 @@ and its [control-authorized sibling job
 164874593969](https://github.com/paintdrip/relayhush/actions/runs/53240557015/job/164874593969)
 also failed the private runtime step. These results remain red. Relevant
 media/desktop voice and fixture/own-workflow changes now trigger both existing
-labs on ordinary `pull_request`, not `pull_request_target`; the authorized
+labs on ordinary `pull_request`, not `pull_request_target`. Both require
+the actual PR head repository to be `paintdrip/relayhush`; a fork PR or
+missing head repository skips these two heavy jobs even though its base is
+Relayhush. The authorized
 lab additionally watches server changes. The same pinned SDK, test executable,
 no-uplink namespace, read-only permissions, no secrets and no artifact upload
 remain. The original historical push and main-push reusable callers remain

@@ -1,7 +1,7 @@
 # Relayhush
 
 ## 2027-01 native UX: where to resume
-For changes to production media, voice UI, authorization or the relevant fixture code, wait for the real [two-peer and control-authorized PR labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merging. The path-trigger contract test is not runtime evidence; keep the existing main-push checks and distribution gates unchanged.
+For changes to production media, voice UI, authorization or the relevant fixture code, wait for the real same-repository [two-peer and control-authorized PR labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merging. The path-trigger contract test is not runtime evidence; keep the existing main-push checks and distribution gates unchanged.
 
 Chrono 0.4.46 is optional and selected directly only by `gpui-shell`; native
 GPUI and stable-client still show local message dates. Do not select it in
