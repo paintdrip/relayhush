@@ -174,18 +174,24 @@ WINDOWS_FEATURE_SELECTIONS={
     ('windows-sys','0.52.0'):(665,'63118351b353365eb8ebe6282ed73a2364b92d80cabbb2f6fb56be11912ff916'),
     ('windows-sys','0.61.2'):(681,'d02c20698bb52033ddd6bbfe50ae85aa23df246923b04d1374197ce71cda34a4'),
 }
-def public_source_features(package,value):
+def public_source_features(package,value,*,ordinary_january=False):
     if not isinstance(value,str) or len(value)<=500:return feature(value)
     identity=(package['name'],package['version'])
+    if ordinary_january and identity==('windows','0.62.2'):
+        # Independently reconstructed Hs feature set for the ordinary source audit.
+        require(len(value)==1839 and value.isascii() and
+                sha_bytes(value.encode('ascii'))=='ab4e033e946673eab349ae0f068c5e5c6032be1cf81e94fe78d9759f77066a05',
+                'UNREVIEWED_LONG_WINDOWS_FEATURE_SELECTION')
+        return value
     require(identity in WINDOWS_FEATURE_SELECTIONS and value.isascii() and len(value)<=1779 and
             bool(re.fullmatch(r'[A-Za-z0-9_,]+',value)) and (len(value),sha_bytes(value.encode('ascii')))==WINDOWS_FEATURE_SELECTIONS[identity],
             'UNREVIEWED_LONG_WINDOWS_FEATURE_SELECTION')
     return value
 
 
-def package_rows(inventory):
+def package_rows(inventory,*,ordinary_january=False):
     def one(row,patched=False):
-        item={'name':token(row['name']),'version':token(row['version']),'source':'patched-registry-source' if patched else public_url(row['source']),'checksum':hex64(row['checksum']),'features':[public_source_features(row,v) for v in bounded(row['features'],1000)],'license':brief(row['license']) if row.get('license') else None}
+        item={'name':token(row['name']),'version':token(row['version']),'source':'patched-registry-source' if patched else public_url(row['source']),'checksum':hex64(row['checksum']),'features':[public_source_features(row,v,ordinary_january=ordinary_january) for v in bounded(row['features'],1000)],'license':brief(row['license']) if row.get('license') else None}
         if patched:
             require(row['source']=='patched-registry-source','PATCHED_REGISTRY_SOURCE_MARKER')
             item.update(original_source=public_url(row['original_source']),path=relative(row['path']),original_files_sha256=hex64(row['original_files_sha256']),patched_files_sha256=hex64(row['patched_files_sha256']),patch_manifest_sha256=hex64(row['patch_manifest_sha256']),changed_files=[{'path':relative(x['path']),'before_sha256':hex64(x['before_sha256']),'after_sha256':hex64(x['after_sha256'])} for x in bounded(row['changed_files'],1000)])

@@ -40,7 +40,7 @@ def check_sources(source,outer,commit,observed,work):
     collect_selected_inventory(source,src,record,dst,notices,ordinary=True)
     actual=read_json(dst.read_bytes());separate=bind_graph(read_json(observed.read_bytes()),source_expectation(source,src),ordinary=True)
     require(actual==separate,'separately collected source-only and candidate-collector input results disagree')
-    rows=public.package_rows(actual);count=notice_material(notices,actual)
+    rows=public.package_rows(actual,ordinary_january=actual["cargo_lock_sha256"]==route.selected.JAN_STAGE);count=notice_material(notices,actual)
     require(len(rows['packages'])==433 and len(rows['patched_packages'])==3 and len(rows['workspace'])==8 and not rows['blocker_count'],
             'incomplete bounded reviewer view of the actual Windows Cargo sources')
     print(f'GPUI_WINDOWS_CANDIDATE_INPUT_MATERIAL registry=433 workspace=8 modified=3 exact_notice_files={count} public_row_shape=true only_source_not_package')

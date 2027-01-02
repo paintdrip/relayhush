@@ -2,6 +2,7 @@
 import copy
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 
@@ -32,7 +33,17 @@ class JanuarySourceTest(unittest.TestCase):
                 selected.bind_graph({},expected)
             changed=copy.deepcopy(expected)
             changed.update(host=selected.model.TARGET,scope=selected.model.RAW_SCOPE,blockers=[])
-            selected.bind_graph(changed,expected,ordinary=True)
+            sys.path.insert(0,str(root/"scripts"))
+            import final_native_review_rendezvous as public
+            inventory=selected.bind_graph(changed,expected,ordinary=True)
+            rows=public.package_rows(inventory,ordinary_january=True)
+            self.assertEqual(len(rows['packages']),433)
+            with self.assertRaises(public.RendezvousError):
+                public.package_rows(inventory)
+            win=selected.model.prepared.indexed(inventory['packages'])[('windows','0.62.2')]
+            win['features'][0]='X'+win['features'][0][1:]
+            with self.assertRaises(public.RendezvousError):
+                public.package_rows(inventory,ordinary_january=True)
             with self.assertRaises(ValueError):
                 selected.bind_graph(changed,expected)
             changed['packages'][0]['features']=['unexpected']
