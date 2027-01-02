@@ -378,6 +378,24 @@ fn signin_problem(id: &'static str, message: impl Into<SharedString>, p: Colors)
         .child(fine(message, p).text_color(rgb(p.danger)).min_w_0())
 }
 impl Shell {
+    pub(super) fn chat_surface_visible(&self) -> bool {
+        if self.pane != Pane::Conversation
+            || !self
+                .session
+                .selected
+                .is_some_and(|room| self.session.can_message(room))
+        {
+            return false;
+        }
+        #[cfg(feature = "voice")]
+        if self.call_here()
+            && !self.call_chat
+            && (self.session.peer.active() || self.session.voice.shell_state().2)
+        {
+            return false;
+        }
+        true
+    }
     fn signin(&self, p: Colors, cx: &mut Context<Self>) -> AnyElement {
         let source = self.origin.read(cx).value().trim().to_owned();
         let name = self.name.read(cx).value().trim().to_owned();
@@ -2682,7 +2700,13 @@ impl Render for Shell {
                 if s.screen_escape(w, cx) {
                     return;
                 }
-                s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                if s.pane == Pane::Conversation && s.session.image_navigation_active() {
+                    s.action(Intent::CloseChatImage, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                } else {
+                    s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                }
             }));
         if self.session.avatars.shell_has_crop() {
             return root.child(self.crop_dialog(p, cx));

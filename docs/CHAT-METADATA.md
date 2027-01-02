@@ -79,3 +79,17 @@ References: [Axum bounded body](https://docs.rs/axum/0.8.9/axum/body/fn.to_bytes
 [image PNG decoder](https://docs.rs/image/0.25.10/image/codecs/png/struct.PngDecoder.html),
 [image limits](https://docs.rs/image/0.25.10/image/struct.Limits.html),
 [arboard image read](https://docs.rs/arboard/3.7.0/arboard/struct.Clipboard.html#method.get_image).
+
+Leaving the chat surface (settings, profile, another pane, or switching from
+the text view to the call grid) abandons the unconfirmed image draft and current
+viewer and invalidates pending local selection/fetch results. An upload already
+confirmed by the Send image action is not silently retried or falsely claimed
+canceled. Escape closes an open or still-fetching chat image before ordinary
+back navigation; screen-sharing fullscreen/selection-specific handlers retain
+their own precedence.
+
+Attachment download permits remain owned by the response bytes until the body
+and all transport clones are consumed/dropped. This is verified with two
+unconsumed responses, rejection of a third, drop/recovery and a held body-data
+clone. The pinned [Bytes owner API](https://docs.rs/bytes/1.12.2/bytes/struct.Bytes.html#method.from_owner)
+supports this without adding a dependency.

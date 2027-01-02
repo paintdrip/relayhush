@@ -536,6 +536,13 @@ impl Shell {
             crate::diagnostics::peer_error(&reason);
             self.session.notice = reason;
         }
+        if !self.chat_surface_visible()
+            && (self.session.image_navigation_active()
+                || self.session.image_ui.preparing
+                || self.session.image_ui.draft.is_some())
+        {
+            self.session.leave_chat_surface();
+        }
         #[cfg(all(windows, feature = "voice"))]
         self.tick_input();
         self.store.flush();
@@ -631,6 +638,9 @@ impl Shell {
         false
     }
     fn switch(&mut self, p: Pane, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == Pane::Conversation && p != Pane::Conversation {
+            self.session.leave_chat_surface();
+        }
         if self.pane == Pane::Screen && p != Pane::Screen {
             #[cfg(feature = "voice")]
             if let Some(focus) = self.screen_focus.take() {
@@ -715,7 +725,12 @@ impl Shell {
         .to_owned();
         match action {
             #[cfg(feature = "voice")]
-            Intent::CallLayout => self.call_chat = !self.call_chat,
+            Intent::CallLayout => {
+                self.call_chat = !self.call_chat;
+                if !self.call_chat {
+                    self.session.leave_chat_surface();
+                }
+            }
             #[cfg(all(windows, feature = "voice"))]
             Intent::InputList => {
                 if self.pane != Pane::Audio {
@@ -1207,16 +1222,30 @@ impl Shell {
                     self.session.vault.forget(ep);
                 }
             }
-            Intent::PickChatImage(room) => self.pick_chat_image(room, w, cx),
-            Intent::PasteChatImage(room) => self.paste_chat_image(room, w, cx),
-            Intent::SendChatImage(room) => self.session.send_image(room),
+            Intent::PickChatImage(room) => {
+                if self.chat_surface_visible() {
+                    self.pick_chat_image(room, w, cx);
+                }
+            }
+            Intent::PasteChatImage(room) => {
+                if self.chat_surface_visible() {
+                    self.paste_chat_image(room, w, cx);
+                }
+            }
+            Intent::SendChatImage(room) => {
+                if self.chat_surface_visible() {
+                    self.session.send_image(room);
+                }
+            }
             Intent::CancelChatImage(room) => {
                 if self.session.selected == Some(room) && !self.session.image_uploading() {
                     self.session.image_ui.cancel();
                 }
             }
             Intent::ViewChatImage(room, id, thumbnail) => {
-                self.session.open_image(room, id, thumbnail)
+                if self.chat_surface_visible() {
+                    self.session.open_image(room, id, thumbnail);
+                }
             }
             Intent::CloseChatImage => self.session.close_image(),
             Intent::React(room, message, emoji) => self.session.react(room, message, emoji),

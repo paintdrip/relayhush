@@ -652,6 +652,19 @@ impl App {
         self.image_ui.viewer = None;
     }
     #[cfg(feature = "gpui-shell")]
+    fn image_navigation_active(&self) -> bool {
+        self.image_ui.viewer.is_some()
+            || (self.control.busy()
+                && matches!(self.pending_request, Some(Request::FetchImage(..))))
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn leave_chat_surface(&mut self) {
+        self.close_image();
+        // Unconfirmed local drafts and delayed picker callbacks must not
+        // persist hidden. An explicitly confirmed in-flight send is not undone.
+        self.image_ui.cancel();
+    }
+    #[cfg(feature = "gpui-shell")]
     fn can_pin(&self, room: i64) -> bool {
         let Some(info) = self.info(room) else {
             return false;
@@ -806,6 +819,7 @@ impl App {
             self.new_channel.clear();
         }
         self.control.select_space(id);
+        self.pending_request = None;
         self.selected = Some(id);
         self.clear_messages();
         self.draft.clear();
@@ -3162,6 +3176,49 @@ mod main_ui_tests {
         assert!(app.message_text(3, 99).is_none());
         app.select(4);
         assert!(app.message_text(3, 8).is_none());
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn leaving_conversation_drops_image_view_and_invalidates_late_fetch_and_draft() {
+        use relayhush_desktop::chat_attachment::{ImagePixels, PreparedImage};
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        let prepare = app.image_ui.begin();
+        app.image_ui.finish(
+            prepare,
+            Ok(Some(PreparedImage {
+                png: std::sync::Arc::new(vec![1]),
+                preview: ImagePixels {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 255],
+                },
+            })),
+        );
+        app.image_ui.open(
+            3,
+            8,
+            false,
+            ImagePixels {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+        );
+        let request = Request::FetchImage(3, 8, false);
+        let ticket = app.control.begin(request.clone()).unwrap();
+        app.pending_request = Some(request);
+        assert!(app.image_ui.viewer.is_some() && app.image_ui.draft.is_some());
+        app.leave_chat_surface();
+        assert!(app.image_ui.viewer.is_none() && app.image_ui.draft.is_none());
+        assert!(!app.control.accept(ticket) && app.pending_request.is_none());
+        app.image_ui.finish(
+            prepare,
+            Err(relayhush_desktop::chat_attachment::ImageProblem::Invalid),
+        );
+        assert!(app.image_ui.notice.is_none());
+        assert_eq!(app.selected, Some(3)); // settings/profile can retain same text room
     }
     #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
     #[test]

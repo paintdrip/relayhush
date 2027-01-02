@@ -1,5 +1,6 @@
 //! Image-only attachments. All upload and retrieval paths recheck room access.
 use super::*;
+use axum::body::Bytes;
 use axum::http::{header, HeaderValue, Method};
 use image::{
     codecs::png::{PngDecoder, PngEncoder},
@@ -107,6 +108,17 @@ fn raster_chunks(raw: &[u8]) -> ApiResult<Vec<u8>> {
         }
     }
     Err(bad("invalid PNG chunks"))
+}
+// Bytes::from_owner retains this permit through the response body and all
+// zero-copy transport clones; cancel/drop and ordinary body consumption release it.
+struct HeldDownload {
+    png: Vec<u8>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+impl AsRef<[u8]> for HeldDownload {
+    fn as_ref(&self) -> &[u8] {
+        &self.png
+    }
 }
 struct Raster {
     png: Vec<u8>,
@@ -249,19 +261,19 @@ async fn handle(state: ApiState, request: Request) -> ApiResult<Response> {
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| unavailable())?;
-            let png=db_job(state,move|c|{
-                let _permit=permit;
+            let held=db_job(state,move|c|{
                 authorize(c,&token,room)?;
                 // Paths carry only opaque row IDs. SQL joins with exact room;
                 // no filesystem paths or arbitrary external URLs are accepted.
                 let q=if thumbnail {"SELECT i.thumbnail FROM message_images i JOIN messages m ON m.id=i.message WHERE m.space=?1 AND m.id=?2"}
                     else {"SELECT i.png FROM message_images i JOIN messages m ON m.id=i.message WHERE m.space=?1 AND m.id=?2"};
-                c.query_row(q,params![room,id],|r|r.get::<_,Vec<u8>>(0)).optional()?.ok_or_else(missing)
+                let png=c.query_row(q,params![room,id],|r|r.get::<_,Vec<u8>>(0)).optional()?.ok_or_else(missing)?;
+                Ok(HeldDownload {png,_permit:permit})
             }).await?;
-            if png.len() > if thumbnail { MAX_THUMB } else { MAX_BYTES } {
+            if held.png.len() > if thumbnail { MAX_THUMB } else { MAX_BYTES } {
                 return Err(unavailable());
             }
-            let mut response = png.into_response();
+            let mut response = Bytes::from_owner(held).into_response();
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));

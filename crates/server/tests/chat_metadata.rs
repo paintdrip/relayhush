@@ -307,6 +307,34 @@ async fn image_attachment_is_canonical_bounded_and_only_for_current_room_members
         .0,
         404
     );
+    // Two accepted binary bodies retain both response slots until their data
+    // are sent/dropped; rejecting a third prevents unbounded held 8 MiB bodies.
+    async fn hold(a: &Router, path: &str, token: &str) -> axum::response::Response {
+        a.clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+    let first = hold(&a, &full, &owner).await;
+    let second = hold(&a, &full, &member).await;
+    assert_eq!(first.status(), 200);
+    assert_eq!(second.status(), 200);
+    assert_eq!(hold(&a, &full, &owner).await.status(), 503);
+    drop(first);
+    let restored = hold(&a, &full, &owner).await;
+    assert_eq!(restored.status(), 200);
+    let held_bytes = to_bytes(second.into_body(), 8 * 1024 * 1024).await.unwrap();
+    assert_eq!(hold(&a, &full, &member).await.status(), 503);
+    drop(held_bytes);
+    assert_eq!(hold(&a, &full, &member).await.status(), 200);
+    drop(restored);
     let owner_id = ok(&a, "GET", "/api/me", &owner, json!({})).await["user_id"]
         .as_i64()
         .unwrap();
