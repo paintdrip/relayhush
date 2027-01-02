@@ -60,6 +60,46 @@ pub fn peer_error(message: &str) {
         _=>"Peer OperationFailed",
     }.into());
 }
+// Diagnostic branch only: default builds have no clipboard instrumentation.
+#[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+#[derive(Clone, Copy, Debug)]
+pub enum ChatClipboardStage {
+    PasteFocusedScoped,
+    PasteFocusedUnscoped,
+    PasteUnfocused,
+    Text,
+    OwnedPng,
+    OwnedBmp,
+    #[cfg(windows)]
+    NativeFallback,
+    Empty,
+    #[cfg(windows)]
+    SnapshotRejected,
+    ScopeAccepted,
+    ScopeRejected,
+    PrepareStarted,
+    BeginRejected,
+    BmpRgb,
+    BmpBitfields,
+    BmpOtherCompression,
+    BmpUnreadableHeader,
+    Prepared,
+    Invalid,
+    TooLarge,
+    ReadFailed,
+    Applied,
+    Dropped,
+    Notice,
+}
+#[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+pub fn chat_clipboard(stage: ChatClipboardStage) {
+    if cfg!(windows)
+        && std::env::var_os("RELAYHUSH_SYNTHETIC_CLIPBOARD_DIAGNOSTICS").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+    {
+        record(format!("ChatClipboard {stage:?}"));
+    }
+}
 fn record(event: String) {
     if cfg!(test) {
         return;

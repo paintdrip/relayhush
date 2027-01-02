@@ -331,7 +331,16 @@ impl Shell {
                 if shell.chat_actions.accepts_scope(event.scope)
                     && gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(w)
                 {
+                    #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+                    crate::diagnostics::chat_clipboard(
+                        crate::diagnostics::ChatClipboardStage::ScopeAccepted,
+                    );
                     shell.prepare_chat_image_paste(event.scope.room, event.image.clone(), w, cx);
+                } else {
+                    #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+                    crate::diagnostics::chat_clipboard(
+                        crate::diagnostics::ChatClipboardStage::ScopeRejected,
+                    );
                 }
             },
         )

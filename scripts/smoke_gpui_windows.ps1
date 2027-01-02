@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$VerifyChatAttachments,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$VerifyChatAttachments,[switch]$DiagnosticChatPaste,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
 $shortcutProblem=$false
@@ -132,6 +132,10 @@ if($VerifyChatAttachments){
   # https://learn.microsoft.com/dotnet/api/system.windows.forms.clipboard.setimage
   if(!$ServerExecutable -or $env:GITHUB_ACTIONS -ne 'true'){throw 'Attachment fixture requires a disposable hosted loopback client and server'}
   if([Threading.Thread]::CurrentThread.GetApartmentState().ToString() -ne 'STA'){throw 'Attachment clipboard fixture requires an explicit STA PowerShell process'}
+}
+if($DiagnosticChatPaste){
+  if(!$VerifyChatAttachments -or $env:GITHUB_REF -ne 'refs/heads/diagnostic/windows-chat-paste-20270102' -or $env:GITHUB_ACTIONS -ne 'true'){throw 'Clipboard diagnostics are confined to the named disposable hosted fixture branch'}
+  $env:RELAYHUSH_SYNTHETIC_CLIPBOARD_DIAGNOSTICS='1'
 }
 $ctrl=$null; $fixture=$null
 if($ServerExecutable){
@@ -556,6 +560,7 @@ try {
       # materialize the DIB here (it can change delayed-rendering behaviour).
       Write-Host ('WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_FORMATS '+[RelayGpuiWindow]::SyntheticBitmapFormats($h,$p.Id)+' source_bpp='+[System.Drawing.Image]::GetPixelFormatSize($bitmap.PixelFormat))
       Confirm-ComposerFocused
+      if($DiagnosticChatPaste){Write-Host 'WINDOWS_GPUI_SYNTHETIC_BITMAP_FOCUS_CONFIRMED_AFTER_SETIMAGE'}
       KeysOwn '^v'
     }
     function Confirm-SyntheticImagePreview {
@@ -592,9 +597,60 @@ try {
       }while(!$gone -and (Get-Date) -lt $until)
       if(!$gone){throw 'Canceled or sent attachment preview did not disappear'}
     }
+    function Confirm-SyntheticComposerValue([string]$expected){
+      $until=(Get-Date).AddSeconds(6);$supported=$false;$match=$false
+      do{
+        Confirm-ComposerFocused
+        $n=FindOwn 'Написать сообщение' 'ControlType.Edit';$pattern=$null
+        try{
+          if($n.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $null -ne $pattern){
+            $supported=$true;$match=([string]$pattern.Current.Value -ceq $expected)
+          }else{
+            $pattern=$null
+            if($n.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern) -and $null -ne $pattern){
+              $supported=$true;$match=($pattern.DocumentRange.GetText(256) -ceq $expected)
+            }
+          }
+        }catch [System.Windows.Automation.ElementNotAvailableException]{}
+        if(!$match){Start-Sleep -Milliseconds 100}
+      }while(!$match -and (Get-Date) -lt $until)
+      if(!$supported){throw 'Diagnostic owned composer exposes neither ValuePattern nor TextPattern'}
+      if(!$match){throw 'Diagnostic owned composer value did not match the expected synthetic value'}
+    }
+    function Test-FocusedPlainPasteBeforeBitmap {
+      $baseline=@(Get-RoomSnapshot)
+      ClickOwn 'Написать сообщение' 'ControlType.Edit';Confirm-ComposerFocused
+      KeysOwn '^a';KeysOwn '{BACKSPACE}';Confirm-SyntheticComposerValue ''
+      [System.Windows.Forms.Clipboard]::SetText('Relayhush diagnostic synthetic plain 613')
+      Confirm-ComposerFocused;KeysOwn '^v'
+      Confirm-SyntheticComposerValue 'Relayhush diagnostic synthetic plain 613'
+      Assert-RoomUnchanged $baseline;Wait-NoAttachmentPreview
+      KeysOwn '^a';KeysOwn '{BACKSPACE}';Confirm-SyntheticComposerValue ''
+      Assert-RoomUnchanged $baseline
+      Write-Host 'WINDOWS_GPUI_DIAGNOSTIC_PLAIN_PASTE_UIA_ONCE_CLEARED_WITHOUT_SEND'
+    }
+    function Write-SyntheticClipboardDiagnosticStages {
+      if(!$DiagnosticChatPaste){return}
+      $log=Join-Path $env:LOCALAPPDATA 'Relayhush/diagnostics.log'
+      $allowed='\A[0-9]{1,20} [0-9.]+ ChatClipboard (PasteFocusedScoped|PasteFocusedUnscoped|PasteUnfocused|Text|OwnedPng|OwnedBmp|NativeFallback|Empty|SnapshotRejected|ScopeAccepted|ScopeRejected|PrepareStarted|BeginRejected|BmpRgb|BmpBitfields|BmpOtherCompression|BmpUnreadableHeader|Prepared|Invalid|TooLarge|ReadFailed|Applied|Dropped|Notice)\z'
+      if(Test-Path -LiteralPath $log){
+        # Never output the log or its arbitrary strings; print only allowlisted enum matches.
+        Get-Content -LiteralPath $log -Tail 128 | ForEach-Object {
+          if($_ -cmatch $allowed){Write-Host ('WINDOWS_GPUI_DIAGNOSTIC_STAGE '+$Matches[1])}
+        }
+      }else{Write-Host 'WINDOWS_GPUI_DIAGNOSTIC_STAGE_LOG_ABSENT'}
+      try{
+        foreach($notice in @(@('Invalid','Выберите корректное статическое PNG-изображение'),@('TooLarge','PNG слишком большой (8 МБ, до 4096 px и 12 Мп)'),@('ReadFailed','Не удалось прочитать PNG или буфер обмена'),@('Preparing','Готовим предпросмотр…'))){
+          if(@(Get-OwnedExactControls $notice[1] '').Count -gt 0){Write-Host ('WINDOWS_GPUI_DIAGNOSTIC_UI_NOTICE '+$notice[0])}
+        }
+        if(@(Get-OwnedExactControls 'Предпросмотр изображения' 'ControlType.Image').Count -gt 0){Write-Host 'WINDOWS_GPUI_DIAGNOSTIC_UI_PREVIEW_PRESENT'}
+        else{Write-Host 'WINDOWS_GPUI_DIAGNOSTIC_UI_PREVIEW_ABSENT'}
+      }catch{Write-Host 'WINDOWS_GPUI_DIAGNOSTIC_UI_STATE_UNAVAILABLE'}
+    }
     function Test-OwnedAttachmentClipboard {
       Assert-NoLegacyChatActions
       Write-Host 'WINDOWS_GPUI_ATTACHMENT_SCOPED_CONTROL_NO_LEGACY_REACTIONS'
+      if($DiagnosticChatPaste){Test-FocusedPlainPasteBeforeBitmap}
       $bitmap=[System.Drawing.Bitmap]::new(16,12,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
       try{
         for($y=0;$y -lt 12;$y++){for($x=0;$x -lt 16;$x++){
@@ -720,7 +776,9 @@ try {
       'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'
     }
     Test-TwoOwnedInvitations
-    if($VerifyChatAttachments){Test-OwnedAttachmentClipboard}
+    if($VerifyChatAttachments){
+      try{Test-OwnedAttachmentClipboard}finally{Write-SyntheticClipboardDiagnosticStages}
+    }
     ClickOwn 'Настройки' 'ControlType.Button'
     $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
     if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'ru'}

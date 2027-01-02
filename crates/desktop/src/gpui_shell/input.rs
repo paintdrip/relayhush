@@ -278,6 +278,17 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+        {
+            use crate::diagnostics::{ChatClipboardStage::*, chat_clipboard};
+            chat_clipboard(if !self.focus_handle.is_focused(window) {
+                PasteUnfocused
+            } else if self.paste_scope.is_some() {
+                PasteFocusedScoped
+            } else {
+                PasteFocusedUnscoped
+            });
+        }
         // Observe the station before the explicit GPUI clipboard read. Only the
         // fallback requires this token; an owned PNG or text remains unchanged.
         #[cfg(windows)]
@@ -286,7 +297,25 @@ impl TextInput {
                 relayhush_platform::clipboard_sequence(),
             )
         });
-        match clipboard_paste(cx.read_from_clipboard(), self.paste_scope.is_some()) {
+        let classified = clipboard_paste(cx.read_from_clipboard(), self.paste_scope.is_some());
+        #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+        {
+            use crate::diagnostics::{ChatClipboardStage, chat_clipboard};
+            chat_clipboard(match &classified {
+                ClipboardPaste::Text(_) => ChatClipboardStage::Text,
+                ClipboardPaste::Image(ImagePasteData::Png(_)) => ChatClipboardStage::OwnedPng,
+                ClipboardPaste::Image(ImagePasteData::OwnedBitmap(_)) => {
+                    ChatClipboardStage::OwnedBmp
+                }
+                #[cfg(windows)]
+                ClipboardPaste::NativeBitmap
+                | ClipboardPaste::Image(ImagePasteData::NativeBitmap(_)) => {
+                    ChatClipboardStage::NativeFallback
+                }
+                ClipboardPaste::Empty => ChatClipboardStage::Empty,
+            });
+        }
+        match classified {
             ClipboardPaste::Text(text) => self.replace_text_in_range(
                 None,
                 &text.replace("\r\n", " ").replace(['\r', '\n'], " "),
@@ -308,6 +337,11 @@ impl TextInput {
                         scope,
                         image: ImagePasteData::NativeBitmap(snapshot),
                     });
+                } else {
+                    #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+                    crate::diagnostics::chat_clipboard(
+                        crate::diagnostics::ChatClipboardStage::SnapshotRejected,
+                    );
                 }
             }
             ClipboardPaste::Empty => {}

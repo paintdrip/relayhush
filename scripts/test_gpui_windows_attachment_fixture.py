@@ -37,3 +37,23 @@ class NativeAttachmentFixture(unittest.TestCase):
         body=self.probe.split('function Get-PrivateAttachmentRows',1)[1].split('function Get-RoomSnapshot',1)[0]
         for marker in ('foreach($row in $rows)','$rows -isnot [array]','Invalid or duplicate private message identity'):
             self.assertIn(marker,body)
+
+    def test_isolated_diagnostic_pass_uses_actual_uia_and_fixed_stage_output(self):
+        diag=(ROOT/'.github/workflows/windows-chat-paste-diagnostic.yml').read_text(encoding='utf-8')
+        self.assertIn('branches: [diagnostic/windows-chat-paste-20270102]',diag)
+        self.assertIn('contents: read',diag)
+        self.assertNotIn('upload-artifact',diag)
+        self.assertIn('--features relayhush-desktop/chat-clipboard-fixture-diagnostics',diag)
+        self.assertIn('-VerifyChatAttachments -DiagnosticChatPaste',diag)
+        plain=self.probe.split('function Test-FocusedPlainPasteBeforeBitmap',1)[1].split('function Write-SyntheticClipboardDiagnosticStages',1)[0]
+        self.assertEqual(plain.count("KeysOwn '^v'"),1)
+        self.assertNotIn('Get-Clipboard',plain)
+        self.assertIn('Confirm-SyntheticComposerValue',plain)
+        self.assertIn('Assert-RoomUnchanged',plain)
+        self.assertNotIn("KeysOwn '{ENTER}'",plain)
+        diag_writer=self.probe.split('function Write-SyntheticClipboardDiagnosticStages',1)[1].split('function Test-OwnedAttachmentClipboard',1)[0]
+        self.assertIn('$_ -cmatch $allowed',diag_writer)
+        self.assertIn('$Matches[1]',diag_writer)
+        self.assertNotIn('Write-Host $_',diag_writer)
+        self.assertIn('ValuePattern]::Pattern',self.probe)
+        self.assertIn('TextPattern]::Pattern',self.probe)

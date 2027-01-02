@@ -79,15 +79,45 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(generation) = self.session.begin_image_prepare(room) else {
+            #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+            crate::diagnostics::chat_clipboard(
+                crate::diagnostics::ChatClipboardStage::BeginRejected,
+            );
             return;
         };
+        #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+        crate::diagnostics::chat_clipboard(crate::diagnostics::ChatClipboardStage::PrepareStarted);
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { prepare_clipboard(image).map(Some) })
                 .await;
+            #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+            {
+                use crate::diagnostics::{ChatClipboardStage::*, chat_clipboard};
+                chat_clipboard(match &result {
+                    Ok(_) => Prepared,
+                    Err(ImageProblem::Invalid) => Invalid,
+                    Err(ImageProblem::TooLarge) => TooLarge,
+                    Err(ImageProblem::ReadFailed) => ReadFailed,
+                });
+            }
             let _ = this.update_in(cx, |shell, _, cx| {
                 shell.session.finish_image_prepare(room, generation, result);
+                #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+                {
+                    use crate::diagnostics::{ChatClipboardStage::*, chat_clipboard};
+                    let ui = &shell.session.image_ui;
+                    chat_clipboard(if ui.generation() != generation || ui.preparing {
+                        Dropped
+                    } else if ui.notice.is_some() {
+                        Notice
+                    } else if ui.draft.is_some() {
+                        Applied
+                    } else {
+                        Dropped
+                    });
+                }
                 cx.notify();
             });
         })
@@ -99,6 +129,20 @@ fn prepare_clipboard(image: input::ImagePasteData) -> Result<PreparedImage, Imag
     match image {
         input::ImagePasteData::Png(raw) => chat_attachment::prepare(raw.as_slice()),
         input::ImagePasteData::OwnedBitmap(raw) => {
+            #[cfg(feature = "chat-clipboard-fixture-diagnostics")]
+            {
+                use crate::diagnostics::{ChatClipboardStage::*, chat_clipboard};
+                let header = raw
+                    .get(30..34)
+                    .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                    .map(u32::from_le_bytes);
+                chat_clipboard(match header {
+                    Some(0) => BmpRgb,
+                    Some(3) => BmpBitfields,
+                    Some(_) => BmpOtherCompression,
+                    None => BmpUnreadableHeader,
+                });
+            }
             chat_attachment::prepare_clipboard_bmp(raw.as_slice())
         }
         #[cfg(windows)]
