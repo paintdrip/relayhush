@@ -1,4 +1,6 @@
 <p align="center">
+
+For the isolated exact two-binary Linux .2 → .1 control-server rehearsal, see [synthetic migration](docs/V021-SERVER-MIGRATION-REHEARSAL.md). This is source-only preparation, not deployment or release clearance.
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/relayhush-mark-light.svg">
     <img src="docs/assets/relayhush-mark.svg" alt="Relayhush" width="300">

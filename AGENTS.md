@@ -1,5 +1,7 @@
 # Relayhush
 
+For the isolated exact two-binary Linux .2 → .1 control-server rehearsal, see [synthetic migration](docs/V021-SERVER-MIGRATION-REHEARSAL.md). This is source-only preparation, not deployment or release clearance.
+
 ## 2027-01 native UX: where to resume
 For changes to production media, voice UI, authorization or the relevant fixture code, wait for the real same-repository [two-peer and control-authorized PR labs](docs/TWO-PEER-MEDIA-LAB.md#premerge-coverage-2027-01-02) before merging. The path-trigger contract test is not runtime evidence; keep the existing main-push checks and distribution gates unchanged.
 
