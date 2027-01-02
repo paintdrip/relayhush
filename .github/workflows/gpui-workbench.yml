@@ -6,6 +6,9 @@ on:
     paths:
       - 'crates/desktop/**'
       - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'tools/native-notices/gpui_v021_ordinary.py'
+      - 'scripts/test_gpui_v021_ordinary.py'
       - 'scripts/smoke_gpui_window.py'
       - 'scripts/smoke_gpui_windows.ps1'
       - 'scripts/test_gpui_windows_attachment_fixture.py'
@@ -50,8 +53,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          git archive --format=zip --prefix=relayhush-0.2.0/ HEAD -o "$RUNNER_TEMP/gpui-exact-source.zip"
-          python3 scripts/release_archive_guard.py source "$RUNNER_TEMP/gpui-exact-source.zip" --prefix relayhush-0.2.0
+          prefix=$(python3 tools/native-notices/gpui_v021_ordinary.py prefix --root .)
+          case "$prefix" in relayhush-0.2.0|relayhush-0.2.1) ;; *) exit 1 ;; esac
+          git archive --format=zip --prefix="$prefix/" HEAD -o "$RUNNER_TEMP/gpui-exact-source.zip"
+          python3 scripts/release_archive_guard.py source "$RUNNER_TEMP/gpui-exact-source.zip" --prefix "$prefix"
       - name: Native Linux libraries and accessible virtual window
         if: runner.os == 'Linux'
         run: |
@@ -59,16 +64,36 @@ jobs:
           sudo apt-get install -y pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers libx11-dev libgl1-mesa-dev xvfb xclip xdotool imagemagick python3-pyatspi at-spi2-core dbus-x11 fonts-dejavu-core
       - name: Build normal member executables with no renderer flag or native media uploads
         run: cargo build --locked -p relayhush-desktop -p relayhush-server
-      - name: Record actual Windows MSVC host source graph, not linked-byte clearance
+      - name: Select the exact ordinary Windows source-version domain
+        id: source_version
         if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $prefix = python tools/native-notices/gpui_v021_ordinary.py prefix --root .
+          if ($LASTEXITCODE -ne 0 -or $prefix -isnot [string] -or $prefix -notin @('relayhush-0.2.0','relayhush-0.2.1')) { throw 'Unreviewed source version' }
+          "prefix=$prefix" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Record actual Windows MSVC host source graph, not linked-byte clearance
+        if: runner.os == 'Windows' && steps.source_version.outputs.prefix == 'relayhush-0.2.0'
         shell: pwsh
         run: python tools/native-notices/gpui_host_evidence.py --root . --output "$env:RUNNER_TEMP/gpui-windows-source-graph.json"
       - name: Retain the single normalized nonbinary Windows source graph
-        if: runner.os == 'Windows' && success() && github.event_name != 'push'
+        if: runner.os == 'Windows' && success() && github.event_name != 'push' && steps.source_version.outputs.prefix == 'relayhush-0.2.0'
         uses: actions/upload-artifact@v4
         with:
           name: gpui-windows-source-graph
           path: ${{ runner.temp }}/gpui-windows-source-graph.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record current .1 actual Windows Cargo sources and named archive notices
+        if: runner.os == 'Windows' && steps.source_version.outputs.prefix == 'relayhush-0.2.1'
+        shell: pwsh
+        run: python tools/native-notices/gpui_v021_ordinary.py record --root . --output "$env:RUNNER_TEMP/gpui-v021-windows-source-graph.json"
+      - name: Retain current .1 ordinary source facts, never historical or prepared clearance
+        if: runner.os == 'Windows' && success() && github.event_name != 'push' && steps.source_version.outputs.prefix == 'relayhush-0.2.1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-v021-windows-source-graph
+          path: ${{ runner.temp }}/gpui-v021-windows-source-graph.json
           if-no-files-found: error
           retention-days: 7
       - name: GPUI binaries and controls

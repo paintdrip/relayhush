@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [media-assisted-build-20261228, media-release-integration-20261228]
-    paths: [.gitattributes, tools/native-sdk/patches/no-g722-builtins.patch, SETUP-VOICE-WINDOWS.cmd, tools/voice-setup/**, Cargo.lock, scripts/release_archive_guard.py, .github/workflows/media-assisted-build.yml]
+    paths: [.gitattributes, tools/native-sdk/patches/no-g722-builtins.patch, SETUP-VOICE-WINDOWS.cmd, tools/voice-setup/**, Cargo.lock, Cargo.toml, tools/native-notices/gpui_v021_ordinary.py, scripts/release_archive_guard.py, .github/workflows/media-assisted-build.yml]
 permissions:
   contents: read
 jobs:
@@ -25,14 +25,16 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'rh-local-source.zip'
           $destination = Join-Path $env:RUNNER_TEMP 'rh-local-source'
           if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $destination)) { throw 'Refusing to overwrite an existing export' }
-          git archive --format=zip --prefix=relayhush-0.2.0/ "--output=$archive" $env:GITHUB_SHA
+          $prefix = python tools/native-notices/gpui_v021_ordinary.py prefix --root .
+          if ($LASTEXITCODE -ne 0 -or $prefix -isnot [string] -or $prefix -notin @('relayhush-0.2.0','relayhush-0.2.1')) { throw 'Unreviewed source version' }
+          git archive --format=zip "--prefix=$prefix/" "--output=$archive" $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Failed to export exact release source' }
-          python -c "import hashlib,subprocess,sys,zipfile; p='tools/native-sdk/patches/no-g722-builtins.patch'; pin='9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'; original=subprocess.check_output(['git','show',sys.argv[1]+':'+p]); z=zipfile.ZipFile(sys.argv[2]); data=z.read('relayhush-0.2.0/'+p); h=hashlib.sha256(data).hexdigest(); print('PUBLIC_CODEC_PATCH_BYTES',len(original),len(data),h); sys.exit(0 if original==data and h==pin else 1)" $env:GITHUB_SHA $archive
+          python -c "import hashlib,subprocess,sys,zipfile; p='tools/native-sdk/patches/no-g722-builtins.patch'; pin='9aeb0e35155819d8ef97712de5da261734f1538a3c9bd69e505c8bc189bb4e5e'; original=subprocess.check_output(['git','show',sys.argv[1]+':'+p]); z=zipfile.ZipFile(sys.argv[2]); data=z.read(sys.argv[3]+'/'+p); h=hashlib.sha256(data).hexdigest(); print('PUBLIC_CODEC_PATCH_BYTES',len(original),len(data),h); sys.exit(0 if original==data and h==pin else 1)" $env:GITHUB_SHA $archive $prefix
           if ($LASTEXITCODE -ne 0) { throw 'Source codec patch differs between exact checkout and exported ZIP' }
-          python scripts/release_archive_guard.py source $archive --prefix relayhush-0.2.0
+          python scripts/release_archive_guard.py source $archive --prefix $prefix
           if ($LASTEXITCODE -ne 0) { throw 'Source ZIP failed pre-extraction checks' }
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
-          $source = Join-Path $destination 'relayhush-0.2.0'
+          $source = Join-Path $destination $prefix
           if (!(Test-Path -LiteralPath (Join-Path $source 'Cargo.lock') -PathType Leaf) -or
               (Test-Path -LiteralPath (Join-Path $source '.git'))) { throw 'Expected an extracted release source tree without .git' }
           "RH_SOURCE_DIR=$source" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
