@@ -22,9 +22,9 @@ def checked_tenths(values):
     return (len(values),min(rms),median_low(rms),max(rms),min(tone),median_low(tone),max(tone))
 
 class CaptureBrackets:
-    def __init__(self,directory,senders=None):
+    def __init__(self,directory,senders=None,focused=False):
         if sys.platform!='linux':raise LabError('FAIL_MIX_BRACKET_LINUX_ONLY')
-        self.dir=Path(directory);root=self.dir.parent;self.seq=0;self.latest=None;self.senders=senders
+        self.dir=Path(directory);root=self.dir.parent;self.seq=0;self.latest=None;self.senders=senders;self.focused=focused
         if (self.dir.name!='c' or root.parent!=Path('/tmp') or not root.name.startswith('rhgui-')
                 or self.dir.resolve()!=self.dir or not self.dir.is_dir()
                 or any(p.stat().st_uid!=os.geteuid() or p.stat().st_mode&0o077 for p in (root,self.dir))):
@@ -67,6 +67,12 @@ class CaptureBrackets:
         path=lambda field:base.with_name(base.name+field)
         st={'start':time.monotonic(),'end':None,'ack':None,'tail':None,'file':path('result'),'ready':threading.Event()}
         if self.senders is not None:st['sender_seq']=self.seq
+        if self.focused:
+            if self.senders is None:raise LabError('FAIL_FOCUSED_SCOPE')
+            st['sender_ack']=None;st['sender_tail']=None
+            sender_root=self.dir.parent/'a'
+            sender_ack=sender_root/f'sender-{self.seq}-ack'
+            sender_result=sender_root/f'sender-{self.seq}-result'
         try:path('begin').write_bytes(b'1')
         except OSError:
             yield
@@ -77,10 +83,17 @@ class CaptureBrackets:
                 while time.monotonic()-st['start']<6:
                     now=time.monotonic()
                     if st['ack'] is None and path('ack').is_file():st['ack']=now
+                    if self.focused and st['sender_ack'] is None and sender_ack.is_file():
+                        st['sender_ack']=now
                     if st['end'] is not None:
-                        if st['file'].is_file():
-                            st['tail']=time.monotonic()
-                            break
+                        if not self.focused:
+                            if st['file'].is_file():
+                                st['tail']=time.monotonic()
+                                break
+                        else:
+                            if st['tail'] is None and st['file'].is_file():st['tail']=now
+                            if st['sender_tail'] is None and sender_result.is_file():st['sender_tail']=now
+                            if st['tail'] is not None and st['sender_tail'] is not None:break
                         if now-st['end']>.82:break
                     time.sleep(.015)
             except OSError:pass

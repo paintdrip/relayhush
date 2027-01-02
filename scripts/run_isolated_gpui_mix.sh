@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${1:-}" in tones|speech|speech-continuous|speech-covered|tones-overlap|tones-control|tones-sender-diagnostic) ;; *) echo "Refused unknown isolated workload"; exit 2 ;; esac
+case "${1:-}" in tones|speech|speech-continuous|speech-covered|tones-overlap|tones-control|tones-sender-diagnostic|tones-sender-focused) ;; *) echo "Refused unknown isolated workload"; exit 2 ;; esac
 host_netns_inode="$(stat -Lc %i /proc/self/ns/net)"
 runner_user="$(id -un)"
 desktop_json="$RUNNER_TEMP/relayhush-desktop-build.jsonl"
@@ -17,6 +17,16 @@ if [[ "$1" == tones-sender-diagnostic ]]; then
   desktop_json="$RUNNER_TEMP/relayhush-sender-diagnostic-desktop-build.jsonl"
   control_json="$RUNNER_TEMP/relayhush-sender-diagnostic-control-build.jsonl"
   source_json="$RUNNER_TEMP/relayhush-sender-diagnostic-source-build.jsonl"
+elif [[ "$1" == tones-sender-focused ]]; then
+  [[ "${RELAYHUSH_PRIOR_SENDER_DIAGNOSTIC_OUTCOME:-}" == failure &&
+     "${RELAYHUSH_SENDER_FOCUSED_ONCE:-}" == "$RUNNER_TEMP/rh-private-sender-focused-once" &&
+     -d "$RELAYHUSH_SENDER_FOCUSED_ONCE" ]] || {
+    echo 'REFUSED_UNSCOPED_FOCUSED_DIAGNOSTIC'
+    exit 2
+  }
+  desktop_json="$RUNNER_TEMP/relayhush-sender-focused-desktop-build.jsonl"
+  control_json="$RUNNER_TEMP/relayhush-sender-focused-control-build.jsonl"
+  source_json="$RUNNER_TEMP/relayhush-sender-focused-source-build.jsonl"
 fi
 # Only root sets up a new isolated network namespace. The actual lab,
 # LiveKit server and test executable run as the ordinary runner user.

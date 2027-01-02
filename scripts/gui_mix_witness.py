@@ -52,6 +52,22 @@ class ParticipantWitness:
                        sum(t.get('muted',False) for t in mic),int(bool(ids and ids!=self.first[role])))
         return out
 
+    def focused_snapshot(self, accounts):
+        # Diagnostic-only exact authenticated identity/lease and publication
+        # snapshots. Keep the ID-bearing reply in memory, never log it.
+        from gui_sender_focused import exact_scope
+        conn=http.client.HTTPConnection('127.0.0.1',self.port,timeout=2)
+        try:
+            conn.request('POST','/twirp/livekit.RoomService/ListParticipants',json.dumps({'room':self.room}),
+                         {'Content-Type':'application/json','Authorization':'Bearer '+self._grant(int(time.time()))})
+            res=conn.getresponse();data=res.read(32769)
+            if res.status!=200 or len(data)>32768:return None
+            return exact_scope(json.loads(data)['participants'],accounts)
+        except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):
+            return None
+        finally:
+            conn.close()
+
     def snapshot(self):
         conn=http.client.HTTPConnection('127.0.0.1',self.port,timeout=2)
         try:

@@ -3,7 +3,7 @@ This cannot infer when a headset sounded or how long a network packet travelled.
 import math
 import time
 
-ROLES=frozenset(('a','b','c','a_input','b_input','c_input'))
+ROLES=frozenset(('a','b','c','a_input','b_input','c_input','a_remap'))
 BYTES_PER_SECOND=96000
 
 class DeliveryClock:
