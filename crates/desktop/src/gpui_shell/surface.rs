@@ -2006,8 +2006,15 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|s, _: &Escape, w, cx| {
-                s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                if s.session.avatars.shell_has_crop() {
+                    s.action(Intent::AvatarCancel, w, cx)
+                } else {
+                    s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
+                }
             }));
+        if self.session.avatars.shell_has_crop() {
+            return root.child(self.crop_dialog(p, cx));
+        }
         let mut header = div()
             .h(px(44.))
             .flex_none()

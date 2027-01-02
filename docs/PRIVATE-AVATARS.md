@@ -1,16 +1,15 @@
 # Private profile avatars
 
-In Settings → Account & appearance → Profile avatar (Настройки → Аккаунт и
-оформление → Аватар профиля), drag a local PNG into the profile controls or
-paste its full local path. On Windows, **Choose file… / Выбрать файл…**
-opens the native system PNG file dialog and fills the selected path; nothing is
-uploaded by the dialog itself, and cancellation leaves the previous selection
-and avatar unchanged. Click **Upload avatar / Загрузить аватар**.
-**Remove avatar / Удалить аватар** restores initials. In this alpha, JPEG,
-SVG, remote image URLs and other file types are intentionally unsupported.
-Use a PNG up to 2 MiB, at most 2048 × 2048 pixels; the server center-crops
-to a 128 × 128 static raster. Nothing uploads when merely selecting a path.
-The path is cleared on success and never persisted, logged or sent to the server.
+In the native GPUI member, open **My profile / Мой профиль**, choose one local
+PNG, adjust the square crop inside its circular preview, and select **Save photo /
+Сохранить фото**. Canceling leaves the saved picture untouched. The file-picker
+does not upload by itself. There is no pasted-path or drag-and-drop action in
+the native profile. **Remove photo** is separate and restores initials.
+
+Input is limited to 2 MiB and 2048 × 2048 pixels. The cropped result is a
+128 × 128 static PNG. The local path is not persisted, logged or sent.
+The [profile flow and verification](PROFILE-EDITING.md) also cover changing
+the signed-in member’s display name without changing their identity.
 
 Avatars appear in the account/profile, friend contacts, message authors, and
 known authenticated peer or SFU user identities in the voice UI. Unknown

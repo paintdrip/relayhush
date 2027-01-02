@@ -368,6 +368,14 @@ fn handle(
         .ok_or_else(unauthorized)?;
     match (method, path) {
         ("GET", "/api/me") => return Ok(json!({"user_id":user,"name":name})),
+        ("PATCH", "/api/me") => {
+            let name = field(v, "name", 64)?;
+            if name.chars().any(char::is_control) {
+                return Err(bad("invalid display name"));
+            }
+            c.execute("UPDATE users SET name=?1 WHERE id=?2", params![name, user])?;
+            return Ok(json!({"user_id":user,"name":name}));
+        }
         ("GET", "/api/friends") => return friend_list(c, user),
         (
             "POST",

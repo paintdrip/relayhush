@@ -7,6 +7,7 @@ use std::time::SystemTime;
 #[derive(Debug)]
 enum Operation {
     Login,
+    Profile,
     Groups,
     Invite,
     Messages,
@@ -23,6 +24,7 @@ fn operation(request: &Request) -> Operation {
     use Request::*;
     match request {
         Register(_) | Me => Operation::Login,
+        Rename(_) => Operation::Profile,
         Spaces | Create(_) | Channels(_) | CreateChannel(..) => Operation::Groups,
         Invite(_) | Join(_) => Operation::Invite,
         Messages(_) => Operation::Messages,

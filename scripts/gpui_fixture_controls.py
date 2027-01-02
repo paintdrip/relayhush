@@ -18,8 +18,8 @@ def start_private_accessibility():
 def owned_control_class(key):
     # Fixed allowlist. Names, member IDs, clipboard, and arbitrary accessible text never leave the fixture.
     named={'Контакты':'CONTACTS','Войти в звонок':'JOIN','Настройки':'SETTINGS',
-           'Мой профиль':'OWN_PROFILE','Вставить путь к PNG':'PHOTO_PATH','Загрузить это фото':'PHOTO_CONFIRM',
-           'Удалить моё фото':'PHOTO_REMOVE','Демонстрация экрана':'SCREEN_PANEL','Экран собеседника':'SCREEN_IMAGE',
+           'Мой профиль':'OWN_PROFILE','Выбрать PNG…':'PHOTO_PICK','Сохранить фото':'PHOTO_CONFIRM',
+           'Удалить фото':'PHOTO_REMOVE','Демонстрация экрана':'SCREEN_PANEL','Экран собеседника':'SCREEN_IMAGE',
            'Перестать смотреть':'SCREEN_STOP','Назад':'BACK','Участники и громкость':'MIXER',
            'Выключить звук':'DEAFEN','Включить звук':'LISTEN','Выключить голос':'VOICE_MUTE','Включить голос':'VOICE_RESTORE',
            'Приглушить трансляцию':'STREAM_MUTE','Вернуть звук трансляции':'STREAM_RESTORE'}

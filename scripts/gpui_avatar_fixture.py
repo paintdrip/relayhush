@@ -63,26 +63,40 @@ def run(a,b,users,root):
     b.press('Контакты');b.node(f'Открыть личный чат: Morgan (#{member})')
     observed(b,'Инициалы: Morgan',None,present=False)
     print('GPUI_AVATAR_INITIALS_ACTUALLY_OBSERVED_OPEN_OWN_PROFILE',flush=True)
-    a.press('Мой профиль');a.node('Вставить путь к PNG')
+    a.press('Мой профиль');a.node('Выбрать PNG…')
+    from fixture_file_picker_portal import FixtureFileChooser
     last=None
-    for i,color in enumerate(COLORS):
-        # Both authored files are created locally inside this disposable root.
-        fixture=root/f'owned-fixture-{i}.png';png(fixture,color)
-        a.clipboard(str(fixture));a.press('Вставить путь к PNG')
-        print('GPUI_AVATAR_SELECT_FIXTURE_LOCALLY_SHOW_UPLOAD',flush=True)
-        a.press('Загрузить это фото');a.clipboard('')
-        deadline=time.monotonic()+12
-        while time.monotonic()<deadline:
-            received=remote_photo(users['b'],member)
-            if received and received!=last:break
-            time.sleep(.15)
-        else:raise LabError('FAIL_GPUI_AVATAR_UPLOAD_NOT_SERVER_CONFIRMED')
-        if remote_photo(outsider,member) is not None:raise LabError('FAIL_GPUI_AVATAR_OUTSIDER_VISIBLE')
-        observed(b,'Аватар: Morgan',color,present=True)
-        last=received
-        print(('GPUI_AVATAR_NEW_FRIEND_PIXELS' if i==0 else 'GPUI_AVATAR_REPLACED_FRIEND_PIXELS')+
-              '_SEPARATE_AUTHENTICATED_WINDOW_OUTSIDER_DENIED',flush=True)
-    a.press('Удалить моё фото')
+    with FixtureFileChooser(a,root) as picker:
+        picker.choose(None)
+        a.node('Выбрать PNG…')
+        if remote_photo(users['b'],member) is not None:raise LabError('FAIL_GPUI_AVATAR_PICKER_CANCEL_CHANGED_PHOTO')
+        for i,color in enumerate(COLORS):
+            # Both authored files are created locally inside this disposable root.
+            fixture=root/f'owned-fixture-{i}.png';png(fixture,color)
+            picker.choose(fixture)
+            a.node('Сохранить фото')
+            if remote_photo(users['b'],member)!=last:raise LabError('FAIL_GPUI_AVATAR_PREVIEW_UPLOADED')
+            a.press('Увеличить')
+            if i==1:
+                a.press('Отмена')
+                a.node('Выбрать PNG…')
+                if remote_photo(users['b'],member)!=last:raise LabError('FAIL_GPUI_AVATAR_CROP_CANCEL_CHANGED_PHOTO')
+                picker.choose(fixture)
+                a.node('Сохранить фото')
+            print('GPUI_AVATAR_SELECT_FIXTURE_LOCALLY_SHOW_CROP',flush=True)
+            a.press('Сохранить фото')
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                received=remote_photo(users['b'],member)
+                if received and received!=last:break
+                time.sleep(.15)
+            else:raise LabError('FAIL_GPUI_AVATAR_UPLOAD_NOT_SERVER_CONFIRMED')
+            if remote_photo(outsider,member) is not None:raise LabError('FAIL_GPUI_AVATAR_OUTSIDER_VISIBLE')
+            observed(b,'Аватар: Morgan',color,present=True)
+            last=received
+            print(('GPUI_AVATAR_NEW_FRIEND_PIXELS' if i==0 else 'GPUI_AVATAR_REPLACED_FRIEND_PIXELS')+
+                  '_SEPARATE_AUTHENTICATED_WINDOW_OUTSIDER_DENIED',flush=True)
+    a.press('Удалить фото')
     deadline=time.monotonic()+12
     while time.monotonic()<deadline:
         if remote_photo(users['b'],member) is None:break
@@ -91,3 +105,15 @@ def run(a,b,users,root):
     observed(b,'Инициалы: Morgan',None,present=False)
     a.verify_named_capture(False);b.verify_named_capture(False)
     print('GPUI_AVATAR_DELETED_CACHED_FRIEND_PIXELS_GONE_INITIALS_RESTORED',flush=True)
+
+    a.press('Отображаемое имя',editable=True)
+    a.clipboard('Morgan Rose');a.command('xdotool','key','ctrl+a','ctrl+v')
+    a.press('Сохранить имя');a.clipboard('')
+    deadline=time.monotonic()+12
+    while time.monotonic()<deadline:
+        profile=api('GET','/api/me',token=users['a']['token'])
+        if profile.get('name')=='Morgan Rose' and profile.get('user_id')==member:break
+        time.sleep(.15)
+    else:raise LabError('FAIL_GPUI_PROFILE_RENAME_NOT_CONFIRMED')
+    b.node(f'Открыть личный чат: Morgan Rose (#{member})',timeout=24)
+    print('GPUI_PROFILE_NAME_UPDATED_SAME_MEMBER',flush=True)

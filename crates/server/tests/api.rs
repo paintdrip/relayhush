@@ -1205,3 +1205,75 @@ async fn text_only_cannot_configure_or_issue_native_signaling() {
         503
     );
 }
+
+#[tokio::test]
+async fn profile_rename_preserves_account_and_updates_historical_messages() {
+    let a = app(Settings::memory()).unwrap();
+    let (id, alice) = register(&a, "Alice").await;
+    let (peer, bob) = register(&a, "Bob").await;
+    let (_, room) = req(&a, "POST", "/api/spaces", &alice, json!({"name":"Room"})).await;
+    let room = room["id"].as_i64().unwrap();
+    let (_, invite) = req(
+        &a,
+        "POST",
+        &format!("/api/spaces/{room}/invite"),
+        &alice,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/join",
+            &bob,
+            json!({"code":invite["code"]})
+        )
+        .await
+        .0,
+        200
+    );
+    let messages = format!("/api/spaces/{room}/messages");
+    assert_eq!(
+        req(&a, "POST", &messages, &alice, json!({"text":"hello"}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        req(&a, "PATCH", "/api/me", "", json!({"name":"New"}))
+            .await
+            .0,
+        401
+    );
+    for invalid in [" ", "bad\nname", &"x".repeat(65)] {
+        assert_eq!(
+            req(&a, "PATCH", "/api/me", &alice, json!({"name":invalid}))
+                .await
+                .0,
+            400
+        );
+    }
+    let (status, renamed) = req(
+        &a,
+        "PATCH",
+        "/api/me",
+        &alice,
+        json!({"name":"  Новое имя  ","user_id":peer}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(renamed, json!({"user_id":id,"name":"Новое имя"}));
+    assert_eq!(
+        req(&a, "GET", "/api/me", &alice, Value::Null).await.1,
+        renamed
+    );
+    assert_eq!(
+        req(&a, "GET", "/api/me", &bob, Value::Null).await.1["name"],
+        "Bob"
+    );
+    let (status, history) = req(&a, "GET", &messages, &bob, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(history[0]["user_id"], id);
+    assert_eq!(history[0]["name"], "Новое имя");
+}

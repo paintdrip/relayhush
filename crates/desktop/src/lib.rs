@@ -52,6 +52,7 @@ pub use control_error::{AuthDisposition, ControlError};
 pub enum Request {
     Register(String),
     Me,
+    Rename(String),
     Spaces,
     Create(String),
     Join(String),
@@ -190,6 +191,7 @@ pub struct CallToken {
 }
 pub enum Reply {
     Account(Account),
+    Renamed(Account),
     Spaces(Vec<Space>),
     Space(Space),
     Invite(Invite),
@@ -260,6 +262,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
         Request::Me => ("/api/me".into(), None),
+        Request::Rename(name) => ("/api/me".into(), Some(json!({"name":name}))),
         Request::Spaces => ("/api/spaces".into(), None),
         Request::Create(name) => ("/api/spaces".into(), Some(json!({"name":name}))),
         Request::Join(code) => ("/api/join".into(), Some(json!({"code":code}))),
@@ -308,7 +311,11 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     let addr = job.endpoint.url(&path);
     // Never put tokens in URLs or follow redirects. No network errors with raw request context are displayed.
     let mut res = if let Some(body) = body {
-        let mut req = agent.post(&addr);
+        let mut req = if matches!(job.request, Request::Rename(_)) {
+            agent.patch(&addr)
+        } else {
+            agent.post(&addr)
+        };
         if let Some(token) = &job.token {
             req = req.header("Authorization", format!("Bearer {token}"));
         }
@@ -353,6 +360,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     }
     match job.request {
         Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
+        Request::Rename(_) => parse(v).map(Reply::Renamed),
         Request::Spaces => parse(v).map(Reply::Spaces),
         Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),
         Request::Invite(_) => parse(v).map(Reply::Invite),

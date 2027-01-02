@@ -99,9 +99,10 @@ enum Intent {
     Theme,
     Motion,
     Feedback(bool),
-    AvatarClipboard,
-    #[cfg(windows)]
     AvatarPicker,
+    AvatarCrop(f32, f32, f32),
+    AvatarCancel,
+    RenameProfile,
     AvatarApply(bool),
     CaptureKey(relayhush_desktop::HotkeyAction),
     CheckUpdates,
@@ -220,6 +221,7 @@ struct Shell {
     name: Entity<TextInput>,
     entry: Entity<TextInput>,
     form: Entity<TextInput>,
+    crop_drag: Option<(f32, f32)>,
     submitted: Option<(i64, String)>,
     last_account: Option<i64>,
     last_room: Option<i64>,
@@ -356,6 +358,7 @@ impl Shell {
             name,
             entry,
             form,
+            crop_drag: None,
             submitted: None,
             last_account: None,
             last_room: None,
@@ -368,6 +371,7 @@ impl Shell {
     }
     fn form_label(&self, p: Pane) -> &'static str {
         match p {
+            Pane::Profile => tr("Display name", "Отображаемое имя"),
             Pane::Create => tr("Group name", "Название группы"),
             Pane::Channel => tr("Channel name", "Название канала"),
             Pane::AddFriend => tr("Friend ID", "ID друга"),
@@ -485,6 +489,7 @@ impl Shell {
             self.last_account = account;
             #[cfg(all(windows, feature = "voice"))]
             self.input.cancel();
+            self.crop_drag = None;
             self.contact_menu = None;
             self.confirm_relation = None;
             self.channel_parent = None;
@@ -573,7 +578,15 @@ impl Shell {
         if p != Pane::Channel {
             self.channel_parent = None;
         }
+        if p != Pane::Profile && self.pane == Pane::Profile {
+            self.session.avatars.shell_cancel();
+            self.crop_drag = None;
+        }
         if p == Pane::Profile && self.pane != Pane::Profile {
+            if let Some(account) = &self.session.account {
+                let name = account.name.clone();
+                self.form.update(cx, |e, c| e.replace_all(&name, w, c));
+            }
             self.profile_return = if self.pane == Pane::Settings {
                 Pane::Settings
             } else {
@@ -796,16 +809,64 @@ impl Shell {
                 drop(p);
                 self.persist();
             }
-            Intent::AvatarClipboard => {
-                if let Some(path) = cx.read_from_clipboard().and_then(|c| c.text())
-                    && path.len() <= 4096
-                {
-                    self.session.avatars.shell_path(path.trim());
+            Intent::AvatarPicker => {
+                self.crop_drag = None;
+                #[cfg(windows)]
+                self.session.avatars.shell_pick_windows(&self.service_ui);
+                #[cfg(not(windows))]
+                if let Some(ticket) = self.session.avatars.shell_begin_pick() {
+                    let result = cx.prompt_for_paths(gpui::PathPromptOptions {
+                        files: true,
+                        directories: false,
+                        multiple: false,
+                        prompt: Some(tr("Choose a PNG avatar", "Выберите PNG для аватара").into()),
+                    });
+                    cx.spawn_in(w, async move |this, cx| {
+                        let result = match result.await {
+                            Ok(Ok(Some(mut paths))) if paths.len() == 1 => Ok(paths.pop()),
+                            Ok(Ok(None)) => Ok(None),
+                            _ => Err(()),
+                        };
+                        let _ = this.update_in(cx, |s, _, cx| {
+                            s.session
+                                .avatars
+                                .shell_read_pick(ticket, result, &s.service_ui);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
                 }
             }
-            #[cfg(windows)]
-            Intent::AvatarPicker => self.session.avatars.pick(&self.service_ui),
-            Intent::AvatarApply(remove) => self.session.avatars.shell_apply(remove),
+            Intent::AvatarCrop(x, y, zoom) => self.session.avatars.shell_adjust(x, y, zoom),
+            Intent::AvatarCancel => {
+                self.crop_drag = None;
+                self.session.avatars.shell_cancel();
+            }
+            Intent::AvatarApply(remove) => {
+                self.crop_drag = None;
+                self.session.avatars.shell_apply(remove);
+            }
+            Intent::RenameProfile => {
+                if self.pane == Pane::Profile
+                    && self.session.account.is_some()
+                    && !self.session.control.busy()
+                {
+                    if field.is_empty() || field.len() > 64 || field.chars().any(char::is_control) {
+                        self.session.notice = tr(
+                            "Name must contain 1–64 UTF-8 bytes and no control characters.",
+                            "Имя должно содержать 1–64 байта UTF-8 без управляющих символов.",
+                        )
+                        .into();
+                    } else if self
+                        .session
+                        .account
+                        .as_ref()
+                        .is_some_and(|a| a.name != field)
+                    {
+                        self.session.start(Request::Rename(field));
+                    }
+                }
+            }
             Intent::CaptureKey(a) => {
                 // UI Automation activation is not a mouse click and may leave a
                 // previous editor focused. Keep native input and its focus ring
@@ -984,6 +1045,11 @@ impl Shell {
                     return;
                 }
                 match self.pane {
+                    Pane::Profile => {
+                        if !self.session.avatars.shell_has_crop() {
+                            self.action(Intent::RenameProfile, w, cx);
+                        }
+                    }
                     Pane::Conversation => {
                         if let Some(id) = self.session.selected
                             && self.session.can_message(id)

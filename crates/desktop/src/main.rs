@@ -134,6 +134,8 @@ struct App {
     invite: Option<PreparedGroupInvite>,
     notice: String,
     next_poll: Instant,
+    next_name_refresh: Instant,
+    refresh_contact_names: bool,
     settings: bool,
     settings_page: SettingsPage,
     navigation_open: bool,
@@ -241,6 +243,8 @@ impl App {
             invite: None,
             notice: String::new(),
             next_poll: Instant::now(),
+            next_name_refresh: Instant::now() + Duration::from_secs(8),
+            refresh_contact_names: true,
             settings: false,
             settings_page: SettingsPage::Account,
             navigation_open: true,
@@ -351,6 +355,18 @@ impl App {
             if self.call_space.is_some() {
                 ctx.request_repaint_after(Duration::from_secs(1));
             }
+        }
+        // Names are mutable but identity and call leases are not. Refresh the
+        // existing authorized listings at a bounded cadence, behind heartbeats.
+        if Instant::now() >= self.next_name_refresh && !self.control.busy() {
+            self.next_name_refresh = Instant::now() + Duration::from_secs(8);
+            let request = if self.refresh_contact_names {
+                Request::Friends
+            } else {
+                Request::Spaces
+            };
+            self.refresh_contact_names = !self.refresh_contact_names;
+            self.start(request);
         }
         if Instant::now() >= self.next_poll && !self.control.busy() {
             self.next_poll = Instant::now() + Duration::from_secs(2);
@@ -754,6 +770,27 @@ impl App {
                         }
                     } else {
                         self.start(Request::Spaces);
+                    }
+                }
+                Ok(Reply::Renamed(a)) => {
+                    // A rename must not replace the authentication state,
+                    // cancel a call or reinitialize the private avatar cache.
+                    if let Some(account) =
+                        self.account.as_mut().filter(|old| old.user_id == a.user_id)
+                    {
+                        account.name = a.name;
+                        for message in &mut self.messages {
+                            if message.user_id == account.user_id {
+                                message.name = account.name.clone();
+                            }
+                        }
+                        #[cfg(feature = "voice")]
+                        for member in &mut self.call_members {
+                            if member.user_id == account.user_id {
+                                member.name = account.name.clone();
+                            }
+                        }
+                        self.notice = tr("Display name saved", "Имя сохранено").into();
                     }
                 }
                 Ok(Reply::Spaces(s)) => {
