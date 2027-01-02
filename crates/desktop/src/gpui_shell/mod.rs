@@ -134,6 +134,8 @@ enum Intent {
     DefaultKey,
     AlternateKey(u16),
     ResetKeys,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+    InstallUpdate,
     CheckUpdates,
     DownloadUpdate(DownloadChoice),
     #[cfg(feature = "portable-provenance")]
@@ -361,15 +363,29 @@ impl Shell {
         // Refresh authorized messages, leases and slow update operations on their own clocks.
         // Never redraw a signed-out idle window each frame.
         cx.spawn_in(window, async move |this, cx| {
+            #[cfg(feature = "voice")]
+            let mut delay = Duration::from_secs(2);
+            #[cfg(not(feature = "voice"))]
+            let delay = Duration::from_secs(2);
             loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
+                cx.background_executor().timer(delay).await;
                 if this
                     .update_in(cx, |s, w, c| {
+                        #[cfg(feature = "voice")]
+                        {
+                            delay = if s.session.peer.active() {
+                                Duration::from_millis(170)
+                            } else {
+                                Duration::from_secs(2)
+                            };
+                        }
                         if s.session.account.is_some()
                             || s.session.control.busy()
                             || s.pane == Pane::Updates
                         {
                             s.advance(w, c)
+                        } else {
+                            s.session.update.tick(&s.service_ui);
                         }
                     })
                     .is_err()
@@ -542,6 +558,22 @@ impl Shell {
     }
     fn advance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.session.pulse(&self.service_ui);
+        #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+        {
+            let idle = self.session.call_space.is_none()
+                && !self.session.peer.active()
+                && self.session.voice.shell_session().is_none()
+                && !self.session.platform.shell_active_or_pending()
+                && !self.session.control.busy()
+                && self.entry.read(cx).value().is_empty()
+                && self.session.image_ui.draft.is_none()
+                && self.submitted.is_none();
+            if self.session.update.install_if_ready(idle) {
+                self.persist();
+                w.remove_window();
+                return;
+            }
+        }
         #[cfg(feature = "voice")]
         self.session.voice.shell_tick(&self.service_ui);
         #[cfg(feature = "voice")]
@@ -1657,6 +1689,12 @@ impl Shell {
                     c.notify();
                 });
                 self.persist();
+            }
+            #[cfg(all(windows, target_arch = "x86_64", feature = "stable-client"))]
+            Intent::InstallUpdate => {
+                self.session.update.request_install();
+                self.advance(w, cx);
+                return;
             }
             Intent::CheckUpdates => self.session.update.check(),
             Intent::DownloadUpdate(choice) => self.session.update.download(choice),
