@@ -1,0 +1,83 @@
+name: v0.2.1 ordinary stock compiled source observation (no exported artifacts)
+on:
+  push:
+    branches: ['review/v021-compiled-observation-20270102-8bae82b']
+permissions:
+  contents: read
+jobs:
+  exact-stock-release-profile:
+    if: github.repository == 'paintdrip/relayhush' && github.repository_id == '1511597455' && github.actor == 'paintdrip' && github.run_attempt == 1 && github.event_name == 'push' && github.event.created == true && github.event.before == '0000000000000000000000000000000000000000' && github.event.forced == false && github.event.deleted == false && github.ref == 'refs/heads/review/v021-compiled-observation-20270102-8bae82b'
+    runs-on: windows-2022
+    timeout-minutes: 55
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: 1.101.0
+      - name: Validate strict no-export compiled-source fixtures
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_v021*py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Detach the exact independently prepared product ancestry and fetch locked public Rust sources
+        shell: pwsh
+        run: |
+          $parents = (git show -s --format=%P HEAD).Trim().Split(' ')
+          if ($LASTEXITCODE -ne 0 -or $parents.Length -ne 1 -or $parents[0] -notmatch '^[a-f0-9]{40}$') { throw 'Refusing ambiguous harness parent' }
+          $observation=$parents[0]
+          if ($observation -ne '7f619b37b1a903828028110f95a9a7b36ecff156') { throw 'Requires the exact actual source observation commit' }
+          $observationTree=(git rev-parse "${observation}^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $observationTree -ne 'da6686dd89c0aa9e9fda1d9aea72ebcf732007f5') { throw 'Wrong source-only observation tree' }
+          $parents=(git show -s --format=%P $observation).Trim().Split(' ')
+          if ($LASTEXITCODE -ne 0 -or $parents.Length -ne 1 -or $parents[0] -notmatch '^[a-f0-9]{40}$') { throw 'Refusing ambiguous product parent' }
+          $product=$parents[0]
+          if ($product -ne '6ca6c0ee880039ce6dd05b413601ac79380b4017') { throw 'Requires the exact observed .1 product commit' }
+          $productTree=(git rev-parse "${product}^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $productTree -ne 'b516c99532cb2f0e1f218ffd68271497dc458e50') { throw 'Wrong exact .1 product tree' }
+          $base=(git show -s --format=%P $product).Trim()
+          if ($LASTEXITCODE -ne 0 -or $base -ne '8bae82bc79ce554d7222f5f1e0f613373ba2f5a3') { throw 'Wrong actual main baseline' }
+          $baseTree=(git rev-parse "${base}^{tree}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $baseTree -ne '298e7d366778a62f5d2738ce1714ca0ff0067566') { throw 'Wrong main tree' }
+          $source=Join-Path $env:RUNNER_TEMP 'rh-v021-compiled-product'
+          if (Test-Path -LiteralPath $source) { throw 'Refusing reused product checkout' }
+          git worktree add --detach $source $product
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $source
+          try {
+            cargo fetch --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+      - name: Download exact immutable stock SDK privately (never custom or redistribution evidence)
+        shell: pwsh
+        run: |
+          $archive=Join-Path $env:RUNNER_TEMP 'rh-v021-stock-sdk.zip'
+          $destination=Join-Path $env:RUNNER_TEMP 'rh-v021-stock-sdk'
+          if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $destination)) { throw 'Refusing reused SDK' }
+          Invoke-WebRequest -Uri 'https://github.com/livekit/rust-sdks/releases/download/webrtc-a6e4448/webrtc-win-x64-release.zip' -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne 114386732 -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '464c2aff2ff84f78e08c205a21cff82ef093a2532cf0bd800bb34347a0f0360c') { throw 'Stock SDK archive identity mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+      - name: Re-read complete source and notices, compile both .1 release-profile PEs with exact stock SDK, check private trace and held bytes
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          $source=Join-Path $env:RUNNER_TEMP 'rh-v021-compiled-product'
+          $work=Join-Path $env:RUNNER_TEMP 'rh-v021-compiled-private'
+          $archive=Join-Path $env:RUNNER_TEMP 'rh-v021-stock-sdk.zip'
+          $sdk=Join-Path $env:RUNNER_TEMP 'rh-v021-stock-sdk/win-x64-release'
+          python -B scripts/check_v021_compiled_observation.py --source $source --work $work --archive $archive --sdk $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # No upload-artifact, caches, release, signing, protected refs, custom SDK build,
+      # rights record or raw PEs/source/SDK/notice/trace exports. Private runner until cleanup.
