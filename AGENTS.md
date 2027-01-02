@@ -12,6 +12,10 @@ during enumeration, navigation, sign-in or call setup. The only capture action
 for this meter is its explicit button. The separately generated local setup
 checks the prior EXE and marker, preserves profile bytes, and saves a backup.
 These local checks do not replace the independently reviewed release gates.
+For the first manual transition from public v0.2.0.2 to a future eligible stable
+MSI, use [the migration guide](docs/WINDOWS-FIRST-STABLE-MIGRATION-RU.md).
+Do not overwrite old profiles, import server trust, read/export vault secrets,
+or change channel markers. Synthetic schema checks do not certify Windows migration.
 
 Personal Windows export (post-v0.2.0 main only) is a private copy of the
 verified held assisted GPUI client. Never publish its ZIP, SDK or linked EXE.
