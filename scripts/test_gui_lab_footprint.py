@@ -30,3 +30,38 @@ class FootprintTests(unittest.TestCase):
             finally:
                 child.terminate(); child.wait()
         with self.assertRaises(RuntimeError): f.single_phase(child,seconds=1)
+
+    @unittest.skipUnless(os.name=='posix' and Path('/proc').is_dir(), 'hosted Linux loopback semantics')
+    def test_paired_port_refuses_active_listener_but_accepts_its_time_wait(self):
+        import socket
+        import threading
+        # A fresh ephemeral loopback socket owns the only fixture port. Both real
+        # test connections are ours and transfer only an inert sentinel byte.
+        try:
+            server=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            server.bind(('127.0.0.1',0));server.listen(1)
+        except OSError as exc:
+            self.skipTest(f'owned loopback unavailable: errno {exc.errno}')
+        with server:
+            port=server.getsockname()[1]
+            with self.assertRaises(OSError):f.require_free_fixture_port(port)
+            def serve():
+                peer,_=server.accept()
+                with peer:
+                    peer.settimeout(3);peer.sendall(b'x');peer.shutdown(socket.SHUT_WR)
+                    while peer.recv(1):pass
+            thread=threading.Thread(target=serve,daemon=True);thread.start()
+            with socket.create_connection(('127.0.0.1',port),timeout=3) as client:
+                self.assertEqual(client.recv(1),b'x')
+                self.assertEqual(client.recv(1),b'')
+                client.shutdown(socket.SHUT_WR)
+            thread.join(3);self.assertFalse(thread.is_alive())
+        # Server sends FIN first, owning TIME_WAIT. An ordinary bind would fail.
+        with socket.socket() as probe:
+            with self.assertRaises(OSError):probe.bind(('127.0.0.1',port))
+        f.require_free_fixture_port(port)
+        with socket.socket() as successor:
+            successor.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            successor.bind(('127.0.0.1',port));successor.listen(1)
+            with self.assertRaises(OSError):f.require_free_fixture_port(port)

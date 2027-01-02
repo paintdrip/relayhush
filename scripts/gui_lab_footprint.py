@@ -1,6 +1,7 @@
 """Only the two disposable desktop child processes, no private text/image sampling."""
 import math
 import os
+import socket
 import time
 from pathlib import Path
 
@@ -57,3 +58,17 @@ def single_phase(child, seconds=20):
             raise RuntimeError('owned desktop exited during measurement')
         rows.append(point(child.pid))
     return reduce_samples(rows, hz)
+
+
+def require_free_fixture_port(port):
+    """Fail if an active listener owns the fixed private fixture port.
+
+    Linux leaves the prior sequential trial's connections in TIME_WAIT.
+    SO_REUSEADDR permits only that normal reuse; SO_REUSEPORT is never enabled.
+    The actual owned server still must bind and pass its health check.
+    """
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError('invalid fixture port')
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        check.bind(('127.0.0.1', port))

@@ -2,7 +2,6 @@
 """Exercise the normal GPUI desktop against a temporary private loopback service, never real users."""
 import contextlib
 import hashlib
-import socket
 import json
 import os
 import re
@@ -43,7 +42,7 @@ def main():
             raise RuntimeError('paired measurement requires its own private Xvfb session')
         original = {"desktop_sha256":fingerprint(client),"server_sha256":fingerprint(server),"desktop_bytes":client.stat().st_size}
         # Avoid ever querying an unrelated process using a fixture's loopback port.
-        with socket.socket() as check: check.bind(('127.0.0.1',18745))
+        footprint.require_free_fixture_port(18745)
     report = {} if measure else None
     self_check = sp.check_output([client, '--self-check'], text=True)
     assert 'GPUI workbench compiled: true' in self_check
