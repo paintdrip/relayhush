@@ -92,10 +92,10 @@ def main():
             if p.poll() is not None: raise RuntimeError('desktop exited')
             ids=sp.run(['xdotool','search','--onlyvisible','--pid',str(p.pid),'--name','^Relayhush$'],capture_output=True,text=True).stdout.split()
             return ids[0] if ids else None
-        def walk():
+        def walk(limit=1000):
             desktop=pyatspi.Registry.getDesktop(0)
             stack=[a for a in desktop if a is not None and a.get_process_id()==p.pid]; result=[]
-            while stack and len(result)<1000:
+            while stack and len(result)<limit:
                 n=stack.pop();result.append(n);stack.extend(c for c in n if c is not None)
             return result
         def named(label,role=None):
@@ -319,6 +319,169 @@ def main():
         print('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',flush=True)
         print('GPUI_NATIVE_NARROW_CHANNEL_AND_CHAT_SWITCH_VERIFIED',flush=True)
         sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
+        # Pins are exercised in a new private synthetic channel, separately from
+        # the ordinary clipboard/navigation tests above. The real server owns
+        # all history and pin state; the signed-in Rook GUI is only a member.
+        pin_room = api(path+'/channels', {'name':'Pin lab','kind':'text'}, owner)['id']
+        pin_messages = f'/api/spaces/{pin_room}/messages'
+        pin_button = 'Закреплённое сообщение'
+        pin_selector = 'Все закреплённые сообщения'
+        pin_row = 'Перейти к сообщению'
+        back_latest = 'К последним'
+        old_text = 'Pin old context: ' + ('Only synthetic archive detail remains here. ' * 6).strip()
+        first_text = 'Pin recent one: ' + ('Synthetic team planning detail and checkpoint. ' * 6).strip()
+        second_text = 'Pin recent two: ' + ('Synthetic readiness summary and next action. ' * 6).strip()
+        latest_text = 'Pin lab newest tail.'
+        def seed(text):
+            return api(pin_messages, {'text':text}, owner)['id']
+        old_id = seed(old_text)
+        for i in range(84): seed(f'Archive fixture note {i:03d}.')
+        first_id = seed(first_text)
+        for i in range(16): seed(f'Mid fixture note {i:03d}.')
+        second_id = seed(second_text)
+        for i in range(20): seed(f'Recent fixture note {i:03d}.')
+        latest_id = seed(latest_text)
+        # Do not let a text label in a preview or an offscreen AT-SPI node
+        # count as the original message being reached. The full long bodies
+        # exceed the bounded pin excerpt. Check actual native screen geometry
+        # against the timeline (strip/header above, composer below).
+        def full_message(label):
+            matches = [node for node in walk(2400) if node.name == label]
+            return matches[0] if len(matches) == 1 else None
+        def bounds(node):
+            return node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        def strip_control(label, prefix=None):
+            matches = [node for node in walk(2400) if node.name == label and
+                       node.getRoleName() == 'push button' and
+                       (prefix is None or prefix in (node.description or ''))]
+            return matches[0] if len(matches) == 1 else None
+        def visible_message(label):
+            node = full_message(label)
+            composer = named('Написать сообщение','entry')
+            if node is None or composer is None:return None
+            b, c = bounds(node), bounds(composer)
+            top = 70
+            for control in (strip_control(pin_button), strip_control(back_latest)):
+                if control is not None:
+                    r = bounds(control);top = max(top,r.y+r.height)
+            w, h = owned_dimensions(wid)
+            if b.width <= 0 or b.height <= 0 or b.x < 0 or b.x+b.width > w+2:return None
+            if b.y < top or b.y+b.height > min(c.y,h):return None
+            return b.y
+        def visible(label):
+            return lambda: (y,) if (y := visible_message(label)) is not None else None
+        def strip_absent():
+            return not any(node.name in (pin_button,pin_selector,pin_row,back_latest,
+                                         'Закреплённые сообщения','Скрыть закреплённые')
+                           for node in walk(2400))
+        def focused_control(label,prefix=None):
+            node=strip_control(label,prefix)
+            return node is not None and node.getState().contains(pyatspi.STATE_FOCUSED)
+        def tab_to(label,prefix=None):
+            for _ in range(9):
+                if focused_control(label,prefix):return
+                sp.run(['xdotool','key','Tab'],check=True)
+                deadline=time.monotonic()+.35
+                while time.monotonic()<deadline:
+                    if focused_control(label,prefix):return
+                    time.sleep(.04)
+            raise RuntimeError('native pin control was not reached by keyboard Tab')
+        def click_pin_row(prefix):
+            node=until(lambda:strip_control(pin_row,prefix),'unique pinned list row by excerpt')
+            b=bounds(node)
+            if b.width<1 or b.height<1:raise RuntimeError('pin list row not physically clickable')
+            sp.run(['xdotool','mousemove',str(b.x+b.width//2),str(b.y+b.height//2),'click','1'],check=True)
+        # Legacy array shape and exact opt-in shape are independently checked
+        # on the actual server before a UI action; do not query pinned-context
+        # here (the GUI must initiate that request through an explicit click).
+        raw=api(pin_messages,token=owner)
+        assert len(raw)==100 and isinstance(raw,list)
+        current={m['id'] for m in raw}
+        assert old_id not in current and {first_id,second_id,latest_id}<=current
+        empty=api(pin_messages+'?include_pins=true',token=owner)
+        assert isinstance(empty,dict) and empty['messages']==raw and empty['pinned']==[]
+        click('Pin lab','push button')
+        until(visible(latest_text),'latest genuine timeline message visible before pinning')
+        assert strip_absent(), 'empty room history has a pinned strip or retired pinned button'
+        assert visible_message(first_text) is None and visible_message(second_text) is None
+        # Server-owned permission: actual owner pins the three existing IDs;
+        # the member UI may navigate but must not display an Unpin action.
+        for mid in (old_id,first_id,second_id):
+            item=api(f'{pin_messages}/{mid}/pin',{'pinned':True},owner)
+            assert item['id']==mid and item['pinned'] is True
+        pin_state=api(pin_messages+'?include_pins=true',token=owner)['pinned']
+        assert [row['id'] for row in pin_state]==[second_id,first_id,old_id]
+        assert all(not row['has_image'] and len(row['preview'])<=100 for row in pin_state)
+        member=api('/api/register',{'name':'Pin proof member'})['token']
+        api('/api/join',{'code':api(path+'/invite',{},owner)['code']},member)
+        assert [row['id'] for row in api(pin_messages+'?include_pins=true',token=member)['pinned']]==[second_id,first_id,old_id]
+        try:api(f'{pin_messages}/{second_id}/pin',{'pinned':False},member)
+        except HTTPError as error:
+            if error.code!=403:raise RuntimeError('unexpected member pin permission response') from None
+        else:raise RuntimeError('non-owner unpin unexpectedly succeeded')
+        main_pin=until(lambda:strip_control(pin_button,'Pin recent two:'),'newest pinned message identity')
+        selector=until(lambda:strip_control(pin_selector),'multiple pins selector')
+        assert main_pin.getState().contains(pyatspi.STATE_FOCUSABLE)
+        assert selector.getState().contains(pyatspi.STATE_FOCUSABLE) and selector.description=='3'
+        assert bounds(main_pin).height<=80, 'pinned strip is not compact at 100% scale'
+        assert visible_message(second_text) is None, 'prior selected target was already visible'
+        click(pin_button,'push button')
+        y_before=until(visible(second_text),'main press scrolled to actual full recent message')[0]
+        # One more genuine server message triggers the ordinary history refresh
+        # while scrolled: arrival must not yank this member back to the bottom.
+        passive_text='Pin lab passive refresh witness.'
+        seed(passive_text)
+        until(lambda:full_message(passive_text),'real application received later history refresh')
+        y_after=until(visible(second_text),'recent jump remains visible after passive refresh')[0]
+        assert abs(y_after-y_before)<=3 and visible_message(passive_text) is None
+        assert strip_control(pin_button,'Pin recent two:') is not None and strip_control(back_latest) is None
+        snap('pinned-chat.png')
+        # Navigate by the list's still-focusable selector on the native keyboard.
+        # First use Tab/Enter to open the list, then click the other actual row.
+        click(pin_button,'push button')
+        until(lambda:focused_control(pin_button,'Pin recent two:'),'native main pin button took focus')
+        tab_to(pin_selector)
+        sp.run(['xdotool','key','Return'],check=True)
+        for prefix in ('Pin old context:','Pin recent one:','Pin recent two:'):
+            until(lambda p=prefix:strip_control(pin_row,p),'all three distinct pin list identities')
+        assert named('Открепить','push button') is None, 'member was offered owner-only unpin'
+        assert visible_message(first_text) is None, 'other recent target was already visible before list choice'
+        click_pin_row('Pin recent one:')
+        until(lambda:strip_control(pin_row,'Pin recent one:') is None,'list closed after explicit row selection')
+        until(visible(first_text),'selected stable earlier recent ID was actually reached')
+        # Old ID was not in the latest 100. Only explicit row selection may
+        # change to bounded older context, and the full original becomes visible.
+        assert full_message(old_text) is None and strip_control(back_latest) is None
+        click(pin_selector,'push button')
+        until(lambda:strip_control(pin_row,'Pin old context:'),'old pinned row offered by list')
+        tab_to(pin_row,'Pin old context:')
+        sp.run(['xdotool','key','Return'],check=True)
+        until(lambda:strip_control(back_latest),'old context uses explicit return-to-latest action')
+        until(visible(old_text),'old pinned original outside the latest 100 reached in actual context')
+        assert full_message(latest_text) is None, 'old context was not isolated from latest view'
+        click(back_latest,'push button')
+        until(lambda:strip_control(back_latest) is None and full_message(latest_text) is not None and
+              full_message(old_text) is None,'explicit return restores ordinary latest history')
+        until(visible(latest_text),'explicit return reaches actual latest tail')
+        # Leaving an open list must invalidate both the strip and its old rows.
+        # Verify again after a later real history poll in the new room, not just
+        # one transient render; no stale-response claim beyond observed UI.
+        click(pin_selector,'push button')
+        until(lambda:strip_control(pin_row,'Pin old context:'),'open pin rows before scope switch')
+        click('Squad chat','push button')
+        target('Ready when you are.')
+        until(strip_absent,'room switch clears previous pin surface')
+        scope_witness='Pin lab room-switch witness.'
+        api(messages,{'text':scope_witness},owner)
+        until(lambda:full_message(scope_witness),'actual subsequent other-room history refresh')
+        assert strip_absent(), 'old pin controls came back after new room refresh'
+        click('Pin lab','push button')
+        until(lambda:strip_control(pin_selector),'freshly selected pin room receives its own strip')
+        for mid in (old_id,first_id,second_id):
+            item=api(f'{pin_messages}/{mid}/pin',{'pinned':False},owner)
+            assert item['id']==mid and item['pinned'] is False
+        until(strip_absent,'ordinary refresh removes final unpinned strip')
+        print('GPUI_NATIVE_PIN_STRIP_OFFSCREEN_RECENT_OLD_CONTEXT_KEYBOARD_AND_SCOPE_VERIFIED',flush=True)
         # The owner stays in one conversation. Every Copy must replace a fresh sentinel
         # on this private X server; never visit a clipboard URI or print a link/code.
         click('Создать группу','push button');paste('Название группы','Rook team');click('Создать','push button')

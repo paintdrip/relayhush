@@ -104,6 +104,7 @@ jobs:
             ${{ runner.temp }}/gpui-screens/join.png
             ${{ runner.temp }}/gpui-screens/conversation.png
             ${{ runner.temp }}/gpui-screens/conversation-narrow.png
+            ${{ runner.temp }}/gpui-screens/pinned-chat.png
             ${{ runner.temp }}/gpui-screens/settings-light.png
             ${{ runner.temp }}/gpui-screens/settings-dark.png
             ${{ runner.temp }}/gpui-screens/settings-narrow.png

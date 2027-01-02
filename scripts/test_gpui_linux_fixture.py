@@ -26,6 +26,23 @@ class LinuxFixtureContract(unittest.TestCase):
         self.assertNotIn('paste-chat-image',source)
         self.assertIn('Some("paperclip")',source)
 
+    def test_pin_strip_uses_real_history_bounds_and_explicit_old_context(self):
+        smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
+        workflow=(ROOT/'.github/workflows/gpui-workbench.yml').read_text(encoding='utf-8')
+        # Static contract only: actual UI success is emitted exclusively by the
+        # hosted fixture after the real HTTP and AT-SPI geometry assertions.
+        for statement in ('old_id not in current', "pin_messages+'?include_pins=true'",
+                          'visible_message(second_text) is None', 'y_after-y_before',
+                          "tab_to(pin_row,'Pin old context:')", 'full_message(latest_text) is None',
+                          "until(visible(latest_text),'explicit return reaches actual latest tail')",
+                          'ordinary refresh removes final unpinned strip',
+                          'actual subsequent other-room history refresh',
+                          'GPUI_NATIVE_PIN_STRIP_OFFSCREEN_RECENT_OLD_CONTEXT_KEYBOARD_AND_SCOPE_VERIFIED'):
+            self.assertIn(statement,smoke)
+        self.assertLess(smoke.index('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS'),smoke.index('Pin lab newest tail.'))
+        self.assertLess(smoke.index('y_after-y_before'),smoke.index("snap('pinned-chat.png')"))
+        self.assertIn('runner.temp }}/gpui-screens/pinned-chat.png',workflow)
+
     def test_resize_hides_only_real_chat_surface(self):
         smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
         self.assertIn('GPUI_NATIVE_NARROW_HIDDEN_DRAFT_AND_MENU_REVOKED_WIDE_PRESERVED',smoke)
