@@ -48,6 +48,42 @@ def raw_expected(project=None):
     return raw
 
 
+# Separate query-only observation for the main-branch 0.2.0 workspace.
+# Reconstruct the independent Linux projection from Hs, never the CI output.
+JAN_LOCK='757c3fc36d60c783c39eca19e9cd1cbd88e3888d987289ffeafbd1015ddd20db'
+JAN_STAGE='0abc62cb0701debfc6e0ba03e8716c3ec72e0309c31529dbb815cc4602e47856'
+JAN_MODEL='6f9e3866d30c56affbc0f9bca13cd65cef392066e15b483d6137268be6d9ddc3'
+HS_STAGE='99a07cb88dbc3c73d3ec9cdacc87dd3e3e0b117c97dec7dbb627e5bf76ba9495'
+HS_MODEL='6a055d60ae4f33821569586a61d74e3dd2dc0b80dee9a5650b4d390878d6c456'
+
+
+def source_expectation(source,project):
+    source_lock=sha(path(source,'Cargo.lock').read_bytes())
+    if source_lock!=JAN_LOCK:
+        expected=raw_expected(project)
+        require(source_lock==read_json(model.REF.read_bytes())['canonical_source_lock_sha256'],
+                'unreviewed canonical or expanded Cargo lock')
+        return expected
+    require(sha(path(project,'Cargo.lock').read_bytes())==JAN_STAGE,
+            'unreviewed canonical or expanded Cargo lock')
+    expected=raw_expected()
+    windows=model.prepared.indexed(expected['packages'])[('windows','0.62.2')]
+    flags=windows['features'][0].split(',')
+    windows['features']=[','.join(sorted(flags+['Win32_Devices_FunctionDiscovery','Win32_Media_Audio_Endpoints']))]
+    expected['cargo_lock_sha256']=JAN_STAGE
+    require(canonical(expected)==JAN_MODEL,'January query model changed')
+    witness=copy.deepcopy(expected)
+    witness['cargo_lock_sha256']=HS_STAGE
+    own={'relayhush-'+n for n in ('appaudio','core','desktop','media','platform','server','updater')}
+    for row in witness['workspace']:
+        if row['name'] in own:
+            require(row['version']=='0.2.0','unexpected first-party version')
+            row['version']='0.2.1'
+            own.remove(row['name'])
+    require(not own and canonical(witness)==HS_MODEL,'different independent Hs source projection')
+    return expected
+
+
 def select_row(inventory,scope):
     result={**inventory,'scope':scope,'patched_packages':copy.deepcopy(inventory['patched_packages'])}
     row=next(p for p in result['patched_packages'] if (p['name'],p['version'])==('gpui','0.3.0'))
@@ -95,15 +131,14 @@ def selection(source,outer,commit):
     require(proof['source_commit']==original['source_commit']==commit and original['patch_manifest_sha256']==media.DIAGNOSTIC_PATCH_SHA and
             not result['release_clearance'] and (result['original_source_files'],result['changed_source_files'],result['patched_media_crates'])==(172,3,2),
             'different source checkout, altered renderer or incomplete reviewed media source')
-    full=raw_expected(stage/'source')
-    require(full['cargo_lock_sha256']==proof['member_manifests']['Cargo.lock'] and
-            sha(path(source,'Cargo.lock').read_bytes())==read_json(model.REF.read_bytes())['canonical_source_lock_sha256'],
+    full=source_expectation(source,stage/'source')
+    require(full['cargo_lock_sha256']==proof['member_manifests']['Cargo.lock'],
             'unreviewed canonical or expanded Cargo lock')
     tree=subprocess.check_output(['git','-C',str(source),'rev-parse',commit+'^{tree}'],text=True).strip()
     return {'schema':2,'scope':SOURCE_SCOPE,'source_commit':commit,'source_tree':tree,
             'media_stage_proof_sha256':proof['base_stage_proof_sha256'],'renderer_stage_proof_sha256':sha(path(stage,'gpui-clipboard-prov.json').read_bytes()),
             'member_manifests':proof['member_manifests'],'modified_renderer_tree_sha256':result['member_tree_sha256'],
-            'renderer_changes_manifest_sha256':sha(changes()),'independent_source_model_sha256':EXPECTED,'release_clearance':False}
+            'renderer_changes_manifest_sha256':sha(changes()),'independent_source_model_sha256':canonical(full),'release_clearance':False}
 
 
 def seal(source,outer,commit):
@@ -127,6 +162,7 @@ def collector_proof(source,project,provenance):
     src,record=open_selection(source,provenance.parent,commit)
     require(src==project and record==provenance,'unexpected source selection')
     value=read_json(record.read_bytes())
+    require(value['independent_source_model_sha256']==EXPECTED,'query-only model cannot authorize a final collector')
     return {'stage_provenance_sha256':sha(record.read_bytes()),'staged_manifest_hashes':value['member_manifests'],
             'media_stage_proof_sha256':value['media_stage_proof_sha256'],'renderer_stage_proof_sha256':value['renderer_stage_proof_sha256']}
 
@@ -146,7 +182,15 @@ def collect_selected_inventory(source,project,provenance,destination,notices):
 def verify_platform_input(source,outer,commit,observed):
     actual_windows()
     src,record=open_selection(source,outer,commit)
-    selected=bind_graph(read_json(observed.read_bytes()),raw_expected(src))
+    expected=source_expectation(source,src)
+    actual=read_json(observed.read_bytes())
+    if canonical(expected)==JAN_MODEL:
+        model.compare_observed(actual,expected)
+        selected=select_row(actual,ACTUAL_SCOPE)
+        projected=select_row(expected,MODEL_SCOPE)
+        require(all(selected[k]==projected[k] for k in model.FIELDS),'January selected graph differs')
+    else:
+        selected=bind_graph(actual,expected)
     require(selected['host']==model.TARGET and selected['blockers']==[],'actual selected source inventory is blocked')
     print(f'GPUI_CANDIDATE_SOURCE_INPUT_ONLY registry={len(selected["packages"])} workspace={len(selected["workspace"])} verified_modified={len(selected["patched_packages"])} schema=2 same_source=true no_PE_package_or_clearance')
 
