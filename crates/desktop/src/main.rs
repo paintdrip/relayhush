@@ -770,7 +770,8 @@ impl App {
         }
         self.start(req);
     }
-    #[cfg(feature = "gpui-shell")]
+    // Historical protocol regression: the current GPUI no longer exposes reactions.
+    #[cfg(all(feature = "gpui-shell", test))]
     fn react(&mut self, room: i64, message: i64, emoji: String, selected: bool) {
         if self.selected != Some(room)
             || !relayhush_desktop::REACTION_EMOJI.contains(&emoji.as_str())

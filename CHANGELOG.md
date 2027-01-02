@@ -2,7 +2,7 @@
 
 ## Unreleased · member UX and private chat
 - Native Windows icon, clearer sign-in, stable empty/loading states, readable buttons and settings, explicit editable hotkeys, softer local call feedback.
-- PNG crop before upload, self-service display name, private chat reactions and group-owned pins, selected screenshot attachments and human-readable local time.
+- PNG crop before upload, self-service display name, group-owned pins and exact text copying in compact message actions, paperclip/Ctrl+V screenshot attachments with explicit preview, and human-readable local time. Legacy reaction records and endpoint remain compatible but invisible in the current client.
 - Explicit screen-source selection, focused stream viewer, and friends-only bounded presence. See [the verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) for platform scope and remaining acceptance checks.
 - Voice notes and speech-to-text are **not shipped**: no recording controls or ASR service were included without a demonstrated resource budget.
 

@@ -5,9 +5,11 @@ the wire. Same local calendar day uses HH:mm, previous calendar day uses
 Yesterday/Вчера, and older timestamps include date and time. The copy button
 copies exactly the message's text, without author, time or other metadata.
 
-The existing history array is wire-compatible: messages now have additive
+The current native chat displays one compact, keyboard-accessible ⋯ action per eligible message for Copy text and authorized Pin/Unpin. Escape closes the local disclosure and returns focus to its trigger. The disclosure is scoped to the current account, room, message and view generation; leaving or reselecting a room invalidates old actions. Reactions are not displayed or actionable in the current client.
+
+For older clients the existing history array remains wire-compatible: messages have additive
 `reactions` (emoji, count, mine) and `pinned` keys. The normal two-second
-history poll refreshes these keys without clearing otherwise unchanged history.
+history poll refreshes these keys without clearing otherwise unchanged history; reaction data remains invisible in the current client.
 On older servers the client defaults missing fields to empty/false.
 
 - `POST /api/spaces/{room}/messages/{id}/reaction` accepts a whitelisted emoji
@@ -37,9 +39,7 @@ References: [Chrono local timezone](https://docs.rs/chrono/0.4.46/chrono/struct.
 
 ## Private PNG screenshots and photos
 
-Use **Choose PNG / Выбрать PNG** or **Paste image / Вставить изображение** while
-in a text room, then inspect the local preview. Only **Send image / Отправить
-изображение** uploads. Cancel or switching account/room destroys the draft;
+Use the **paperclip / Прикрепить изображение** at the chat composer or Ctrl+V with the focused conversation field, then inspect the local preview. Ordinary text pastes exactly once in all text fields; mixed text/image content exposed by the platform prioritizes text. Image-only PNG or the native Windows bitmap fallback is read only after the explicit paste action, never on hover/focus/timer. Only **Send image / Отправить изображение** uploads. Cancel or switching account/room destroys the draft;
 a late picker/decoder completion cannot recreate it. Windows uses the existing
 owned native PNG picker; native-image clipboard input can be RGBA via the
 existing pinned arboard image-data support. Other platforms use GPUI's
@@ -96,5 +96,6 @@ supports this without adding a dependency.
 
 Send and Cancel use the exact locally displayed image generation; a delayed
 activation from an older preview cannot send or erase a replacement in the same
-room. Reaction and pin buttons carry the desired state from their displayed
-label rather than blindly inverting a newer synchronized value.
+room. Pin actions carry the desired state from their displayed label rather than blindly inverting a newer synchronized value. Legacy reaction storage, access rules, and endpoint remain unchanged for older clients.
+
+The ordinary owned Xvfb fixture seeds a legacy reaction, checks that the current chat shows no reaction controls or old dual attachment buttons, exercises Enter/Space/Escape and exact message copy, then transfers a synthetic PNG via Ctrl+V. It observes the local preview, cancels and proves no server message appeared, then pastes again and explicitly sends. The conversation screenshot is captured in the ordinary compact state.

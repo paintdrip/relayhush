@@ -32,6 +32,58 @@ actions!(
     ]
 );
 
+#[derive(Clone)]
+pub(super) enum ImagePasteData {
+    Png(std::sync::Arc<Vec<u8>>),
+    #[cfg(windows)]
+    NativeBitmap,
+}
+pub(super) struct ChatImagePaste {
+    pub scope: super::chat_actions::ChatScope,
+    pub image: ImagePasteData,
+}
+impl gpui::EventEmitter<ChatImagePaste> for TextInput {}
+
+enum ClipboardPaste {
+    Text(String),
+    Image(ImagePasteData),
+    Empty,
+}
+fn clipboard_paste(item: Option<ClipboardItem>, image_enabled: bool) -> ClipboardPaste {
+    // The existing text behavior wins for mixed clipboard content. Never
+    // run the text insertion path twice or insert a file from its path.
+    if let Some(text) = item.as_ref().and_then(ClipboardItem::text) {
+        return ClipboardPaste::Text(text);
+    }
+    if !image_enabled {
+        return ClipboardPaste::Empty;
+    }
+    if let Some(item) = item {
+        let mut pngs = item.into_entries().filter_map(|entry| match entry {
+            gpui::ClipboardEntry::Image(image) if image.format == gpui::ImageFormat::Png => {
+                Some(image.bytes)
+            }
+            _ => None,
+        });
+        if let Some(png) = pngs.next() {
+            return if pngs.next().is_none() {
+                ClipboardPaste::Image(ImagePasteData::Png(std::sync::Arc::new(png)))
+            } else {
+                ClipboardPaste::Empty
+            };
+        }
+    }
+    // A native Windows screenshot may only offer DIB/RGBA; the explicit paste
+    // event authorizes a single native bitmap read, followed by local preview.
+    #[cfg(windows)]
+    {
+        ClipboardPaste::Image(ImagePasteData::NativeBitmap)
+    }
+    #[cfg(not(windows))]
+    {
+        ClipboardPaste::Empty
+    }
+}
 pub(super) struct TextInput {
     colors: Colors,
     max_bytes: usize,
@@ -40,6 +92,7 @@ pub(super) struct TextInput {
     placeholder: SharedString,
     label: Option<SharedString>,
     revision: u64,
+    paste_scope: Option<super::chat_actions::ChatScope>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -61,6 +114,7 @@ impl TextInput {
             placeholder: placeholder.to_owned().into(),
             label: None,
             revision: 0,
+            paste_scope: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -73,6 +127,12 @@ impl TextInput {
     }
     pub(super) fn value(&self) -> &str {
         &self.content
+    }
+    pub(super) fn paste_scope(&self) -> Option<super::chat_actions::ChatScope> {
+        self.paste_scope
+    }
+    pub(super) fn set_paste_scope(&mut self, scope: Option<super::chat_actions::ChatScope>) {
+        self.paste_scope = scope;
     }
     pub(super) fn set_label(&mut self, label: &str) {
         self.label = Some(label.to_owned().into());
@@ -188,13 +248,19 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(
+        match clipboard_paste(cx.read_from_clipboard(), self.paste_scope.is_some()) {
+            ClipboardPaste::Text(text) => self.replace_text_in_range(
                 None,
                 &text.replace("\r\n", " ").replace(['\r', '\n'], " "),
                 window,
                 cx,
-            );
+            ),
+            ClipboardPaste::Image(image) => {
+                if let Some(scope) = self.paste_scope {
+                    cx.emit(ChatImagePaste { scope, image });
+                }
+            }
+            ClipboardPaste::Empty => {}
         }
     }
 
@@ -831,4 +897,41 @@ fn bindings() -> [KeyBinding; 13] {
 #[test]
 fn desktop_clipboard_shortcuts_construct_before_opening_a_window() {
     assert_eq!(bindings().len(), 13);
+}
+
+#[cfg(test)]
+#[test]
+fn clipboard_text_wins_mixed_content_and_only_chat_enables_png() {
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]);
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&image)), false),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(Some(ClipboardItem::new_image(&image)), true),
+        ClipboardPaste::Image(ImagePasteData::Png(_))
+    ));
+    let mixed = ClipboardItem {
+        entries: vec![
+            gpui::ClipboardEntry::Image(image.clone()),
+            gpui::ClipboardEntry::from(String::from("fixture text")),
+        ],
+    };
+    assert!(
+        matches!(clipboard_paste(Some(mixed),true),ClipboardPaste::Text(s) if s=="fixture text")
+    );
+    let multiple = ClipboardItem {
+        entries: vec![
+            gpui::ClipboardEntry::Image(image.clone()),
+            gpui::ClipboardEntry::Image(image),
+        ],
+    };
+    assert!(matches!(
+        clipboard_paste(Some(multiple), true),
+        ClipboardPaste::Empty
+    ));
+    assert!(matches!(
+        clipboard_paste(None, false),
+        ClipboardPaste::Empty
+    ));
 }

@@ -198,7 +198,7 @@ fn btn(
         }));
     // Settings groups scroll. Invoke this named action directly rather than
     // dispatching a synthetic pointer at a potentially clipped row centre.
-    if matches!(look, Look::Setting) {
+    if matches!(look, Look::Setting | Look::Compact(_)) || id.as_ref() == "pick-chat-image" {
         b = b.on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
             let _ = owner.update(cx, |shell, cx| {
                 shell.action(semantic_action.clone(), window, cx)
@@ -222,6 +222,18 @@ fn btn(
             .border_color(rgb(p.control))
             .hover(move |s| s.bg(rgb(p.hover)))
             .active(move |s| s.bg(rgb(p.hover))),
+        Look::Compact(open) => b
+            .h(px(28.))
+            .min_w(px(28.))
+            .px(px(7.))
+            .gap(px(4.))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .rounded(px(5.))
+            .bg(rgb(if open { p.hover } else { p.field }))
+            .border_color(rgb(if open { p.accent } else { p.control }))
+            .hover(move |s| s.bg(rgb(p.hover)))
+            .active(move |s| s.bg(rgb(p.line))),
         Look::Danger => b
             .bg(rgb(p.field))
             .border_color(rgb(p.danger))
@@ -341,6 +353,26 @@ enum Look {
     Selected,
     Symbol,
     Danger,
+    Compact(bool),
+}
+struct AttachmentHelp {
+    colors: Colors,
+    label: &'static str,
+}
+impl Render for AttachmentHelp {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.colors;
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(5.))
+            .bg(rgb(p.field))
+            .border_1()
+            .border_color(rgb(p.control))
+            .text_color(rgb(p.text))
+            .text_size(px(13.))
+            .child(self.label)
+    }
 }
 fn signin_disabled(
     id: &'static str,
@@ -1448,23 +1480,31 @@ impl Shell {
                             Look::Plain,
                         ));
                     }
-                    if !message.text.is_empty() {
+                    if !message.text.is_empty()
+                        && let Some(key) = self.chat_actions.row(message.id)
+                    {
                         row = row.child(btn(
                             format!("copy-pinned-{}", message.id),
                             tr("Copy text", "Копировать текст"),
                             None,
-                            Intent::CopyMessage(room, message.id),
+                            Intent::MessageAction(key, None, chat_actions::MessageCommand::Copy),
                             p,
                             cx,
                             Look::Plain,
                         ));
                     }
-                    if self.session.can_pin(room) {
+                    if self.session.can_pin(room)
+                        && let Some(key) = self.chat_actions.row(message.id)
+                    {
                         row = row.child(btn(
                             format!("unpin-listed-{}", message.id),
                             tr("Unpin", "Открепить"),
                             None,
-                            Intent::PinMessage(room, message.id, false),
+                            Intent::MessageAction(
+                                key,
+                                None,
+                                chat_actions::MessageCommand::Pin(false),
+                            ),
                             p,
                             cx,
                             Look::Plain,
@@ -1625,7 +1665,44 @@ impl Shell {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(m.name.clone()),
                                     )
-                                    .child(fine(crate::chat_time::label(m.created_at), p)),
+                                    .child(fine(crate::chat_time::label(m.created_at), p))
+                                    .when(m.pinned, |row| {
+                                        row.child(fine(tr("Pinned", "Закреплено"), p))
+                                    })
+                                    .children(
+                                        self.chat_actions
+                                            .row(m.id)
+                                            .filter(|_| {
+                                                !m.text.is_empty() || self.session.can_pin(room)
+                                            })
+                                            .map(|key| {
+                                                let open = self.chat_actions.ticket(key).is_some();
+                                                let mut trigger = btn(
+                                                    format!("message-actions-{}", m.id),
+                                                    "⋯",
+                                                    None,
+                                                    Intent::ToggleMessageActions(key),
+                                                    p,
+                                                    cx,
+                                                    Look::Compact(open),
+                                                )
+                                                .aria_label(format!(
+                                                    "{} · {}",
+                                                    tr("Message actions", "Действия сообщения"),
+                                                    m.name
+                                                ))
+                                                .aria_description(crate::chat_time::label(
+                                                    m.created_at,
+                                                ))
+                                                .aria_expanded(open);
+                                                if let Some(focus) =
+                                                    self.message_action_focus.get(&m.id)
+                                                {
+                                                    trigger = trigger.track_focus(focus);
+                                                }
+                                                trigger
+                                            }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1671,58 +1748,57 @@ impl Shell {
                                         Look::Plain,
                                     ))
                             }))
-                            .child({
-                                let mut actions =
-                                    div().flex().flex_wrap().items_center().gap(px(3.));
-                                for emoji in relayhush_desktop::REACTION_EMOJI {
-                                    let state = m.reactions.iter().find(|r| r.emoji == *emoji);
-                                    let count = state.map_or(0, |r| r.count);
-                                    let own = state.is_some_and(|r| r.mine);
-                                    let label = if count > 0 {
-                                        format!("{emoji} {count}")
-                                    } else {
-                                        emoji.to_string()
-                                    };
-                                    actions = actions.child(btn(
-                                        format!("react-{}-{emoji}", m.id),
-                                        label,
-                                        None,
-                                        Intent::React(room, m.id, emoji.to_string(), !own),
-                                        p,
-                                        cx,
-                                        if own { Look::Selected } else { Look::Plain },
-                                    ));
-                                }
-                                if self.session.can_pin(room) {
-                                    actions = actions.child(btn(
-                                        format!("pin-message-{}", m.id),
-                                        if m.pinned {
-                                            tr("Unpin", "Открепить")
-                                        } else {
-                                            tr("Pin", "Закрепить")
-                                        },
-                                        None,
-                                        Intent::PinMessage(room, m.id, !m.pinned),
-                                        p,
-                                        cx,
-                                        Look::Plain,
-                                    ));
-                                } else if m.pinned {
-                                    actions = actions.child(fine(tr("Pinned", "Закреплено"), p));
-                                }
-                                if !m.text.is_empty() {
-                                    actions = actions.child(btn(
-                                        format!("copy-message-{}", m.id),
-                                        tr("Copy text", "Копировать текст"),
-                                        None,
-                                        Intent::CopyMessage(room, m.id),
-                                        p,
-                                        cx,
-                                        Look::Plain,
-                                    ));
-                                }
-                                actions
-                            }),
+                            .children(
+                                self.chat_actions
+                                    .row(m.id)
+                                    .and_then(|key| {
+                                        self.chat_actions.ticket(key).map(|ticket| (key, ticket))
+                                    })
+                                    .map(|(key, ticket)| {
+                                        let mut actions = div()
+                                            .id(format!("message-menu-{}", m.id))
+                                            .flex()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap(px(4.))
+                                            .pt(px(4.));
+                                        if !m.text.is_empty() {
+                                            actions = actions.child(btn(
+                                                format!("copy-message-{}", m.id),
+                                                tr("Copy text", "Копировать текст"),
+                                                Some("clipboard"),
+                                                Intent::MessageAction(
+                                                    key,
+                                                    Some(ticket),
+                                                    chat_actions::MessageCommand::Copy,
+                                                ),
+                                                p,
+                                                cx,
+                                                Look::Compact(false),
+                                            ));
+                                        }
+                                        if self.session.can_pin(room) {
+                                            actions = actions.child(btn(
+                                                format!("pin-message-{}", m.id),
+                                                if m.pinned {
+                                                    tr("Unpin", "Открепить")
+                                                } else {
+                                                    tr("Pin", "Закрепить")
+                                                },
+                                                None,
+                                                Intent::MessageAction(
+                                                    key,
+                                                    Some(ticket),
+                                                    chat_actions::MessageCommand::Pin(!m.pinned),
+                                                ),
+                                                p,
+                                                cx,
+                                                Look::Compact(false),
+                                            ));
+                                        }
+                                        actions
+                                    }),
+                            ),
                     ),
             );
         }
@@ -1801,35 +1877,13 @@ impl Shell {
                             Look::Plain,
                         )),
                 );
-            } else if !uploading {
-                attachment = attachment.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(5.))
-                        .child(btn(
-                            "pick-chat-image",
-                            tr("Choose PNG", "Выбрать PNG"),
-                            None,
-                            Intent::PickChatImage(room),
-                            p,
-                            cx,
-                            Look::Plain,
-                        ))
-                        .child(btn(
-                            "paste-chat-image",
-                            tr("Paste image", "Вставить изображение"),
-                            None,
-                            Intent::PasteChatImage(room),
-                            p,
-                            cx,
-                            Look::Plain,
-                        ))
-                        .child(fine(tr("Up to 8 MB", "До 8 МБ"), p)),
-                );
             }
-            body = body.child(attachment);
+            if preparing
+                || self.session.image_ui.draft.is_some()
+                || self.session.image_ui.notice.is_some()
+            {
+                body = body.child(attachment);
+            }
             body = body.child(
                 div()
                     .flex_none()
@@ -1838,6 +1892,53 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .child({
+                        let label = tr("Attach image", "Прикрепить изображение");
+                        let help = tr(
+                            "PNG up to 8 MB · Ctrl+V to paste an image",
+                            "PNG до 8 МБ · Ctrl+V для вставки изображения",
+                        );
+                        if preparing || uploading {
+                            div()
+                                .id("pick-chat-image")
+                                .role(Role::Button)
+                                .aria_label(label)
+                                .aria_description(tr(
+                                    "Image preparation or upload in progress",
+                                    "Идёт подготовка или отправка изображения",
+                                ))
+                                .size(px(42.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(icon("paperclip", p.subtle, 19.))
+                        } else {
+                            btn(
+                                "pick-chat-image",
+                                label,
+                                Some("paperclip"),
+                                Intent::PickChatImage(room),
+                                p,
+                                cx,
+                                Look::Symbol,
+                            )
+                            .size(px(42.))
+                            .flex_none()
+                            .justify_center()
+                            .aria_description(help)
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| AttachmentHelp {
+                                    colors: p,
+                                    label: help,
+                                })
+                                .into()
+                            })
+                        }
+                    })
                     .child(div().flex_1().min_w_0().child(self.entry.clone()))
                     .child(btn(
                         "send",
@@ -2571,6 +2672,7 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_chat_actions(cx);
         let p = Colors::for_dark(self.dark);
         #[cfg(feature = "voice")]
         {
@@ -2712,6 +2814,11 @@ impl Render for Shell {
                     s.action(Intent::CloseChatImage, w, cx);
                     w.prevent_default();
                     cx.stop_propagation();
+                } else if s.chat_actions.open_row().is_some() {
+                    s.close_chat_actions(w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
                 } else {
                     s.action(Intent::Pane(s.pane.back(s.profile_return)), w, cx)
                 }

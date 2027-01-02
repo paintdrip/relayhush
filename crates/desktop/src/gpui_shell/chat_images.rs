@@ -71,22 +71,20 @@ impl Shell {
         }
     }
 
-    pub(super) fn paste_chat_image(&mut self, room: i64, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn prepare_chat_image_paste(
+        &mut self,
+        room: i64,
+        image: input::ImagePasteData,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(generation) = self.session.begin_image_prepare(room) else {
             return;
         };
-        let raw = cx.read_from_clipboard().and_then(|item| {
-            item.into_entries().find_map(|entry| match entry {
-                gpui::ClipboardEntry::Image(image) if image.format == gpui::ImageFormat::Png => {
-                    Some(image.bytes)
-                }
-                _ => None,
-            })
-        });
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { prepare_clipboard(raw).map(Some) })
+                .spawn(async move { prepare_clipboard(image).map(Some) })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
                 shell.session.finish_image_prepare(room, generation, result);
@@ -97,21 +95,16 @@ impl Shell {
     }
 }
 
-fn prepare_clipboard(raw: Option<Vec<u8>>) -> Result<PreparedImage, ImageProblem> {
-    if let Some(raw) = raw {
-        return chat_attachment::prepare(&raw);
+fn prepare_clipboard(image: input::ImagePasteData) -> Result<PreparedImage, ImageProblem> {
+    match image {
+        input::ImagePasteData::Png(raw) => chat_attachment::prepare(raw.as_slice()),
+        #[cfg(windows)]
+        input::ImagePasteData::NativeBitmap => {
+            let mut clipboard = arboard::Clipboard::new().map_err(|_| ImageProblem::ReadFailed)?;
+            let image = clipboard
+                .get_image()
+                .map_err(|_| ImageProblem::ReadFailed)?;
+            chat_attachment::prepare_rgba(image.width, image.height, image.bytes.into_owned())
+        }
     }
-    // Windows screenshot clipboard may supply a native bitmap instead of a
-    // serialized PNG. The existing pinned arboard image-data dependency reads
-    // its RGBA pixels; enforce exact dimensions and encode PNG before upload.
-    #[cfg(windows)]
-    {
-        let mut clipboard = arboard::Clipboard::new().map_err(|_| ImageProblem::ReadFailed)?;
-        let image = clipboard
-            .get_image()
-            .map_err(|_| ImageProblem::ReadFailed)?;
-        return chat_attachment::prepare_rgba(image.width, image.height, image.bytes.into_owned());
-    }
-    #[cfg(not(windows))]
-    Err(ImageProblem::Invalid)
 }

@@ -1,6 +1,7 @@
 //! The native renderer of the new workbench. Its actions operate on the existing authenticated
 //! session. Workers deliver bounded, renderer-independent events; this window is drawn only by GPUI.
 mod assets;
+mod chat_actions;
 mod chat_images;
 mod input;
 pub(crate) mod invite_copy;
@@ -100,12 +101,14 @@ enum Intent {
     Submit,
     CreateInvite,
     CopyInvite,
-    CopyMessage(i64, i64),
-    React(i64, i64, String, bool),
-    PinMessage(i64, i64, bool),
+    ToggleMessageActions(chat_actions::RowKey),
+    MessageAction(
+        chat_actions::RowKey,
+        Option<u64>,
+        chat_actions::MessageCommand,
+    ),
     PinnedMessages(i64),
     PickChatImage(i64),
-    PasteChatImage(i64),
     SendChatImage(i64, u64),
     CancelChatImage(i64, u64),
     ViewChatImage(i64, i64, bool),
@@ -236,6 +239,8 @@ struct Shell {
     nav: bool,
     scroller: gpui::ScrollHandle,
     last_message: Option<(i64, i64)>,
+    chat_actions: chat_actions::ChatActions,
+    message_action_focus: std::collections::BTreeMap<i64, gpui::FocusHandle>,
     system_reduced: bool,
     wide_collapsed: bool,
     capturing: Option<relayhush_desktop::hotkey_editor::ShortcutEdit>,
@@ -316,6 +321,19 @@ impl Shell {
         for v in [&entry, &form] {
             cx.observe(v, |_, _, cx| cx.notify()).detach();
         }
+        cx.subscribe_in(
+            &entry,
+            window,
+            |shell, field, event: &input::ChatImagePaste, w, cx| {
+                shell.sync_chat_actions(cx);
+                if shell.chat_actions.accepts_scope(event.scope)
+                    && gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(w)
+                {
+                    shell.prepare_chat_image_paste(event.scope.room, event.image.clone(), w, cx);
+                }
+            },
+        )
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while rx.recv().await.is_ok() {
                 if this
@@ -379,6 +397,8 @@ impl Shell {
             nav: false,
             scroller: gpui::ScrollHandle::new(),
             last_message: None,
+            chat_actions: Default::default(),
+            message_action_focus: Default::default(),
             system_reduced,
             wide_collapsed: false,
             capturing: None,
@@ -596,6 +616,7 @@ impl Shell {
         {
             self.entry.update(cx, |e, c| e.reset(w, c));
         }
+        self.sync_chat_actions(cx);
         let last = self
             .session
             .selected
@@ -637,8 +658,63 @@ impl Shell {
         }
         false
     }
+    fn reset_chat_actions(&mut self) {
+        self.chat_actions.sync(None);
+        self.message_action_focus.clear();
+    }
+    fn sync_chat_actions(&mut self, cx: &mut Context<Self>) {
+        let history_visible = self.chat_surface_visible()
+            && !self
+                .session
+                .image_ui
+                .viewer
+                .as_ref()
+                .is_some_and(|viewer| !viewer.thumbnail);
+        let context = if history_visible {
+            self.session
+                .account
+                .as_ref()
+                .map(|account| account.user_id)
+                .zip(self.session.selected)
+        } else {
+            None
+        };
+        if self.chat_actions.sync(context) {
+            self.message_action_focus.clear();
+        }
+        if context.is_some() {
+            let messages = &self.session.messages;
+            if self
+                .chat_actions
+                .open_row()
+                .is_some_and(|row| !messages.iter().any(|m| m.id == row.message))
+            {
+                self.chat_actions.close();
+            }
+            self.message_action_focus
+                .retain(|id, _| messages.iter().any(|m| m.id == *id));
+            for message in messages {
+                self.message_action_focus
+                    .entry(message.id)
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+            }
+        }
+        let scope = self.chat_actions.scope();
+        if self.entry.read(cx).paste_scope() != scope {
+            self.entry
+                .update(cx, |field, _| field.set_paste_scope(scope));
+        }
+    }
+    fn close_chat_actions(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.chat_actions.close()
+            && let Some(focus) = self.message_action_focus.get(&row.message)
+        {
+            w.focus(focus, cx);
+        }
+    }
     fn switch(&mut self, p: Pane, w: &mut Window, cx: &mut Context<Self>) {
         if self.pane == Pane::Conversation && p != Pane::Conversation {
+            self.reset_chat_actions();
             self.session.leave_chat_surface();
         }
         if self.pane == Pane::Screen && p != Pane::Screen {
@@ -729,6 +805,7 @@ impl Shell {
             Intent::CallLayout => {
                 self.call_chat = !self.call_chat;
                 if !self.call_chat {
+                    self.reset_chat_actions();
                     self.session.leave_chat_surface();
                 }
             }
@@ -1084,6 +1161,9 @@ impl Shell {
                 }
             }
             Intent::Room(id) => {
+                if self.session.selected != Some(id) {
+                    self.reset_chat_actions();
+                }
                 self.switch(Pane::Conversation, w, cx);
                 self.session.select(id);
             }
@@ -1229,11 +1309,6 @@ impl Shell {
                     self.pick_chat_image(room, w, cx);
                 }
             }
-            Intent::PasteChatImage(room) => {
-                if self.chat_surface_visible() {
-                    self.paste_chat_image(room, w, cx);
-                }
-            }
             Intent::SendChatImage(room, generation) => {
                 if self.chat_surface_visible() {
                     self.session.send_image(room, generation);
@@ -1249,31 +1324,56 @@ impl Shell {
             }
             Intent::ViewChatImage(room, id, thumbnail) => {
                 if self.chat_surface_visible() {
+                    self.chat_actions.close();
                     self.session.open_image(room, id, thumbnail);
                 }
             }
             Intent::CloseChatImage => self.session.close_image(),
-            Intent::React(room, message, emoji, selected) => {
-                if self.chat_surface_visible() {
-                    self.session.react(room, message, emoji, selected);
+            Intent::ToggleMessageActions(row) => {
+                self.sync_chat_actions(cx);
+                if self.session.messages.iter().any(|m| m.id == row.message)
+                    && self.chat_actions.toggle(row)
+                {
+                    if let Some(focus) = self.message_action_focus.get(&row.message) {
+                        w.focus(focus, cx);
+                    }
                 }
             }
-            Intent::PinMessage(room, message, pinned) => {
-                if self.chat_surface_visible() {
-                    self.session.pin_message(room, message, pinned);
+            Intent::MessageAction(row, ticket, command) => {
+                self.sync_chat_actions(cx);
+                let eligible = if ticket.is_some() {
+                    self.session.messages.iter().any(|m| m.id == row.message)
+                } else {
+                    self.session.pinned_open
+                        && self
+                            .session
+                            .pinned_messages
+                            .iter()
+                            .any(|m| m.id == row.message)
+                };
+                if eligible && self.chat_actions.allows(row, ticket) {
+                    if ticket.is_some() {
+                        self.close_chat_actions(w, cx);
+                    }
+                    match command {
+                        chat_actions::MessageCommand::Copy => {
+                            if let Some(text) =
+                                self.session.message_text(row.scope.room, row.message)
+                            {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                                self.session.notice = tr("Text copied", "Текст скопирован").into();
+                            }
+                        }
+                        chat_actions::MessageCommand::Pin(pinned) => {
+                            self.session
+                                .pin_message(row.scope.room, row.message, pinned)
+                        }
+                    }
                 }
             }
             Intent::PinnedMessages(room) => {
                 if self.chat_surface_visible() {
                     self.session.toggle_pins(room);
-                }
-            }
-            Intent::CopyMessage(room, message) => {
-                if self.chat_surface_visible()
-                    && let Some(text) = self.session.message_text(room, message)
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-                    self.session.notice = tr("Text copied", "Текст скопирован").into();
                 }
             }
             Intent::CopyToken => {
@@ -1282,6 +1382,7 @@ impl Shell {
                 }
             }
             Intent::SignOut => {
+                self.reset_chat_actions();
                 self.session.reset();
                 self.switch(Pane::Conversation, w, cx);
                 self.persist();

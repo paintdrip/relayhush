@@ -16,3 +16,12 @@ class LinuxFixtureContract(unittest.TestCase):
         self.assertLess(smoke.index("cp.wait(timeout=5)"),smoke.index("sentinel=b'relayhush-independent-copy-check'"))
         self.assertIn('actual input copied back from named field:',smoke)
         self.assertIn("assert p.wait(timeout=8)==0",smoke)
+
+    def test_native_entry_exercises_compact_menu_and_png_paste(self):
+        smoke=(ROOT/'scripts/smoke_gpui_window.py').read_text(encoding='utf-8')
+        for marker in ('GPUI_NATIVE_COMPACT_ACTIONS_AND_CTRL_V_PNG_CANCEL_SEND_VERIFIED','Действия сообщения · Finch','Прикрепить изображение','private PNG content transfer','cancel PNG preview'):
+            self.assertIn(marker,smoke)
+        source=(ROOT/'crates/desktop/src/gpui_shell/surface.rs').read_text(encoding='utf-8')
+        self.assertNotIn('REACTION_EMOJI',source)
+        self.assertNotIn('paste-chat-image',source)
+        self.assertIn('Some("paperclip")',source)

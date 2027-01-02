@@ -78,7 +78,10 @@ def main():
         text_room=api(path+'/channels',{'name':'Squad chat','kind':'text'},owner)['id']
         api(path+'/channels',{'name':'Raid room','kind':'voice'},owner)
         messages=f'/api/spaces/{text_room}/messages'
-        api(messages, {'text':'Ready when you are.'}, owner)
+        first_message=api(messages, {'text':'Ready when you are.'}, owner)
+        if not measure:
+            # Old clients' persisted reactions remain compatible but invisible now.
+            api(f"{messages}/{first_message['id']}/reaction",{'emoji':'👍','selected':True},owner)
         invite = origin + '/invite#' + api(path+'/invite', {}, owner)['code']
         # AccessKit subscribes to this property. A minimal Xvfb desktop has no
         # screen reader to enable it automatically. Set only this private test bus.
@@ -153,6 +156,35 @@ def main():
                   'actual input copied back from named field: '+label,5)
             sp.run(['xdotool','key','End'],check=True)
             print('GPUI_NATIVE_FIELD_ACCEPTED '+label,flush=True)
+        def paste_fixture_image():
+            # PNG bytes are generated, never read from a real clipboard/file.
+            import struct, zlib
+            def chunk(kind, data):
+                return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
+            pixels=(b'\x00'+bytes([202,25,137,255])*8)*8
+            png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',8,8,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(pixels))+chunk(b'IEND',b'')
+            click('Написать сообщение','entry')
+            cp=sp.Popen(['xclip','-i','-selection','clipboard','-t','image/png','-loops','1','-quiet'],
+                        stdin=sp.PIPE,stdout=sp.DEVNULL,stderr=sp.PIPE)
+            try:
+                cp.stdin.write(png);cp.stdin.close()
+                deadline=time.monotonic()+4;ready=bytearray()
+                while b'Waiting for one selection request.' not in ready:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0 or len(ready)>4096 or not select.select([cp.stderr],[],[],remaining)[0]:
+                        raise RuntimeError('private PNG selection owner did not become ready')
+                    part=os.read(cp.stderr.fileno(),4096)
+                    if not part:raise RuntimeError('private PNG owner exited before readiness')
+                    ready.extend(part)
+                sp.run(['xdotool','key','ctrl+v'],check=True)
+                if cp.wait(timeout=5)!=0:raise RuntimeError('private PNG content transfer failed')
+                target('Отправить изображение','push button')
+            finally:
+                if cp.poll() is None:
+                    cp.terminate()
+                    try:cp.wait(timeout=3)
+                    except sp.TimeoutExpired:cp.kill();cp.wait()
+                cp.stderr.close()
         def snap(filename):
             wid=until(owned_window,'owned window')
             dest=output/filename
@@ -219,6 +251,35 @@ def main():
         click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(messages,token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
+        if not measure:
+            # A real persisted reaction seeded above must not turn into any visible chip.
+            buttons='push button'
+            attachment=target('Прикрепить изображение',buttons)
+            assert attachment.getState().contains(pyatspi.STATE_FOCUSABLE)
+            assert named('Выбрать PNG',buttons) is None and named('Вставить изображение',buttons) is None
+            assert not any(n.getRoleName()==buttons and ('👍' in n.name or 'Реакци' in n.name) for n in walk())
+            assert named('Копировать текст',buttons) is None
+            trigger='Действия сообщения · Finch'
+            click(trigger,buttons);target('Копировать текст',buttons)
+            assert named('Закрепить',buttons) is None # current member is not owner
+            sp.run(['xdotool','key','Escape'],check=True)
+            until(lambda:named('Копировать текст',buttons) is None,'Escape closes message actions')
+            until(lambda:target(trigger,buttons).getState().contains(pyatspi.STATE_FOCUSED),'message action focus restored')
+            sp.run(['xdotool','key','Return'],check=True);target('Копировать текст',buttons)
+            sp.run(['xdotool','key','space'],check=True)
+            until(lambda:named('Копировать текст',buttons) is None,'Space toggles the focused message disclosure')
+            click(trigger,buttons);click('Копировать текст',buttons)
+            until(lambda:sp.run(['xclip','-o','-selection','clipboard'],capture_output=True,timeout=3).stdout==b'Ready when you are.','exact message text copied')
+            count=len(api(messages,token=owner))
+            paste_fixture_image();assert len(api(messages,token=owner))==count
+            click('Отмена',buttons)
+            until(lambda:named('Отправить изображение',buttons) is None,'cancel PNG preview')
+            assert len(api(messages,token=owner))==count
+            paste_fixture_image();assert len(api(messages,token=owner))==count
+            click('Отправить изображение',buttons)
+            until(lambda:len(api(messages,token=owner))==count+1 and any(x.get('image',{}).get('width')==8 for x in api(messages,token=owner)),
+                  'explicit screenshot send accepted by authenticated server')
+            print('GPUI_NATIVE_COMPACT_ACTIONS_AND_CTRL_V_PNG_CANCEL_SEND_VERIFIED',flush=True)
         if measure:
             record_phase('signed_in_text_idle','Ready when you are.')
             sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True)
