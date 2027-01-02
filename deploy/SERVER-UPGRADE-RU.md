@@ -60,36 +60,95 @@ sha256sum "$CARGO_TARGET_DIR/release/relayhush-server"
 umask 077
 read -r -p 'Absolute existing DB path: ' DB
 read -r -p 'Absolute NEW backup path in private directory: ' SNAP
-python3 - "$DB" "$SNAP" <<'PY'
-import os, sqlite3, sys
+# GNU timeout: outer wall-clock limit, including SQLite integrity checks.
+if ! timeout --kill-after=5s 120s python3 - "$DB" "$SNAP" <<'PY'
+import os, sqlite3, sys, tempfile, time
+from contextlib import closing
 from pathlib import Path
-src, dst = map(Path, sys.argv[1:])
-assert src.is_absolute() and dst.is_absolute() and src.is_file()
-assert src.resolve() != dst.resolve()
-assert dst.parent.is_dir() and dst.parent.stat().st_mode & 0o077 == 0
-assert not dst.exists() and not dst.is_symlink()
-fd = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-os.close(fd)
-with sqlite3.connect(src.resolve().as_uri() + '?mode=ro', uri=True, timeout=5) as live:
-    with sqlite3.connect(dst, timeout=5) as saved:
-        live.backup(saved, pages=128, sleep=.05)
-        assert saved.execute('PRAGMA journal_mode=DELETE').fetchone() == ('delete',)
-with sqlite3.connect(dst.resolve().as_uri() + '?mode=ro', uri=True) as saved:
-    assert saved.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-    assert saved.execute('PRAGMA foreign_key_check').fetchone() is None
+
+def verify_backup(src, dst):
+    if not (src.is_absolute() and dst.is_absolute() and src.is_file()):
+        raise ValueError('paths must be absolute; source must exist')
+    if src.resolve() == dst.resolve():
+        raise ValueError('source and destination overlap')
+    if not dst.parent.is_dir() or dst.parent.stat().st_mode & 0o077:
+        raise ValueError('destination directory must be private')
+    if dst.exists() or dst.is_symlink():
+        raise FileExistsError('destination already exists')
+    fd, filename = tempfile.mkstemp(prefix='.INVALID-backup-', dir=dst.parent)
+    stage = Path(filename)
+    os.close(fd)
+    deadline = time.monotonic() + 110
+    def progress(_status, _remaining, _total):
+        if time.monotonic() >= deadline:
+            raise TimeoutError('backup exceeded its budget')
+    with closing(sqlite3.connect(src.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as live:
+        with closing(sqlite3.connect(stage, timeout=5)) as saved:
+            live.backup(saved, pages=128, progress=progress, sleep=.05)
+            if saved.execute('PRAGMA journal_mode=DELETE').fetchone() != ('delete',):
+                raise ValueError('snapshot not standalone')
+    with closing(sqlite3.connect(stage.resolve().as_uri() + '?mode=ro', uri=True)) as saved:
+        saved.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+        if saved.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+            raise ValueError('integrity check failed')
+        if saved.execute('PRAGMA foreign_key_check').fetchone() is not None:
+            raise ValueError('foreign key check failed')
+    if time.monotonic() >= deadline:
+        raise TimeoutError('verification exceeded its budget')
+    # Same private directory: publish verified snapshot without clobbering.
+    os.link(stage, dst)
+    stage.unlink()
+
+try:
+    verify_backup(*map(Path, sys.argv[1:]))
+except (Exception, KeyboardInterrupt):
+    print('backup failed or cancelled; do not use', file=sys.stderr)
+    sys.exit(1)
 print('backup integrity + foreign keys: OK')
 PY
-# Только если Python успешно завершился:
-sha256sum "$SNAP"
+then
+    echo 'Backup not confirmed; stop, no checksum or cutover.' >&2
+    exit 1
+fi
+sha256sum "$SNAP" || exit 1
 ```
 
-Ошибка/прерывание = снимок невалиден. Ограничьте длительность по окну/backpressure (непрерывные writers могут продлить backup); первую копию делать заранее, **финальную** после остановки записи. Зафиксировать timestamp/SHA, защитить от модификации.
+Ошибка/прерывание = не считать backup подтверждённым, не проводить cutover. Удалять только отдельный явно помеченный временный .INVALID-backup-* по согласованию, не исходную БД; при ошибке после публикации конечного файла всё равно не считать его подтверждённым. 110 секунд внутренний бюджет, 120 секунд GNU timeout + 5 секунд принудительного завершения; при timeout подобрать отдельное согласованное окно для большой БД. Непрерывные writers могут продлить backup; первую копию делать заранее, **финальную** после остановки записи. Зафиксировать timestamp/SHA лишь успешного результата, защитить от модификации. Запускать в отдельной shell-сессии/скрипте; exit прерывает весь шаг.
 
 Репетиция только в отдельной среде без public proxy, production LiveKit/TURN или секретов. Synthetic old DB/аккаунты; если необходимо исследовать конкретный production schema snapshot, только отдельная рабочая копия с согласием владельца и приватной изоляцией. Не указывать production DB в тестах. Сверить SHA snapshot до/после; новый server на отдельном loopback port с RELAYHUSH_DB на рабочую копию, без production environment; проверить старые сообщения, друзей, membership, смену ника, pin/unpin/PNG, запрет outsider, новый restart, целостность. Затем старый ELF на отдельной восстановленной предмиграционной копии. Для окончательного tag повторить cargo test --locked -p relayhush-server --features sfu-gateway. [Исторический реальный двухбинарный loopback и rollback e5bf731](../docs/2027-01-02-UX-ACCEPTANCE-RU.md#совместимость-двух-реальных-control-server-бинарников-и-восстановление-копии) включал старые данные и новые функции, но не финальный VDS/tag.
 
 ## 4. Согласованное окно обслуживания
 
 Никакого обещания «без разрыва разговора» при restart одного процесса. Отложите до завершения DM/group calls и screen shares, предупредите группу, приостановите новые звонки и записи через существующий maintenance/access механизм. Согласуйте, кто проверяет отсутствие активных/new join и риск отката; не выдумывайте admin endpoint. Если это невозможно, не начинайте. Нет необходимости перезапускать LiveKit, coturn, nginx, VDS или ротировать ключи.
+
+Дополнительная подсказка о дренировании (не доказательство отсутствия медиа): при уже закрытых новых joins локальный оператор может считать только агрегаты из известной SQLite, read-only. Схема актуального исходника: calls.expires — Unix seconds (active, если expires > now), sfu_admissions.revoked=0 — неотозванные, =1 — pending подтверждение удаления. Никаких identity, user ID, leases, токенов, перечня комнат или журналов. Ошибка, отсутствующая таблица или неизвестный результат = отложить.
+
+```bash
+# DB — подтверждённый абсолютный путь к существующей SQLite из шага 1.
+timeout --kill-after=2s 10s python3 - "$DB" <<'PY'
+import sqlite3, sys, time
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    if not p.is_absolute() or not p.is_file():
+        raise ValueError('invalid db path')
+    with sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=2) as c:
+        c.execute('BEGIN')
+        now = int(time.time())
+        active, = c.execute('SELECT COUNT(*) FROM calls WHERE expires > ?', (now,)).fetchone()
+        admitted, = c.execute('SELECT COUNT(*) FROM sfu_admissions WHERE revoked=0').fetchone()
+        pending, = c.execute('SELECT COUNT(*) FROM sfu_admissions WHERE revoked=1').fetchone()
+    print(f'active local leases={active}; SFU admitted={admitted}; pending removal={pending}')
+    if active or admitted or pending:
+        sys.exit(1)
+except Exception:
+    print('state could not be verified; postpone', file=sys.stderr)
+    sys.exit(1)
+PY
+```
+
+Даже три нуля и зелёный SFU/admin health не доказывают отсутствие реального медиатрафика (истёкшие leases, задержка revocation, незавершённый P2P/TURN transport, другой процесс/маршрут). Получить независимое подтверждение завершения звонков и демонстраций у фактических участников; при имеющейся авторизованной операторской метрике сверить агрегаты LiveKit rooms/participants и TURN sessions без идентификаторов или новых раскрывающих запросов. Если remote peer не подтвердил либо данные неоднозначны, отложить. Не считать health заменой теста privacy/revocation.
+
 
 1. Сохранить текущий точный ELF (SHA), owner/mode, private unit/launcher конфигурацию, DB path и ограничивающую proxy policy. Подготовить новый ELF отдельным файлом на том же filesystem с требуемыми owner/mode. Никаких root cargo builds, chmod 777 или расширения runtime разрешений. Не трогать symlink, пока не выяснен layout.
 2. Остановить только подтверждённый Relayhush unit (sudo systemctl stop "$RH_UNIT"). Проверить inactive, PID завершён, нет других SQLite writers, listener освобождён. Не убивать другие процессы и не начинать новый сервер, если старый ещё жив. Снять финальный backup шагом 3 с **новым** путём.
