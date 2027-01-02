@@ -1,0 +1,67 @@
+name: Exact final v0.2.1 ordinary Windows source-only observation
+on:
+  push:
+    branches: ['review/v021-final-source-ff8af076233d']
+permissions:
+  contents: read
+jobs:
+  exact-source-only:
+    if: github.repository == 'paintdrip/relayhush' && github.repository_id == '1511597455' && github.actor == 'paintdrip' && github.actor_id == '108071652' && github.triggering_actor == 'paintdrip' && github.event.sender.id == 108071652 && github.event.repository.owner.id == 108071652 && github.event_name == 'push' && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.ref == github.ref && github.event.after == github.sha && github.ref == 'refs/heads/review/v021-final-source-ff8af076233d'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: core.longpaths
+      GIT_CONFIG_VALUE_1: 'true'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Refuse any nonexact first-created owner push
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY -cne 'paintdrip/relayhush' -or $env:GITHUB_REPOSITORY_ID -cne '1511597455' -or $env:GITHUB_ACTOR -cne 'paintdrip' -or $env:GITHUB_ACTOR_ID -cne '108071652' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF -cne 'refs/heads/review/v021-final-source-ff8af076233d' -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'){throw 'V021_FINAL_SOURCE_SCOPE_REFUSED'}
+          try{$event=(Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json -ErrorAction Stop)}catch{throw 'V021_FINAL_SOURCE_EVENT_UNAVAILABLE'}
+          if($event.ref -cne $env:GITHUB_REF -or $event.before -cne '0000000000000000000000000000000000000000' -or $event.after -cne $env:GITHUB_SHA -or $event.created -isnot [bool] -or !$event.created -or $event.deleted -isnot [bool] -or $event.deleted -or $event.forced -isnot [bool] -or $event.forced -or [string]$event.repository.id -cne '1511597455' -or [string]$event.repository.owner.id -cne '108071652' -or [string]$event.sender.id -cne '108071652'){throw 'V021_FINAL_SOURCE_FIRST_CREATE_REFUSED'}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: 1.101.0
+      - name: Exact historical model/source selector negative controls
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s tools/native-notices -p 'test_v021_source_selector.py'
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+      - name: Actual Windows pinned source-only two complete independently repeated graphs and notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p=(git show -s --format=%P HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $p -cne 'fcde0dd876de8e903a91bff33a4ef3dd608128fb'){throw 'Wrong exact product parent'}
+          $tree=(git rev-parse "${p}^{tree}").Trim()
+          if($LASTEXITCODE -ne 0 -or $tree -cne '846c0bb5846abd16cb7798d005db50f0ba755a09'){throw 'Wrong exact product tree'}
+          $m=(git show -s --format=%P $p).Trim()
+          if($LASTEXITCODE -ne 0 -or $m -cne 'ff8af076233d7fcd470a70d1c697979b7dbe2102'){throw 'Wrong actual merged main'}
+          $mt=(git rev-parse "${m}^{tree}").Trim()
+          if($LASTEXITCODE -ne 0 -or $mt -cne 'f1d1c0384635be9ed967792edcbd35ffd6a9f94a'){throw 'Wrong merged main tree'}
+          $root=Join-Path $env:RUNNER_TEMP 'rh-v021-final-exact-product'
+          $work=Join-Path $env:RUNNER_TEMP 'rh-v021-final-source-private'
+          if((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $work)){throw 'Nonfresh source-only roots'}
+          git worktree add --detach --quiet $root $p
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          python -B tools/native-notices/v021_source_selector.py prepare-and-check-native --source $root --work $work --harness-commit $env:GITHUB_SHA
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          $receipt=Join-Path $work 'v021-source-only-receipt.json'
+          if(!(Test-Path -LiteralPath $receipt -PathType Leaf) -or (Get-Item -LiteralPath $receipt).Length -gt 262144){throw 'Missing bounded source receipt'}
+          $r=Get-Content -LiteralPath $receipt -Raw -Encoding utf8 | ConvertFrom-Json
+          if($r.source.commit -cne $p -or $r.source.tree -cne $tree -or $r.harness.commit -cne $env:GITHUB_SHA -or $r.release_clearance -isnot [bool] -or $r.release_clearance){throw 'Wrong source receipt identity'}
+          $keys=@('prepared_observation_sha256','original_observation_sha256','prepared_notice_matrix_sha256','original_notice_matrix_sha256')
+          $summary=[ordered]@{scope='actual_windows_source_only_no_distribution_clearance';source=$p;harness=$env:GITHUB_SHA;receipt_sha256=(Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash.ToLowerInvariant()}
+          foreach($key in $keys){if($r.$key -cnotmatch '^[0-9a-f]{64}$'){throw 'Invalid scalar source digest'};$summary[$key]=$r.$key}
+          Write-Host ('V021_FINAL_SOURCE_ONLY_RECEIPT '+($summary | ConvertTo-Json -Compress))
+      # No source/notice/SDK/archive/PE upload; no token, external receipt variables, custom builder or historical gate.
