@@ -4,6 +4,7 @@
 - Native Windows icon, clearer sign-in, stable empty/loading states, readable buttons and settings, explicit editable hotkeys, softer local call feedback.
 - PNG crop before upload, self-service display name, group-owned pins and exact text copying in compact message actions, paperclip/Ctrl+V screenshot attachments with explicit preview, and human-readable local time. Legacy reaction records and endpoint remain compatible but invisible in the current client.
 - Explicit screen-source selection, focused stream viewer, and friends-only bounded presence. See [the verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) for platform scope and remaining acceptance checks.
+- Fixed a reproducible native GPUI call-dock panic: call controls registered two hover styles when joining a room or starting a direct call. Runtime WAN and end-user installer verification remain separate.
 - Voice notes and speech-to-text are **not shipped**: no recording controls or ASR service were included without a demonstrated resource budget.
 
 ## 0.2.0.2 · maintainer Windows build

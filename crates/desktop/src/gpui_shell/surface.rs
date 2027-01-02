@@ -205,56 +205,9 @@ fn btn(
             });
         });
     }
-    b = match look {
-        Look::Primary => b
-            .bg(rgb(p.accent))
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.opacity(0.90))
-            .active(|s| s.opacity(0.80)),
-        Look::Selected => b
-            .aria_selected(true)
-            .bg(rgb(p.hover))
-            .font_weight(FontWeight::SEMIBOLD)
-            .hover(move |s| s.bg(rgb(p.field)))
-            .active(move |s| s.bg(rgb(p.hover))),
-        Look::Plain | Look::Symbol => b
-            .bg(rgb(p.field))
-            .border_color(rgb(p.control))
-            .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.hover))),
-        Look::Compact(open) => b
-            .h(px(28.))
-            .min_w(px(28.))
-            .px(px(7.))
-            .gap(px(4.))
-            .text_size(px(13.))
-            .line_height(px(18.))
-            .rounded(px(5.))
-            .bg(rgb(if open { p.hover } else { p.field }))
-            .border_color(rgb(if open { p.accent } else { p.control }))
-            .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.line))),
-        Look::Danger => b
-            .bg(rgb(p.field))
-            .border_color(rgb(p.danger))
-            .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.hover))),
-        Look::Flat | Look::Option | Look::Setting | Look::Toggle(_) => b
-            .hover(move |s| s.bg(rgb(p.hover)))
-            .active(move |s| s.bg(rgb(p.line))),
-    };
-    #[cfg(feature = "voice")]
-    if call_key {
-        b = b
-            .h(px(42.))
-            .w(px(if hangup { 60. } else { 44. }))
-            .px(px(0.))
-            .justify_center()
-            .rounded(px(11.))
-            .flex_none()
-            .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
-            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.field })));
-    }
+    #[cfg(not(feature = "voice"))]
+    let (call_key, hangup) = (false, false);
+    b = style_action_surface(b, look, p, call_key, hangup);
     if matches!(look, Look::Option | Look::Setting | Look::Toggle(_)) {
         b = b.h_auto().min_h(px(36.)).py(px(6.)).flex_none();
     }
@@ -342,6 +295,60 @@ fn btn(
         b.child(content)
     }
 }
+fn style_action_surface(
+    mut b: Stateful<Div>,
+    look: Look,
+    p: Colors,
+    call_key: bool,
+    hangup: bool,
+) -> Stateful<Div> {
+    b = match look {
+        Look::Primary => b.bg(rgb(p.accent)).font_weight(FontWeight::SEMIBOLD),
+        Look::Selected => b
+            .aria_selected(true)
+            .bg(rgb(p.hover))
+            .font_weight(FontWeight::SEMIBOLD),
+        Look::Plain | Look::Symbol => b.bg(rgb(p.field)).border_color(rgb(p.control)),
+        Look::Compact(open) => b
+            .h(px(28.))
+            .min_w(px(28.))
+            .px(px(7.))
+            .gap(px(4.))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .rounded(px(5.))
+            .bg(rgb(if open { p.hover } else { p.field }))
+            .border_color(rgb(if open { p.accent } else { p.control })),
+        Look::Danger => b.bg(rgb(p.field)).border_color(rgb(p.danger)),
+        Look::Flat | Look::Option | Look::Setting | Look::Toggle(_) => b,
+    };
+    // GPUI accepts exactly one hover style and one active style for each element.
+    // The call dock is an alternative pointer treatment, not a second decoration
+    // on an already interactive button (which panics as soon as the dock appears).
+    if call_key {
+        return b
+            .h(px(42.))
+            .w(px(if hangup { 60. } else { 44. }))
+            .px(px(0.))
+            .justify_center()
+            .rounded(px(11.))
+            .flex_none()
+            .bg(rgb(if hangup { 0xb73535 } else { p.hover }))
+            .hover(move |e| e.bg(rgb(if hangup { 0xd34444 } else { p.field })))
+            .active(move |e| e.bg(rgb(if hangup { 0x9d3030 } else { p.line })));
+    }
+    b.hover(move |s| match look {
+        Look::Primary => s.opacity(0.90),
+        Look::Selected => s.bg(rgb(p.field)),
+        _ => s.bg(rgb(p.hover)),
+    })
+    .active(move |s| match look {
+        Look::Primary => s.opacity(0.80),
+        Look::Selected | Look::Plain | Look::Symbol | Look::Danger => s.bg(rgb(p.hover)),
+        _ => s.bg(rgb(p.line)),
+    })
+}
+
 #[derive(Copy, Clone)]
 enum Look {
     Option,
@@ -2896,3 +2903,41 @@ mod contacts;
 #[cfg(feature = "voice")]
 mod native_media;
 mod profile;
+
+#[cfg(test)]
+mod action_surface_regression {
+    use super::*;
+    #[test]
+    fn actual_gpui_call_buttons_register_pointer_styles_only_once() {
+        for dark in [true, false] {
+            for look in [
+                Look::Flat,
+                Look::Option,
+                Look::Setting,
+                Look::Toggle(true),
+                Look::Compact(false),
+                Look::Compact(true),
+                Look::Plain,
+                Look::Symbol,
+                Look::Danger,
+                Look::Selected,
+                Look::Primary,
+            ] {
+                for (id, call_key, hangup) in [
+                    ("ordinary", false, false),
+                    ("mic", true, false),
+                    ("leave", true, true),
+                ] {
+                    // Real GPUI Elements immediately reject a second hover/active registration.
+                    let _button = style_action_surface(
+                        div().id(id),
+                        look,
+                        Colors::for_dark(dark),
+                        call_key,
+                        hangup,
+                    );
+                }
+            }
+        }
+    }
+}

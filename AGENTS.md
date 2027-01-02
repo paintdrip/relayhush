@@ -1,6 +1,7 @@
 # Relayhush
 
 ## 2027-01 native UX: where to resume
+For a native UI panic on call join, do not bypass GPUI debug assertions. Build both call/control buttons and ordinary surfaces through `style_action_surface`, register hover/active once, and run `cargo test --locked -p relayhush-desktop --bin relayhush-desktop actual_gpui_call_buttons_register_pointer_styles_only_once`. The two-real-client hosted voice lab is a separate acceptance check.
 Read [the implementation/verification map](docs/2027-01-02-UX-ACCEPTANCE-RU.md) before changing any of the new controls. Verify the cross-platform GPUI binary and control server together. The old public build 2 and its local testing notes are not evidence that a later executable has passed the independent Windows distribution gate. Do not upload a stock-linked personal build or skip exact source, notice, Windows package, or private WAN acceptance requirements.
 
 
