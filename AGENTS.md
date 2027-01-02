@@ -1,5 +1,7 @@
 # Relayhush
 
+Maintainer-only diagnostic: [inert Windows Installer Icon database readback](docs/INERT-MSI-ICON-FIXTURE.md). No product or installation.
+
 ## 2027-01 native UX: where to resume
 For ordinary Windows GPUI `.0`/`.1` actual source graph and version-aware source ZIP checks, see [the separate ordinary source contract](docs/GPUI-V021-ORDINARY-SOURCE.md). Do not reinterpret a `.1` ordinary receipt as protected or historical native package approval.
 
