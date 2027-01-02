@@ -273,7 +273,7 @@ async fn image_attachment_is_canonical_bounded_and_only_for_current_room_members
         .0,
         413
     );
-    let response = binary(&a, "POST", &path, &owner, "image/png", png).await;
+    let response = binary(&a, "POST", &path, &owner, "image/png", png.clone()).await;
     assert_eq!(response.0, 200);
     let message: Value = serde_json::from_slice(&response.1).unwrap();
     assert_eq!(message["image"]["width"], 32);
@@ -307,4 +307,60 @@ async fn image_attachment_is_canonical_bounded_and_only_for_current_room_members
         .0,
         404
     );
+    let owner_id = ok(&a, "GET", "/api/me", &owner, json!({})).await["user_id"]
+        .as_i64()
+        .unwrap();
+    let member_id = ok(&a, "GET", "/api/me", &member, json!({})).await["user_id"]
+        .as_i64()
+        .unwrap();
+    ok(
+        &a,
+        "POST",
+        "/api/friends/request",
+        &owner,
+        json!({"user_id":member_id}),
+    )
+    .await;
+    ok(
+        &a,
+        "POST",
+        "/api/friends/respond",
+        &member,
+        json!({"user_id":owner_id,"accept":true}),
+    )
+    .await;
+    let dm = ok(
+        &a,
+        "POST",
+        &format!("/api/dms/{member_id}"),
+        &owner,
+        json!({}),
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    let dm_path = format!("/api/spaces/{dm}/messages");
+    let dm_upload = binary(
+        &a,
+        "POST",
+        &format!("{dm_path}/image"),
+        &owner,
+        "image/png",
+        png,
+    )
+    .await;
+    assert_eq!(dm_upload.0, 200);
+    let dm_message: Value = serde_json::from_slice(&dm_upload.1).unwrap();
+    let dm_url = format!("{dm_path}/{}/image", dm_message["id"].as_i64().unwrap());
+    assert_eq!(binary(&a, "GET", &dm_url, &member, "", vec![]).await.0, 200);
+    ok(
+        &a,
+        "POST",
+        "/api/friends/remove",
+        &owner,
+        json!({"user_id":member_id}),
+    )
+    .await;
+    assert_eq!(binary(&a, "GET", &dm_url, &member, "", vec![]).await.0, 403);
+    assert_eq!(binary(&a, "GET", &dm_url, &owner, "", vec![]).await.0, 403);
 }

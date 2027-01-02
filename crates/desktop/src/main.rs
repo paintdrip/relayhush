@@ -3059,6 +3059,101 @@ mod main_ui_tests {
     }
     #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
     #[test]
+    fn actual_two_desktop_workers_synchronize_reactions_and_pins() {
+        let (ready, listener) = std::sync::mpsc::channel();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let host = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    ready.send(socket.local_addr().unwrap()).unwrap();
+                    axum::serve(
+                        socket,
+                        relayhush_server::app(relayhush_server::Settings::memory()).unwrap(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = done.await;
+                    })
+                    .await
+                    .unwrap();
+                })
+        });
+        let endpoint = Endpoint::parse(&format!("http://{}", listener.recv().unwrap())).unwrap();
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let (second_ui, _second_events) = crate::service_ui::ServiceUi::native();
+        let mut owner = App::from_services(&ui, None);
+        let mut member = App::from_services(&second_ui, None);
+        owner.endpoint = Some(endpoint.clone());
+        member.endpoint = Some(endpoint.clone());
+        fn complete(app: &mut App) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.control.busy() && Instant::now() < deadline {
+                app.results();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            assert!(!app.control.busy());
+        }
+        owner.start(Request::Register("Fixture owner".into()));
+        complete(&mut owner);
+        member.start(Request::Register("Fixture member".into()));
+        complete(&mut member);
+        owner.start(Request::Create("Fixture group".into()));
+        complete(&mut owner);
+        let room = owner.selected.unwrap();
+        owner.start(Request::Invite(room));
+        complete(&mut owner);
+        let code = owner
+            .invite
+            .as_ref()
+            .unwrap()
+            .link
+            .code_on(&endpoint)
+            .unwrap();
+        member.start(Request::Join(code));
+        complete(&mut member);
+        assert_eq!(member.selected, Some(room));
+        owner.start(Request::Send(room, "Fixture message".into()));
+        complete(&mut owner);
+        let id = owner.messages[0].id;
+        member.start(Request::Messages(room));
+        complete(&mut member);
+        assert_eq!(member.messages[0].id, id);
+        owner.react(room, id, "👍".into());
+        complete(&mut owner);
+        assert!(owner.messages[0].reactions[0].mine);
+        member.start(Request::Messages(room));
+        complete(&mut member);
+        assert_eq!(member.messages[0].reactions[0].count, 1);
+        assert!(!member.messages[0].reactions[0].mine);
+        member.react(room, id, "👍".into());
+        complete(&mut member);
+        owner.start(Request::Messages(room));
+        complete(&mut owner);
+        assert_eq!(owner.messages[0].reactions[0].count, 2);
+        member.react(room, id, "👍".into());
+        complete(&mut member);
+        owner.start(Request::Messages(room));
+        complete(&mut owner);
+        assert_eq!(owner.messages[0].reactions[0].count, 1);
+        assert!(owner.can_pin(room) && !member.can_pin(room));
+        owner.pin_message(room, id);
+        complete(&mut owner);
+        member.toggle_pins(room);
+        complete(&mut member);
+        assert_eq!(member.pinned_messages[0].id, id);
+        owner.pin_message(room, id);
+        complete(&mut owner);
+        member.start(Request::Messages(room));
+        complete(&mut member);
+        assert!(member.pinned_messages.is_empty() && !member.messages[0].pinned);
+        stop.send(()).unwrap();
+        host.join().unwrap();
+    }
+    #[cfg(all(feature = "gpui-shell", target_os = "linux"))]
+    #[test]
     fn actual_image_draft_does_not_send_until_confirmed_and_opens_authorized_pixels() {
         use image::{ExtendedColorType, ImageEncoder};
         let (ready, listener) = std::sync::mpsc::channel();
