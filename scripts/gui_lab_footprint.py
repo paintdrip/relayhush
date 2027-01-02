@@ -42,3 +42,18 @@ def phase(processes, seconds=20):
                 raise RuntimeError('owned desktop exited during measurement')
             rows[role].append(point(child.pid))
     return {role:reduce_samples(values, hz) for role, values in rows.items()}
+
+
+def single_phase(child, seconds=20):
+    """Measure one fixture-owned, live Popen desktop; never scan other processes."""
+    if not isinstance(seconds, int) or not 1 <= seconds <= 60:
+        raise ValueError('unexpected sampling window')
+    rows = []
+    hz = os.sysconf('SC_CLK_TCK')
+    begin = time.monotonic()
+    for i in range(seconds + 1):
+        time.sleep(max(0, begin + i - time.monotonic()))
+        if child.poll() is not None:
+            raise RuntimeError('owned desktop exited during measurement')
+        rows.append(point(child.pid))
+    return reduce_samples(rows, hz)

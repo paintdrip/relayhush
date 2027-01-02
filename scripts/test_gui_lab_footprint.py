@@ -16,3 +16,17 @@ class FootprintTests(unittest.TestCase):
     def test_refuses_bad_duration_and_decreasing_cpu(self):
         for rows in [[(1,0,1),(1,1,1)],[(1,2,1),(2,1,1)]]:
             with self.assertRaises(ValueError):f.reduce_samples(rows,100)
+
+    def test_single_phase_measures_only_live_owned_child(self):
+        import subprocess
+        import sys
+        with subprocess.Popen([sys.executable,'-c','import time; time.sleep(10)']) as child:
+            try:
+                sample=f.single_phase(child,seconds=1)
+                self.assertEqual(sample['samples'],2)
+                self.assertGreater(sample['rss_p95_mib'],0)
+                self.assertGreaterEqual(sample['one_core_cpu_mean_percent'],0)
+                with self.assertRaises(ValueError): f.single_phase(child,seconds=0)
+            finally:
+                child.terminate(); child.wait()
+        with self.assertRaises(RuntimeError): f.single_phase(child,seconds=1)

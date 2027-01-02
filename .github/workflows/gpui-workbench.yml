@@ -2,16 +2,30 @@ name: GPUI member workbench
 on:
   workflow_call:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'crates/desktop/**'
       - 'Cargo.lock'
       - 'scripts/smoke_gpui_window.py'
       - '.github/workflows/gpui-workbench.yml'
   workflow_dispatch:
+    inputs:
+      paired_text_footprint:
+        description: Run only the bounded same-runner baseline/candidate text footprint diagnostic
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  paired-text-footprint:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.paired_text_footprint) ||
+      (github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.body, '[run-gpui-footprint-pair]'))
+    uses: ./.github/workflows/gpui-text-footprint-pair.yml
   window:
+    if: github.event.action != 'ready_for_review' && (github.event_name != 'workflow_dispatch' || !inputs.paired_text_footprint)
     strategy:
       fail-fast: false
       matrix:

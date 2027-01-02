@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the normal GPUI desktop against a temporary private loopback service, never real users."""
 import contextlib
+import hashlib
+import socket
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 import pyatspi
+import gui_lab_footprint as footprint
 
 
 def until(f, label, timeout=16):
@@ -30,7 +33,21 @@ def until(f, label, timeout=16):
 def main():
     client, server, output = (Path(s).resolve() for s in sys.argv[1:])
     output.mkdir(parents=True, exist_ok=True)
-    assert 'GPUI workbench compiled: true' in sp.check_output([client, '--self-check'], text=True)
+    measure = os.environ.get('RELAYHUSH_TEXT_PAIR_FOOTPRINT') == '1'
+    def fingerprint(path):
+        with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+    if measure:
+        if (os.environ.get('RELAYHUSH_PRIVATE_XVFB_SCREENSHOT') != '1' or
+                not re.fullmatch(r':\d+(?:\.0)?', os.environ.get('DISPLAY','')) or
+                os.environ.get('WAYLAND_DISPLAY')):
+            raise RuntimeError('paired measurement requires its own private Xvfb session')
+        original = {"desktop_sha256":fingerprint(client),"server_sha256":fingerprint(server),"desktop_bytes":client.stat().st_size}
+        # Avoid ever querying an unrelated process using a fixture's loopback port.
+        with socket.socket() as check: check.bind(('127.0.0.1',18745))
+    report = {} if measure else None
+    self_check = sp.check_output([client, '--self-check'], text=True)
+    assert 'GPUI workbench compiled: true' in self_check
+    if measure: assert 'native voice compiled: false' in self_check
     op = build_opener(ProxyHandler({}))
     origin = 'http://127.0.0.1:18745'
     def api(path, body=None, token=None):
@@ -54,7 +71,7 @@ def main():
                     except sp.TimeoutExpired: p.kill(); p.wait()
             stack.callback(close)
             return p
-        process([server]); until(lambda: api('/health')['status']=='ok','private service')
+        server_process=process([server]); until(lambda: server_process.poll() is None and api('/health')['status']=='ok','private service')
         owner = api('/api/register', {'name': 'Finch'})['token']
         room = api('/api/spaces', {'name': 'Night shift'}, owner)['id']
         path = f'/api/spaces/{room}'
@@ -170,20 +187,52 @@ def main():
             g=sp.check_output(['xdotool','getwindowgeometry','--shell',wid],text=True).splitlines()
             v={k:int(n) for k,n in (ln.split('=',1) for ln in g if '=' in ln) if k in ('WIDTH','HEIGHT')}
             return v['WIDTH'],v['HEIGHT']
+        def record_phase(label, target_name):
+            target(target_name)
+            if owned_window() != wid or owned_dimensions(wid)!=(1100,730):
+                raise RuntimeError('owned measurement viewport changed')
+            time.sleep(10)  # fixed short hosted warmup; not a physical acceptance interval
+            report[label]=footprint.single_phase(p,20)
+            if owned_window()!=wid or owned_dimensions(wid)!=(1100,730):
+                raise RuntimeError('owned measurement viewport changed')
+            target(target_name)
         wid=place_owned();base_w,base_h=owned_dimensions(wid)
+        if measure:
+            sp.run(['xdotool','windowsize','--sync',wid,'1100','730'],check=True)
+            until(lambda: owned_dimensions(wid)==(1100,730),'matched measurement viewport')
         target('Другие способы входа');snap('join.png')  # before entering any private link or key
-        validation='Неверное приглашение. Вставьте всю ссылку от владельца пространства'
-        paste('Ссылка-приглашение','not-an-invite');paste('Ваше имя','Rook')
-        assert named(validation) is None, 'validation appeared before the attempt to join'
-        click('Войти в группу','push button');target(validation)
-        paste('Ссылка-приглашение',invite)
-        until(lambda: named(validation) is None,'corrected invitation clears field error')
-        print('GPUI_NATIVE_SIGNIN_VALIDATION_CORRECTED',flush=True)
+        if measure:
+            record_phase('signed_out_idle','Другие способы входа')
+            # The baseline predates inline invalid-link validation; both timed
+            # trials use the same valid invitation path, not different UX actions.
+            paste('Ссылка-приглашение',invite);paste('Ваше имя','Rook')
+        else:
+            validation='Неверное приглашение. Вставьте всю ссылку от владельца пространства'
+            paste('Ссылка-приглашение','not-an-invite');paste('Ваше имя','Rook')
+            assert named(validation) is None, 'validation appeared before the attempt to join'
+            click('Войти в группу','push button');target(validation)
+            paste('Ссылка-приглашение',invite)
+            until(lambda: named(validation) is None,'corrected invitation clears field error')
+            print('GPUI_NATIVE_SIGNIN_VALIDATION_CORRECTED',flush=True)
         until(lambda: named('Войти в группу','push button') and named('Войти в группу','push button').getState().contains(pyatspi.STATE_FOCUSABLE),'validated focusable join control')
         click('Войти в группу','push button')
         click('Night shift','push button');click('Squad chat','push button');target('Raid room','push button');paste('Написать сообщение','On my way.');sp.run(['xdotool','key','Return'],check=True)
         until(lambda:any(x['text']=='On my way.' and x['name']=='Rook' for x in api(messages,token=owner)),'message from authenticated GUI verified at server');target('Ready when you are.');snap('conversation.png')
         print('GPUI_NATIVE_AUTHENTICATED_SERVER_MESSAGE_VERIFIED',flush=True)
+        if measure:
+            record_phase('signed_in_text_idle','Ready when you are.')
+            sp.run(['xdotool','windowfocus','--sync',wid,'key','ctrl+w'],check=True)
+            if p.wait(timeout=8)!=0 or fingerprint(client)!=original['desktop_sha256'] or fingerprint(server)!=original['server_sha256']:
+                raise RuntimeError('measured binary changed or actual owned close failed')
+            payload={'schema':1,**original,'viewport':[1100,730],'warmup_seconds':10,
+                     'language':'ru','native_voice':False,'software_graphics':True,
+                     'clean_close':True,'phases':report}
+            # Input fixture screenshots remain in temporary storage; only this
+            # fixed numeric aggregate file is retained by the optional workflow.
+            with (output/'footprint.json').open('x',encoding='utf-8') as f:
+                json.dump(payload,f,sort_keys=True,indent=2);f.write('\n')
+            print('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS no_voice_or_physical_hardware',flush=True)
+            return
         sp.run(['xdotool','windowsize','--sync',wid,'620','680'],check=True)
         click('Каналы','push button');click('В чат','push button');target('Ready when you are.')
         snap('conversation-narrow.png')
