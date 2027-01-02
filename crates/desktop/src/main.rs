@@ -35,6 +35,7 @@ mod layout;
 mod session_store;
 use layout::SettingsPage;
 mod avatar_ui;
+mod chat_time;
 #[cfg(any(test, feature = "voice"))]
 mod participant_mix_ui;
 mod platform_ui;
@@ -508,6 +509,14 @@ impl App {
         }
         names.retain(|_, name| !name.trim().is_empty());
         names
+    }
+    #[cfg(feature = "gpui-shell")]
+    fn message_text(&self, room: i64, id: i64) -> Option<&str> {
+        (self.selected == Some(room)).then_some(())?;
+        self.messages
+            .iter()
+            .find(|message| message.id == id)
+            .map(|message| message.text.as_str())
     }
     fn clear_messages(&mut self) {
         self.messages.clear();
@@ -2377,8 +2386,10 @@ impl eframe::App for App {
                                 ui.set_max_width(layout::message_measure(ui.available_width()));
                                 ui.horizontal_wrapped(|ui|{
                                     ui.label(RichText::new(&m.name).strong().color(p.text));
-                                    let minute=m.created_at.div_euclid(60).rem_euclid(1440);
-                                    ui.label(RichText::new(format!("{:02}:{:02} UTC",minute/60,minute%60)).size(12.0).color(p.muted));
+                                    ui.label(RichText::new(chat_time::label(m.created_at)).size(12.0).color(p.muted));
+                                    if ui.small_button(tr("Copy text", "Копировать текст")).clicked() {
+                                        ui.ctx().copy_text(m.text.clone());
+                                    }
                                 });
                                 ui.add(egui::Label::new(RichText::new(&m.text).size(15.0).color(p.text)).wrap());
                             });
@@ -2739,6 +2750,28 @@ mod main_ui_tests {
         assert!(app.messages_loading(4));
         app.receive_messages(3, vec![]);
         assert!(app.messages_loading(4));
+    }
+    #[cfg(feature = "gpui-shell")]
+    #[test]
+    fn copy_uses_only_exact_visible_message_text() {
+        let (ui, _events) = crate::service_ui::ServiceUi::native();
+        let mut app = App::from_services(&ui, None);
+        app.selected = Some(3);
+        app.receive_messages(
+            3,
+            vec![Message {
+                id: 8,
+                user_id: 42,
+                name: "Fixture author".into(),
+                text: "строка 1\nстрока 2".into(),
+                created_at: 4,
+            }],
+        );
+        assert_eq!(app.message_text(3, 8), Some("строка 1\nстрока 2"));
+        assert!(app.message_text(9, 8).is_none());
+        assert!(app.message_text(3, 99).is_none());
+        app.select(4);
+        assert!(app.message_text(3, 8).is_none());
     }
     #[cfg(feature = "gpui-shell")]
     #[test]

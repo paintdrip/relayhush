@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chrono = { version = "=0.4.46", default-features = false, features = ["clock"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
 relayhush-core = { path = "../core", optional = true }
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }

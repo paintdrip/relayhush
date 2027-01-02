@@ -1394,7 +1394,6 @@ impl Shell {
             ));
         }
         for m in &self.session.messages {
-            let minutes = m.created_at.rem_euclid(86400) / 60;
             list = list.child(
                 div()
                     .flex()
@@ -1422,10 +1421,7 @@ impl Shell {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(m.name.clone()),
                                     )
-                                    .child(fine(
-                                        format!("{:02}:{:02} UTC", minutes / 60, minutes % 60),
-                                        p,
-                                    )),
+                                    .child(fine(crate::chat_time::label(m.created_at), p)),
                             )
                             .child(
                                 div()
@@ -1435,7 +1431,16 @@ impl Shell {
                                     .mt(px(2.))
                                     .line_height(px(22.))
                                     .child(m.text.clone()),
-                            ),
+                            )
+                            .child(btn(
+                                format!("copy-message-{}", m.id),
+                                tr("Copy text", "Копировать текст"),
+                                None,
+                                Intent::CopyMessage(room, m.id),
+                                p,
+                                cx,
+                                Look::Plain,
+                            )),
                     ),
             );
         }

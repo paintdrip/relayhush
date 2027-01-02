@@ -99,6 +99,7 @@ enum Intent {
     Submit,
     CreateInvite,
     CopyInvite,
+    CopyMessage(i64, i64),
     Language,
     Theme,
     Motion,
@@ -1191,6 +1192,12 @@ impl Shell {
                     && let Ok(ep) = relayhush_desktop::Endpoint::parse(raw)
                 {
                     self.session.vault.forget(ep);
+                }
+            }
+            Intent::CopyMessage(room, message) => {
+                if let Some(text) = self.session.message_text(room, message) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    self.session.notice = tr("Text copied", "Текст скопирован").into();
                 }
             }
             Intent::CopyToken => {

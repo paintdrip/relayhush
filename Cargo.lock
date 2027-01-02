@@ -6079,6 +6079,7 @@ dependencies = [
  "accesskit 0.24.1",
  "async-channel",
  "axum",
+ "chrono",
  "eframe",
  "gpui",
  "gpui_platform",
