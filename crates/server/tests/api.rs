@@ -1277,3 +1277,90 @@ async fn profile_rename_preserves_account_and_updates_historical_messages() {
     assert_eq!(history[0]["user_id"], id);
     assert_eq!(history[0]["name"], "Новое имя");
 }
+
+#[tokio::test]
+async fn desktop_presence_is_visible_only_to_confirmed_friends() {
+    async fn modern(a: &Router, path: &str, token: &str) -> (StatusCode, Value) {
+        let response = a
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("x-relayhush-presence", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let data = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+        (status, serde_json::from_slice(&data).unwrap())
+    }
+    let a = app(Settings::memory()).unwrap();
+    let (aid, alice) = register(&a, "Alice").await;
+    let (bid, bob) = register(&a, "Bob").await;
+    let (_, eve) = register(&a, "Eve").await;
+    assert_eq!(modern(&a, "/api/me", &alice).await.0, 200);
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/request",
+            &alice,
+            json!({"user_id":bid})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, incoming) = modern(&a, "/api/friends", &bob).await;
+    assert!(incoming["incoming"][0].get("online").is_none());
+    let (_, outgoing) = modern(&a, "/api/friends", &alice).await;
+    assert!(outgoing["outgoing"][0].get("online").is_none());
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/respond",
+            &bob,
+            json!({"user_id":aid,"accept":true})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, both) = modern(&a, "/api/friends", &bob).await;
+    assert_eq!(both["friends"][0]["online"], true);
+    assert!(both["friends"][0].get("last_seen").is_none());
+    let (_, back) = modern(&a, "/api/friends", &alice).await;
+    assert_eq!(back["friends"][0]["online"], true);
+    let (_, old) = req(&a, "GET", "/api/friends", &alice, Value::Null).await;
+    assert!(old["friends"][0].get("online").is_none());
+    let (_, outsider) = modern(&a, "/api/friends", &eve).await;
+    assert_eq!(outsider["friends"], json!([]));
+    assert_eq!(
+        modern(&a, "/api/friends", "A".repeat(43).as_str()).await.0,
+        401
+    );
+    assert_eq!(
+        req(
+            &a,
+            "POST",
+            "/api/friends/block",
+            &alice,
+            json!({"user_id":bid})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, blocked) = modern(&a, "/api/friends", &alice).await;
+    assert_eq!(blocked["friends"], json!([]));
+    assert!(blocked["blocked"][0].get("online").is_none());
+    assert_eq!(
+        modern(&a, "/api/friends", &bob).await.1["friends"],
+        json!([])
+    );
+}

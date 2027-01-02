@@ -4,6 +4,7 @@ pub mod device_choice;
 pub mod hotkey_editor;
 pub mod i18n;
 pub mod invite_link;
+pub mod presence;
 pub use i18n::{
     Language, hotkey_label, language, localized_error, localized_notice, set_language, tr,
 };
@@ -54,6 +55,7 @@ pub use control_error::{AuthDisposition, ControlError};
 pub enum Request {
     Register(String),
     Me,
+    Presence,
     Rename(String),
     Spaces,
     Create(String),
@@ -98,6 +100,11 @@ impl Controller {
         let ticket = Ticket(self.generation);
         self.pending = Some(ticket);
         Some(ticket)
+    }
+    /// Reserve an independent low-priority ticket without making normal controls busy.
+    pub fn background_ticket(&mut self) -> Ticket {
+        self.generation = self.generation.wrapping_add(1);
+        Ticket(self.generation)
     }
     pub fn select_space(&mut self, id: i64) {
         if self.selected != Some(id) {
@@ -165,6 +172,8 @@ pub struct Friend {
     pub user_id: i64,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub online: Option<bool>,
 }
 #[derive(Clone, Default, Deserialize)]
 pub struct FriendList {
@@ -212,6 +221,7 @@ pub struct CallToken {
 }
 pub enum Reply {
     Account(Account),
+    Presence,
     Renamed(Account),
     Spaces(Vec<Space>),
     Space(Space),
@@ -238,6 +248,7 @@ struct Job {
     request: Request,
     endpoint: Endpoint,
     token: Option<String>,
+    background: bool,
 }
 pub struct Worker {
     send: SyncSender<Job>,
@@ -245,7 +256,7 @@ pub struct Worker {
 }
 impl Worker {
     pub fn spawn(wake: impl Fn() + Send + 'static) -> Self {
-        let (send, recv) = mpsc::sync_channel::<Job>(1);
+        let (send, recv) = mpsc::sync_channel::<Job>(2);
         let (out, results) = mpsc::sync_channel(4);
         std::thread::spawn(move || {
             let agent = ureq::Agent::new_with_config(
@@ -279,6 +290,32 @@ impl Worker {
                 request,
                 endpoint,
                 token,
+                background: false,
+            })
+            .map_err(|_| "Request queue is busy; try again")
+    }
+    /// A single bounded background read shares the existing worker. A foreground
+    /// request can occupy the second queue slot; it never becomes a disabled control.
+    pub fn try_background(
+        &self,
+        ticket: Ticket,
+        request: Request,
+        endpoint: Endpoint,
+        token: String,
+    ) -> Result<(), &'static str> {
+        if !matches!(
+            request,
+            Request::Presence | Request::Friends | Request::Spaces
+        ) {
+            return Err("Unsupported background request");
+        }
+        self.send
+            .try_send(Job {
+                ticket,
+                request,
+                endpoint,
+                token: Some(token),
+                background: true,
             })
             .map_err(|e| match e {
                 mpsc::TrySendError::Full(_) => "Request queue is busy; try again",
@@ -309,7 +346,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     }
     let (path, body) = match &job.request {
         Request::Register(name) => ("/api/register".to_string(), Some(json!({"name":name}))),
-        Request::Me => ("/api/me".into(), None),
+        Request::Me | Request::Presence => ("/api/me".into(), None),
         Request::Rename(name) => ("/api/me".into(), Some(json!({"name":name}))),
         Request::Spaces => ("/api/spaces".into(), None),
         Request::Create(name) => ("/api/spaces".into(), Some(json!({"name":name}))),
@@ -377,13 +414,23 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
             agent.post(&addr)
         };
         if let Some(token) = &job.token {
-            req = req.header("Authorization", format!("Bearer {token}"));
+            req = req
+                .header("Authorization", format!("Bearer {token}"))
+                .header("X-Relayhush-Presence", "1");
         }
         req.send_json(body)
     } else {
         let mut req = agent.get(&addr);
+        if job.background {
+            req = req
+                .config()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build();
+        }
         if let Some(token) = &job.token {
-            req = req.header("Authorization", format!("Bearer {token}"));
+            req = req
+                .header("Authorization", format!("Bearer {token}"))
+                .header("X-Relayhush-Presence", "1");
         }
         req.call()
     }
@@ -420,6 +467,7 @@ fn execute(agent: &ureq::Agent, job: &Job) -> Result<Reply, ControlError> {
     }
     match job.request {
         Request::Register(_) | Request::Me => parse(v).map(Reply::Account),
+        Request::Presence => parse::<Account>(v).map(|_| Reply::Presence),
         Request::Rename(_) => parse(v).map(Reply::Renamed),
         Request::Spaces => parse(v).map(Reply::Spaces),
         Request::Create(_) | Request::Join(_) => parse(v).map(Reply::Space),

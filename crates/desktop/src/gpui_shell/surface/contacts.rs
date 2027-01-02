@@ -60,6 +60,11 @@ impl Shell {
                 };
                 let mut row = div().flex().flex_wrap().items_center().gap(px(8.));
                 if group == "friends" {
+                    let status = crate::presence_label(
+                        self.session
+                            .presence
+                            .known(std::time::Instant::now(), person.online),
+                    );
                     row = row
                         .child(avatar(
                             format!("contact-avatar-{id}"),
@@ -68,6 +73,15 @@ impl Shell {
                             p,
                             self.session.avatars.shell_picture(id),
                         ))
+                        .child(
+                            div()
+                                .id(format!("friend-presence-{id}"))
+                                .role(Role::Status)
+                                .aria_label(style::contact_action_label(status, &name, id))
+                                .text_size(px(13.))
+                                .text_color(rgb(p.subtle))
+                                .child(status),
+                        )
                         .child(
                             btn(
                                 format!("friend-{id}"),

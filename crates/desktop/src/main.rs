@@ -7,7 +7,8 @@ use relayhush_desktop::invite_link::{
     INVALID_LINK, INVALID_OR_EXPIRED, Invitation, SignInDestination,
 };
 use relayhush_desktop::{
-    Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Worker,
+    Account, Controller, Endpoint, FriendList, Message, Reply, Request, Space, Ticket, Worker,
+    presence::{Refresh, Schedule},
 };
 use std::time::{Duration, Instant};
 #[cfg(feature = "gpui-shell")]
@@ -72,6 +73,13 @@ enum SpaceDialog {
     Channel(i64),
 }
 
+fn presence_label(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => tr("Online", "В сети"),
+        Some(false) => tr("Offline", "Не в сети"),
+        None => tr("Unknown", "Неизвестно"),
+    }
+}
 fn denied_current_messages(
     request: Option<&Request>,
     status: Option<u16>,
@@ -148,8 +156,8 @@ struct App {
     invite: Option<PreparedGroupInvite>,
     notice: String,
     next_poll: Instant,
-    next_name_refresh: Instant,
-    refresh_contact_names: bool,
+    presence: Schedule,
+    background_request: Option<(Ticket, Request)>,
     settings: bool,
     settings_page: SettingsPage,
     navigation_open: bool,
@@ -264,8 +272,8 @@ impl App {
             invite: None,
             notice: String::new(),
             next_poll: Instant::now(),
-            next_name_refresh: Instant::now() + Duration::from_secs(8),
-            refresh_contact_names: true,
+            presence: Schedule::default(),
+            background_request: None,
             settings: false,
             settings_page: SettingsPage::Account,
             navigation_open: true,
@@ -377,19 +385,27 @@ impl App {
                 ctx.request_repaint_after(Duration::from_secs(1));
             }
         }
-        // Names are mutable but identity and call leases are not. Refresh the
-        // existing authorized listings at a bounded cadence, behind heartbeats.
-        if Instant::now() >= self.next_name_refresh && !self.control.busy() {
-            self.next_name_refresh = Instant::now() + Duration::from_secs(8);
-            let request = if self.refresh_contact_names {
-                Request::Friends
-            } else {
-                Request::Spaces
-            };
-            self.refresh_contact_names = !self.refresh_contact_names;
-            self.start(request);
+        // A visible contact list shares the nickname/presence refresh; a selected
+        // DM may refresh its title. Idle sessions only probe after no recent success.
+        if !self.control.busy() && self.background_request.is_none() {
+            let now = Instant::now();
+            let active_dm = self
+                .selected
+                .is_some_and(|id| self.info(id).is_some_and(Space::is_dm));
+            if let Some(refresh) = self.presence.due(now, self.friends_open, active_dm) {
+                self.presence.attempted(refresh, now);
+                let request = match refresh {
+                    Refresh::Contacts => Request::Friends,
+                    Refresh::Spaces => Request::Spaces,
+                    Refresh::Idle => Request::Presence,
+                };
+                self.start_background(request);
+            }
         }
-        if Instant::now() >= self.next_poll && !self.control.busy() {
+        if Instant::now() >= self.next_poll
+            && !self.control.busy()
+            && self.background_request.is_none()
+        {
             self.next_poll = Instant::now() + Duration::from_secs(2);
             if let Some(id) = self.selected
                 && self.can_message(id)
@@ -397,8 +413,18 @@ impl App {
                 self.start(Request::Messages(id));
             }
         }
-        if self.selected.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(2));
+        ctx.request_repaint_after(Duration::from_secs(2));
+    }
+    fn start_background(&mut self, request: Request) {
+        if let (Some(endpoint), Some(token)) = (self.endpoint.clone(), self.token.clone()) {
+            let ticket = self.control.background_ticket();
+            if self
+                .worker
+                .try_background(ticket, request.clone(), endpoint, token)
+                .is_ok()
+            {
+                self.background_request = Some((ticket, request));
+            }
         }
     }
     fn start(&mut self, req: Request) {
@@ -412,6 +438,14 @@ impl App {
             Request::Messages(room) => Some(*room),
             _ => None,
         };
+        // A foreground request supersedes a background snapshot; the worker's
+        // bounded 2-second background request may finish, but cannot update stale UI.
+        self.background_request = None;
+        if matches!(req, Request::Friends) {
+            self.presence.attempted(Refresh::Contacts, Instant::now());
+        } else if matches!(req, Request::Spaces) {
+            self.presence.attempted(Refresh::Spaces, Instant::now());
+        }
         self.pending_request = Some(req.clone());
         if let Err(e) = self
             .worker
@@ -889,6 +923,8 @@ impl App {
         self.channels.clear();
         self.parent_space = None;
         self.friends = FriendList::default();
+        self.presence = Schedule::default();
+        self.background_request = None;
         self.friends_open = false;
         self.friend_input.clear();
         self.selected = None;
@@ -904,10 +940,20 @@ impl App {
     }
     fn results(&mut self) {
         while let Ok((id, result)) = self.worker.results.try_recv() {
-            if !self.control.accept(id) {
+            let background = self
+                .background_request
+                .as_ref()
+                .is_some_and(|(ticket, _)| *ticket == id);
+            let pending = if background {
+                self.background_request.take().map(|(_, request)| request)
+            } else if self.control.accept(id) {
+                self.pending_request.take()
+            } else {
                 continue;
+            };
+            if result.is_ok() {
+                self.presence.success(Instant::now());
             }
-            let pending = self.pending_request.take();
             match result {
                 Err(e) => {
                     if let Some(req) = &pending {
@@ -948,6 +994,15 @@ impl App {
                         AuthDisposition::Unchanged => {}
                     }
 
+                    if matches!(pending, Some(Request::Friends))
+                        && matches!(e.status(), Some(403 | 404))
+                    {
+                        // A rejected/missing contact snapshot is not a transient socket loss.
+                        self.presence.invalidate_contacts();
+                    }
+                    if background {
+                        continue;
+                    } // retain a fresh snapshot through brief network loss
                     #[cfg(feature = "voice")]
                     if matches!(&pending,Some(Request::CallMembers(room)) if self.call_space==Some(*room))
                     {
@@ -1017,6 +1072,7 @@ impl App {
                     }
                     self.notice = e.to_string();
                 }
+                Ok(Reply::Presence) => {}
                 Ok(Reply::Account(a)) => {
                     self.notice.clear();
                     if let Some(token) = a.token.clone() {
@@ -1068,6 +1124,23 @@ impl App {
                     }
                 }
                 Ok(Reply::Spaces(s)) => {
+                    // Active-DM nickname refresh now shares the presence schedule.
+                    // Its authorized space list must still revoke a disappeared DM.
+                    #[cfg(feature = "voice")]
+                    {
+                        let removed: Vec<_> = self
+                            .spaces
+                            .iter()
+                            .filter(|old| old.is_dm() && !s.iter().any(|new| new.id == old.id))
+                            .map(|old| old.id)
+                            .collect();
+                        if self.call_space.is_some_and(|id| removed.contains(&id)) {
+                            self.end_call();
+                        }
+                        if self.peer.room().is_some_and(|id| removed.contains(&id)) {
+                            self.peer.stop();
+                        }
+                    }
                     if self.spaces.iter().map(|s| s.id).ne(s.iter().map(|s| s.id)) {
                         self.avatars.invalidate();
                     }
@@ -1090,6 +1163,7 @@ impl App {
                     self.select(s.id);
                 }
                 Ok(Reply::Friends(f)) => {
+                    self.presence.contacts_received(Instant::now());
                     if self
                         .friends
                         .friends
@@ -1141,6 +1215,7 @@ impl App {
                     self.friends = f;
                 }
                 Ok(Reply::FriendChanged) => {
+                    self.presence.invalidate_contacts();
                     self.avatars.invalidate();
                     #[cfg(feature = "voice")]
                     if let Some(Request::FriendRemove(user) | Request::FriendBlock(user)) = pending
@@ -1788,6 +1863,9 @@ impl App {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(&f.name).strong());
                                 theme::muted(ui, &format!("#{}", f.user_id));
+                                ui.label(presence_label(
+                                    self.presence.known(Instant::now(), f.online),
+                                ));
                             });
                             if ui
                                 .add(icons::primary(
@@ -3001,6 +3079,7 @@ mod main_ui_tests {
         app.friends.friends.push(relayhush_desktop::Friend {
             user_id: 71,
             name: "Fixture contact".into(),
+            online: Some(true),
         });
         app.selected = Some(4);
         app.start(Request::CallMembers(4));

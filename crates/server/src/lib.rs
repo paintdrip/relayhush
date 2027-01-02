@@ -2,6 +2,7 @@
 mod avatar;
 mod chat_image;
 mod chat_meta;
+mod presence;
 mod relay;
 #[cfg(feature = "sfu-gateway")]
 mod sfu_gateway;
@@ -25,7 +26,7 @@ use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub struct Settings {
@@ -63,6 +64,7 @@ impl Settings {
 #[derive(Clone)]
 struct ApiState {
     db: Arc<Mutex<Connection>>,
+    presence: Arc<Mutex<presence::Presence>>,
     livekit: Option<LiveKit>,
     turn: Option<TurnRelay>,
     avatar_uploads: Arc<tokio::sync::Semaphore>,
@@ -273,6 +275,7 @@ pub fn app(settings: Settings) -> rusqlite::Result<Router> {
         .route("/rtc/v1/validate", axum::routing::get(sfu_gateway::signal));
     Ok(router.fallback(dispatch).with_state(ApiState {
         db,
+        presence: Arc::new(Mutex::new(presence::Presence::default())),
         livekit: settings.livekit,
         turn: settings.turn,
         avatar_uploads: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -292,6 +295,10 @@ async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
     let path = parts.uri.path().to_owned();
     let method = parts.method.to_string();
     let query = parts.uri.query().unwrap_or("").to_owned();
+    let desktop = parts
+        .headers
+        .get("x-relayhush-presence")
+        .is_some_and(|v| v.as_bytes() == b"1");
     let token = parts
         .headers
         .get("authorization")
@@ -318,8 +325,14 @@ async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
             .db
             .lock()
             .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+        let mut presence = state
+            .presence
+            .lock()
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "presence unavailable"))?;
         handle(
             &mut db,
+            &mut presence,
+            desktop,
             (&state.livekit, &state.turn),
             &method,
             &path,
@@ -344,6 +357,8 @@ async fn dispatch(State(state): State<ApiState>, request: Request) -> Response {
 }
 fn handle(
     c: &mut Connection,
+    presence: &mut presence::Presence,
+    desktop: bool,
     (lk, turn): (&Option<LiveKit>, &Option<TurnRelay>),
     method: &str,
     path: &str,
@@ -375,6 +390,13 @@ fn handle(
         )
         .optional()?
         .ok_or_else(unauthorized)?;
+    let observed = Instant::now();
+    presence.observe(
+        user,
+        desktop,
+        method == "GET" && matches!(path, "/api/me" | "/api/friends" | "/api/spaces"),
+        observed,
+    );
     match (method, path) {
         ("GET", "/api/me") => return Ok(json!({"user_id":user,"name":name})),
         ("PATCH", "/api/me") => {
@@ -385,7 +407,9 @@ fn handle(
             c.execute("UPDATE users SET name=?1 WHERE id=?2", params![name, user])?;
             return Ok(json!({"user_id":user,"name":name}));
         }
-        ("GET", "/api/friends") => return friend_list(c, user),
+        ("GET", "/api/friends") => {
+            return friend_list(c, user, desktop.then_some((&*presence, observed)))
+        }
         (
             "POST",
             "/api/friends/request"
@@ -712,7 +736,11 @@ fn user_exists(c: &Connection, id: i64) -> rusqlite::Result<bool> {
 fn blocked(c: &Connection, a: i64, b: i64) -> rusqlite::Result<bool> {
     Ok(c.query_row("SELECT 1 FROM friend_blocks WHERE (blocker=?1 AND blocked=?2) OR (blocker=?2 AND blocked=?1) LIMIT 1",params![a,b],|r|r.get::<_,i64>(0)).optional()?.is_some())
 }
-fn friend_list(c: &Connection, user: i64) -> ApiResult<Value> {
+fn friend_list(
+    c: &Connection,
+    user: i64,
+    presence: Option<(&presence::Presence, Instant)>,
+) -> ApiResult<Value> {
     fn people(c: &Connection, sql: &str, user: i64) -> rusqlite::Result<Vec<Value>> {
         let mut q = c.prepare(sql)?;
         let rows = q
@@ -722,7 +750,14 @@ fn friend_list(c: &Connection, user: i64) -> ApiResult<Value> {
             .collect();
         rows
     }
-    let friends=people(c,"SELECT u.id,u.name FROM friendships f JOIN users u ON u.id=CASE WHEN f.low=?1 THEN f.high ELSE f.low END WHERE ?1 IN(f.low,f.high) ORDER BY u.id LIMIT 200",user)?;
+    let mut friends=people(c,"SELECT u.id,u.name FROM friendships f JOIN users u ON u.id=CASE WHEN f.low=?1 THEN f.high ELSE f.low END WHERE ?1 IN(f.low,f.high) AND NOT EXISTS(SELECT 1 FROM friend_blocks b WHERE (b.blocker=?1 AND b.blocked=u.id) OR (b.blocked=?1 AND b.blocker=u.id)) ORDER BY u.id LIMIT 200",user)?;
+    if let Some((presence, now)) = presence {
+        for friend in &mut friends {
+            if let Some(id) = friend["user_id"].as_i64() {
+                friend["online"] = json!(presence.online(id, now));
+            }
+        }
+    }
     let incoming=people(c,"SELECT u.id,u.name FROM friend_requests f JOIN users u ON u.id=f.requester WHERE f.recipient=?1 ORDER BY f.created LIMIT 200",user)?;
     let outgoing = people(
         c,

@@ -695,6 +695,9 @@ impl Shell {
             }
         }
         self.pane = p;
+        if p != Pane::Contacts {
+            self.session.friends_open = false;
+        }
         if p == Pane::Contacts {
             self.session.open_contacts();
         }
