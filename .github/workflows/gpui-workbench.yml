@@ -7,6 +7,8 @@ on:
       - 'crates/desktop/**'
       - 'Cargo.lock'
       - 'scripts/smoke_gpui_window.py'
+      - 'scripts/smoke_gpui_windows.ps1'
+      - 'scripts/test_gpui_windows_attachment_fixture.py'
       - 'tools/native-notices/gpui_host_evidence.py'
       - 'scripts/test_gpui_source_notices.py'
       - '.github/workflows/gpui-workbench.yml'
@@ -78,7 +80,11 @@ jobs:
       - name: Verify the ordinary Windows GPUI window, invitation, chat and clean close
         if: runner.os == 'Windows' && !cancelled()
         shell: pwsh
-        run: ./scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe
+        run: |
+          python -B -m unittest discover -s scripts -p 'test_gpui_windows_attachment_fixture.py'
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          pwsh -NoLogo -NoProfile -STA -File scripts/smoke_gpui_windows.ps1 -Executable target/debug/relayhush-desktop.exe -ServerExecutable target/debug/relayhush-server.exe -VerifyChatAttachments
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
       - name: Retain empty first-run screen only, even if a later private action fails
         if: runner.os == 'Linux' && !cancelled() && github.event_name != 'push'
         uses: actions/upload-artifact@v4

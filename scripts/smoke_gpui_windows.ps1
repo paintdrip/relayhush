@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
+param([Parameter(Mandatory=$true)][string]$Executable,[string]$ServerExecutable,[switch]$RequireVoice,[switch]$RequireGain,[switch]$CheckOwnedWgc,[switch]$MeasureOwnedFamily,[switch]$VerifyShortcutEditor,[switch]$VerifyUnavailableUpdates,[switch]$VerifyUnicodeClipboard,[switch]$VerifyChatAttachments,[switch]$ExpectLegacyWindowRefusal,[string]$ExpectedDesktopSha256,[string]$ExpectedServerSha256)
 $ErrorActionPreference='Stop'
 $familyProblem=$false
 $shortcutProblem=$false
@@ -121,6 +121,12 @@ public static class RelayGpuiWindow {
 if($CheckOwnedWgc -and (!$RequireVoice -or !$ServerExecutable)){throw 'WGC fixture requires the authenticated real native client'}
 $ownedPattern=$null
 if($ServerExecutable -and $env:GITHUB_ACTIONS -ne 'true'){throw 'Interactive fixture is gated to an ephemeral Actions runner'}
+if($VerifyChatAttachments){
+  # WinForms Clipboard.SetImage requires STA. Never interact with an actual user's clipboard.
+  # https://learn.microsoft.com/dotnet/api/system.windows.forms.clipboard.setimage
+  if(!$ServerExecutable -or $env:GITHUB_ACTIONS -ne 'true'){throw 'Attachment fixture requires a disposable hosted loopback client and server'}
+  if([Threading.Thread]::CurrentThread.GetApartmentState().ToString() -ne 'STA'){throw 'Attachment clipboard fixture requires an explicit STA PowerShell process'}
+}
 $ctrl=$null; $fixture=$null
 if($ServerExecutable){
   $fixture=Join-Path $env:RUNNER_TEMP ("relayhush-gpui-"+[guid]::NewGuid().ToString("N"))
@@ -164,6 +170,7 @@ try {
   Measure-OwnedFootprint $p 'fresh-window-idle'
   if($ServerExecutable){
     Add-Type -AssemblyName System.Windows.Forms,UIAutomationTypes
+    if($VerifyChatAttachments){Add-Type -AssemblyName System.Drawing}
     function FindOwn([string]$label,[string]$controlType){
       $nameCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
       $until=(Get-Date).AddSeconds(14)
@@ -442,6 +449,176 @@ try {
       KeysOwn '{END}'
       Write-Host ('WINDOWS_GPUI_FIELD_CONFIRMED '+$name)
     }
+    function Get-OwnedExactControls([string]$name,[string]$kind){
+      if($p.HasExited){throw 'Owned client exited during attachment verification'}
+      $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+      foreach($n in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        try{if($n.Current.ProcessId -eq $p.Id -and (!$kind -or $n.Current.ControlType.ProgrammaticName -eq $kind)){$n}}
+        catch [System.Windows.Automation.ElementNotAvailableException]{}
+      }
+    }
+    function Confirm-ComposerFocused {
+      $until=(Get-Date).AddSeconds(5);$ok=$false
+      do{
+        if($p.HasExited -or ![RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'Refused clipboard or keys outside the owned chat window'}
+        try{
+          $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+          $edits=@(Get-OwnedExactControls 'Написать сообщение' 'ControlType.Edit')
+          $ok=$edits.Count -eq 1 -and $null -ne $focused -and $focused.Current.ProcessId -eq $p.Id -and $focused.Current.Name -ceq 'Написать сообщение' -and $focused.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and $focused.Current.HasKeyboardFocus
+        }catch [System.Windows.Automation.ElementNotAvailableException]{$ok=$false}
+        if(!$ok){Start-Sleep -Milliseconds 100}
+      }while(!$ok -and (Get-Date) -lt $until)
+      if(!$ok){throw 'The actual owned composer was not keyboard-focused'}
+    }
+    function Get-PrivateAttachmentRows {
+      if($ctrl.HasExited -or $p.HasExited){throw 'Private attachment fixture process exited'}
+      try{RequestFixture ($path+'/messages') $owner $null}
+      catch{throw 'The independently authorized private chat observation failed'}
+    }
+    function Get-RoomSnapshot {
+      # Both clients are synthetic accounts in this independently owned loopback room.
+      # Only returned numeric message identities and count are retained for negative checks.
+      @(Get-PrivateAttachmentRows)|ForEach-Object {[long]$_.id}|Sort-Object
+    }
+    function Assert-RoomUnchanged([long[]]$baseline){
+      $until=(Get-Date).AddMilliseconds(2600)
+      do{
+        if($p.HasExited -or $ctrl.HasExited){throw 'Private attachment fixture process exited'}
+        $now=@(Get-RoomSnapshot)
+        if($now.Count -ne $baseline.Count -or (($now -join ',') -cne ($baseline -join ','))){throw 'Private server changed chat before explicit send or after cancel'}
+        Start-Sleep -Milliseconds 150
+      }while((Get-Date) -lt $until)
+    }
+    function Assert-ExactlyOneNewMessage([long[]]$baseline,[string]$kind,[string]$plain=''){
+      $until=(Get-Date).AddSeconds(12);$verified=$false
+      do{
+        $rows=@(Get-PrivateAttachmentRows)
+        $new=@($rows|Where-Object {$_.id -notin $baseline})
+        if($rows.Count -gt $baseline.Count+1 -or $new.Count -gt 1){throw 'More than one private message followed a single explicit send'}
+        if(@($rows|Where-Object {$_.id -in $baseline}).Count -ne $baseline.Count){throw 'Existing synthetic room messages changed'}
+        if($rows.Count -eq $baseline.Count+1 -and $new.Count -eq 1){
+          $m=$new[0]
+          if($m.name -cne 'Rook'){throw 'Unexpected synthetic sender'}
+          if($kind -ceq 'text'){
+            if($m.text -cne $plain -or $null -ne $m.image){throw 'The real client did not send exactly the single plain pasted text'}
+          }elseif($kind -ceq 'image'){
+            # The server creates this metadata atomically with the authorized PNG row.
+            if($m.text -cne '' -or $null -eq $m.image -or $m.image.width -ne 16 -or $m.image.height -ne 12 -or $m.image.bytes -le 0 -or $m.image.bytes -gt 8388608){throw 'The private server did not store the expected synthetic bitmap attachment'}
+          }else{throw 'Unknown attachment fixture result kind'}
+          $verified=$true
+        }
+        if(!$verified){Start-Sleep -Milliseconds 150}
+      }while(!$verified -and (Get-Date) -lt $until)
+      if(!$verified){throw 'The explicit owned chat send was not independently confirmed at the private server'}
+      $after=@($rows|ForEach-Object {[long]$_.id}|Sort-Object)
+      Assert-RoomUnchanged $after
+    }
+    function Assert-NoLegacyChatActions {
+      $clip=FindOwn 'Прикрепить изображение' 'ControlType.Button'
+      $composer=FindOwn 'Написать сообщение' 'ControlType.Edit'
+      $cb=$clip.Current.BoundingRectangle;$eb=$composer.Current.BoundingRectangle
+      if($clip.Current.IsOffscreen -or !$clip.Current.IsEnabled -or !$clip.Current.IsKeyboardFocusable -or $cb.IsEmpty -or $cb.Width -lt 2 -or $cb.Height -lt 2 -or $composer.Current.IsOffscreen -or $eb.IsEmpty){throw 'Expected visible active attachment control in the actual composer'}
+      if([Math]::Abs(($cb.Top+$cb.Height/2)-($eb.Top+$eb.Height/2)) -gt [Math]::Max($cb.Height,$eb.Height)){throw 'Attachment control is not scoped to the composer row'}
+      $null=FindOwn 'Действия сообщения · Fixture host' 'ControlType.Button'
+      $buttons=$element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+      foreach($button in $buttons){
+        if($button.Current.ProcessId -ne $p.Id){continue}
+        $label=$button.Current.Name
+        if($label -cin @('Выбрать PNG','Вставить изображение','Копировать текст','Choose PNG','Paste image','Copy text')){throw 'Retired chat action remains exposed before the compact message menu is opened'}
+        foreach($emoji in @('👍','❤️','😂','🎉','😮')){
+          if($label -cmatch ('\A'+[regex]::Escape($emoji)+'(?: [0-9]+)?\z')){throw 'Retired reaction control remains on the actual chat surface'}
+        }
+      }
+    }
+    function Set-OwnedFixtureImage([System.Drawing.Bitmap]$bitmap){
+      Confirm-ComposerFocused
+      # Do not read or restore clipboard contents. This disposable hosted session owns
+      # the generated bitmap exclusively. The standard WinForms Bitmap format is used.
+      [System.Windows.Forms.Clipboard]::SetImage($bitmap)
+      if(![System.Windows.Forms.Clipboard]::ContainsImage()){throw 'Synthetic clipboard image format was not installed'}
+      Confirm-ComposerFocused
+      KeysOwn '^v'
+    }
+    function Confirm-SyntheticImagePreview {
+      $null=FindOwn 'Предпросмотр PNG-вложения · 0.0 MB' ''
+      # Stable native image role (English counterpart: Attachment image preview).
+      $null=FindOwn 'Предпросмотр изображения' 'ControlType.Image'
+      $null=FindOwn 'Отправить изображение' 'ControlType.Button'
+      $null=FindOwn 'Отмена' 'ControlType.Button'
+      $until=(Get-Date).AddSeconds(10);$confirmed=$false
+      do{
+        $n=FindOwn 'Предпросмотр изображения' 'ControlType.Image';$b=$n.Current.BoundingRectangle
+        if($n.Current.IsOffscreen -or $b.IsEmpty -or $b.Width -lt 32 -or $b.Height -lt 24 -or ![RelayGpuiWindow]::OwnedForeground($h,$p.Id)){throw 'No visible owned draft image preview'}
+        # Sample only this owned 16x12 synthetic image's scaled native image node.
+        # Do not save an image, report pixel values, or read any foreign window.
+        $left=0;$right=0
+        foreach($fy in @(0.40,0.50,0.60)){foreach($fx in @(0.20,0.30,0.70,0.80)){
+          $value=[RelayGpuiWindow]::OwnedPixel($h,$p.Id,[int]($b.Left+$fx*$b.Width),[int]($b.Top+$fy*$b.Height))
+          if($value -lt 0){continue}
+          $r=$value -band 255;$g=($value -shr 8) -band 255;$blue=($value -shr 16) -band 255
+          if([math]::Abs($r-216) -le 25 -and [math]::Abs($g-49) -le 25 -and [math]::Abs($blue-157) -le 25){$left++}
+          if([math]::Abs($r-43) -le 25 -and [math]::Abs($g-167) -le 25 -and [math]::Abs($blue-90) -le 25){$right++}
+        }}
+        $confirmed=$left -ge 2 -and $right -ge 2
+        if(!$confirmed){Start-Sleep -Milliseconds 150}
+      }while(!$confirmed -and (Get-Date) -lt $until)
+      if(!$confirmed){throw 'Native PNG draft image did not paint both own synthetic colors'}
+    }
+    function Wait-NoAttachmentPreview {
+      $until=(Get-Date).AddSeconds(10);$gone=$false
+      do{
+        $gone=@(Get-OwnedExactControls 'Предпросмотр изображения' 'ControlType.Image').Count -eq 0 -and @(Get-OwnedExactControls 'Отправить изображение' 'ControlType.Button').Count -eq 0
+        if(!$gone){Start-Sleep -Milliseconds 100}
+      }while(!$gone -and (Get-Date) -lt $until)
+      if(!$gone){throw 'Canceled or sent attachment preview did not disappear'}
+    }
+    function Test-OwnedAttachmentClipboard {
+      Assert-NoLegacyChatActions
+      Write-Host 'WINDOWS_GPUI_ATTACHMENT_SCOPED_CONTROL_NO_LEGACY_REACTIONS'
+      $bitmap=[System.Drawing.Bitmap]::new(16,12,[System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+      try{
+        for($y=0;$y -lt 12;$y++){for($x=0;$x -lt 16;$x++){
+          $color=if($x -lt 8){[System.Drawing.Color]::FromArgb(216,49,157)}else{[System.Drawing.Color]::FromArgb(43,167,90)}
+          $bitmap.SetPixel($x,$y,$color)
+        }}
+        $imageBaseline=@(Get-RoomSnapshot)
+        ClickOwn 'Написать сообщение' 'ControlType.Edit';Set-OwnedFixtureImage $bitmap
+        Confirm-SyntheticImagePreview;Assert-RoomUnchanged $imageBaseline
+        ClickOwn 'Отмена' 'ControlType.Button';Wait-NoAttachmentPreview;Assert-RoomUnchanged $imageBaseline
+        Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_ATTACHMENT_PREVIEW_CANCEL_NO_SEND'
+
+        $plainBaseline=@(Get-RoomSnapshot);$plain='Rook plain Ctrl+V fixture 714'
+        ClickOwn 'Написать сообщение' 'ControlType.Edit';Confirm-ComposerFocused
+        [System.Windows.Forms.Clipboard]::SetText($plain)
+        Confirm-ComposerFocused;KeysOwn '^a';KeysOwn '^v' # exactly one actual paste
+        # Keep the text owner while observing the independent server; do not overwrite
+        # the clipboard until the app has had time to consume its one paste event.
+        Assert-RoomUnchanged $plainBaseline;Wait-NoAttachmentPreview
+        Confirm-ComposerFocused;Set-Clipboard -Value 'relayhush-attachment-plain-copy-sentinel'
+        KeysOwn '^a';KeysOwn '^c'
+        $until=(Get-Date).AddSeconds(5);$matches=$false
+        do{
+          Confirm-ComposerFocused
+          $matches=(Get-Clipboard -Raw) -ceq $plain
+          if(!$matches){Start-Sleep -Milliseconds 100}
+        }while(!$matches -and (Get-Date) -lt $until)
+        if(!$matches){throw 'The actual composer did not contain exactly the one synthetic plain text paste'}
+        KeysOwn '{END}';Confirm-ComposerFocused
+        Assert-RoomUnchanged $plainBaseline;Confirm-ComposerFocused;KeysOwn '{ENTER}'
+        Assert-ExactlyOneNewMessage $plainBaseline 'text' $plain
+        Write-Host 'WINDOWS_GPUI_PLAIN_CTRL_V_ONCE_EXPLICIT_ENTER'
+
+        $sendBaseline=@(Get-RoomSnapshot)
+        ClickOwn 'Написать сообщение' 'ControlType.Edit';Set-OwnedFixtureImage $bitmap
+        Confirm-SyntheticImagePreview;Assert-RoomUnchanged $sendBaseline
+        ClickOwn 'Отправить изображение' 'ControlType.Button'
+        Assert-ExactlyOneNewMessage $sendBaseline 'image';Wait-NoAttachmentPreview
+        Assert-NoLegacyChatActions
+        Write-Host 'WINDOWS_GPUI_SYNTHETIC_CLIPBOARD_IMAGE_EXPLICIT_SEND_ONE_ROW'
+      }finally{
+        try{[System.Windows.Forms.Clipboard]::Clear()}finally{$bitmap.Dispose()}
+      }
+    }
     function Test-TwoOwnedInvitations {
       # Only the PID-verified synthetic UI and its independently verified loopback server;
       # no guest bearer, invitation, clipboard text, or URL is emitted or followed.
@@ -523,6 +700,7 @@ try {
       'WINDOWS_GPUI_UNICODE_CLIPBOARD_REAL_SERVER_RECEIPT'
     }
     Test-TwoOwnedInvitations
+    if($VerifyChatAttachments){Test-OwnedAttachmentClipboard}
     ClickOwn 'Настройки' 'ControlType.Button'
     $null=FindOwn 'Тема: Тёмная' 'ControlType.Button';$darkHits=Test-OwnedPalette 'dark'
     if($VerifyUnavailableUpdates){Test-UnavailableUpdates 'ru'}
