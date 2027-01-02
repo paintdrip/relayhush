@@ -991,6 +991,25 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
     assert_eq!(s, 200);
     assert_eq!(v[0]["id"], 42);
     assert_eq!(v[0]["text"], "legacy text");
+    let (_, summary) = req(
+        &a,
+        "GET",
+        "/api/spaces/1/messages?include_pins=true",
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(summary["messages"], v);
+    assert_eq!(summary["pinned"], json!([]));
+    let (status, _) = req(
+        &a,
+        "POST",
+        "/api/spaces/1/messages/42/pin",
+        &token,
+        json!({"pinned":true}),
+    )
+    .await;
+    assert_eq!(status, 200);
     let (s, v) = req(
         &a,
         "POST",
@@ -1015,6 +1034,21 @@ async fn legacy_m2_database_migrates_without_losing_chat_or_membership() {
             .await
             .1[0]["text"],
         "legacy text"
+    );
+    let (status, summary) = req(
+        &a,
+        "GET",
+        "/api/spaces/1/messages?include_pins=true",
+        &token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(summary["messages"][0]["id"], 42);
+    assert_eq!(summary["messages"][0]["pinned"], true);
+    assert_eq!(
+        summary["pinned"],
+        json!([{"id":42,"preview":"legacy text","has_image":false}])
     );
     drop(a);
     std::fs::remove_file(p).unwrap();
