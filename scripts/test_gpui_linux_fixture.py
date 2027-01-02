@@ -33,13 +33,13 @@ class LinuxFixtureContract(unittest.TestCase):
         # hosted fixture after the real HTTP and AT-SPI geometry assertions.
         for statement in ('old_id not in current', "pin_messages+'?include_pins=true'",
                           'visible_message(second_text) is None', 'y_after-y_before',
-                          "tab_to(pin_row,'Pin old context:')", 'full_message(latest_text) is None',
+                          "tab_to(pin_row,'Архив:')", 'full_message(latest_text) is None',
                           "until(visible(latest_text),'explicit return reaches actual latest tail')",
                           'ordinary refresh removes final unpinned strip',
                           'actual subsequent other-room history refresh',
                           'GPUI_NATIVE_PIN_STRIP_OFFSCREEN_RECENT_OLD_CONTEXT_KEYBOARD_AND_SCOPE_VERIFIED'):
             self.assertIn(statement,smoke)
-        self.assertLess(smoke.index('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS'),smoke.index('Pin lab newest tail.'))
+        self.assertLess(smoke.index('GPUI_NATIVE_TEXT_FOOTPRINT_PAIR_TRIAL_PASS'),smoke.index('Я уже на месте, жду вас.'))
         self.assertLess(smoke.index('y_after-y_before'),smoke.index("snap('pinned-chat.png')"))
         self.assertIn('runner.temp }}/gpui-screens/pinned-chat.png',workflow)
 

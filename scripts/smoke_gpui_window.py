@@ -322,25 +322,50 @@ def main():
         # Pins are exercised in a new private synthetic channel, separately from
         # the ordinary clipboard/navigation tests above. The real server owns
         # all history and pin state; the signed-in Rook GUI is only a member.
-        pin_room = api(path+'/channels', {'name':'Pin lab','kind':'text'}, owner)['id']
+        pin_room = api(path+'/channels', {'name':'Вечер пятницы','kind':'text'}, owner)['id']
         pin_messages = f'/api/spaces/{pin_room}/messages'
         pin_button = 'Закреплённое сообщение'
         pin_selector = 'Все закреплённые сообщения'
         pin_row = 'Перейти к сообщению'
         back_latest = 'К последним'
-        old_text = 'Pin old context: ' + ('Only synthetic archive detail remains here. ' * 6).strip()
-        first_text = 'Pin recent one: ' + ('Synthetic team planning detail and checkpoint. ' * 6).strip()
-        second_text = 'Pin recent two: ' + ('Synthetic readiness summary and next action. ' * 6).strip()
-        latest_text = 'Pin lab newest tail.'
+        # Entirely fictional Russian conversation (never real user messages).
+        old_text = ('Архив: в прошлую пятницу договорились собираться без спешки. '
+                    'Если кто-то опаздывает, начинаем с короткого ролика, а основной фильм ждём до общего голосования. '
+                    'Список вариантов оставляем в этом канале.')
+        first_text = ('Проверка звука: перед началом каждый скажет пару слов в голосовом канале. '
+                      'Если у кого-то слишком громко, поправим громкость отдельно, а микрофоны выключим на время фильма. '
+                      'Заодно проверим, всем ли слышно заставку.')
+        second_text = ('Кино в 20:00: встречаемся в голосовом канале за десять минут до начала. '
+                       'Поставьте чайник и приготовьте что-нибудь вкусное; фильм выберем вместе, когда соберутся все. '
+                       'После просмотра можно остаться и обсудить финал.')
+        assert len({old_text, first_text, second_text}) == 3 and all(len(text)>96 for text in (old_text,first_text,second_text))
+        latest_text = 'Я уже на месте, жду вас.'
+        archive_notes = ('Записал предложение на следующую встречу.', 'Давайте решим ближе к пятнице.',
+                         'В прошлый раз было уютно.', 'Можно добавить короткометражку.',
+                         'Посмотрю список вечером.', 'Мне нравится эта идея.', 'Сохраню себе заметку.',
+                         'Заставку тоже проверим.', 'Доберусь после работы.', 'Думаю, успею вовремя.',
+                         'Старые варианты ещё актуальны.', 'Тогда до встречи!')
+        mid_notes = ('Подключусь чуть раньше.', 'Наушники заряжены.', 'Слышно нормально?', 'Теперь звук отличный.',
+                     'Я убавил громкость.', 'Спасибо, так лучше.', 'Буду на связи.', 'Возьму чай с лимоном.',
+                     'Можно сделать небольшую паузу.', 'Подойдёт любой из вариантов.', 'Выбирайте без меня пока.',
+                     'Я за комедию.', 'Давайте что-нибудь не слишком длинное.', 'Отличная мысль.',
+                     'Скину своё предложение позже.', 'До вечера!')
+        recent_notes = ('Мне подходит.', 'Я принесу печенье.', 'Чай уже готов.', 'Звучит здорово!',
+                        'Список фильмов посмотрел.', 'У меня свободен весь вечер.', 'Буду через минуту.',
+                        'Не спешите начинать.', 'Согласен, ждём всех.', 'Можно включить субтитры.',
+                        'Только без спойлеров!', 'Я за первый вариант.', 'А мне нравится второй.',
+                        'Решим голосованием.', 'Поставлю телефон на беззвучный.', 'Свет уже приглушил.',
+                        'Устроился поудобнее.', 'Проверю ещё раз звук.', 'Всё готово.', 'Пора собираться.')
         def seed(text):
             return api(pin_messages, {'text':text}, owner)['id']
         old_id = seed(old_text)
-        for i in range(84): seed(f'Archive fixture note {i:03d}.')
+        for i in range(84): seed(archive_notes[i % len(archive_notes)])
         first_id = seed(first_text)
-        for i in range(16): seed(f'Mid fixture note {i:03d}.')
+        for text in mid_notes: seed(text)
         second_id = seed(second_text)
-        for i in range(20): seed(f'Recent fixture note {i:03d}.')
+        for text in recent_notes: seed(text)
         latest_id = seed(latest_text)
+        assert len(mid_notes)==16 and len(recent_notes)==20  # keep exact history window geometry
         # Do not let a text label in a preview or an offscreen AT-SPI node
         # count as the original message being reached. The full long bodies
         # exceed the bounded pin excerpt. Check actual native screen geometry
@@ -400,7 +425,7 @@ def main():
         assert old_id not in current and {first_id,second_id,latest_id}<=current
         empty=api(pin_messages+'?include_pins=true',token=owner)
         assert isinstance(empty,dict) and empty['messages']==raw and empty['pinned']==[]
-        click('Pin lab','push button')
+        click('Вечер пятницы','push button')
         until(visible(latest_text),'latest genuine timeline message visible before pinning')
         assert strip_absent(), 'empty room history has a pinned strip or retired pinned button'
         assert visible_message(first_text) is None and visible_message(second_text) is None
@@ -412,14 +437,14 @@ def main():
         pin_state=api(pin_messages+'?include_pins=true',token=owner)['pinned']
         assert [row['id'] for row in pin_state]==[second_id,first_id,old_id]
         assert all(not row['has_image'] and len(row['preview'])<=100 for row in pin_state)
-        member=api('/api/register',{'name':'Pin proof member'})['token']
+        member=api('/api/register',{'name':'Мира'})['token']
         api('/api/join',{'code':api(path+'/invite',{},owner)['code']},member)
         assert [row['id'] for row in api(pin_messages+'?include_pins=true',token=member)['pinned']]==[second_id,first_id,old_id]
         try:api(f'{pin_messages}/{second_id}/pin',{'pinned':False},member)
         except HTTPError as error:
             if error.code!=403:raise RuntimeError('unexpected member pin permission response') from None
         else:raise RuntimeError('non-owner unpin unexpectedly succeeded')
-        main_pin=until(lambda:strip_control(pin_button,'Pin recent two:'),'newest pinned message identity')
+        main_pin=until(lambda:strip_control(pin_button,'Кино в 20:00:'),'newest pinned message identity')
         selector=until(lambda:strip_control(pin_selector),'multiple pins selector')
         assert main_pin.getState().contains(pyatspi.STATE_FOCUSABLE)
         assert selector.getState().contains(pyatspi.STATE_FOCUSABLE) and selector.description=='3'
@@ -429,32 +454,32 @@ def main():
         y_before=until(visible(second_text),'main press scrolled to actual full recent message')[0]
         # One more genuine server message triggers the ordinary history refresh
         # while scrolled: arrival must not yank this member back to the bottom.
-        passive_text='Pin lab passive refresh witness.'
+        passive_text='Захватил попкорн, скоро буду.'
         seed(passive_text)
         until(lambda:full_message(passive_text),'real application received later history refresh')
         y_after=until(visible(second_text),'recent jump remains visible after passive refresh')[0]
         assert abs(y_after-y_before)<=3 and visible_message(passive_text) is None
-        assert strip_control(pin_button,'Pin recent two:') is not None and strip_control(back_latest) is None
+        assert strip_control(pin_button,'Кино в 20:00:') is not None and strip_control(back_latest) is None
         snap('pinned-chat.png')
         # Navigate by the list's still-focusable selector on the native keyboard.
         # First use Tab/Enter to open the list, then click the other actual row.
         click(pin_button,'push button')
-        until(lambda:focused_control(pin_button,'Pin recent two:'),'native main pin button took focus')
+        until(lambda:focused_control(pin_button,'Кино в 20:00:'),'native main pin button took focus')
         tab_to(pin_selector)
         sp.run(['xdotool','key','Return'],check=True)
-        for prefix in ('Pin old context:','Pin recent one:','Pin recent two:'):
+        for prefix in ('Архив:','Проверка звука:','Кино в 20:00:'):
             until(lambda p=prefix:strip_control(pin_row,p),'all three distinct pin list identities')
         assert named('Открепить','push button') is None, 'member was offered owner-only unpin'
         assert visible_message(first_text) is None, 'other recent target was already visible before list choice'
-        click_pin_row('Pin recent one:')
-        until(lambda:strip_control(pin_row,'Pin recent one:') is None,'list closed after explicit row selection')
+        click_pin_row('Проверка звука:')
+        until(lambda:strip_control(pin_row,'Проверка звука:') is None,'list closed after explicit row selection')
         until(visible(first_text),'selected stable earlier recent ID was actually reached')
         # Old ID was not in the latest 100. Only explicit row selection may
         # change to bounded older context, and the full original becomes visible.
         assert full_message(old_text) is None and strip_control(back_latest) is None
         click(pin_selector,'push button')
-        until(lambda:strip_control(pin_row,'Pin old context:'),'old pinned row offered by list')
-        tab_to(pin_row,'Pin old context:')
+        until(lambda:strip_control(pin_row,'Архив:'),'old pinned row offered by list')
+        tab_to(pin_row,'Архив:')
         sp.run(['xdotool','key','Return'],check=True)
         until(lambda:strip_control(back_latest),'old context uses explicit return-to-latest action')
         until(visible(old_text),'old pinned original outside the latest 100 reached in actual context')
@@ -467,15 +492,15 @@ def main():
         # Verify again after a later real history poll in the new room, not just
         # one transient render; no stale-response claim beyond observed UI.
         click(pin_selector,'push button')
-        until(lambda:strip_control(pin_row,'Pin old context:'),'open pin rows before scope switch')
+        until(lambda:strip_control(pin_row,'Архив:'),'open pin rows before scope switch')
         click('Squad chat','push button')
         target('Ready when you are.')
         until(strip_absent,'room switch clears previous pin surface')
-        scope_witness='Pin lab room-switch witness.'
+        scope_witness='Встретимся в соседнем чате.'
         api(messages,{'text':scope_witness},owner)
         until(lambda:full_message(scope_witness),'actual subsequent other-room history refresh')
         assert strip_absent(), 'old pin controls came back after new room refresh'
-        click('Pin lab','push button')
+        click('Вечер пятницы','push button')
         until(lambda:strip_control(pin_selector),'freshly selected pin room receives its own strip')
         for mid in (old_id,first_id,second_id):
             item=api(f'{pin_messages}/{mid}/pin',{'pinned':False},owner)
